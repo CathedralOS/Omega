@@ -1,0 +1,8 @@
+use constant_condition_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_constant_condition_rewrites" };
+    _ = builder.tests.group::<|test|::ConstantConditionTests::run, |test|::with_bufs>();
+}

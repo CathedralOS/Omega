@@ -28,31 +28,36 @@ pub(crate) fn surface_sizes(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(usize, usize), ConstantBranchError> {
     let keys = environment.selected_keys();
-    let mut flag_universe = BTreeSet::new();
+    let mut flag_universe: Vec<RegisterUnitId> = Vec::new();
     for key in [
         keys.compare_i64,
         keys.compare_i64_immediate,
         keys.compare_i64_zero,
     ] {
-        flag_universe.extend(
-            environment
-                .constraint(key)
-                .ok_or(ConstantBranchError::ConstraintMismatch)?
-                .implicit_defs
-                .iter()
-                .copied(),
-        );
+        for &unit in &environment
+            .constraint(key)
+            .ok_or(ConstantBranchError::ConstraintMismatch)?
+            .implicit_defs
+        {
+            if !flag_universe.contains(&unit) {
+                flag_universe.push(unit);
+            }
+        }
     }
     let jump_row = environment
         .constraint(keys.jump)
         .ok_or(ConstantBranchError::ConstraintMismatch)?;
-    let jump_surface: BTreeSet<RegisterUnitId> = jump_row
+    let mut jump_surface: Vec<RegisterUnitId> = Vec::new();
+    for &unit in jump_row
         .implicit_uses
         .iter()
         .chain(jump_row.implicit_defs.iter())
         .chain(jump_row.clobbers.iter())
-        .copied()
-        .collect();
+    {
+        if !jump_surface.contains(&unit) {
+            jump_surface.push(unit);
+        }
+    }
     Ok((flag_universe.len(), jump_surface.len()))
 }
 
@@ -87,7 +92,6 @@ use selected_instructions::{
     PreparedMachineEffectCatalog, SelectedFunction, SelectedInstructionId, SelectedInstructionPlan,
 };
 use semantic_vocabulary::WorkScheduleIdentity;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 validated_transformed_receipt!(ValidatedConstantBranch, ConstantBranchReceipt);

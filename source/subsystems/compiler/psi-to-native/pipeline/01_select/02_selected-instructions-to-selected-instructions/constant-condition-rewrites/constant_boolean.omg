@@ -1,0 +1,527 @@
+// 1:1 port of branch_and_compare_rewrites/constant_boolean/{pair.rs, admission.rs, constant_boolean.rs}.
+
+public const CB_OK: u8 = 0u8;
+public const CB_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const CB_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const CB_ERR_UNSUPPORTED_USE: u8 = 3u8;
+public const CB_ERR_UNSUPPORTED_PRODUCER: u8 = 4u8;
+public const CB_ERR_UNSUPPORTED_LITERAL: u8 = 5u8;
+public const CB_ERR_CONSTRAINT_MISMATCH: u8 = 6u8;
+public const CB_ERR_EFFECT_SURFACE_MISMATCH: u8 = 7u8;
+public const CB_ERR_WORK_BUDGET_EXCEEDED: u8 = 8u8;
+public const CB_ERR_IDENTITY_OVERFLOW: u8 = 9u8;
+
+// Semantic kinds
+public const SEM_OTHER: u8 = 0u8;
+public const SEM_COMPARE_I64: u8 = 1u8;
+public const SEM_COMPARE_I64_IMM: u8 = 2u8;
+public const SEM_COMPARE_I64_ZERO: u8 = 3u8;
+public const SEM_MAT_BOOL_EQ: u8 = 4u8;
+public const SEM_MAT_BOOL_U64_LT: u8 = 5u8;
+public const SEM_MAT_BOOL_I64_LT: u8 = 6u8;
+public const SEM_MAT_BOOL_U64_LE: u8 = 7u8;
+public const SEM_MAT_BOOL_I64_LE: u8 = 8u8;
+public const SEM_MATERIALIZE_I64: u8 = 9u8;
+
+// Operand resolution modes
+public const RES_NONE: u8 = 0u8;
+public const RES_TWO_REGISTERS: u8 = 1u8;
+public const RES_REG_AND_IMM: u8 = 2u8;
+public const RES_REG_AND_ZERO: u8 = 3u8;
+
+public const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+
+public data ConditionRule [copy] {
+    valid: bool;
+    producer: u8;
+    consumer: u8;
+    resolution: u8;
+}
+
+public data BoolConsumerInfo [copy] {
+    id: u32;
+    semantic_kind: u8;
+    block_index: u32;
+    instruction_index: u32;
+    operand_count: u16;
+    operand0_index: u16;
+    operand0_is_def: bool;
+    operand0_plain: bool;
+    result_vreg_exists: bool;
+    result_class: u16;
+    consumer_row_valid: bool;
+    rewritten_row_valid: bool;
+    rewritten_row_class: u16;
+    rewritten_row_clean_units: bool;
+    implicit_uses_start: u32;
+    implicit_uses_len: u32;
+    implicit_defs_len: u32;
+    clobbers_len: u32;
+    effects_admitted: bool;
+}
+
+public data ReachingCompare [copy] {
+    unit: u16;
+    has_single_event: bool;
+    event_block: u32;
+    event_position: u32;
+}
+
+public data ProducerInfo [copy] {
+    block_index: u32;
+    position: u32;
+    semantic_kind: u8;
+    implicit_defs_start: u32;
+    implicit_defs_len: u32;
+    has_left_literal: bool;
+    left_bits: u64;
+    has_right_literal: bool;
+    right_bits: u64;
+    immediate_bits: u64;
+}
+
+public data ConstantBooleanAdmission [copy] {
+    status: u8;
+    block_index: u32;
+    materialization_index: u32;
+    materialization_id: u32;
+    decided_value: u64;
+    measured_steps: u64;
+}
+
+public machine condition_materialization_rule(
+    producer: u8,
+    consumer: u8
+) -> ConditionRule {
+    let valid_consumer: bool = consumer >= SEM_MAT_BOOL_EQ && consumer <= SEM_MAT_BOOL_I64_LE;
+    transition !valid_consumer {
+        true -> ConditionRule {
+                valid: false,
+                producer: 0u8,
+                consumer: 0u8,
+                resolution: RES_NONE
+            },
+        _ -> {
+            transition producer {
+                1u8 -> ConditionRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: RES_TWO_REGISTERS
+                    },
+                2u8 -> ConditionRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: RES_REG_AND_IMM
+                    },
+                3u8 -> ConditionRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: RES_REG_AND_ZERO
+                    },
+                _ -> ConditionRule {
+                        valid: false,
+                        producer: 0u8,
+                        consumer: 0u8,
+                        resolution: RES_NONE
+                    }
+            }
+        }
+    }
+}
+
+public machine declared_bool_consumer(
+    semantic_kind: u8
+) -> bool {
+    semantic_kind >= SEM_MAT_BOOL_EQ && semantic_kind <= SEM_MAT_BOOL_I64_LE
+}
+
+// Signed 64-bit ordering via sign-bit flip: (a ^ 2^63) < (b ^ 2^63) iff (a as i64) < (b as i64).
+public machine decided_boolean_value(
+    consumer: u8,
+    left: u64,
+    right: u64
+) -> u64 {
+    let s_left: u64 = left ^ SIGN_BIT_U64;
+    let s_right: u64 = right ^ SIGN_BIT_U64;
+    let holds: bool = decided_boolean_holds(consumer, left, right, s_left, s_right);
+    transition holds {
+        true -> 1u64,
+        _ -> 0u64
+    }
+}
+
+machine decided_boolean_holds(
+    consumer: u8,
+    left: u64,
+    right: u64,
+    s_left: u64,
+    s_right: u64
+) -> bool {
+    transition consumer {
+        4u8 -> {
+            left == right
+        },
+        5u8 -> {
+            left < right
+        },
+        6u8 -> {
+            s_left < s_right
+        },
+        7u8 -> {
+            left <= right
+        },
+        8u8 -> {
+            s_left <= s_right
+        },
+        _ -> false
+    }
+}
+
+public machine slice_contains_u16(
+    buf: @[u16],
+    start: u64,
+    end: u64,
+    needle: u16
+) -> bool
+    requires start <= end
+    requires end <= buf.length
+    terminates?
+{
+    transition start >= end {
+        true -> false,
+        _ -> {
+            transition buf[start] == needle {
+                true -> true,
+                _ -> slice_contains_u16(buf, start + 1u64, end, needle)
+            }
+        }
+    }
+}
+
+machine subset_u16_loop(
+    a: @[u16],
+    a_idx: u64,
+    a_end: u64,
+    b: @[u16],
+    b_start: u64,
+    b_end: u64
+) -> bool
+    requires a_idx <= a_end
+    requires a_end <= a.length
+    requires b_start <= b_end
+    requires b_end <= b.length
+    terminates?
+{
+    transition a_idx >= a_end {
+        true -> true,
+        _ -> {
+            let found: bool = slice_contains_u16(b, b_start, b_end, a[a_idx]);
+            transition !found {
+                true -> false,
+                _ -> subset_u16_loop(a, a_idx + 1u64, a_end, b, b_start, b_end)
+            }
+        }
+    }
+}
+
+// Zero-allocation unit-set equality (mirrors Rust backport `same_unit_set`).
+public machine same_unit_set(
+    a: @[u16],
+    a_start: u64,
+    a_len: u64,
+    b: @[u16],
+    b_start: u64,
+    b_len: u64
+) -> bool
+    terminates?
+{
+    transition a_start > a.length || a_len > a.length - a_start || b_start > b.length || b_len > b.length - b_start {
+        true -> false,
+        _ -> {
+            let ab: bool = subset_u16_loop(a, a_start, a_start + a_len, b, b_start, b_start + b_len);
+            transition !ab {
+                true -> false,
+                _ -> subset_u16_loop(b, b_start, b_start + b_len, a, a_start, a_start + a_len)
+            }
+        }
+    }
+}
+
+machine find_reaching_for_unit(
+    events: @[ReachingCompare],
+    unit: u16,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= events.length {
+        true -> events.length,
+        _ -> {
+            transition events[idx].unit == unit {
+                true -> idx,
+                _ -> find_reaching_for_unit(events, unit, idx + 1u64)
+            }
+        }
+    }
+}
+
+public data FlagScanResult [copy] {
+    ok: bool;
+    has_flag_use: bool;
+    has_plain_use: bool;
+    event_block: u32;
+    event_position: u32;
+}
+
+machine scan_bool_implicit_uses(
+    units_pool: @[u16],
+    u_idx: u64,
+    u_end: u64,
+    flag_universe: @[u16],
+    events: @[ReachingCompare],
+    has_flag: bool,
+    has_plain: bool,
+    ev_block: u32,
+    ev_pos: u32
+) -> FlagScanResult
+    requires u_idx <= u_end
+    requires u_end <= units_pool.length
+    terminates?
+{
+    transition u_idx >= u_end {
+        true -> FlagScanResult {
+                ok: true,
+                has_flag_use: has_flag,
+                has_plain_use: has_plain,
+                event_block: ev_block,
+                event_position: ev_pos
+            },
+        _ -> {
+            let u: u16 = units_pool[u_idx];
+            let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            transition !is_flag {
+                true -> scan_bool_implicit_uses(units_pool, u_idx + 1u64, u_end, flag_universe, events, has_flag, true, ev_block, ev_pos),
+                _ -> {
+                    let ev_i: u64 = find_reaching_for_unit(events, u, 0u64);
+                    transition ev_i >= events.length {
+                        true -> FlagScanResult {
+                                ok: false,
+                                has_flag_use: has_flag,
+                                has_plain_use: has_plain,
+                                event_block: 0u32,
+                                event_position: 0u32
+                            },
+                        _ -> {
+                            let ev: ReachingCompare = events[ev_i];
+                            let conflict: bool = !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
+                            transition conflict {
+                                true -> FlagScanResult {
+                                        ok: false,
+                                        has_flag_use: has_flag,
+                                        has_plain_use: has_plain,
+                                        event_block: 0u32,
+                                        event_position: 0u32
+                                    },
+                                _ ->
+                                    scan_bool_implicit_uses(
+                                        units_pool,
+                                        u_idx + 1u64,
+                                        u_end,
+                                        flag_universe,
+                                        events,
+                                        true,
+                                        has_plain,
+                                        ev.event_block,
+                                        ev.event_position
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_flag_uses_defined_by_producer(
+    units_pool: @[u16],
+    u_idx: u64,
+    u_end: u64,
+    flag_universe: @[u16],
+    prod_defs_start: u64,
+    prod_defs_end: u64
+) -> bool
+    requires u_idx <= u_end
+    requires u_end <= units_pool.length
+    requires prod_defs_start <= prod_defs_end
+    requires prod_defs_end <= units_pool.length
+    terminates?
+{
+    transition u_idx >= u_end {
+        true -> true,
+        _ -> {
+            let u: u16 = units_pool[u_idx];
+            let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            transition !is_flag {
+                true -> all_flag_uses_defined_by_producer(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end),
+                _ -> {
+                    let defd: bool = slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
+                    transition !defd {
+                        true -> false,
+                        _ -> all_flag_uses_defined_by_producer(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ResolvedPair [copy] {
+    ok: bool;
+    left: u64;
+    right: u64;
+}
+
+public machine resolve_compare_operands(
+    producer: ProducerInfo,
+    resolution: u8
+) -> ResolvedPair {
+    transition !producer.has_left_literal {
+        true -> ResolvedPair { ok: false, left: 0u64, right: 0u64 },
+        _ -> {
+            transition resolution {
+                1u8 -> {
+                    transition producer.has_right_literal {
+                        true -> ResolvedPair {
+                                ok: true,
+                                left: producer.left_bits,
+                                right: producer.right_bits
+                            },
+                        _ -> ResolvedPair { ok: false, left: 0u64, right: 0u64 }
+                    }
+                },
+                2u8 -> ResolvedPair {
+                        ok: true,
+                        left: producer.left_bits,
+                        right: producer.immediate_bits
+                    },
+                3u8 -> ResolvedPair { ok: true, left: producer.left_bits, right: 0u64 },
+                _ -> ResolvedPair { ok: false, left: 0u64, right: 0u64 }
+            }
+        }
+    }
+}
+
+machine cb_err(
+    code: u8
+) -> ConstantBooleanAdmission {
+    ConstantBooleanAdmission {
+        status: code,
+        block_index: 0u32,
+        materialization_index: 0u32,
+        materialization_id: 0u32,
+        decided_value: 0u64,
+        measured_steps: 0u64
+    }
+}
+
+public machine admit_constant_boolean(
+    consumer: BoolConsumerInfo,
+    units_pool: @[u16],
+    flag_universe: @[u16],
+    events: @[ReachingCompare],
+    producer: ProducerInfo,
+    step_cost: u64,
+    budget_limit: u64
+) -> ConstantBooleanAdmission
+    terminates?
+{
+    let shape_ok: bool = declared_bool_consumer(consumer.semantic_kind) && consumer.operand_count == 1u16 && consumer.implicit_uses_len > 0u32
+        && consumer.implicit_defs_len == 0u32 && consumer.clobbers_len == 0u32 && consumer.operand0_index == 0u16 && consumer.operand0_is_def
+        && consumer.operand0_plain;
+    transition !shape_ok {
+        true -> cb_err(CB_ERR_UNSUPPORTED_INSTRUCTION),
+        _ -> {
+            transition !consumer.result_vreg_exists {
+                true -> cb_err(CB_ERR_UNSUPPORTED_USE),
+                _ -> {
+                    let row_ok: bool = consumer.consumer_row_valid && consumer.rewritten_row_valid && consumer.rewritten_row_class == consumer.result_class
+                        && consumer.rewritten_row_clean_units;
+                    transition !row_ok {
+                        true -> cb_err(CB_ERR_CONSTRAINT_MISMATCH),
+                        _ -> admit_bool_reaching(consumer, units_pool, flag_universe, events, producer, step_cost, budget_limit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_bool_reaching(
+    consumer: BoolConsumerInfo,
+    units_pool: @[u16],
+    flag_universe: @[u16],
+    events: @[ReachingCompare],
+    producer: ProducerInfo,
+    step_cost: u64,
+    budget_limit: u64
+) -> ConstantBooleanAdmission
+    terminates?
+{
+    let u_start: u64 = consumer.implicit_uses_start as u64;
+    let u_len: u64 = consumer.implicit_uses_len as u64;
+    let p_start: u64 = producer.implicit_defs_start as u64;
+    let p_len: u64 = producer.implicit_defs_len as u64;
+    let bounds_bad: bool = u_start > units_pool.length || u_len > units_pool.length - u_start || p_start > units_pool.length || p_len > units_pool.length - p_start;
+    transition bounds_bad {
+        true -> cb_err(CB_ERR_SOURCE_MISMATCH),
+        _ -> {
+            let scan: FlagScanResult = scan_bool_implicit_uses(units_pool, u_start, u_start + u_len, flag_universe, events, false, false, 0u32, 0u32);
+            // Because MaterializeI64 has empty implicit_uses, any plain_use fails resolved_unit_surface!
+            let site_ok: bool = scan.ok && scan.has_flag_use && !scan.has_plain_use && scan.event_block == producer.block_index && scan.event_position == producer.position;
+            transition !site_ok {
+                true -> cb_err(CB_ERR_UNSUPPORTED_USE),
+                _ -> {
+                    let all_defd: bool = all_flag_uses_defined_by_producer(units_pool, u_start, u_start + u_len, flag_universe, p_start, p_start + p_len);
+                    transition !all_defd {
+                        true -> cb_err(CB_ERR_UNSUPPORTED_USE),
+                        _ -> {
+                            let rule: ConditionRule = condition_materialization_rule(producer.semantic_kind, consumer.semantic_kind);
+                            transition !rule.valid {
+                                true -> cb_err(CB_ERR_UNSUPPORTED_PRODUCER),
+                                _ -> {
+                                    let pair: ResolvedPair = resolve_compare_operands(producer, rule.resolution);
+                                    transition !pair.ok {
+                                        true -> cb_err(CB_ERR_UNSUPPORTED_LITERAL),
+                                        _ -> {
+                                            transition !consumer.effects_admitted {
+                                                true -> cb_err(CB_ERR_EFFECT_SURFACE_MISMATCH),
+                                                _ -> {
+                                                    transition step_cost > budget_limit {
+                                                        true -> cb_err(CB_ERR_WORK_BUDGET_EXCEEDED),
+                                                        _ ->
+                                                            ConstantBooleanAdmission {
+                                                                status: CB_OK,
+                                                                block_index: consumer.block_index,
+                                                                materialization_index: consumer.instruction_index,
+                                                                materialization_id: consumer.id,
+                                                                decided_value: decided_boolean_value(consumer.semantic_kind, pair.left, pair.right),
+                                                                measured_steps: step_cost
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

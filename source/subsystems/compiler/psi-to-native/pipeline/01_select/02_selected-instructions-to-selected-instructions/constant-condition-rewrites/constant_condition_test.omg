@@ -1,0 +1,317 @@
+use constant_boolean.omg as cb;
+use constant_branch.omg as cbr;
+
+public data TestBufs {
+    units: [u16; 8];
+    flag_universe: [u16; 2];
+    events: [|cb|::ReachingCompare; 2];
+}
+
+public trait ConstantConditionTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boolean_and_branch_comparison_semantics(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsigned vs signed edge values: -1 (all 1s) vs 0, and i64::MIN (0x8000...) vs i64::MAX (0x7FFF...)
+    let neg1: u64 = 18446744073709551615u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let i64_max: u64 = 9223372036854775807u64;
+
+    // Equal
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_EQ, 42u64, 42u64) == 1u64);
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_EQ, 42u64, 43u64) == 0u64);
+    // U64LessThan vs I64LessThan on (-1, 0)
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_U64_LT, neg1, 0u64) == 0u64);
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_I64_LT, neg1, 0u64) == 1u64);
+    // U64LessOrEqual vs I64LessOrEqual on (i64_min, i64_max)
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_U64_LE, i64_min, i64_max) == 0u64);
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_I64_LE, i64_min, i64_max) == 1u64);
+    require_true(|cb|::decided_boolean_value(|cb|::SEM_MAT_BOOL_I64_LE, i64_min, i64_min) == 1u64);
+
+    // Branch target selection
+    require_true(|cbr|::decided_branch_target(|cbr|::SEM_BRANCH_NONZERO, 5u64, 5u64, 10u32, 20u32) == 20u32);
+    require_true(|cbr|::decided_branch_target(|cbr|::SEM_BRANCH_NONZERO, 5u64, 6u64, 10u32, 20u32) == 10u32);
+    require_true(|cbr|::decided_branch_target(|cbr|::SEM_BRANCH_ZERO, 5u64, 5u64, 10u32, 20u32) == 10u32);
+    require_true(|cbr|::decided_branch_target(|cbr|::SEM_BRANCH_U64_LT, neg1, 0u64, 10u32, 20u32) == 20u32);
+    require_true(|cbr|::decided_branch_target(|cbr|::SEM_BRANCH_I64_LT, neg1, 0u64, 10u32, 20u32) == 10u32);
+
+    // Touch bufs to keep signature used cleanly
+    bufs.units[0u64] = 1u16;
+    require_true(bufs.units[0u64] == 1u16);
+}
+
+public machine test_constant_boolean_admission_and_rejections(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Flag universe = {10, 11}; consumer uses [10, 11] (units[0..2]); producer defs [10, 11] (units[2..4])
+    bufs.flag_universe[0u64] = 10u16;
+    bufs.flag_universe[1u64] = 11u16;
+    bufs.units[0u64] = 10u16;
+    bufs.units[1u64] = 11u16;
+    bufs.units[2u64] = 10u16;
+    bufs.units[3u64] = 11u16;
+    bufs.units[4u64] = 99u16; // non-flag plain unit
+
+    bufs.events[0u64] = |cb|::ReachingCompare {
+        unit: 10u16,
+        has_single_event: true,
+        event_block: 0u32,
+        event_position: 2u32
+    };
+    bufs.events[1u64] = |cb|::ReachingCompare {
+        unit: 11u16,
+        has_single_event: true,
+        event_block: 0u32,
+        event_position: 2u32
+    };
+
+    let prod: |cb|::ProducerInfo = |cb|::ProducerInfo {
+        block_index: 0u32,
+        position: 2u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64_IMM,
+        implicit_defs_start: 2u32,
+        implicit_defs_len: 2u32,
+        has_left_literal: true,
+        left_bits: 18446744073709551611u64, // -5
+        has_right_literal: false,
+        right_bits: 0u64,
+        immediate_bits: 0u64
+    };
+    let cons: |cb|::BoolConsumerInfo = |cb|::BoolConsumerInfo {
+        id: 77u32,
+        semantic_kind: |cb|::SEM_MAT_BOOL_I64_LT,
+        block_index: 0u32,
+        instruction_index: 3u32,
+        operand_count: 1u16,
+        operand0_index: 0u16,
+        operand0_is_def: true,
+        operand0_plain: true,
+        result_vreg_exists: true,
+        result_class: 0u16,
+        consumer_row_valid: true,
+        rewritten_row_valid: true,
+        rewritten_row_class: 0u16,
+        rewritten_row_clean_units: true,
+        implicit_uses_start: 0u32,
+        implicit_uses_len: 2u32,
+        implicit_defs_len: 0u32,
+        clobbers_len: 0u32,
+        effects_admitted: true
+    };
+
+    // Valid fold: (-5 < 0) -> MaterializeI64(1)
+    let ok: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(cons, @bufs.units[..], @bufs.flag_universe[..], @bufs.events[..], prod, 12u64, 100u64);
+    require_true(ok.status == |cb|::CB_OK && ok.decided_value == 1u64 && ok.materialization_id == 77u32);
+
+    // Conflicting reaching event for second flag unit -> UNSUPPORTED_USE
+    bufs.events[1u64].event_position = 1u32;
+    let rej_conflict: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(
+        cons,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[..],
+        prod,
+        12u64,
+        100u64
+    );
+    require_true(rej_conflict.status == |cb|::CB_ERR_UNSUPPORTED_USE);
+    bufs.events[1u64].event_position = 2u32;
+
+    // Missing literal on producer -> UNSUPPORTED_LITERAL
+    let bad_lit_prod: |cb|::ProducerInfo = |cb|::ProducerInfo {
+        block_index: 0u32,
+        position: 2u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64_IMM,
+        implicit_defs_start: 2u32,
+        implicit_defs_len: 2u32,
+        has_left_literal: false,
+        left_bits: 0u64,
+        has_right_literal: false,
+        right_bits: 0u64,
+        immediate_bits: 0u64
+    };
+    let rej_lit: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(
+        cons,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[..],
+        bad_lit_prod,
+        12u64,
+        100u64
+    );
+    require_true(rej_lit.status == |cb|::CB_ERR_UNSUPPORTED_LITERAL);
+
+    // Work budget exceeded -> WORK_BUDGET_EXCEEDED
+    let rej_budget: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(
+        cons,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[..],
+        prod,
+        120u64,
+        100u64
+    );
+    require_true(rej_budget.status == |cb|::CB_ERR_WORK_BUDGET_EXCEEDED);
+}
+
+public machine test_constant_branch_admission_and_unit_sets(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Flag universe = {10, 11}; branch uses [10, 7] (units[0..2]), jump uses [7] (units[2..3])
+    // branch clobbers [20, 21] (units[3..5]), jump clobbers [21, 20] (units[5..7]) -> same_unit_set true!
+    // producer defs [10] (units[7..8])
+    bufs.flag_universe[0u64] = 10u16;
+    bufs.flag_universe[1u64] = 11u16;
+    bufs.units[0u64] = 10u16;
+    bufs.units[1u64] = 7u16;
+    bufs.units[2u64] = 7u16;
+    bufs.units[3u64] = 20u16;
+    bufs.units[4u64] = 21u16;
+    bufs.units[5u64] = 21u16;
+    bufs.units[6u64] = 20u16;
+    bufs.units[7u64] = 10u16;
+
+    bufs.events[0u64] = |cb|::ReachingCompare {
+        unit: 10u16,
+        has_single_event: true,
+        event_block: 1u32,
+        event_position: 0u32
+    };
+    bufs.events[1u64] = |cb|::ReachingCompare {
+        unit: 11u16,
+        has_single_event: false,
+        event_block: 0u32,
+        event_position: 0u32
+    };
+
+    // CompareI64Zero(0) with BranchZero -> taken (block 42)
+    let prod: |cb|::ProducerInfo = |cb|::ProducerInfo {
+        block_index: 1u32,
+        position: 0u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64_ZERO,
+        implicit_defs_start: 7u32,
+        implicit_defs_len: 1u32,
+        has_left_literal: true,
+        left_bits: 0u64,
+        has_right_literal: false,
+        right_bits: 0u64,
+        immediate_bits: 0u64
+    };
+    let br: |cbr|::BranchConsumerInfo = |cbr|::BranchConsumerInfo {
+        id: 88u32,
+        semantic_kind: |cbr|::SEM_BRANCH_ZERO,
+        block_index: 1u32,
+        matches_terminator_variant: true,
+        operand_count: 0u16,
+        implicit_uses_start: 0u32,
+        implicit_uses_len: 2u32,
+        implicit_defs_start: 0u32,
+        implicit_defs_len: 0u32,
+        clobbers_start: 3u32,
+        clobbers_len: 2u32,
+        jump_operand_count: 0u16,
+        jump_uses_start: 2u32,
+        jump_uses_len: 1u32,
+        jump_defs_start: 0u32,
+        jump_defs_len: 0u32,
+        jump_clobbers_start: 5u32,
+        jump_clobbers_len: 2u32,
+        taken_block_id: 42u32,
+        fallthrough_block_id: 99u32,
+        effects_admitted: true
+    };
+
+    let ok: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(br, @bufs.units[..], @bufs.flag_universe[..], @bufs.events[..], prod, 15u64, 100u64);
+    require_true(ok.status == |cb|::CB_OK && ok.decided_target_block == 42u32);
+
+    // Mismatched jump clobber set (replace 20 with 22) -> CONSTRAINT_MISMATCH
+    bufs.units[6u64] = 22u16;
+    let rej_clobber: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(
+        br,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[..],
+        prod,
+        15u64,
+        100u64
+    );
+    require_true(rej_clobber.status == |cb|::CB_ERR_CONSTRAINT_MISMATCH);
+    bufs.units[6u64] = 20u16;
+
+    // Plain use (7) missing from jump_uses (set jump_uses_len = 0) -> UNSUPPORTED_USE
+    let br_missing_plain: |cbr|::BranchConsumerInfo = |cbr|::BranchConsumerInfo {
+        id: 88u32,
+        semantic_kind: |cbr|::SEM_BRANCH_ZERO,
+        block_index: 1u32,
+        matches_terminator_variant: true,
+        operand_count: 0u16,
+        implicit_uses_start: 0u32,
+        implicit_uses_len: 2u32,
+        implicit_defs_start: 0u32,
+        implicit_defs_len: 0u32,
+        clobbers_start: 3u32,
+        clobbers_len: 2u32,
+        jump_operand_count: 0u16,
+        jump_uses_start: 2u32,
+        jump_uses_len: 0u32,
+        jump_defs_start: 0u32,
+        jump_defs_len: 0u32,
+        jump_clobbers_start: 5u32,
+        jump_clobbers_len: 2u32,
+        taken_block_id: 42u32,
+        fallthrough_block_id: 99u32,
+        effects_admitted: true
+    };
+    let rej_plain: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(
+        br_missing_plain,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[..],
+        prod,
+        15u64,
+        100u64
+    );
+    require_true(rej_plain.status == |cb|::CB_ERR_UNSUPPORTED_USE);
+}

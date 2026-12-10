@@ -18,21 +18,26 @@ enum CompareRight {
     Literal(u64),
 }
 
-fn compare_sides(instruction: &SelectedInstruction) -> Option<(VirtualRegisterId, CompareRight)> {
+fn compare_sides_with_operands(
+    instruction: &SelectedInstruction,
+) -> Option<(Vec<VirtualRegisterId>, (VirtualRegisterId, CompareRight))> {
     let operands = canonical_compare_operands(instruction)?;
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted scalar-compare recognizer; non-compare kinds return None.
-    match instruction.kind {
-        SelectedInstructionKind::CompareI64 => {
-            Some((operands[0], CompareRight::Register(operands[1])))
-        }
-        SelectedInstructionKind::CompareI64Immediate { immediate } => Some((
+    let sides = match instruction.kind {
+        SelectedInstructionKind::CompareI64 => (operands[0], CompareRight::Register(operands[1])),
+        SelectedInstructionKind::CompareI64Immediate { immediate } => (
             operands[0],
             CompareRight::Literal(immediate_bits(immediate)?),
-        )),
-        SelectedInstructionKind::CompareI64Zero => Some((operands[0], CompareRight::Literal(0))),
-        _ => None,
-    }
+        ),
+        SelectedInstructionKind::CompareI64Zero => (operands[0], CompareRight::Literal(0)),
+        _ => return None,
+    };
+    Some((operands, sides))
+}
+
+fn compare_sides(instruction: &SelectedInstruction) -> Option<(VirtualRegisterId, CompareRight)> {
+    compare_sides_with_operands(instruction).map(|(_, sides)| sides)
 }
 
 fn right_bits(function: &SelectedFunction, side: CompareRight) -> Option<u64> {
@@ -51,14 +56,10 @@ fn sides_equal(
     let left_equal = if victim.0 == shadow.0 {
         audited.push(victim.0);
         true
+    } else if let Ok(victim_bits) = materialized_bits(function, victim.0) {
+        materialized_bits(function, shadow.0).is_ok_and(|shadow_bits| victim_bits == shadow_bits)
     } else {
-        matches!(
-            (
-                materialized_bits(function, victim.0).ok(),
-                materialized_bits(function, shadow.0).ok()
-            ),
-            (Some(victim_bits), Some(shadow_bits)) if victim_bits == shadow_bits
-        )
+        false
     };
     if !left_equal {
         return false;
@@ -70,13 +71,12 @@ fn sides_equal(
             audited.push(victim_register);
             true
         }
-        (victim_right, shadow_right) => matches!(
-            (
-                right_bits(function, victim_right),
+        (victim_right, shadow_right) => {
+            right_bits(function, victim_right).is_some_and(|victim_bits| {
                 right_bits(function, shadow_right)
-            ),
-            (Some(victim_bits), Some(shadow_bits)) if victim_bits == shadow_bits
-        ),
+                    .is_some_and(|shadow_bits| victim_bits == shadow_bits)
+            })
+        }
     }
 }
 
@@ -102,8 +102,7 @@ pub(crate) fn admit<'source>(
             budget: EquivalentCompareError::WorkBudgetExceeded,
         },
         |instruction| {
-            let sides = compare_sides(instruction)?;
-            let registers = canonical_compare_operands(instruction)?;
+            let (registers, sides) = compare_sides_with_operands(instruction)?;
             Some(ShadowVictim {
                 registers,
                 read: sides,

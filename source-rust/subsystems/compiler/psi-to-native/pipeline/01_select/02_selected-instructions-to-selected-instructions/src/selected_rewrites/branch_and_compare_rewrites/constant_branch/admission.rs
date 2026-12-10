@@ -1,5 +1,4 @@
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
-use std::collections::BTreeSet;
 
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -12,8 +11,7 @@ use selected_instructions::{
 
 use super::ConstantBranchError;
 use super::pair::{
-    TERMINATOR_PAIR_RULES, TerminatorPairRule, declared_consumer, declared_producers,
-    terminator_pair_for,
+    TERMINATOR_PAIR_RULES, declared_consumer, declared_producers, terminator_pair_for,
 };
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
@@ -39,6 +37,10 @@ pub(crate) struct Admission<'source> {
     pub provenance: SelectedInstructionProvenance,
     pub successor: SelectedSuccessor,
     pub row: &'source RegisterInstructionConstraint,
+}
+
+fn same_unit_set(left: &[RegisterUnitId], right: &[RegisterUnitId]) -> bool {
+    left.iter().all(|unit| right.contains(unit)) && right.iter().all(|unit| left.contains(unit))
 }
 
 pub(crate) fn admit<'source>(
@@ -69,52 +71,53 @@ pub(crate) fn admit<'source>(
     let block = &function.blocks[block_index];
     let branch_instruction = terminator_instruction(&block.terminator);
     let consumer_kind = machine_semantic_kind(branch_instruction.kind);
-    let candidate_rules: Vec<&TerminatorPairRule> = TERMINATOR_PAIR_RULES
-        .iter()
-        .filter(|rule| rule.consumer() == consumer_kind)
-        .collect();
+    let Some(matched_rule) = TERMINATOR_PAIR_RULES.iter().find(|rule| {
+        rule.consumer() == consumer_kind && rule.matches_terminator(&block.terminator)
+    }) else {
+        return Err(ConstantBranchError::UnsupportedInstruction);
+    };
     if !declared_consumer(branch_instruction.kind)
-        || !candidate_rules
-            .iter()
-            .any(|rule| rule.matches_terminator(&block.terminator))
         || !branch_instruction.operands.is_empty()
         || branch_instruction.implicit_uses.is_empty()
     {
         return Err(ConstantBranchError::UnsupportedInstruction);
     }
     let keys = environment.selected_keys();
-    let mut flag_universe = BTreeSet::new();
+    let mut flag_universe: Vec<RegisterUnitId> = Vec::new();
     for producer_kind in declared_producers() {
         let key = keys
             .for_semantic(producer_kind)
             .ok_or(ConstantBranchError::ConstraintMismatch)?;
-        flag_universe.extend(
-            environment
-                .constraint(key)
-                .ok_or(ConstantBranchError::ConstraintMismatch)?
-                .implicit_defs
-                .iter()
-                .copied(),
-        );
+        for &unit in &environment
+            .constraint(key)
+            .ok_or(ConstantBranchError::ConstraintMismatch)?
+            .implicit_defs
+        {
+            if !flag_universe.contains(&unit) {
+                flag_universe.push(unit);
+            }
+        }
     }
     let jump_key = keys
-        .for_semantic(candidate_rules[0].rewritten())
+        .for_semantic(matched_rule.rewritten())
         .ok_or(ConstantBranchError::ConstraintMismatch)?;
     let jump_row = environment
         .constraint(jump_key)
         .ok_or(ConstantBranchError::ConstraintMismatch)?;
-    let jump_surface: BTreeSet<RegisterUnitId> = jump_row
+    let mut jump_surface: Vec<RegisterUnitId> = Vec::new();
+    for &unit in jump_row
         .implicit_uses
         .iter()
         .chain(jump_row.implicit_defs.iter())
         .chain(jump_row.clobbers.iter())
-        .copied()
-        .collect();
+    {
+        if !jump_surface.contains(&unit) {
+            jump_surface.push(unit);
+        }
+    }
     if !jump_row.operands.is_empty()
-        || BTreeSet::from_iter(jump_row.implicit_defs.iter().copied())
-            != BTreeSet::from_iter(branch_instruction.implicit_defs.iter().copied())
-        || BTreeSet::from_iter(jump_row.clobbers.iter().copied())
-            != BTreeSet::from_iter(branch_instruction.clobbers.iter().copied())
+        || !same_unit_set(&jump_row.implicit_defs, &branch_instruction.implicit_defs)
+        || !same_unit_set(&jump_row.clobbers, &branch_instruction.clobbers)
     {
         return Err(ConstantBranchError::ConstraintMismatch);
     }

@@ -110,7 +110,7 @@ impl TerminatorPairRule {
         self.control
     }
 
-    pub(crate) fn matches_terminator(&self, terminator: &SelectedTerminator) -> bool {
+    pub(crate) const fn matches_terminator(&self, terminator: &SelectedTerminator) -> bool {
         matches!(
             (self.consumer, terminator),
             (

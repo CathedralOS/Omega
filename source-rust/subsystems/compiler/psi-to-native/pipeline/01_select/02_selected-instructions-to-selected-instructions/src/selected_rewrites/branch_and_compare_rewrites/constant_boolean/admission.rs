@@ -1,9 +1,8 @@
 use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
-use std::collections::BTreeSet;
 
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
+use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     MachineSemanticKind, PreparedMachineEffectCatalog, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
@@ -118,19 +117,20 @@ pub(crate) fn admit<'source>(
     {
         return Err(ConstantBooleanError::ConstraintMismatch);
     }
-    let mut flag_universe = BTreeSet::new();
+    let mut flag_universe: Vec<RegisterUnitId> = Vec::new();
     for producer_kind in declared_producers() {
         let key = keys
             .for_semantic(producer_kind)
             .ok_or(ConstantBooleanError::ConstraintMismatch)?;
-        flag_universe.extend(
-            environment
-                .constraint(key)
-                .ok_or(ConstantBooleanError::ConstraintMismatch)?
-                .implicit_defs
-                .iter()
-                .copied(),
-        );
+        for &unit in &environment
+            .constraint(key)
+            .ok_or(ConstantBooleanError::ConstraintMismatch)?
+            .implicit_defs
+        {
+            if !flag_universe.contains(&unit) {
+                flag_universe.push(unit);
+            }
+        }
     }
     let (successors, predecessors) = adjacency(function);
     let entry = entry_index(function).ok_or(ConstantBooleanError::SourceMismatch)?;
@@ -206,13 +206,12 @@ pub(crate) fn admit<'source>(
     if !rule.admits_declarations(&flag_universe, consumer_declaration, rewritten_declaration) {
         return Err(ConstantBooleanError::EffectSurfaceMismatch);
     }
-    let materialize_surface = rewritten_row
-        .implicit_uses
-        .iter()
-        .chain(rewritten_row.implicit_defs.iter())
-        .chain(rewritten_row.clobbers.iter())
-        .collect::<BTreeSet<_>>()
-        .len();
+    debug_assert!(
+        rewritten_row.implicit_uses.is_empty()
+            && rewritten_row.implicit_defs.is_empty()
+            && rewritten_row.clobbers.is_empty()
+    );
+    let materialize_surface = 0usize;
     let steps = crate::selected_rewrites::rewrites::constant_fold_steps(
         plan,
         function,
