@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterOperandAccess, RegisterUnitId};
@@ -76,18 +74,26 @@ pub(crate) fn audit_stable_paths<E: Copy>(
     predecessors: &[Vec<usize>],
     block_index: usize,
     compare_index: usize,
-    unit_sites: &BTreeSet<EventSite>,
+    unit_sites: &[EventSite],
     registers: &[VirtualRegisterId],
     violation: E,
 ) -> Result<(), E> {
     let compare_site = (block_index, compare_index);
-    let mut visited = BTreeSet::new();
+    let mut block_offsets = Vec::with_capacity(function.blocks.len());
+    let mut total_sites = 0usize;
+    for block in &function.blocks {
+        block_offsets.push(total_sites);
+        total_sites += block.instructions.len() + 1;
+    }
+    let mut visited = vec![false; total_sites];
     let mut frontier = vec![compare_site];
     while let Some(site @ (block, position)) = frontier.pop() {
-        if !visited.insert(site) {
+        let flat_idx = block_offsets[block] + position;
+        if visited[flat_idx] {
             continue;
         }
-        if site != compare_site && unit_sites.contains(&site) {
+        visited[flat_idx] = true;
+        if site != compare_site && unit_sites.binary_search(&site).is_ok() {
             continue;
         }
         let instruction = instruction_at(function, site);
@@ -212,7 +218,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             unit,
         )
         .map_err(|_| refusals.unsupported_use)?;
-        let mut unit_sites = BTreeSet::new();
+        let mut unit_sites = Vec::new();
         let mut audited = Vec::new();
         for site in sites {
             let event = instruction_at(function, site);
@@ -223,12 +229,16 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
                 {
                     return Err(refusals.unsupported_use);
                 }
-                unit_sites.insert(site);
+                unit_sites.push(site);
             } else if !event.clobbers.contains(&unit) || event.implicit_defs.contains(&unit) {
                 return Err(refusals.unsupported_use);
             }
         }
         if defined {
+            if unit_sites.len() > 1 {
+                unit_sites.sort_unstable();
+                unit_sites.dedup();
+            }
             if audited.len() > 1 {
                 audited.sort_unstable();
                 audited.dedup();
@@ -317,11 +327,20 @@ fn audit_dead_unit(
     compare_index: usize,
     unit: RegisterUnitId,
 ) -> Result<(), DeadCompareError> {
-    let mut visited = BTreeSet::new();
+    let mut visited_from_start = vec![false; function.blocks.len()];
+    let mut visited_initial = false;
     let mut frontier = vec![(block_index, compare_index + 1)];
     while let Some((current, start)) = frontier.pop() {
-        if !visited.insert((current, start)) {
-            continue;
+        if start == 0 {
+            if visited_from_start[current] {
+                continue;
+            }
+            visited_from_start[current] = true;
+        } else {
+            if visited_initial {
+                continue;
+            }
+            visited_initial = true;
         }
         let block = &function.blocks[current];
         let mut killed = false;

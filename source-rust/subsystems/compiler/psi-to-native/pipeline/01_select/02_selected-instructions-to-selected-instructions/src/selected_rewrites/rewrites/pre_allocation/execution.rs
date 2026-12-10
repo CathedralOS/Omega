@@ -2,7 +2,6 @@ use crate::selected_rewrites::{
     ForwardingIndex, StoredLoadForwardingError, forward_selected_stored_load,
 };
 use selected_instruction_analyses::SelectedProgramView;
-use std::collections::BTreeSet;
 
 use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
 use crate::selected_rewrites::analyses::{RecoveryReanalysisError, reanalyze_rewritten_functions};
@@ -496,12 +495,19 @@ pub(crate) fn is_compare_publisher(kind: SelectedInstructionKind) -> bool {
 }
 
 fn published_flag_units(instruction: &SelectedInstruction) -> usize {
-    instruction
-        .implicit_defs
-        .iter()
-        .chain(instruction.clobbers.iter())
-        .collect::<BTreeSet<&register_model::RegisterUnitId>>()
-        .len()
+    let mut count = 0usize;
+    for (idx, unit) in instruction.implicit_defs.iter().enumerate() {
+        if !instruction.implicit_defs[..idx].contains(unit) {
+            count += 1;
+        }
+    }
+    for (idx, unit) in instruction.clobbers.iter().enumerate() {
+        if !instruction.implicit_defs.contains(unit) && !instruction.clobbers[..idx].contains(unit)
+        {
+            count += 1;
+        }
+    }
+    count
 }
 
 pub(crate) fn is_call_consumer(kind: SelectedInstructionKind) -> bool {
@@ -912,7 +918,7 @@ pub(crate) fn copied_call_operand_candidate(
     let mut evaluated = 0usize;
     let mut declined = 0usize;
     let mut validation_steps = 0u64;
-    let mut tried = BTreeSet::new();
+    let mut tried = Vec::new();
     for operand in instruction
         .operands
         .iter()
@@ -924,9 +930,10 @@ pub(crate) fn copied_call_operand_candidate(
             continue;
         };
         let producer = &block.instructions[producer_index];
-        if producer.kind != SelectedInstructionKind::CopyI64 || !tried.insert(producer.id) {
+        if producer.kind != SelectedInstructionKind::CopyI64 || tried.contains(&producer.id) {
             continue;
         }
+        tried.push(producer.id);
         evaluated += 1;
         validation_steps = charge(validation_steps, audit_cost)?;
         match fold_selected_copied_call_operand(
