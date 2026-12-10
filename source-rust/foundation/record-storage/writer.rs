@@ -201,6 +201,27 @@ impl RecordWriter {
         Ok(())
     }
 
+    #[inline]
+    pub fn write_var_u64(&mut self, mut value: u64) -> Result<(), RecordError> {
+        if value < 0x80 {
+            return self.extend(&[value as u8]);
+        }
+        let mut buf = [0u8; 10];
+        let mut len = 0;
+        while value >= 0x80 {
+            buf[len] = (value as u8) | 0x80;
+            value >>= 7;
+            len += 1;
+        }
+        buf[len] = value as u8;
+        self.extend(&buf[..=len])
+    }
+
+    #[inline]
+    pub fn write_var_u32(&mut self, value: u32) -> Result<(), RecordError> {
+        self.write_var_u64(u64::from(value))
+    }
+
     pub fn sequence(&mut self, length: usize) -> Result<(), RecordError> {
         self.remaining_elements = self
             .remaining_elements
@@ -208,7 +229,7 @@ impl RecordWriter {
             .ok_or_else(|| self.error("sequence element limit exceeded"))?;
         let length = u64::try_from(length)
             .map_err(|_| self.error("sequence length does not fit the record"))?;
-        self.extend(&length.to_le_bytes())
+        self.write_var_u64(length)
     }
 
     pub fn finish(self) -> Vec<u8> {

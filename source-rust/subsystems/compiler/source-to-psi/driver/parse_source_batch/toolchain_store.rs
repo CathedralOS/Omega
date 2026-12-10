@@ -8,7 +8,7 @@ use record_storage::RecordLimits;
 use source_files::SourceOrigin;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const PARSE_MAGIC: &[u8; 8] = b"OMGPSE01";
+const PARSE_MAGIC: &[u8; 8] = b"OMGPSE02";
 const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-toolchain-parse-payload-v1";
 const MAXIMUM_PARSE_ENTRY_BYTES: usize = 16 * 1024 * 1024;

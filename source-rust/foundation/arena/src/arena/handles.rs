@@ -110,14 +110,14 @@ impl<T: 'static> record_storage::Record for Handle<T> {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        self.arena_index.write(output)?;
-        self.generation.write(output)
+        output.write_var_u32(self.arena_index)?;
+        output.write_var_u32(self.generation)
     }
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        let arena_index = u32::read(input)?;
-        let generation = u32::read(input)?;
+        let arena_index = input.read_var_u32()?;
+        let generation = input.read_var_u32()?;
         let generation = if arena_index == 0 {
             generation
         } else {
@@ -403,13 +403,13 @@ impl<T: 'static> record_storage::Record for HandleSpan<T> {
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         self.start.write(output)?;
-        self.count.write(output)
+        output.write_var_u32(self.count)
     }
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         let start = Handle::read(input)?;
-        let count = u32::read(input)?;
+        let count = input.read_var_u32()?;
         if count != 0 && (!start.is_valid() || start.arena_index().checked_add(count - 1).is_none())
         {
             return Err(input.error("arena span has an invalid start or overflowing range"));

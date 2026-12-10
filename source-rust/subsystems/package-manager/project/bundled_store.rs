@@ -31,7 +31,7 @@ use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGBUND1";
+const RECORD_MAGIC: &[u8; 8] = b"OMGBUND2";
 const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v1";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v1";

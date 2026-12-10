@@ -97,10 +97,46 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         Ok(())
     }
 
+    #[inline]
+    pub fn read_var_u64(&mut self) -> Result<u64, RecordError> {
+        let first = *self
+            .bytes
+            .get(self.position)
+            .ok_or_else(|| self.error("truncated value"))?;
+        self.position += 1;
+        if first < 0x80 {
+            return Ok(u64::from(first));
+        }
+        let mut value = u64::from(first & 0x7f);
+        let mut shift = 7u32;
+        loop {
+            let byte = *self
+                .bytes
+                .get(self.position)
+                .ok_or_else(|| self.error("truncated value"))?;
+            self.position += 1;
+            if shift == 63 {
+                if byte > 1 {
+                    return Err(self.error("varint overflow"));
+                }
+                return Ok(value | (u64::from(byte) << 63));
+            }
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte < 0x80 {
+                return Ok(value);
+            }
+            shift += 7;
+        }
+    }
+
+    #[inline]
+    pub fn read_var_u32(&mut self) -> Result<u32, RecordError> {
+        let value = self.read_var_u64()?;
+        u32::try_from(value).map_err(|_| self.error("u32 varint overflow"))
+    }
+
     pub fn sequence<T>(&mut self) -> Result<usize, RecordError> {
-        let mut bytes = [0u8; 8];
-        bytes.copy_from_slice(self.take(8)?);
-        let length = usize::try_from(u64::from_le_bytes(bytes))
+        let length = usize::try_from(self.read_var_u64()?)
             .map_err(|_| self.error("sequence length exceeds this host"))?;
         self.remaining_elements = self
             .remaining_elements

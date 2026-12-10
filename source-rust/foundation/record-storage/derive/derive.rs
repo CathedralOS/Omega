@@ -151,12 +151,12 @@ fn expand(mut input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 let (bindings, fields_write, fields_read) = fields(&variant.fields)?;
                 let binding = shape(&variant.fields, &bindings);
                 let construction = shape(&variant.fields, &fields_read);
-                writes.push(quote!(Self::#variant_name #binding => { ::record_storage::Record::write(&#tag, output)?; #(#fields_write)* Ok(()) }));
+                writes.push(quote!(Self::#variant_name #binding => { output.write_var_u32(#tag)?; #(#fields_write)* Ok(()) }));
                 reads.push(quote!(#tag => Ok(Self::#variant_name #construction)));
             }
             (
                 quote!(match self { #(#writes),* }),
-                quote!(match <u32 as ::record_storage::Record>::read(input)? { #(#reads,)* _ => Err(input.error(concat!("unknown ", stringify!(#name), " variant"))) }),
+                quote!(match input.read_var_u32()? { #(#reads,)* _ => Err(input.error(concat!("unknown ", stringify!(#name), " variant"))) }),
             )
         }
         Data::Union(_) => {

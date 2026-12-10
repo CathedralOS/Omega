@@ -108,13 +108,13 @@ fn rejects_every_truncation_trailing_data_and_foreign_variants() {
     trailing.push(0);
     assert!(decode::<Payload>(&trailing, RecordLimits::default()).is_err());
     let mut foreign = bytes;
-    foreign[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    foreign[0] = 0x7f;
     assert!(decode::<Payload>(&foreign, RecordLimits::default()).is_err());
 }
 
 #[test]
 fn rejects_allocation_abuse_and_unpublished_shared_references() {
-    let bytes = u64::MAX.to_le_bytes();
+    let bytes = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
     assert!(decode::<Vec<u64>>(&bytes, RecordLimits::default()).is_err());
     let mut reference = 1u64.to_le_bytes().to_vec();
     reference.push(0);
@@ -123,6 +123,31 @@ fn rejects_allocation_abuse_and_unpublished_shared_references() {
     definition.push(1);
     definition.extend_from_slice(&4u64.to_le_bytes());
     assert!(decode::<Arc<u64>>(&definition, RecordLimits::default()).is_err());
+}
+
+#[test]
+fn varint_roundtrip_and_overflow_refusal() {
+    for value in [
+        0usize,
+        1,
+        127,
+        128,
+        16383,
+        16384,
+        u32::MAX as usize,
+        usize::MAX,
+    ] {
+        let bytes = encode(&value, RecordLimits::default()).unwrap();
+        assert_eq!(
+            decode::<usize>(&bytes, RecordLimits::default()).unwrap(),
+            value
+        );
+        for len in 0..bytes.len() {
+            assert!(decode::<usize>(&bytes[..len], RecordLimits::default()).is_err());
+        }
+    }
+    let overflow = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
+    assert!(decode::<usize>(&overflow, RecordLimits::default()).is_err());
 }
 
 #[test]
@@ -241,7 +266,7 @@ fn bounds_both_encoding_and_decoding_depth() {
 #[test]
 fn fixed_width_sequences_keep_little_endian_bits_and_shared_array_identity() {
     let values = [0_u32, 1, u32::MAX, 0x10203040];
-    let mut bytes = 4_u64.to_le_bytes().to_vec();
+    let mut bytes = vec![4_u8];
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -307,12 +332,11 @@ fn fixed_width_sequences_keep_size_budget_and_value_refusals() {
         assert!(decode::<[u32; 3]>(&bytes, limits).is_err());
         assert!(decode::<Vec<u32>>(&bytes, limits).is_err());
     }
-    let mut invalid_bool = 2_u64.to_le_bytes().to_vec();
-    invalid_bool.extend_from_slice(&[0, 2]);
+    let invalid_bool = vec![2_u8, 0, 2];
     assert!(decode::<Vec<bool>>(&invalid_bool, RecordLimits::default()).is_err());
     assert!(decode::<[bool; 2]>(&invalid_bool, RecordLimits::default()).is_err());
     assert_eq!(
-        decode::<[u32; 0]>(&0_u64.to_le_bytes(), RecordLimits::default()).unwrap(),
+        decode::<[u32; 0]>(&[0_u8], RecordLimits::default()).unwrap(),
         []
     );
 }
