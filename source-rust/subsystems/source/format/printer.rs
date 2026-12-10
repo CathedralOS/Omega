@@ -1024,92 +1024,116 @@ impl<'a> Printer<'a> {
 
     // --- `asm` blocks -------------------------------------------------------
 
-    fn is_asm_stmt(&self, pos: usize, end: usize) -> bool {
-        pos < end
-            && self.is_ident(pos, "asm")
+    fn is_asm_stmt(&self, token_index: usize, end_token_index: usize) -> bool {
+        token_index < end_token_index
+            && self.is_ident(token_index, "asm")
             && self
-                .find_top_level(pos + 1, end, PunctuationKind::LeftBrace)
+                .find_top_level(token_index + 1, end_token_index, PunctuationKind::LeftBrace)
                 .is_some()
     }
 
-    fn format_asm_stmt(&mut self, start: usize, end: usize, indent: usize) -> usize {
+    fn format_asm_stmt(
+        &mut self,
+        start_token_index: usize,
+        end_token_index: usize,
+        indent: usize,
+    ) -> usize {
         self.start_line(indent);
-        let Some(lbrace) = self.find_top_level(start + 1, end, PunctuationKind::LeftBrace) else {
-            return self.format_statement(start, end, indent);
+        let Some(open_brace_index) = self.find_top_level(
+            start_token_index + 1,
+            end_token_index,
+            PunctuationKind::LeftBrace,
+        ) else {
+            return self.format_statement(start_token_index, end_token_index, indent);
         };
-        let rbrace = self.find_matching_delim(lbrace, end).unwrap_or(end - 1);
-        self.format_inline_tokens(start, lbrace, indent);
-        self.emit_gap(Some(lbrace - 1), lbrace, indent, false);
+        let close_brace_index = self
+            .find_matching_delim(open_brace_index, end_token_index)
+            .unwrap_or(end_token_index - 1);
+        self.format_inline_tokens(start_token_index, open_brace_index, indent);
+        self.emit_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
 
-        let body_flat = self.measure_inline_width(lbrace + 1, rbrace);
-        let has_comments = self.range_has_internal_comments(lbrace, rbrace + 1);
-        let originally_multiline = self.tokens[lbrace].span.end < self.tokens[rbrace].span.start
-            && self.tokens[lbrace + 1..=rbrace]
+        let inline_body_width = self.measure_inline_width(open_brace_index + 1, close_brace_index);
+        let has_comments =
+            self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
+        let originally_multiline = self.tokens[open_brace_index].span.end
+            < self.tokens[close_brace_index].span.start
+            && self.tokens[open_brace_index + 1..=close_brace_index]
                 .iter()
                 .any(CodeToken::blank_line_before);
 
         if !has_comments
             && !originally_multiline
-            && self.col() + 4 + body_flat <= self.rules.max_width
+            && self.col() + 4 + inline_body_width <= self.rules.max_width
         {
-            self.emit_token_text(lbrace);
-            if lbrace + 1 < rbrace {
+            self.emit_token_text(open_brace_index);
+            if open_brace_index + 1 < close_brace_index {
                 self.out.push(' ');
-                self.format_inline_tokens(lbrace + 1, rbrace, indent);
+                self.format_inline_tokens(open_brace_index + 1, close_brace_index, indent);
                 self.out.push(' ');
             }
-            self.emit_token_text(rbrace);
+            self.emit_token_text(close_brace_index);
         } else {
-            self.emit_token_text(lbrace);
-            self.emit_trailing_comment(lbrace);
+            self.emit_token_text(open_brace_index);
+            self.emit_trailing_comment(open_brace_index);
             self.push_newline();
-            self.format_asm_body(lbrace + 1, rbrace, indent + self.rules.indent_width);
-            self.emit_leading_comments_and_blank(rbrace, indent + self.rules.indent_width, false);
+            self.format_asm_body(
+                open_brace_index + 1,
+                close_brace_index,
+                indent + self.rules.indent_width,
+            );
+            self.emit_leading_comments_and_blank(
+                close_brace_index,
+                indent + self.rules.indent_width,
+                false,
+            );
             self.start_line(indent);
-            self.emit_token_text(rbrace);
+            self.emit_token_text(close_brace_index);
         }
 
-        let mut next = rbrace + 1;
-        if next < end
-            && self.tokens[next].kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
+        let mut after_statement_index = close_brace_index + 1;
+        if after_statement_index < end_token_index
+            && self.tokens[after_statement_index].kind
+                == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
-            let mut broke = false;
-            if self.tokens[rbrace].has_trailing_comment() {
-                self.emit_trailing_comment(rbrace);
-                broke = true;
+            let mut needs_line_break = false;
+            if self.tokens[close_brace_index].has_trailing_comment() {
+                self.emit_trailing_comment(close_brace_index);
+                needs_line_break = true;
             }
-            if self.tokens[next].has_leading_comments() {
-                self.emit_leading_comments_and_blank(next, indent, false);
-                broke = true;
+            if self.tokens[after_statement_index].has_leading_comments() {
+                self.emit_leading_comments_and_blank(after_statement_index, indent, false);
+                needs_line_break = true;
             }
-            if broke {
+            if needs_line_break {
                 self.start_line(indent);
             }
-            self.emit_token_text(next);
-            self.emit_trailing_comment(next);
-            next += 1;
+            self.emit_token_text(after_statement_index);
+            self.emit_trailing_comment(after_statement_index);
+            after_statement_index += 1;
         } else {
-            self.emit_trailing_comment(rbrace);
+            self.emit_trailing_comment(close_brace_index);
         }
         self.push_newline();
-        next
+        after_statement_index
     }
 
-    fn format_asm_body(&mut self, start: usize, end: usize, indent: usize) {
-        let mut pos = start;
-        let mut first = true;
-        while pos < end {
-            self.emit_leading_comments_and_blank(pos, indent, !first);
-            first = false;
+    fn format_asm_body(&mut self, start_token_index: usize, end_token_index: usize, indent: usize) {
+        let mut token_index = start_token_index;
+        let mut is_first_instruction = true;
+        while token_index < end_token_index {
+            self.emit_leading_comments_and_blank(token_index, indent, !is_first_instruction);
+            is_first_instruction = false;
             self.start_line(indent);
-            let semi = self.find_top_level(pos, end, PunctuationKind::Semicolon);
-            let seg_end = semi.map_or(end, |s| s + 1);
-            self.format_inline_tokens(pos, seg_end, indent);
-            if seg_end > pos {
-                self.emit_trailing_comment(seg_end - 1);
+            let semicolon_index =
+                self.find_top_level(token_index, end_token_index, PunctuationKind::Semicolon);
+            let instruction_end_index =
+                semicolon_index.map_or(end_token_index, |semicolon| semicolon + 1);
+            self.format_inline_tokens(token_index, instruction_end_index, indent);
+            if instruction_end_index > token_index {
+                self.emit_trailing_comment(instruction_end_index - 1);
             }
             self.push_newline();
-            pos = seg_end;
+            token_index = instruction_end_index;
         }
     }
 
