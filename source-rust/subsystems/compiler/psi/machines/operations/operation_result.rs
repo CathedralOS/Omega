@@ -11,14 +11,14 @@ pub enum OperationResult {
 }
 
 impl OperationResult {
-    pub fn as_structural(&self) -> Option<&StructuralOperationResult> {
+    pub const fn as_structural(&self) -> Option<&StructuralOperationResult> {
         let OperationResult::Structural(structural) = self else {
             return None;
         };
         Some(structural)
     }
 
-    pub fn as_scalar(&self) -> Option<ValueDeclaration> {
+    pub const fn as_scalar(&self) -> Option<ValueDeclaration> {
         let OperationResult::Scalar(scalar) = self else {
             return None;
         };
@@ -39,15 +39,15 @@ pub struct StructuralOperationResult {
 }
 
 impl StructuralOperationResult {
-    pub fn is_unrestricted_plain(&self) -> bool {
-        self.multiplicity == StructuralMultiplicity::Unrestricted
+    pub const fn is_unrestricted_plain(&self) -> bool {
+        matches!(self.multiplicity, StructuralMultiplicity::Unrestricted)
             && self.qualifications.is_empty()
             && self.projected_qualifications.is_empty()
             && self.claims.is_empty()
     }
 
-    pub fn is_affine_plain(&self) -> bool {
-        self.multiplicity == StructuralMultiplicity::Affine
+    pub const fn is_affine_plain(&self) -> bool {
+        matches!(self.multiplicity, StructuralMultiplicity::Affine)
             && self.qualifications.is_empty()
             && self.projected_qualifications.is_empty()
             && self.claims.is_empty()

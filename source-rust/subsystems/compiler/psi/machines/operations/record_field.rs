@@ -24,7 +24,7 @@ pub enum RecordFieldValue {
 }
 
 impl RecordFieldValue {
-    pub fn range_obligation(&self) -> Option<ObligationId> {
+    pub const fn range_obligation(&self) -> Option<ObligationId> {
         match self {
             Self::Scalar {
                 range_obligation, ..
@@ -33,7 +33,7 @@ impl RecordFieldValue {
         }
     }
 
-    pub fn as_structural(&self) -> Option<&crate::StructuralArgument> {
+    pub const fn as_structural(&self) -> Option<&crate::StructuralArgument> {
         let RecordFieldValue::Structural(structural) = self else {
             return None;
         };

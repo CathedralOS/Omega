@@ -8,7 +8,7 @@ pub enum StructuralStoreDisposition {
 }
 
 impl StructuralStoreDisposition {
-    pub fn required_access(self) -> crate::StructuralAccess {
+    pub const fn required_access(self) -> crate::StructuralAccess {
         match self {
             Self::Vacant => crate::StructuralAccess::MutableBorrow,
             Self::ReplaceDiscardable => crate::StructuralAccess::WriteOnlyBorrow,
@@ -102,10 +102,16 @@ pub struct ReferenceStorageView {
 impl ReferenceStorageView {
     /// Byte windows have no source scalar. Their scalar reference reads and
     /// writes the selected bytes using the referent's own representation.
-    pub fn projection_scalar(self, referent: &crate::StructuralTypeShape) -> Option<ScalarType> {
-        self.stored_scalar.or(match referent {
-            crate::StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
-            _ => None,
-        })
+    pub const fn projection_scalar(
+        self,
+        referent: &crate::StructuralTypeShape,
+    ) -> Option<ScalarType> {
+        match self.stored_scalar {
+            Some(scalar) => Some(scalar),
+            None => match referent {
+                crate::StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
+                _ => None,
+            },
+        }
     }
 }

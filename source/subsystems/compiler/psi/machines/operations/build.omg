@@ -1,0 +1,8 @@
+use operations_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_machine_operations" };
+    _ = builder.tests.group::<|test|::MachineOperationsTests::run, |test|::with_bufs>();
+}

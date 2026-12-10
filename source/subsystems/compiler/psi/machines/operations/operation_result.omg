@@ -1,0 +1,49 @@
+// Operation result shapes and plainness predicates.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs.
+
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+
+public data StructuralOperationResult [copy] {
+    place: u32;
+    structural_type: u32;
+    multiplicity: u8;
+    qualifications_len: u64;
+    projected_qualifications_len: u64;
+    claims_len: u64;
+}
+
+public data OperationResult [copy] {
+    kind: u8;
+    scalar_value_id: u64;
+    scalar_type: u8;
+    structural: StructuralOperationResult;
+}
+
+public machine structural_result_is_unrestricted_plain(
+    res: StructuralOperationResult
+) -> bool {
+    res.multiplicity == MULT_UNRESTRICTED && res.qualifications_len == 0u64 && res.projected_qualifications_len == 0u64 && res.claims_len == 0u64
+}
+
+public machine structural_result_is_affine_plain(
+    res: StructuralOperationResult
+) -> bool {
+    res.multiplicity == MULT_AFFINE && res.qualifications_len == 0u64 && res.projected_qualifications_len == 0u64 && res.claims_len == 0u64
+}
+
+public machine operation_result_is_scalar(
+    res: OperationResult
+) -> bool {
+    res.kind == RESULT_SCALAR
+}
+
+public machine operation_result_is_structural(
+    res: OperationResult
+) -> bool {
+    res.kind == RESULT_STRUCTURAL
+}

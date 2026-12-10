@@ -3,7 +3,7 @@ use crate::{ClaimTransfer, StructuralArgument};
 use semantic_vocabulary::{MachineId, ValueId};
 
 impl OperationKind {
-    pub fn direct_callee(&self) -> Option<MachineId> {
+    pub const fn direct_callee(&self) -> Option<MachineId> {
         match self {
             Self::Call { callee, .. }
             | Self::CallUnit { callee, .. }

@@ -1,0 +1,286 @@
+// Module-wide and entry-rooted process-exit reachability queries.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/operations/instructions.rs.
+
+public const MAX_MACHINES: u64 = 16u64;
+
+public data MachineProcessSummary [copy] {
+    id: u32;
+    has_external_completion: bool;
+    has_call_machine: bool;
+    direct_callees: [u32; 4];
+    direct_callees_len: u64;
+    boundary_calls: [u32; 4];
+    boundary_calls_len: u64;
+    cleanup_callees: [u32; 4];
+    cleanup_callees_len: u64;
+}
+
+public data ProviderCandidateRow [copy] {
+    boundary: u32;
+    candidate: u32;
+}
+
+machine clamp4(
+    n: u64
+) -> u64
+    ensures result <= 4u64
+{
+    transition n <= 4u64 {
+        true -> n,
+        false -> 4u64
+    }
+}
+
+machine find_machine_step(
+    machines: @[MachineProcessSummary],
+    idx: u64,
+    len: u64,
+    id: u32
+) -> u64
+    requires idx <= len
+    requires len <= machines.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition machines[idx].id == id {
+                true -> idx,
+                false -> find_machine_step(machines, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+machine any_external_completion_step(
+    machines: @[MachineProcessSummary],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= machines.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition machines[idx].has_external_completion {
+                true -> true,
+                false -> any_external_completion_step(machines, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine psi_can_end_the_process(
+    machines: @[MachineProcessSummary],
+    len: u64
+) -> bool
+    requires len <= machines.length
+    terminates?
+{
+    any_external_completion_step(machines, 0u64, len)
+}
+
+machine push_if_unvisited(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    target_id: u32,
+    visited: @mutable [bool; 16],
+    pending: @mutable [u64; 16],
+    pending_len: u64
+) -> u64
+    requires len <= machines.length
+    requires len <= 16u64
+    requires pending_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition pending_len == 16u64 {
+        true -> pending_len,
+        false -> {
+            let idx: u64 = find_machine_step(machines, 0u64, len, target_id);
+            transition idx < len {
+                false -> pending_len,
+                true -> {
+                    transition visited[idx] {
+                        true -> pending_len,
+                        false -> {
+                            visited[idx] = true;
+                            pending[pending_len] = idx;
+                            pending_len + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_callees_step(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    callees: [u32; 4],
+    ci: u64,
+    callees_len: u64,
+    visited: @mutable [bool; 16],
+    pending: @mutable [u64; 16],
+    pending_len: u64
+) -> u64
+    requires len <= machines.length
+    requires len <= 16u64
+    requires ci <= callees_len
+    requires callees_len <= 4u64
+    requires pending_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition ci == callees_len {
+        true -> pending_len,
+        false -> {
+            let next_len: u64 = push_if_unvisited(machines, len, callees[ci], visited, pending, pending_len);
+            push_callees_step(machines, len, callees, ci + 1u64, callees_len, visited, pending, next_len)
+        }
+    }
+}
+
+machine push_providers_for_boundary_step(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    providers: @[ProviderCandidateRow],
+    pi: u64,
+    providers_len: u64,
+    boundary: u32,
+    visited: @mutable [bool; 16],
+    pending: @mutable [u64; 16],
+    pending_len: u64
+) -> u64
+    requires len <= machines.length
+    requires len <= 16u64
+    requires pi <= providers_len
+    requires providers_len <= providers.length
+    requires pending_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition pi == providers_len {
+        true -> pending_len,
+        false -> {
+            let row: ProviderCandidateRow = providers[pi];
+            transition row.boundary == boundary {
+                true -> {
+                    let next_len: u64 = push_if_unvisited(machines, len, row.candidate, visited, pending, pending_len);
+                    push_providers_for_boundary_step(machines, len, providers, pi + 1u64, providers_len, boundary, visited, pending, next_len)
+                },
+                false -> push_providers_for_boundary_step(machines, len, providers, pi + 1u64, providers_len, boundary, visited, pending, pending_len)
+            }
+        }
+    }
+}
+
+machine push_boundaries_step(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    boundaries: [u32; 4],
+    bi: u64,
+    boundaries_len: u64,
+    providers: @[ProviderCandidateRow],
+    providers_len: u64,
+    visited: @mutable [bool; 16],
+    pending: @mutable [u64; 16],
+    pending_len: u64
+) -> u64
+    requires len <= machines.length
+    requires len <= 16u64
+    requires bi <= boundaries_len
+    requires boundaries_len <= 4u64
+    requires providers_len <= providers.length
+    requires pending_len <= 16u64
+    ensures result <= 16u64
+    terminates?
+{
+    transition bi == boundaries_len || providers_len == 0u64 {
+        true -> pending_len,
+        false -> {
+            let next_len: u64 = push_providers_for_boundary_step(machines, len, providers, 0u64, providers_len, boundaries[bi], visited, pending, pending_len);
+            push_boundaries_step(machines, len, boundaries, bi + 1u64, boundaries_len, providers, providers_len, visited, pending, next_len)
+        }
+    }
+}
+
+machine reach_dfs_step(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    providers: @[ProviderCandidateRow],
+    providers_len: u64,
+    visited: @mutable [bool; 16],
+    pending: @mutable [u64; 16],
+    pending_len: u64,
+    fuel: u64
+) -> bool
+    requires len <= machines.length
+    requires len <= 16u64
+    requires providers_len <= providers.length
+    requires pending_len <= 16u64
+    terminates?
+{
+    transition pending_len == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top_pos: u64 = pending_len - 1u64;
+            let midx: u64 = pending[top_pos];
+            transition midx < len {
+                false -> reach_dfs_step(machines, len, providers, providers_len, visited, pending, top_pos, fuel - 1u64),
+                true -> {
+                    let m: MachineProcessSummary = machines[midx];
+                    transition m.has_external_completion {
+                        true -> true,
+                        false -> {
+                            transition m.has_call_machine {
+                                true -> psi_can_end_the_process(machines, len),
+                                false -> {
+                                    let dc_len: u64 = clamp4(m.direct_callees_len);
+                                    let bc_len: u64 = clamp4(m.boundary_calls_len);
+                                    let cc_len: u64 = clamp4(m.cleanup_callees_len);
+                                    let p1: u64 = push_callees_step(machines, len, m.direct_callees, 0u64, dc_len, visited, pending, top_pos);
+                                    let p2: u64 = push_boundaries_step(
+                                        machines,
+                                        len,
+                                        m.boundary_calls,
+                                        0u64,
+                                        bc_len,
+                                        providers,
+                                        providers_len,
+                                        visited,
+                                        pending,
+                                        p1
+                                    );
+                                    let p3: u64 = push_callees_step(machines, len, m.cleanup_callees, 0u64, cc_len, visited, pending, p2);
+                                    reach_dfs_step(machines, len, providers, providers_len, visited, pending, p3, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine psi_can_end_the_process_from(
+    machines: @[MachineProcessSummary],
+    len: u64,
+    providers: @[ProviderCandidateRow],
+    providers_len: u64,
+    entry_id: u32
+) -> bool
+    requires len <= machines.length
+    requires len <= 16u64
+    requires providers_len <= providers.length
+    terminates?
+{
+    mutable visited: [bool; 16];
+    mutable pending: [u64; 16];
+    let init_len: u64 = push_if_unvisited(machines, len, entry_id, @mutable visited, @mutable pending, 0u64);
+    reach_dfs_step(machines, len, providers, providers_len, @mutable visited, @mutable pending, init_len, 32u64)
+}
