@@ -1,0 +1,287 @@
+// Folded constant closure validation and realization commitment verification.
+// 1:1 port of `source-rust/subsystems/compiler/psi/scalars/folded_constants.rs`.
+
+public const FC_OK: u8 = 0u8;
+public const FC_ERR_TARGET_NO_DEPS: u8 = 1u8;
+public const FC_ERR_DEPS_NO_TARGET: u8 = 2u8;
+public const FC_ERR_ORDER_OR_DUP: u8 = 3u8;
+public const FC_ERR_INCOMPLETE_DEP: u8 = 4u8;
+public const FC_ERR_BAD_CANDIDATE: u8 = 5u8;
+public const FC_ERR_OTHER_TARGET: u8 = 6u8;
+public const FC_ERR_INCOMPLETE_OR_DUP_INPUT: u8 = 7u8;
+public const FC_ERR_COMMITMENT_MISMATCH: u8 = 8u8;
+
+public data FoldedDep [copy] {
+    target_id: u64;
+    requirement_id: u64;
+    plan_lo: u64;
+    plan_hi: u64;
+    has_candidate: bool;
+    boundary_id: u64;
+    machine_id: u64;
+    decl_id: u64;
+}
+
+public data ProviderCandidate [copy] {
+    boundary_id: u64;
+    machine_id: u64;
+    decl_id: u64;
+    requirement_id: u64;
+}
+
+machine dep_strictly_less(
+    a: FoldedDep,
+    b: FoldedDep
+) -> bool {
+    transition a.target_id != b.target_id {
+        true -> {
+            a.target_id < b.target_id
+        },
+        false -> {
+            transition a.requirement_id != b.requirement_id {
+                true -> {
+                    a.requirement_id < b.requirement_id
+                },
+                false -> {
+                    transition a.plan_hi != b.plan_hi {
+                        true -> {
+                            a.plan_hi < b.plan_hi
+                        },
+                        false -> {
+                            a.plan_lo < b.plan_lo
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_matching_candidates_loop(
+    dep: FoldedDep,
+    cands: @[ProviderCandidate],
+    idx: u64,
+    cand_count: u64,
+    acc: u64
+) -> u64
+    requires cand_count <= cands.length
+    terminates?
+{
+    transition idx >= cand_count || acc >= 2u64 {
+        true -> acc,
+        false -> {
+            let c: ProviderCandidate = cands[idx];
+            let m: bool = c.boundary_id == dep.boundary_id && c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
+            transition m {
+                true -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
+                false -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc)
+            }
+        }
+    }
+}
+
+machine is_req_non_empty(
+    req_non_empty: @[u8],
+    req_id: u64
+) -> bool {
+    transition req_id < req_non_empty.length {
+        true -> {
+            req_non_empty[req_id] != 0u8
+        },
+        false -> false
+    }
+}
+
+machine validate_deps_loop(
+    deps: @[FoldedDep],
+    idx: u64,
+    dep_count: u64,
+    req_non_empty: @[u8],
+    cands: @[ProviderCandidate],
+    cand_count: u64
+) -> u8
+    requires dep_count <= deps.length
+    requires cand_count <= cands.length
+    terminates?
+{
+    transition idx >= dep_count {
+        true -> FC_OK,
+        false -> {
+            let dep: FoldedDep = deps[idx];
+            let order_bad: bool = idx > 0u64 && !dep_strictly_less(deps[idx - 1u64], dep);
+            transition order_bad {
+                true -> FC_ERR_ORDER_OR_DUP,
+                false -> {
+                    let incomplete: bool = dep.target_id == 0u64 || (dep.plan_lo == 0u64 && dep.plan_hi == 0u64) || !is_req_non_empty(
+                        req_non_empty,
+                        dep.requirement_id
+                    );
+                    transition incomplete {
+                        true -> FC_ERR_INCOMPLETE_DEP,
+                        false -> {
+                            transition dep.has_candidate {
+                                true -> {
+                                    let matches: u64 = count_matching_candidates_loop(dep, cands, 0u64, cand_count, 0u64);
+                                    transition matches != 1u64 {
+                                        true -> FC_ERR_BAD_CANDIDATE,
+                                        false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count)
+                                    }
+                                },
+                                false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_folded_constant_closure(
+    has_target: bool,
+    target_id: u64,
+    deps: @[FoldedDep],
+    dep_count: u64,
+    req_non_empty: @[u8],
+    cands: @[ProviderCandidate],
+    cand_count: u64
+) -> u8
+    requires dep_count <= deps.length
+    requires cand_count <= cands.length
+    terminates?
+{
+    transition dep_count == 0u64 {
+        true -> {
+            transition !has_target {
+                true -> FC_OK,
+                false -> FC_ERR_TARGET_NO_DEPS
+            }
+        },
+        false -> {
+            transition !has_target || target_id == 0u64 {
+                true -> FC_ERR_DEPS_NO_TARGET,
+                false -> validate_deps_loop(deps, 0u64, dep_count, req_non_empty, cands, cand_count)
+            }
+        }
+    }
+}
+
+machine contains_digest_loop(
+    lo_buf: @[u64],
+    hi_buf: @[u64],
+    idx: u64,
+    count: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires count <= lo_buf.length
+    requires count <= hi_buf.length
+    terminates?
+{
+    transition idx >= count {
+        true -> false,
+        false -> {
+            transition lo_buf[idx] == lo && hi_buf[idx] == hi {
+                true -> true,
+                false -> contains_digest_loop(lo_buf, hi_buf, idx + 1u64, count, lo, hi)
+            }
+        }
+    }
+}
+
+machine collect_expected_digests_loop(
+    deps: @[FoldedDep],
+    idx: u64,
+    dep_count: u64,
+    target_id: u64,
+    exp_lo: @mutable [u64],
+    exp_hi: @mutable [u64],
+    exp_count: u64
+) -> u64
+    requires dep_count <= deps.length
+    requires exp_count <= exp_lo.length
+    requires exp_count <= exp_hi.length
+    terminates?
+{
+    transition idx >= dep_count {
+        true -> exp_count,
+        false -> {
+            let d: FoldedDep = deps[idx];
+            let dup: bool = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, d.plan_lo, d.plan_hi);
+            let elen: u64 = exp_lo.length;
+            let hlen: u64 = exp_hi.length;
+            transition d.target_id == target_id && !dup && exp_count < elen && exp_count < hlen {
+                true -> {
+                    exp_lo[exp_count] = d.plan_lo;
+                    exp_hi[exp_count] = d.plan_hi;
+                    collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count + 1u64)
+                },
+                false -> collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count)
+            }
+        }
+    }
+}
+
+machine check_supplied_unique_and_expected(
+    sup_lo: @[u64],
+    sup_hi: @[u64],
+    idx: u64,
+    sup_count: u64,
+    exp_lo: @[u64],
+    exp_hi: @[u64],
+    exp_count: u64
+) -> u8
+    requires sup_count <= sup_lo.length
+    requires sup_count <= sup_hi.length
+    requires exp_count <= exp_lo.length
+    requires exp_count <= exp_hi.length
+    terminates?
+{
+    transition idx >= sup_count {
+        true -> FC_OK,
+        false -> {
+            let lo: u64 = sup_lo[idx];
+            let hi: u64 = sup_hi[idx];
+            let dup_earlier: bool = contains_digest_loop(sup_lo, sup_hi, 0u64, idx, lo, hi);
+            let in_expected: bool = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, lo, hi);
+            transition dup_earlier || !in_expected {
+                true -> FC_ERR_COMMITMENT_MISMATCH,
+                false -> check_supplied_unique_and_expected(sup_lo, sup_hi, idx + 1u64, sup_count, exp_lo, exp_hi, exp_count)
+            }
+        }
+    }
+}
+
+public machine validate_folded_plan_inputs(
+    has_target: bool,
+    closure_target_id: u64,
+    query_target_id: u64,
+    deps: @[FoldedDep],
+    dep_count: u64,
+    sup_lo: @[u64],
+    sup_hi: @[u64],
+    sup_count: u64,
+    exp_lo_scratch: @mutable [u64],
+    exp_hi_scratch: @mutable [u64]
+) -> u8
+    requires dep_count <= deps.length
+    requires sup_count <= sup_lo.length
+    requires sup_count <= sup_hi.length
+    terminates?
+{
+    transition !has_target || closure_target_id != query_target_id {
+        true -> FC_ERR_OTHER_TARGET,
+        false -> {
+            let exp_count: u64 = collect_expected_digests_loop(deps, 0u64, dep_count, query_target_id, exp_lo_scratch, exp_hi_scratch, 0u64);
+            transition sup_count != exp_count {
+                true -> FC_ERR_INCOMPLETE_OR_DUP_INPUT,
+                false -> {
+                    transition exp_count <= exp_lo_scratch.length && exp_count <= exp_hi_scratch.length {
+                        true -> check_supplied_unique_and_expected(sup_lo, sup_hi, 0u64, sup_count, exp_lo_scratch, exp_hi_scratch, exp_count),
+                        false -> FC_ERR_INCOMPLETE_OR_DUP_INPUT
+                    }
+                }
+            }
+        }
+    }
+}

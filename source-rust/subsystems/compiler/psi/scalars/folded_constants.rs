@@ -31,20 +31,24 @@ impl FoldedConstantClosure {
         if self.target.as_deref() != Some(target) {
             return Err("folded constant closure belongs to another target");
         }
-        let expected: std::collections::BTreeSet<_> = self
+        let mut expected: Vec<[u8; 32]> = self
             .dependencies
             .iter()
             .filter(|dependency| dependency.target == target)
             .map(|dependency| dependency.plan)
             .collect();
+        expected.sort_unstable();
+        expected.dedup();
         if inputs.len() != expected.len() {
             return Err("folded constant selected realization closure is incomplete or repeated");
         }
-        let supplied: std::collections::BTreeSet<_> = inputs
+        let mut supplied: Vec<[u8; 32]> = inputs
             .iter()
             .map(|preimage| crate::digest_encoder::content_identity(preimage))
             .collect();
-        if supplied != expected || supplied.len() != inputs.len() {
+        supplied.sort_unstable();
+        supplied.dedup();
+        if supplied.len() != inputs.len() || supplied != expected {
             return Err(
                 "folded constant normalized plan input differs from its retained commitment",
             );
@@ -89,6 +93,7 @@ impl FoldedConstantClosure {
                         && candidate.provider_declaration == association.declaration
                         && candidate.source_requirement_identity == dependency.requirement
                 })
+                .take(2)
                 .count();
             if count != 1 {
                 return Err(

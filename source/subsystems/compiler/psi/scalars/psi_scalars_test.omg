@@ -1,0 +1,293 @@
+// Functional tests for PSI scalar applications, scalar conditions, and folded constant closures.
+
+use scalar_applications.omg as sa;
+use scalar_conditions.omg as sc;
+use folded_constants.omg as fc;
+
+public data TestBufs {
+    decls: [|sa|::ScalarApplication; 8];
+    steps: [|sc|::BoundStep; 8];
+    nodes: [|sc|::PredNode; 8];
+    kinds_scratch: [u8; 8];
+    obs_int_val: [i64; 8];
+    obs_valid: [u8; 8];
+    obs_is_int: [u8; 8];
+    evals_scratch: [|sc|::EvalOutcome; 8];
+    deps: [|fc|::FoldedDep; 8];
+    req_non_empty: [u8; 8];
+    cands: [|fc|::ProviderCandidate; 8];
+    sup_lo: [u64; 8];
+    sup_hi: [u64; 8];
+    exp_lo: [u64; 8];
+    exp_hi: [u64; 8];
+}
+
+public trait PsiScalarsTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: ScalarApplications arena insertion/lookup and ScalarRangeCondition step validation.
+machine test_scalar_applications_and_range_step_validation(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiScalarsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sentinel insertion rejected
+    let r0: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, |sa|::missing_application());
+    require_true(r0.err == |sa|::ERR_APP_SENTINEL && r0.new_len == 0u64);
+
+    // Valid LayoutObservation insertion gets 1-based id = 1
+    let app1: |sa|::ScalarApplication = |sa|::ScalarApplication {
+        kind: |sa|::APP_LAYOUT_OBSERVATION,
+        subject_type_id: 7u64,
+        measurement: |sa|::MEAS_SIZE,
+        semantics_version: |sa|::LAYOUT_SEMANTICS_VERSION,
+        entry_callable: 0u64,
+        scalar_type: |sa|::ST_INT
+    };
+    let r1: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, app1);
+    require_true(r1.err == |sa|::ERR_OK && r1.app_id == 1u64 && r1.new_len == 1u64);
+    let lk1: |sa|::LookupAppResult = |sa|::lookup_scalar_application(@bufs.decls[..], 1u64, 1u64);
+    require_true(lk1.found && lk1.app.subject_type_id == 7u64 && |sa|::scalar_application_type(lk1.app) == |sa|::ST_INT);
+    let lk0: |sa|::LookupAppResult = |sa|::lookup_scalar_application(@bufs.decls[..], 1u64, 0u64);
+    require_true(!lk0.found);
+
+    // Valid RPN bound-step program: Bounds(0, 16) + Observation(valid) -> BinaryOp(Add) => depth 1
+    bufs.steps[0u64] = |sc|::BoundStep { kind: |sc|::STEP_BOUNDS, low: 0i64, high: 16i64 };
+    bufs.steps[1u64] = |sc|::BoundStep { kind: |sc|::STEP_OBSERVATION_VALID, low: 0i64, high: 0i64 };
+    bufs.steps[2u64] = |sc|::BoundStep { kind: |sc|::STEP_BINARY_OP, low: 0i64, high: 0i64 };
+    let good_req: |sc|::RangeReq = |sc|::RangeReq { kind: |sc|::REQ_FIXED, minimum: 0i64, maximum: 64i64 };
+    require_true(|sc|::validate_range_condition_steps(good_req, @bufs.steps[..], 3u64) == |sc|::COND_OK);
+
+    // Inverted required bounds rejected
+    let inv_req: |sc|::RangeReq = |sc|::RangeReq { kind: |sc|::REQ_FIXED, minimum: 10i64, maximum: 5i64 };
+    require_true(|sc|::validate_range_condition_steps(inv_req, @bufs.steps[..], 3u64) == |sc|::ERR_INVERTED_REQ);
+
+    // Final depth 2 (missing binary op) rejected
+    require_true(|sc|::validate_range_condition_steps(good_req, @bufs.steps[..], 2u64) == |sc|::ERR_BAD_FINAL_DEPTH);
+
+    // Inverted captured bounds rejected
+    bufs.steps[0u64] = |sc|::BoundStep { kind: |sc|::STEP_BOUNDS, low: 20i64, high: 10i64 };
+    require_true(|sc|::validate_range_condition_steps(good_req, @bufs.steps[..], 1u64) == |sc|::ERR_INVERTED_CAPTURED);
+}
+
+// Test 2: ScalarPredicateCondition formation checks (kinds, root, topological order) and evaluation.
+machine test_scalar_predicate_formation_and_evaluation(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiScalarsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Incompatible operand kinds: Int AND Bool -> PRED_ERR_BAD_KINDS
+    bufs.nodes[0u64] = |sc|::PredNode {
+        kind: |sc|::PN_VAL_INT,
+        int_val: 1i64,
+        bool_val: false,
+        app_id: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.nodes[1u64] = |sc|::PredNode {
+        kind: |sc|::PN_VAL_BOOL,
+        int_val: 0i64,
+        bool_val: true,
+        app_id: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.nodes[2u64] = |sc|::PredNode {
+        kind: |sc|::PN_BIN_AND,
+        int_val: 0i64,
+        bool_val: false,
+        app_id: 0u64,
+        left: 0u64,
+        right: 1u64
+    };
+    require_true(|sc|::validate_predicate_nodes(@bufs.nodes[..], 3u64, 2u64, @mutable bufs.kinds_scratch[..]) == |sc|::PRED_ERR_BAD_KINDS);
+
+    // Non-Boolean root -> PRED_ERR_ROOT_NOT_BOOL
+    require_true(|sc|::validate_predicate_nodes(@bufs.nodes[..], 1u64, 0u64, @mutable bufs.kinds_scratch[..]) == |sc|::PRED_ERR_ROOT_NOT_BOOL);
+
+    // Exact integer observation predicate: App(1) == Lit(24)
+    bufs.nodes[0u64] = |sc|::PredNode {
+        kind: |sc|::PN_LEAF_APP,
+        int_val: 0i64,
+        bool_val: false,
+        app_id: 1u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.nodes[1u64] = |sc|::PredNode {
+        kind: |sc|::PN_LEAF_LIT,
+        int_val: 24i64,
+        bool_val: false,
+        app_id: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    bufs.nodes[2u64] = |sc|::PredNode {
+        kind: |sc|::PN_BIN_EQ,
+        int_val: 0i64,
+        bool_val: false,
+        app_id: 0u64,
+        left: 0u64,
+        right: 1u64
+    };
+    require_true(|sc|::validate_predicate_nodes(@bufs.nodes[..], 3u64, 2u64, @mutable bufs.kinds_scratch[..]) == |sc|::PRED_OK);
+
+    // Non-integer observation for App(1) returns invalid (None)
+    bufs.obs_valid[1u64] = 1u8;
+    bufs.obs_is_int[1u64] = 0u8;
+    bufs.obs_int_val[1u64] = 24i64;
+    let ev_bad: |sc|::EvalOutcome = |sc|::evaluate_predicate_nodes(
+        @bufs.nodes[..],
+        3u64,
+        2u64,
+        @bufs.obs_int_val[..],
+        @bufs.obs_valid[..],
+        @bufs.obs_is_int[..],
+        @mutable bufs.evals_scratch[..]
+    );
+    require_true(!ev_bad.valid);
+
+    // Integer observation 24 evaluates App(1) == Lit(24) -> Some(Bool(true))
+    bufs.obs_is_int[1u64] = 1u8;
+    let ev_ok: |sc|::EvalOutcome = |sc|::evaluate_predicate_nodes(
+        @bufs.nodes[..],
+        3u64,
+        2u64,
+        @bufs.obs_int_val[..],
+        @bufs.obs_valid[..],
+        @bufs.obs_is_int[..],
+        @mutable bufs.evals_scratch[..]
+    );
+    require_true(ev_ok.valid && ev_ok.is_bool && ev_ok.bool_val);
+}
+
+// Test 3: FoldedConstantClosure structural validation and plan-input commitment verification.
+machine test_folded_constant_closure_validation_and_plan_inputs(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiScalarsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty closure with target fails; without target succeeds
+    require_true(|fc|::validate_folded_constant_closure(false, 0u64, @bufs.deps[..], 0u64, @bufs.req_non_empty[..], @bufs.cands[..], 0u64) == |fc|::FC_OK);
+    require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 0u64, @bufs.req_non_empty[..], @bufs.cands[..], 0u64) == |fc|::FC_ERR_TARGET_NO_DEPS);
+
+    bufs.req_non_empty[1u64] = 1u8;
+    bufs.req_non_empty[2u64] = 1u8;
+    bufs.cands[0u64] = |fc|::ProviderCandidate {
+        boundary_id: 10u64,
+        machine_id: 20u64,
+        decl_id: 30u64,
+        requirement_id: 1u64
+    };
+
+    bufs.deps[0u64] = |fc|::FoldedDep {
+        target_id: 1u64,
+        requirement_id: 1u64,
+        plan_lo: 111u64,
+        plan_hi: 222u64,
+        has_candidate: true,
+        boundary_id: 10u64,
+        machine_id: 20u64,
+        decl_id: 30u64
+    };
+    bufs.deps[1u64] = |fc|::FoldedDep {
+        target_id: 1u64,
+        requirement_id: 2u64,
+        plan_lo: 333u64,
+        plan_hi: 444u64,
+        has_candidate: false,
+        boundary_id: 0u64,
+        machine_id: 0u64,
+        decl_id: 0u64
+    };
+
+    require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 1u64) == |fc|::FC_OK);
+
+    // Duplicate provider candidate rejected
+    bufs.cands[1u64] = bufs.cands[0u64];
+    require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 2u64) == |fc|::FC_ERR_BAD_CANDIDATE);
+
+    // validate_plan_inputs: exact match (in reversed order) succeeds
+    bufs.sup_lo[0u64] = 333u64;
+    bufs.sup_hi[0u64] = 444u64;
+    bufs.sup_lo[1u64] = 111u64;
+    bufs.sup_hi[1u64] = 222u64;
+    require_true(|fc|::validate_folded_plan_inputs(
+        true,
+        1u64,
+        1u64,
+        @bufs.deps[..],
+        2u64,
+        @bufs.sup_lo[..],
+        @bufs.sup_hi[..],
+        2u64,
+        @mutable bufs.exp_lo[..],
+        @mutable bufs.exp_hi[..]
+    ) == |fc|::FC_OK);
+
+    // Duplicate supplied commitment rejected
+    bufs.sup_lo[1u64] = 333u64;
+    bufs.sup_hi[1u64] = 444u64;
+    require_true(|fc|::validate_folded_plan_inputs(
+        true,
+        1u64,
+        1u64,
+        @bufs.deps[..],
+        2u64,
+        @bufs.sup_lo[..],
+        @bufs.sup_hi[..],
+        2u64,
+        @mutable bufs.exp_lo[..],
+        @mutable bufs.exp_hi[..]
+    ) == |fc|::FC_ERR_COMMITMENT_MISMATCH);
+
+    // Wrong target rejected
+    require_true(|fc|::validate_folded_plan_inputs(
+        true,
+        1u64,
+        2u64,
+        @bufs.deps[..],
+        2u64,
+        @bufs.sup_lo[..],
+        @bufs.sup_hi[..],
+        2u64,
+        @mutable bufs.exp_lo[..],
+        @mutable bufs.exp_hi[..]
+    ) == |fc|::FC_ERR_OTHER_TARGET);
+}

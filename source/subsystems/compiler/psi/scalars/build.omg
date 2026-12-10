@@ -1,0 +1,8 @@
+use psi_scalars_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_scalars" };
+    _ = builder.tests.group::<|test|::PsiScalarsTests::run, |test|::with_bufs>();
+}

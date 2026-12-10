@@ -99,7 +99,8 @@ impl ScalarPredicateCondition {
         nodes: Arena<ScalarPredicateNode>,
         root: Handle<ScalarPredicateNode>,
     ) -> Result<Self, &'static str> {
-        let mut preceding = Vec::new();
+        let mut preceding: Vec<Option<(Handle<ScalarPredicateNode>, PredicateValueKind)>> =
+            vec![None; nodes.storage_slice().len() + 1];
         for (reference, node) in nodes.iter() {
             if matches!(
                 node.0,
@@ -112,22 +113,28 @@ impl ScalarPredicateCondition {
             let kind = node.0.value_kind(
                 &mut |child| {
                     preceding
-                        .iter()
-                        .find(|(reference, _)| *reference == child)
-                        .map(|(_, kind)| *kind)
+                        .get(child.arena_index() as usize)
+                        .and_then(|entry| *entry)
+                        .filter(|(recorded, _)| *recorded == child)
+                        .map(|(_, kind)| kind)
                         .ok_or("scalar predicate lost a preceding child")
                 },
                 &mut |_| Ok(PredicateValueKind::Integer),
             )?;
-            preceding.push((reference, kind));
+            let slot = reference.arena_index() as usize;
+            if slot >= preceding.len() {
+                preceding.resize(slot + 1, None);
+            }
+            preceding[slot] = Some((reference, kind));
         }
         if !nodes.is_valid(root) {
             return Err("scalar predicate lost its root");
         }
         if preceding
-            .iter()
-            .find(|(reference, _)| *reference == root)
-            .map(|(_, kind)| *kind)
+            .get(root.arena_index() as usize)
+            .and_then(|entry| *entry)
+            .filter(|(recorded, _)| *recorded == root)
+            .map(|(_, kind)| kind)
             != Some(PredicateValueKind::Boolean)
         {
             return Err("scalar predicate root is not Boolean");
