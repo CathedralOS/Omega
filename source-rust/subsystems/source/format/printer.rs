@@ -739,32 +739,40 @@ impl<'a> Printer<'a> {
         self.scratch_items.truncate(first_parameter_index);
     }
 
-    fn format_clause(&mut self, start: usize, end: usize, indent: usize) {
-        let flat_width = self.measure_inline_width(start, end);
-        let has_internal_comments = self.range_has_internal_comments(start, end);
-        if !has_internal_comments && indent + flat_width <= self.rules.max_width {
-            self.format_inline_tokens(start, end, indent);
+    fn format_clause(
+        &mut self,
+        clause_start_token_index: usize,
+        clause_limit_token_index: usize,
+        indent: usize,
+    ) {
+        let inline_clause_width =
+            self.measure_inline_width(clause_start_token_index, clause_limit_token_index);
+        let has_internal_comments =
+            self.range_has_internal_comments(clause_start_token_index, clause_limit_token_index);
+        if !has_internal_comments && indent + inline_clause_width <= self.rules.max_width {
+            self.format_inline_tokens(clause_start_token_index, clause_limit_token_index, indent);
             return;
         }
         // Wrap long `requires` / `ensures` clauses cleanly before top-level `&&` / `||`.
         let continuation_indent = indent + self.rules.indent_width;
         let mut previous_token_index: Option<usize> = None;
-        let mut token_index = start;
+        let mut token_index = clause_start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end {
-            let kind = self.tokens[token_index].kind;
-            let at_top_level = parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0;
-            if at_top_level
-                && token_index > start
+        while token_index < clause_limit_token_index {
+            let token_kind = self.tokens[token_index].kind;
+            let is_top_level_token =
+                parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+            if is_top_level_token
+                && token_index > clause_start_token_index
                 && matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(PunctuationKind::AndAnd | PunctuationKind::PipePipe)
                 )
             {
-                if let Some(previous_index) = previous_token_index {
-                    self.emit_trailing_comment(previous_index);
+                if let Some(previous_emitted_token_index) = previous_token_index {
+                    self.emit_trailing_comment(previous_emitted_token_index);
                 }
                 self.emit_leading_comments_and_blank_lines(token_index, continuation_indent, false);
                 self.start_line(continuation_indent);
@@ -773,7 +781,7 @@ impl<'a> Printer<'a> {
                 token_index += 1;
                 continue;
             }
-            match kind {
+            match token_kind {
                 TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
                     parenthesis_depth = parenthesis_depth.saturating_sub(1)
@@ -792,7 +800,7 @@ impl<'a> Printer<'a> {
                 token_index,
                 previous_token_index,
                 continuation_indent,
-                token_index == start,
+                token_index == clause_start_token_index,
             );
             previous_token_index = Some(token_index);
             token_index += 1;
