@@ -144,33 +144,49 @@ impl TypedTrees {
     /// Close the authored application over the parent's own argument telescope.
     /// The entries axis uses the canonical ID alone and never takes this closure.
     pub fn settle_applied_service_lineage(&mut self) -> Result<(), &'static str> {
-        let mut known = std::collections::BTreeMap::new();
         let mut pending = self
             .service_reaches
             .all_definitions()
             .filter_map(|(id, row)| row.application.is_some().then_some(id))
             .collect::<std::collections::VecDeque<_>>();
+        if pending.is_empty() {
+            return Ok(());
+        }
         for id in &pending {
             self.service_reach_scope(*id)
                 .ok_or("an applied effect lost its declaration")?
                 .try_visit(self, &mut |_| Ok(()))?;
         }
-        let mut completed = std::collections::BTreeSet::new();
+        let mut known: Vec<(
+            (u32, u32, crate::type_identity::TypeIdentityId),
+            semantic_vocabulary::ServiceReachId,
+        )> = Vec::new();
+        let mut completed: Vec<bool> = Vec::new();
         while let Some(id) = pending.pop_front() {
-            if !completed.insert(id.0) {
+            let slot = id.0 as usize;
+            if slot < completed.len() && completed[slot] {
                 continue;
             }
+            if slot >= completed.len() {
+                completed.resize(slot + 1, false);
+            }
+            completed[slot] = true;
             let scope = self
                 .service_reach_scope(id)
                 .ok_or("an applied service lost its checked boundary")?;
             let identity = scope
                 .portable_application_identity(self)
-                .and_then(|id| self.type_identity_text(id))
+                .filter(|&identity| self.type_identities.text(identity).is_some())
                 .ok_or("an applied service lost its normalized identity")?;
             let symbol = scope.declaration.symbol;
-            let canonical = *known
-                .entry((symbol.arena_index(), symbol.generation(), identity))
-                .or_insert(id);
+            let key = (symbol.arena_index(), symbol.generation(), identity);
+            let canonical = match known.binary_search_by_key(&key, |&(existing, _)| existing) {
+                Ok(index) => known[index].1,
+                Err(index) => {
+                    known.insert(index, (key, id));
+                    id
+                }
+            };
             let parents = scope
                 .parent_scopes(self)?
                 .into_iter()
@@ -178,7 +194,7 @@ impl TypedTrees {
                 .map(|scope| scope.environment())
                 .collect::<Vec<_>>();
             self.service_reaches.set_canonical_id(id, canonical);
-            let mut ids = Vec::new();
+            let mut ids = Vec::with_capacity(parents.len());
             for parent in parents {
                 let parent = self.intern_service_reach_environment(&parent)?;
                 pending.push_back(parent);
@@ -197,17 +213,20 @@ impl TypedTrees {
             .scope(self)
             .ok_or("service substitution lost its checked declaration")?;
         let symbol = scope.declaration.symbol;
-        let name = scope.declaration.name.as_str().to_owned();
         let identity = scope
             .portable_application_identity(self)
-            .and_then(|identity| self.type_identity_text(identity))
+            .filter(|&identity| self.type_identities.text(identity).is_some())
             .ok_or("substituted service lacks a portable application identity")?;
         if let Some((id, _)) = self.service_reaches.all_definitions().find(|(id, row)| {
             row.symbol == symbol
-                && self.service_reach_application_identity(*id).as_ref() == Some(&identity)
+                && self
+                    .service_reach_scope(*id)
+                    .and_then(|existing| existing.portable_application_identity(self))
+                    == Some(identity)
         }) {
             return Ok(id);
         }
+        let name = scope.declaration.name.as_str().to_owned();
         let arguments = environment.retain(self)?;
         Ok(self
             .service_reaches

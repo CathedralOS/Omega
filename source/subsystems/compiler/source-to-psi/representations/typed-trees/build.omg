@@ -1,5 +1,6 @@
 use typed_trees_test.omg as ttest;
 use specializations_refusals_test.omg as srtest;
+use pattern_service_reach_test.omg as pstest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "typed_trees" };
     _ = builder.tests.group::<|ttest|::TypedTreesTests::run, |ttest|::with_typed_trees_bufs>();
     _ = builder.tests.group::<|srtest|::SpecRefusalTests::run, |srtest|::with_spec_refusal_bufs>();
+    _ = builder.tests.group::<|pstest|::PatternServiceTests::run, |pstest|::with_pattern_service_bufs>();
 }
