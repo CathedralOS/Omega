@@ -72,7 +72,7 @@ pub struct TerminalCallbackOccurrenceProposal {
 }
 
 impl TerminalCallbackOccurrenceProposal {
-    pub fn new(
+    pub const fn new(
         placement_index: usize,
         application_index: u32,
         terminal_operation: semantic_vocabulary::OperationId,

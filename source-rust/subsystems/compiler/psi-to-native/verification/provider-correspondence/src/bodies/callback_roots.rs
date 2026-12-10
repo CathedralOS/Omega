@@ -59,14 +59,14 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
         Ok(Self::prepared(instances, checked_adapters))
     }
 
-    pub fn unused() -> Self {
+    pub const fn unused() -> Self {
         Self {
             selected: None,
             checked_adapters: Vec::new(),
         }
     }
 
-    pub fn prepared(
+    pub const fn prepared(
         selected: build_providers::selections::SelectedProviderPlanFacts,
         checked_adapters: Vec<SelectedCallbackRow<'plan>>,
     ) -> Self {
@@ -108,88 +108,98 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
                 })
             })
             .collect::<Vec<_>>();
-        bodies.sort_unstable_by_key(|(contract, _, _)| *contract);
+        if bodies.len() > 1 {
+            bodies.sort_unstable_by_key(|(contract, _, _)| *contract);
+        }
         let mut applications = module
             .interfaces
             .callback_applications
             .iter()
             .collect::<Vec<_>>();
-        applications.sort_unstable_by_key(|application| {
-            (
-                application.registrar_machine,
-                application.registrar,
-                application.static_machine_ordinal,
-            )
-        });
-        let mut result = Vec::new();
+        if applications.len() > 1 {
+            applications.sort_unstable_by_key(|application| {
+                (
+                    application.registrar_machine,
+                    application.registrar,
+                    application.static_machine_ordinal,
+                )
+            });
+        }
+        let mut result =
+            Vec::with_capacity(module.interfaces.installed_interrupt_registrations.len());
         for registration in &module.interfaces.installed_interrupt_registrations {
             let roots = (|| {
-                let mut roots = Vec::with_capacity(3);
-                for ordinal in [1, 2, 3] {
-                    let key = (registration.machine, registration.operation, ordinal);
-                    let first = applications.partition_point(|application| {
-                        (
-                            application.registrar_machine,
-                            application.registrar,
-                            application.static_machine_ordinal,
-                        ) < key
-                    });
-                    let mut selections = applications[first..].iter().take_while(|application| {
-                        (
-                            application.registrar_machine,
-                            application.registrar,
-                            application.static_machine_ordinal,
-                        ) == key
-                    });
-                    let (Some(selection), None) = (selections.next(), selections.next()) else {
-                        return Err(format!(
-                            "interrupt installation {:?} has no unique checked helper at ordinal {ordinal}",
-                            registration.operation
-                        ));
-                    };
-                    let first = bodies.partition_point(|(contract, _, _)| {
-                        *contract < (selection.body.callable, selection.body.contract)
-                    });
-                    let mut matching = bodies[first..]
-                        .iter()
-                        .take_while(|(contract, _, _)| {
-                            *contract == (selection.body.callable, selection.body.contract)
-                        })
-                        .filter(|(_, _, declaration)| {
-                            declaration.same_identity_as(
-                                &module.identities,
-                                &selection.body,
-                                &module.identities,
-                            )
+                let resolve_ordinal =
+                    |ordinal: u32| -> Result<semantic_vocabulary::MachineId, String> {
+                        let key = (registration.machine, registration.operation, ordinal);
+                        let first = applications.partition_point(|application| {
+                            (
+                                application.registrar_machine,
+                                application.registrar,
+                                application.static_machine_ordinal,
+                            ) < key
                         });
-                    let (Some((_, body, _)), None) = (matching.next(), matching.next()) else {
-                        return Err(format!(
-                            "interrupt installation {:?} helper {ordinal} has no unique retained body",
-                            registration.operation
-                        ));
+                        let mut selections =
+                            applications[first..].iter().take_while(|application| {
+                                (
+                                    application.registrar_machine,
+                                    application.registrar,
+                                    application.static_machine_ordinal,
+                                ) == key
+                            });
+                        let (Some(selection), None) = (selections.next(), selections.next()) else {
+                            return Err(format!(
+                                "interrupt installation {:?} has no unique checked helper at ordinal {ordinal}",
+                                registration.operation
+                            ));
+                        };
+                        let first = bodies.partition_point(|(contract, _, _)| {
+                            *contract < (selection.body.callable, selection.body.contract)
+                        });
+                        let mut matching = bodies[first..]
+                            .iter()
+                            .take_while(|(contract, _, _)| {
+                                *contract == (selection.body.callable, selection.body.contract)
+                            })
+                            .filter(|(_, _, declaration)| {
+                                declaration.same_identity_as(
+                                    &module.identities,
+                                    &selection.body,
+                                    &module.identities,
+                                )
+                            });
+                        let (Some((_, body, _)), None) = (matching.next(), matching.next()) else {
+                            return Err(format!(
+                                "interrupt installation {:?} helper {ordinal} has no unique retained body",
+                                registration.operation
+                            ));
+                        };
+                        Ok(body.id)
                     };
-                    roots.push(body.id);
-                }
-                roots
-                    .try_into()
-                    .map_err(|_| "installed helper count changed during preparation".to_owned())
+                Ok([
+                    resolve_ordinal(1)?,
+                    resolve_ordinal(2)?,
+                    resolve_ordinal(3)?,
+                ])
             })();
             result.push(((registration.machine, registration.operation), roots));
         }
-        result.sort_unstable_by_key(|(operation, _)| *operation);
-        let mut first = 0;
-        while first < result.len() {
-            let end = result.partition_point(|(operation, _)| *operation <= result[first].0);
-            if end != first + 1 {
-                for (operation, roots) in &mut result[first..end] {
-                    *roots = Err(format!(
-                        "interrupt installation {operation:?} has duplicate retained registrations"
-                    ));
+        if result.len() > 1 {
+            result.sort_unstable_by_key(|(operation, _)| *operation);
+            let mut first = 0;
+            while first < result.len() {
+                let end = result.partition_point(|(operation, _)| *operation <= result[first].0);
+                if end != first + 1 {
+                    for (operation, roots) in &mut result[first..end] {
+                        *roots = Err(format!(
+                            "interrupt installation {operation:?} has duplicate retained registrations"
+                        ));
+                    }
                 }
+                first = end;
             }
-            first = end;
+            result.dedup_by_key(|(operation, _)| *operation);
         }
-        result.dedup_by_key(|(operation, _)| *operation);
         result
     }
 
