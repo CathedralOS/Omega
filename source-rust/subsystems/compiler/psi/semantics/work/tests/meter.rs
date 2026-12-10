@@ -327,6 +327,70 @@ fn budget_replenishment_fails_closed_on_overflow() {
     assert_eq!(meter.usage().total_units(), 0);
 }
 
+#[test]
+fn payment_refusal_leaves_new_and_existing_attribution_untouched() {
+    use std::cell::Cell;
+    use terminal_work::WorkPayment;
+
+    struct TogglePayment(Cell<bool>);
+    impl WorkPayment for TogglePayment {
+        fn pay(&self, _units: u64) -> Result<(), String> {
+            if self.0.get() {
+                Ok(())
+            } else {
+                Err("sponsor refused".to_owned())
+            }
+        }
+    }
+
+    let op1 = operation();
+    let mut op2 = operation();
+    op2.id = operation_id(2);
+    let mut meter = WorkMeter::with_payment(TogglePayment(Cell::new(true)), Some(3));
+    meter.charge_operation(&op1).unwrap();
+    let snapshot = meter.usage().clone();
+
+    meter.payment().0.set(false);
+    assert_eq!(
+        meter.charge_operation(&op1),
+        Err(WorkMeterError::PaymentRefused {
+            site: WorkChargeSite::Operation(op1.id),
+            reason: "sponsor refused".to_owned(),
+        })
+    );
+    assert_eq!(
+        meter.charge_operation(&op2),
+        Err(WorkMeterError::PaymentRefused {
+            site: WorkChargeSite::Operation(op2.id),
+            reason: "sponsor refused".to_owned(),
+        })
+    );
+    assert_eq!(meter.work_remaining(), Some(2));
+    assert_eq!(meter.usage(), &snapshot);
+
+    meter.payment().0.set(true);
+    meter.charge_operation(&op1).unwrap();
+    meter.charge_operation(&op2).unwrap();
+    assert_eq!(meter.work_remaining(), Some(0));
+    assert_eq!(meter.usage().total_units(), 3);
+    assert_eq!(
+        meter
+            .usage()
+            .at(WorkChargeSite::Operation(op1.id))
+            .unwrap()
+            .executions(),
+        2
+    );
+    assert_eq!(
+        meter
+            .usage()
+            .at(WorkChargeSite::Operation(op2.id))
+            .unwrap()
+            .executions(),
+        1
+    );
+}
+
 fn operation() -> Operation {
     let scalar_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Signed, 32).expect("valid test integer type"),

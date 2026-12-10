@@ -1,0 +1,134 @@
+// Requirement-based tests for `source/subsystems/compiler/psi/semantics/`.
+// Mirrors Rust tests in `default-integer-layouts/default_integer_layouts.rs` and `work/tests/meter.rs`.
+
+use default_integer_layouts.omg as dil;
+use work.omg as wk;
+
+public trait PsiSemanticsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_int_geom(
+    bits: u16,
+    expected_size: u64,
+    expected_standalone: u64,
+    expected_field: u64
+) -> bool
+    reaches none
+{
+    let s: |dil|::StorageGeometryResult = |dil|::standalone_integer_geometry(bits);
+    let f: |dil|::StorageGeometryResult = |dil|::field_integer_geometry(bits);
+    s.found && f.found && s.geometry.byte_size == expected_size && s.geometry.byte_alignment == expected_standalone && f.geometry.byte_size == expected_size
+        && f.geometry.byte_alignment == expected_field
+}
+
+// 1:1 port of `default_integer_layouts.rs::tests::only_closed_host_widths_have_default_storage`
+machine test_default_integer_layouts_closed_host_widths()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rej_ok: bool = !|dil|::standalone_integer_geometry(0u16).found && !|dil|::field_integer_geometry(0u16).found && !|dil|::standalone_integer_geometry(4097u16).found
+        && !|dil|::field_integer_geometry(4097u16).found && !|dil|::standalone_integer_geometry(65535u16).found && !|dil|::field_integer_geometry(65535u16).found;
+
+    let valid_ok: bool = check_int_geom(1u16, 1u64, 1u64, 1u64) && check_int_geom(17u16, 3u64, 4u64, 4u64) && check_int_geom(65u16, 9u64, 8u64, 16u64)
+        && check_int_geom(128u16, 16u64, 8u64, 16u64) && check_int_geom(129u16, 17u64, 8u64, 16u64) && check_int_geom(257u16, 33u64, 8u64, 16u64)
+        && check_int_geom(4096u16, 512u64, 8u64, 16u64);
+
+    require_true(rej_ok && valid_ok);
+}
+
+// 1:1 port of `work/tests/meter.rs` schedule identity, attribution, edge validation
+machine test_work_schedule_and_attribution()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    let id0: |wk|::WorkScheduleIdentity = |wk|::work_schedule_identity_new(0u64);
+    let cur: |wk|::WorkScheduleIdentity = |wk|::work_schedule_current_identity();
+    let id2: |wk|::WorkScheduleIdentity = |wk|::work_schedule_identity_new(2u64);
+    let id_ok: bool = !id0.valid && cur.valid && cur.marker == 1u64 && id2.valid && id2.marker != cur.marker;
+
+    mutable meter: |wk|::WorkMeter = |wk|::work_meter_unbounded();
+    mutable table: [|wk|::WorkAttributionEntry; 16];
+
+    let o1: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, true);
+    let o2: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_terminator(@mutable meter, @mutable table[..], false, 1u64, true);
+    let o3: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, true);
+    let o4: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_terminator(@mutable meter, @mutable table[..], false, 2u64, true);
+
+    // Branching terminator without explicit edge selection fails closed.
+    let o_cond: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_terminator(@mutable meter, @mutable table[..], true, 9u64, true);
+    // Unowned edge fails closed.
+    mutable allowed: [u64; 2];
+    allowed[0] = 10u64;
+    allowed[1] = 11u64;
+    let o_unowned: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_edge(@mutable meter, @mutable table[..], 99u64, @allowed[..], true);
+    let o_owned: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_edge(@mutable meter, @mutable table[..], 11u64, @allowed[..], true);
+
+    let op1: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_operation(1u64));
+    let edge1: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_edge(1u64));
+    let edge11: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_edge(11u64));
+    let missing: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_edge(99u64));
+
+    require_true(id_ok && o1.error == |wk|::WORK_ERR_NONE && o2.error == |wk|::WORK_ERR_NONE && o3.error == |wk|::WORK_ERR_NONE && o4.error == |wk|::WORK_ERR_NONE
+        && o_cond.error == |wk|::WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED && o_unowned.error == |wk|::WORK_ERR_EDGE_NOT_OWNED && o_owned.error == |wk|::WORK_ERR_NONE
+        && meter.total_units == 5u64 && meter.entry_count == 4u64 && op1.found && op1.attribution.executions == 2u64 && op1.attribution.units == 2u64
+        && edge1.found && edge1.attribution.executions == 1u64 && edge1.attribution.units == 1u64 && edge11.found && edge11.attribution.executions == 1u64
+        && edge11.attribution.units == 1u64 && !missing.found);
+}
+
+// 1:1 port of `work/tests/meter.rs` exhaustion, replenish, overflow, and atomic payment refusal
+machine test_work_budget_exhaustion_replenish_and_atomic_refusal()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable meter: |wk|::WorkMeter = |wk|::work_meter_with_budget(1u64);
+    mutable table: [|wk|::WorkAttributionEntry; 16];
+
+    let c1: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, true);
+    let c2: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, true);
+    let exh_ok: bool = c1.error == |wk|::WORK_ERR_NONE && c2.error == |wk|::WORK_ERR_EXHAUSTED && c2.exhausted.schedule_marker == 1u64 && c2.exhausted.required_units == 1u64
+        && c2.exhausted.remaining_units == 0u64 && c2.exhausted.work_used == 1u64 && meter.work_remaining == 0u64 && meter.total_units == 1u64;
+
+    // Replenish + refuse payment on existing site AND new site -> meter and attribution stay atomic.
+    let rep1: u8 = |wk|::work_meter_replenish(@mutable meter, 2u64);
+    let ref_existing: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, false);
+    let ref_new: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 32u64, false);
+    let op1_after_ref: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_operation(1u64));
+    let op32_after_ref: |wk|::WorkAttributionResult = |wk|::work_usage_at(meter, @table[..], |wk|::work_site_operation(32u64));
+    let refusal_ok: bool = rep1 == |wk|::WORK_ERR_NONE && ref_existing.error == |wk|::WORK_ERR_PAYMENT_REFUSED && ref_new.error == |wk|::WORK_ERR_PAYMENT_REFUSED
+        && meter.work_remaining == 2u64 && meter.total_units == 1u64 && meter.entry_count == 1u64 && op1_after_ref.found && op1_after_ref.attribution.executions == 1u64
+        && !op32_after_ref.found;
+
+    // Retry with payment allowed succeeds cleanly.
+    let c3: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 1u64, true);
+    let c4: |wk|::WorkChargeOutcome = |wk|::work_meter_charge_operation(@mutable meter, @mutable table[..], 32u64, true);
+    let retry_ok: bool = c3.error == |wk|::WORK_ERR_NONE && c4.error == |wk|::WORK_ERR_NONE && meter.work_remaining == 0u64 && meter.total_units == 3u64
+        && meter.entry_count == 2u64;
+
+    // Replenish overflow fails closed.
+    mutable max_meter: |wk|::WorkMeter = |wk|::work_meter_with_budget(|wk|::U64_MAX);
+    let rep_ovf: u8 = |wk|::work_meter_replenish(@mutable max_meter, 1u64);
+    let ovf_ok: bool = rep_ovf == |wk|::WORK_ERR_BUDGET_OVERFLOW && max_meter.work_remaining == |wk|::U64_MAX && max_meter.total_units == 0u64;
+
+    require_true(exh_ok && refusal_ok && retry_ok && ovf_ok);
+}

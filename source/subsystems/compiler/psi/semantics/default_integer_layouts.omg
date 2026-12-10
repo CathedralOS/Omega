@@ -1,0 +1,88 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/default-integer-layouts/default_integer_layouts.rs`.
+// Default integer storage geometry for reflection and native calls.
+
+public const MAX_ADMITTED_INTEGER_BITS: u16 = 4096u16;
+
+public data StorageGeometry [copy] {
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public data StorageGeometryResult [copy] {
+    found: bool;
+    geometry: StorageGeometry;
+}
+
+machine next_power_of_two_capped(
+    value: u16,
+    cap: u16
+) -> u16
+    requires value >= 1u16, cap <= 16u16
+    reaches none
+{
+    transition {
+        value <= 1u16 -> 1u16,
+        value <= 2u16 -> {
+            match 2u16 <= cap {
+                true -> 2u16,
+                _ -> cap
+            }
+        },
+        value <= 4u16 -> {
+            match 4u16 <= cap {
+                true -> 4u16,
+                _ -> cap
+            }
+        },
+        value <= 8u16 -> {
+            match 8u16 <= cap {
+                true -> 8u16,
+                _ -> cap
+            }
+        },
+        _ -> cap
+    }
+}
+
+machine integer_geometry(
+    bits: u16,
+    alignment_cap: u16
+) -> StorageGeometryResult
+    requires alignment_cap >= 1u16, alignment_cap <= 16u16
+    reaches none
+{
+    transition bits == 0u16 || bits > MAX_ADMITTED_INTEGER_BITS {
+        true -> StorageGeometryResult {
+                found: false,
+                geometry: StorageGeometry { byte_size: 0u64, byte_alignment: 0u64 }
+            },
+        _ -> {
+            // Exact div_ceil(bits, 8) without overflow since bits <= 4096.
+            let bytes: u16 = ((bits - 1u16) / 8u16) + 1u16;
+            let align: u16 = match bytes <= alignment_cap {
+                true -> next_power_of_two_capped(bytes, alignment_cap),
+                _ -> alignment_cap
+            };
+            StorageGeometryResult {
+                found: true,
+                geometry: StorageGeometry { byte_size: bytes as u64, byte_alignment: align as u64 }
+            }
+        }
+    }
+}
+
+public machine standalone_integer_geometry(
+    bits: u16
+) -> StorageGeometryResult
+    reaches none
+{
+    integer_geometry(bits, 8u16)
+}
+
+public machine field_integer_geometry(
+    bits: u16
+) -> StorageGeometryResult
+    reaches none
+{
+    integer_geometry(bits, 16u16)
+}
