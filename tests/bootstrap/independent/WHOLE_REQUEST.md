@@ -39,8 +39,24 @@ every path and source byte. The explicit package edges describe the selected
 deployment. Running the authored Builds and checking their grants remains a
 constructor responsibility.
 
-The bootstrap compiler's input header currently admits at most 512 Product
-units and an 8 MiB arena. Both bounds are exceeded before source checking can
+On Linux x86-64, the offline launcher below rebuilt Beta, Gamma, the Delta
+compiler, and the Epsilon compiler from the audited seed and repository inputs:
+
+```sh
+tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/compiled" "$work/compiler.dcreq"
+"$work/compiled/successor" < "$work/whole.epsilon" > "$work/module.out"
+```
+
+The rebuilt Epsilon compiler (SHA-256
+`063edab5642db52ceab8f681c12991d9edb776d16591d1d51097d1f97d73553e`)
+returned status 253 and wrote zero bytes on the 24,267,073-byte
+`whole.epsilon`. Its [construction input adapter](../../../bootstrap/delta/compiler/support/construction.gamma)
+admits 8 MiB. Here the constructor's source contains an independently approved
+copy of the complete deployment. The compiled route stops at this input bound
+before it can check the constructor source.
+
+Farther along the route, the bootstrap compiler's input header admits at most
+512 Product units and an 8 MiB arena. Both bounds are exceeded before source checking can
 begin. The CLI also binds its entry to hosted targets and uses filesystem,
 argument and clock services. Executing a CLI built through the bootstrap chain
 requires an appropriate target and providers. The source inventory check alone
