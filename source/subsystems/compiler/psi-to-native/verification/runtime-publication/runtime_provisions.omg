@@ -1,0 +1,672 @@
+// Runtime input custody checks, scalar application capture, host foreign-call
+// provision admission, callable runtime provisions, and NativeRuntimePlan
+// admission and program/image correspondence.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/runtime_input.rs`
+// and `runtime_provisions.rs` 1:1.
+// Runtime provision admission status codes.
+public const PROV_OK: u8 = 0u8;
+public const PROV_ERR_ARTIFACT_MISMATCH: u8 = 1u8;
+public const PROV_ERR_MISSING_NATIVE_SCOPE: u8 = 2u8;
+public const PROV_ERR_SCOPE_OR_BINDINGS_MISMATCH: u8 = 3u8;
+public const PROV_ERR_CAPTURE_TARGET_MISMATCH: u8 = 4u8;
+public const PROV_ERR_SCALAR_CAPTURE_MISMATCH: u8 = 5u8;
+public const PROV_ERR_INVALID_PARAM_ORDER: u8 = 6u8;
+public const PROV_ERR_MISSING_BOUNDARY: u8 = 7u8;
+public const PROV_ERR_DUPLICATE_BOUNDARY: u8 = 8u8;
+public const PROV_ERR_PROCESS_EXIT_MISMATCH: u8 = 9u8;
+public const PROV_ERR_COMPETING_NATIVE_BINDINGS: u8 = 10u8;
+public const PROV_ERR_MISSING_CALLING_APP: u8 = 11u8;
+public const PROV_ERR_AMBIGUOUS_CALLING_APP: u8 = 12u8;
+public const PROV_ERR_NATIVE_EXECUTION_MISMATCH: u8 = 13u8;
+public const PROV_ERR_SELECTED_ROW_MISMATCH: u8 = 14u8;
+public const PROV_ERR_CALLING_APP_MISMATCH: u8 = 15u8;
+public const PROV_ERR_IMPORT_MISSING_CALLING_APP: u8 = 16u8;
+public const PROV_ERR_CALLABLE_ENTRY_MISMATCH: u8 = 17u8;
+public const PROV_ERR_BORROWED_STORAGE_MISMATCH: u8 = 18u8;
+public const PROV_ERR_MISSING_CHECKED_ENTRY: u8 = 19u8;
+public const PROV_ERR_ADMITTED_ENTRY_MISMATCH: u8 = 20u8;
+public const PROV_ERR_OUT_TOO_SMALL: u8 = 21u8;
+
+// Settlement execution kinds (mirrors `AdmittedBoundaryExecution`).
+public const EXEC_KIND_OTHER: u8 = 0u8;
+public const EXEC_KIND_COMPILER_BUILTIN_OTHER: u8 = 1u8;
+public const EXEC_KIND_COMPILER_BUILTIN_FIXED_ACTIVATION: u8 = 2u8;
+
+// Boundary parameter kinds (mirrors `terminal_psi::BoundaryParameterKind`).
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+// Host provision realization tags.
+public const REALIZATION_OTHER: u8 = 0u8;
+public const REALIZATION_NORMALIZED_FOREIGN_CALL: u8 = 1u8;
+public const REALIZATION_BUILTIN_EXIT_PROCESS: u8 = 2u8;
+
+// Foreign call mechanism tags.
+public const MECH_COMPILER_IMPORT_EXIT: u8 = 0u8;
+public const MECH_FOREIGN_IMPORT: u8 = 1u8;
+public const MECH_NATIVE_OR_SYSCALL: u8 = 2u8;
+
+public data RuntimeInputSummary [copy] {
+    psi_identity: [u8; 32];
+    manifest_identity: [u8; 32];
+    entry_machine: u64;
+    has_target_context: bool;
+    target_context_psi: [u8; 32];
+    target_name_hash: u64;
+    has_scalar_apps: bool;
+    scalar_apps_psi: [u8; 32];
+    scalar_apps_target_hash: u64;
+    installation_subset_of_scalar_providers: bool;
+    has_native_scope: bool;
+    native_scope_hash: u64;
+    scope_source_native_bindings: [u8; 32];
+    borrowed_storage_hash: u64;
+}
+
+public data ScalarFormalPos [copy] {
+    position: u64;
+    scalar_type_tag: u8;
+}
+
+public data ForeignCallAdmissionResult [copy] {
+    status: u8;
+    formal_count: u64;
+    scalar_count: u64;
+}
+
+public data HostProvisionInput [copy] {
+    boundary_id: u64;
+    realization_kind: u8;
+    mechanism_kind: u8;
+    // CompilerImport fields
+    import_target_hash: u64;
+    selected_plan_digest: [u8; 32];
+    selected_row_plan_matches: bool;
+    boundary_identity_matches_req: bool;
+    valid_entry_mechanism: bool;
+    hosted_primitive_present: bool;
+    // Foreign / native binding fields
+    native_binding_match_count: u64;
+    native_calling_app_unique: bool;
+    native_execution_matches: bool;
+    selected_row_matches_req: bool;
+    external_row_match_count: u64;
+    has_calling_app: bool;
+    calling_app_target_matches: bool;
+    calling_app_plan_matches: bool;
+    calling_app_commitment: [u8; 32];
+    calling_app_recomputed_commitment: [u8; 32];
+}
+
+public data HostRequirementRow [copy] {
+    boundary_id: u64;
+    boundary_identity_hash: u64;
+    selected_requirement_hash: u64;
+    source_contract: [u8; 32];
+    binding_hash: u64;
+    has_calling_app: bool;
+    has_native_adapter: bool;
+}
+
+public data CallableProvisionsState [copy] {
+    psi_identity: [u8; 32];
+    manifest_identity: [u8; 32];
+    entry_machine: u64;
+    target_name_hash: u64;
+    has_scalar_apps: bool;
+}
+
+public data CallableAdmitResult [copy] {
+    status: u8;
+    provisions: CallableProvisionsState;
+}
+
+public data NativeRuntimePlanState [copy] {
+    psi_identity: [u8; 32];
+    manifest_identity: [u8; 32];
+    entry_machine: u64;
+    native_entry_machine: u64;
+    selected_providers: [u8; 32];
+    source_providers: [u8; 32];
+    source_native_bindings: [u8; 32];
+    source_signature_identity: [u8; 32];
+    target_slot_owner_hash: u64;
+    target_slot_id: u64;
+    has_scalar_apps: bool;
+}
+
+public data NativePlanAdmitInput [copy] {
+    has_checked_entry: bool;
+    checked_entry_machine: u64;
+    checked_entry_psi: [u8; 32];
+    checked_source_signature: [u8; 32];
+    source_identity: [u8; 32];
+    has_physical_adapter: bool;
+    physical_adapter_machine: u64;
+    physical_adapter_psi: [u8; 32];
+    target_slot_owner_hash: u64;
+    target_slot_id: u64;
+    provider_artifact_matches: bool;
+    provider_scope_hash: u64;
+    bindings_digest: [u8; 32];
+    scope_checked_entry_matches: bool;
+    scope_reach_entry: u64;
+    scope_reach_target_hash: u64;
+    scope_reach_psi: [u8; 32];
+    scope_selected_providers: [u8; 32];
+    scope_source_providers: [u8; 32];
+    has_installation: bool;
+}
+
+public data NativePlanAdmitResult [copy] {
+    status: u8;
+    plan: NativeRuntimePlanState;
+}
+
+machine digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    scan(@a[..], @b[..], 0u64)
+
+    machine scan(
+        xs: @[u8],
+        ys: @[u8],
+        i: u64
+    ) -> bool
+        requires xs.length == 32u64 && ys.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match xs[i] == ys[i] {
+                    true -> scan(xs, ys, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine digest32_is_zero(
+    d: @[u8]
+) -> bool
+    requires d.length == 32u64
+    terminates?
+{
+    scan(d, 0u64)
+
+    machine scan(
+        xs: @[u8],
+        i: u64
+    ) -> bool
+        requires xs.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match xs[i] == 0u8 {
+                    true -> scan(xs, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `runtime_input.rs::AdmittedRuntimeInput::require_native_providers`.
+public machine require_native_providers(
+    input: @RuntimeInputSummary,
+    provider_artifact_matches: bool,
+    provider_scope_hash: u64,
+    bindings_digest: [u8; 32]
+) -> u8
+    terminates?
+{
+    match !provider_artifact_matches {
+        true -> PROV_ERR_ARTIFACT_MISMATCH,
+        _ ->
+            match !input.has_native_scope {
+                true -> PROV_ERR_MISSING_NATIVE_SCOPE,
+                _ ->
+                    match input.native_scope_hash != provider_scope_hash || !digest32_eq(input.scope_source_native_bindings, bindings_digest) {
+                        true -> PROV_ERR_SCOPE_OR_BINDINGS_MISMATCH,
+                        _ -> PROV_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `runtime_provisions.rs::capture_scalar_applications`.
+public machine capture_scalar_applications(
+    input: @RuntimeInputSummary,
+    expected_psi: [u8; 32],
+    expected_target_hash: u64,
+    has_installation: bool
+) -> u8
+    terminates?
+{
+    let bad_target: bool = !digest32_eq(input.psi_identity, expected_psi) || !input.has_target_context || !digest32_eq(input.target_context_psi, expected_psi)
+        || input.target_name_hash != expected_target_hash;
+    match bad_target {
+        true -> PROV_ERR_CAPTURE_TARGET_MISMATCH,
+        _ ->
+            match !input.has_scalar_apps {
+                true -> PROV_OK,
+                _ ->
+                    match !digest32_eq(input.scalar_apps_psi, expected_psi) || input.scalar_apps_target_hash != expected_target_hash || (has_installation
+                            && !input.installation_subset_of_scalar_providers) {
+                        true -> PROV_ERR_SCALAR_CAPTURE_MISMATCH,
+                        _ -> PROV_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `TerminalRuntimeHostProvision::from_settlement`:
+// fixed-activation compiler builtins run directly in Psi without a host provision.
+public machine should_retain_host_provision(
+    execution_kind: u8
+) -> bool {
+    execution_kind != EXEC_KIND_COMPILER_BUILTIN_FIXED_ACTIVATION
+}
+
+// Mirrors `AdmittedRuntimeForeignCall::from_admission`: validates formal parameter order
+// and extracts `(formal_position, scalar_type_tag)` pairs for every scalar formal.
+public machine admit_runtime_foreign_call(
+    param_order: @[u8],
+    scalar_types: @[u8],
+    out_scalars: @mutable [ScalarFormalPos]
+) -> ForeignCallAdmissionResult
+    terminates?
+{
+    let sc_count: u64 = count_scalars(param_order, 0u64, 0u64);
+    match sc_count != scalar_types.length {
+        true -> ForeignCallAdmissionResult {
+                status: PROV_ERR_INVALID_PARAM_ORDER,
+                formal_count: 0u64,
+                scalar_count: 0u64
+            },
+        _ ->
+            match sc_count > out_scalars.length {
+                true -> ForeignCallAdmissionResult {
+                        status: PROV_ERR_OUT_TOO_SMALL,
+                        formal_count: 0u64,
+                        scalar_count: 0u64
+                    },
+                _ -> {
+                    extract_loop(param_order, scalar_types, out_scalars, 0u64, 0u64);
+                    ForeignCallAdmissionResult {
+                        status: PROV_OK,
+                        formal_count: param_order.length,
+                        scalar_count: sc_count
+                    }
+                }
+            }
+    }
+
+    machine count_scalars(
+        order: @[u8],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= order.length && acc <= i
+        terminates?
+    {
+        transition i < order.length {
+            true ->
+                match order[i] == PARAM_KIND_SCALAR {
+                    true -> count_scalars(order, i + 1u64, acc + 1u64),
+                    _ -> count_scalars(order, i + 1u64, acc)
+                },
+            _ -> acc
+        }
+    }
+
+    machine extract_loop(
+        order: @[u8],
+        types: @[u8],
+        dst: @mutable [ScalarFormalPos],
+        i: u64,
+        s_idx: u64
+    )
+        requires i <= order.length && s_idx <= types.length && types.length <= dst.length
+        terminates?
+    {
+        transition i < order.length {
+            true ->
+                match order[i] == PARAM_KIND_SCALAR {
+                    true ->
+                        match s_idx < types.length {
+                            true -> {
+                                dst[s_idx] = ScalarFormalPos { position: i, scalar_type_tag: types[s_idx] };
+                                extract_loop(order, types, dst, i + 1u64, s_idx + 1u64)
+                            },
+                            _ -> done()
+                        },
+                    _ -> extract_loop(order, types, dst, i + 1u64, s_idx)
+                },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+// Mirrors one iteration of `TerminalRuntimeHostProvisions::admit`, including rewriting
+// Windows process-exit `CompilerImport` realizations to `REALIZATION_BUILTIN_EXIT_PROCESS`.
+public machine admit_host_provision_entry(
+    input: @RuntimeInputSummary,
+    boundary_ids: @[u64],
+    provision: @mutable HostProvisionInput
+) -> u8
+    terminates?
+{
+    match provision.realization_kind != REALIZATION_NORMALIZED_FOREIGN_CALL {
+        true -> PROV_OK,
+        _ -> {
+            let b_matches: u64 = count_boundary_matches(boundary_ids, provision.boundary_id, 0u64, 0u64);
+            match b_matches == 0u64 {
+                true -> PROV_ERR_MISSING_BOUNDARY,
+                _ ->
+                    match b_matches > 1u64 {
+                        true -> PROV_ERR_DUPLICATE_BOUNDARY,
+                        _ ->
+                            match provision.mechanism_kind {
+                                0u8 -> {
+                                    let exit_ok: bool = input.has_target_context && input.target_name_hash == provision.import_target_hash && provision.selected_row_plan_matches
+                                        && provision.boundary_identity_matches_req && provision.valid_entry_mechanism && provision.hosted_primitive_present;
+                                    match exit_ok {
+                                        true -> {
+                                            provision.realization_kind = REALIZATION_BUILTIN_EXIT_PROCESS;
+                                            PROV_OK
+                                        },
+                                        _ -> PROV_ERR_PROCESS_EXIT_MISMATCH
+                                    }
+                                },
+                                _ -> check_foreign_or_native(input, provision)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine count_boundary_matches(
+        ids: @[u64],
+        target: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= ids.length && acc <= i
+        terminates?
+    {
+        transition i < ids.length {
+            true ->
+                match ids[i] == target {
+                    true -> count_boundary_matches(ids, target, i + 1u64, acc + 1u64),
+                    _ -> count_boundary_matches(ids, target, i + 1u64, acc)
+                },
+            _ -> acc
+        }
+    }
+
+    machine check_foreign_or_native(
+        inp: @RuntimeInputSummary,
+        prov: @mutable HostProvisionInput
+    ) -> u8
+        terminates?
+    {
+        match prov.native_binding_match_count > 1u64 {
+            true -> PROV_ERR_COMPETING_NATIVE_BINDINGS,
+            _ -> {
+                let branch_status: u8 = match prov.native_binding_match_count == 1u64 {
+                    true ->
+                        match !inp.has_target_context || !prov.native_calling_app_unique {
+                            true -> PROV_ERR_MISSING_CALLING_APP,
+                            _ ->
+                                match !prov.native_execution_matches {
+                                    true -> PROV_ERR_NATIVE_EXECUTION_MISMATCH,
+                                    _ -> PROV_OK
+                                }
+                        },
+                    _ ->
+                        match !prov.selected_row_matches_req {
+                            true -> PROV_ERR_SELECTED_ROW_MISMATCH,
+                            _ ->
+                                match prov.external_row_match_count > 1u64 {
+                                    true -> PROV_ERR_AMBIGUOUS_CALLING_APP,
+                                    _ -> PROV_OK
+                                }
+                        }
+                };
+                match branch_status != PROV_OK {
+                    true -> branch_status,
+                    _ ->
+                        match prov.has_calling_app {
+                            true ->
+                                match !prov.calling_app_target_matches || !prov.calling_app_plan_matches || digest32_is_zero(@prov.calling_app_commitment[..])
+                                        || !digest32_eq(prov.calling_app_recomputed_commitment, prov.calling_app_commitment) {
+                                    true -> PROV_ERR_CALLING_APP_MISMATCH,
+                                    _ -> PROV_OK
+                                },
+                            _ ->
+                                match prov.mechanism_kind == MECH_FOREIGN_IMPORT {
+                                    true -> PROV_ERR_IMPORT_MISSING_CALLING_APP,
+                                    _ -> PROV_OK
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalRuntimeHostProvisions::matches_host_requirement`:
+// requires a unique matching boundary row whose identity, selected requirement,
+// source contract, and normalized binding all match.
+public machine matches_host_requirement(
+    rows: @[HostRequirementRow],
+    boundary_id: u64,
+    boundary_identity_hash: u64,
+    selected_requirement_hash: u64,
+    source_contract: [u8; 32],
+    binding_hash: u64
+) -> bool
+    terminates?
+{
+    scan(rows, boundary_id, boundary_identity_hash, selected_requirement_hash, source_contract, binding_hash, 0u64, 0u64, false)
+
+    machine scan(
+        rs: @[HostRequirementRow],
+        bid: u64,
+        bih: u64,
+        srh: u64,
+        sc: [u8; 32],
+        bh: u64,
+        i: u64,
+        found_count: u64,
+        first_ok: bool
+    ) -> bool
+        requires i <= rs.length && found_count <= i
+        terminates?
+    {
+        transition i < rs.length {
+            true ->
+                match rs[i].boundary_id == bid {
+                    true ->
+                        match found_count > 0u64 {
+                            true -> false,
+                            _ -> {
+                                let row: HostRequirementRow = rs[i];
+                                let ok: bool = row.boundary_identity_hash == bih && row.selected_requirement_hash == srh && digest32_eq(row.source_contract, sc)
+                                    && row.binding_hash == bh;
+                                scan(rs, bid, bih, srh, sc, bh, i + 1u64, 1u64, ok)
+                            }
+                        },
+                    _ -> scan(rs, bid, bih, srh, sc, bh, i + 1u64, found_count, first_ok)
+                },
+            _ -> {
+                found_count == 1u64 && first_ok
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalCallableRuntimeProvisions::admit`.
+public machine admit_callable_runtime_provisions(
+    artifact_psi: [u8; 32],
+    entry_exists_in_module: bool,
+    entry_machine: u64,
+    target_name_hash: u64,
+    has_installation: bool,
+    installation_psi: [u8; 32],
+    host_borrowed_storage_hash: u64,
+    input: @RuntimeInputSummary
+) -> CallableAdmitResult
+    terminates?
+{
+    let empty: CallableProvisionsState = CallableProvisionsState {
+        psi_identity: artifact_psi,
+        manifest_identity: input.manifest_identity,
+        entry_machine: 0u64,
+        target_name_hash: 0u64,
+        has_scalar_apps: false
+    };
+    let bad_entry: bool = !entry_exists_in_module || input.entry_machine != entry_machine || (has_installation && !digest32_eq(installation_psi, artifact_psi));
+    match bad_entry {
+        true -> CallableAdmitResult { status: PROV_ERR_CALLABLE_ENTRY_MISMATCH, provisions: empty },
+        _ -> {
+            let cap: u8 = capture_scalar_applications(input, artifact_psi, target_name_hash, has_installation);
+            match cap != PROV_OK {
+                true -> CallableAdmitResult { status: cap, provisions: empty },
+                _ ->
+                    match host_borrowed_storage_hash != input.borrowed_storage_hash {
+                        true -> CallableAdmitResult {
+                                status: PROV_ERR_BORROWED_STORAGE_MISMATCH,
+                                provisions: empty
+                            },
+                        _ ->
+                            CallableAdmitResult {
+                                status: PROV_OK,
+                                provisions: CallableProvisionsState {
+                                    psi_identity: artifact_psi,
+                                    manifest_identity: input.manifest_identity,
+                                    entry_machine: entry_machine,
+                                    target_name_hash: target_name_hash,
+                                    has_scalar_apps: input.has_scalar_apps
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeRuntimePlan::admit`.
+public machine admit_native_runtime_plan(
+    req: @NativePlanAdmitInput,
+    input: @RuntimeInputSummary
+) -> NativePlanAdmitResult
+    terminates?
+{
+    mutable z: [u8; 32];
+    let empty: NativeRuntimePlanState = NativeRuntimePlanState {
+        psi_identity: z,
+        manifest_identity: z,
+        entry_machine: 0u64,
+        native_entry_machine: 0u64,
+        selected_providers: z,
+        source_providers: z,
+        source_native_bindings: z,
+        source_signature_identity: z,
+        target_slot_owner_hash: 0u64,
+        target_slot_id: 0u64,
+        has_scalar_apps: false
+    };
+    match !req.has_checked_entry {
+        true -> NativePlanAdmitResult { status: PROV_ERR_MISSING_CHECKED_ENTRY, plan: empty },
+        _ -> {
+            let native_entry: u64 = match req.has_physical_adapter {
+                true -> req.physical_adapter_machine,
+                _ -> req.checked_entry_machine
+            };
+            let prov_chk: u8 = require_native_providers(input, req.provider_artifact_matches, req.provider_scope_hash, req.bindings_digest);
+            match prov_chk != PROV_OK {
+                true -> NativePlanAdmitResult { status: prov_chk, plan: empty },
+                _ -> {
+                    let bad_entry: bool = !req.scope_checked_entry_matches || req.scope_reach_entry != native_entry || req.scope_reach_target_hash != req.target_slot_owner_hash
+                        || !digest32_eq(req.scope_reach_psi, req.checked_entry_psi) || input.entry_machine != native_entry || !digest32_eq(
+                        req.checked_source_signature,
+                        req.source_identity
+                    ) || (req.has_physical_adapter && !digest32_eq(req.physical_adapter_psi, req.checked_entry_psi));
+                    match bad_entry {
+                        true -> NativePlanAdmitResult { status: PROV_ERR_ADMITTED_ENTRY_MISMATCH, plan: empty },
+                        _ -> {
+                            let cap: u8 = capture_scalar_applications(input, req.checked_entry_psi, req.target_slot_owner_hash, req.has_installation);
+                            match cap != PROV_OK {
+                                true -> NativePlanAdmitResult { status: cap, plan: empty },
+                                _ ->
+                                    NativePlanAdmitResult {
+                                        status: PROV_OK,
+                                        plan: NativeRuntimePlanState {
+                                            psi_identity: req.checked_entry_psi,
+                                            manifest_identity: input.manifest_identity,
+                                            entry_machine: req.checked_entry_machine,
+                                            native_entry_machine: native_entry,
+                                            selected_providers: req.scope_selected_providers,
+                                            source_providers: req.scope_source_providers,
+                                            source_native_bindings: input.scope_source_native_bindings,
+                                            source_signature_identity: req.checked_source_signature,
+                                            target_slot_owner_hash: req.target_slot_owner_hash,
+                                            target_slot_id: req.target_slot_id,
+                                            has_scalar_apps: input.has_scalar_apps
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeRuntimePlan::matches_retained_program`.
+public machine native_plan_matches_retained_program(
+    plan: @NativeRuntimePlanState,
+    artifact_psi: [u8; 32],
+    artifact_manifest: [u8; 32],
+    has_program_entry: bool,
+    terminal_entry: u64,
+    physical_entry: u64,
+    source_signature: [u8; 32],
+    target_slot_owner_hash: u64,
+    target_slot_id: u64,
+    proposal_target_hash: u64,
+    source_providers: [u8; 32],
+    source_native_bindings: [u8; 32]
+) -> bool
+    terminates?
+{
+    has_program_entry && digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.entry_machine == terminal_entry
+        && plan.native_entry_machine == physical_entry && digest32_eq(plan.source_signature_identity, source_signature) && plan.target_slot_owner_hash == target_slot_owner_hash
+        && plan.target_slot_id == target_slot_id && plan.target_slot_owner_hash == proposal_target_hash && digest32_eq(plan.source_providers, source_providers)
+        && digest32_eq(plan.source_native_bindings, source_native_bindings)
+}
+
+// Mirrors `NativeRuntimePlan::matches_image`.
+public machine native_plan_matches_image(
+    plan: @NativeRuntimePlanState,
+    artifact_psi: [u8; 32],
+    artifact_manifest: [u8; 32],
+    native_entry: u64,
+    profile_hash: u64,
+    selected_providers: [u8; 32]
+) -> bool
+    terminates?
+{
+    digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.native_entry_machine == native_entry
+        && plan.target_slot_owner_hash == profile_hash && digest32_eq(plan.selected_providers, selected_providers)
+}

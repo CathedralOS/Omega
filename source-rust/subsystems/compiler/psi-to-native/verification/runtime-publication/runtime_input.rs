@@ -24,10 +24,10 @@
 //! }
 //! ```
 
+use crate::issuer::RuntimeInputIssuer;
 use psi_authorization::AdmittedTerminalArtifact;
 use psi_scalar_applications::AdmittedScalarApplications;
 use psi_target_layouts::TerminalTargetContext;
-use crate::issuer::RuntimeInputIssuer;
 use semantic_vocabulary::MachineId;
 use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 

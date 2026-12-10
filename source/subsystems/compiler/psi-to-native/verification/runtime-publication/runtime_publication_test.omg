@@ -1,4 +1,5 @@
 use publication.omg as pub_mod;
+use runtime_provisions.omg as rp;
 
 public trait RuntimePublicationTests {
     machine run()
@@ -171,4 +172,180 @@ public machine test_roster_dag_cycles_and_refusals()
     require_true(|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_root, psi_a));
     require_true(!|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_b, psi_a));
     require_true(|pub_mod|::is_power_of_two_u32(16u32) && !|pub_mod|::is_power_of_two_u32(0u32) && !|pub_mod|::is_power_of_two_u32(12u32));
+}
+
+public machine test_host_provision_admission_and_foreign_call_formals()
+    satisfies RuntimePublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    let man: [u8; 32] = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
+    let bind_d: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let app_c: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let other_c: [u8; 32] = "dddddddddddddddddddddddddddddddd";
+    mutable zero_d: [u8; 32];
+
+    let inp: |rp|::RuntimeInputSummary = |rp|::RuntimeInputSummary {
+        psi_identity: psi,
+        manifest_identity: man,
+        entry_machine: 10u64,
+        has_target_context: true,
+        target_context_psi: psi,
+        target_name_hash: 500u64,
+        has_scalar_apps: true,
+        scalar_apps_psi: psi,
+        scalar_apps_target_hash: 500u64,
+        installation_subset_of_scalar_providers: true,
+        has_native_scope: true,
+        native_scope_hash: 777u64,
+        scope_source_native_bindings: bind_d,
+        borrowed_storage_hash: 900u64
+    };
+
+    // 1. Fixed-activation compiler builtins are dropped from host provisions; others retained.
+    require_true(!|rp|::should_retain_host_provision(|rp|::EXEC_KIND_COMPILER_BUILTIN_FIXED_ACTIVATION));
+    require_true(|rp|::should_retain_host_provision(|rp|::EXEC_KIND_COMPILER_BUILTIN_OTHER));
+
+    // 2. Foreign call formal extraction maps scalar positions through mixed structural/scalar order.
+    let order: [u8; 4] = [
+        |rp|::PARAM_KIND_STRUCTURAL,
+        |rp|::PARAM_KIND_SCALAR,
+        |rp|::PARAM_KIND_STRUCTURAL,
+        |rp|::PARAM_KIND_SCALAR
+    ];
+    let stypes: [u8; 2] = [3u8, 7u8];
+    mutable out_sc: [|rp|::ScalarFormalPos; 4];
+    let fc: |rp|::ForeignCallAdmissionResult = |rp|::admit_runtime_foreign_call(@order[..], @stypes[..], @mutable out_sc[..]);
+    require_true(fc.status == |rp|::PROV_OK && fc.formal_count == 4u64 && fc.scalar_count == 2u64);
+    require_true(out_sc[0u64].position == 1u64 && out_sc[0u64].scalar_type_tag == 3u8);
+    require_true(out_sc[1u64].position == 3u64 && out_sc[1u64].scalar_type_tag == 7u8);
+
+    // Mismatched scalar formal count is refused.
+    let bad_stypes: [u8; 1] = [3u8];
+    require_true(|rp|::admit_runtime_foreign_call(@order[..], @bad_stypes[..], @mutable out_sc[..]).status == |rp|::PROV_ERR_INVALID_PARAM_ORDER);
+
+    // 3. Windows process-exit CompilerImport rewrites to builtin exit process; bad target refused.
+    let boundaries: [u64; 2] = [100u64, 200u64];
+    mutable exit_prov: |rp|::HostProvisionInput = |rp|::HostProvisionInput {
+        boundary_id: 100u64,
+        realization_kind: |rp|::REALIZATION_NORMALIZED_FOREIGN_CALL,
+        mechanism_kind: |rp|::MECH_COMPILER_IMPORT_EXIT,
+        import_target_hash: 500u64,
+        selected_plan_digest: app_c,
+        selected_row_plan_matches: true,
+        boundary_identity_matches_req: true,
+        valid_entry_mechanism: true,
+        hosted_primitive_present: true,
+        native_binding_match_count: 0u64,
+        native_calling_app_unique: false,
+        native_execution_matches: false,
+        selected_row_matches_req: true,
+        external_row_match_count: 1u64,
+        has_calling_app: false,
+        calling_app_target_matches: false,
+        calling_app_plan_matches: false,
+        calling_app_commitment: zero_d,
+        calling_app_recomputed_commitment: zero_d
+    };
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable exit_prov) == |rp|::PROV_OK);
+    require_true(exit_prov.realization_kind == |rp|::REALIZATION_BUILTIN_EXIT_PROCESS);
+
+    // 4. Foreign import without calling application is refused; valid commitment admitted; altered commitment refused.
+    mutable imp_prov: |rp|::HostProvisionInput = exit_prov;
+    imp_prov.boundary_id = 200u64;
+    imp_prov.realization_kind = |rp|::REALIZATION_NORMALIZED_FOREIGN_CALL;
+    imp_prov.mechanism_kind = |rp|::MECH_FOREIGN_IMPORT;
+    imp_prov.has_calling_app = false;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable imp_prov) == |rp|::PROV_ERR_IMPORT_MISSING_CALLING_APP);
+
+    imp_prov.has_calling_app = true;
+    imp_prov.calling_app_target_matches = true;
+    imp_prov.calling_app_plan_matches = true;
+    imp_prov.calling_app_commitment = app_c;
+    imp_prov.calling_app_recomputed_commitment = app_c;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable imp_prov) == |rp|::PROV_OK);
+
+    imp_prov.calling_app_recomputed_commitment = other_c;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable imp_prov) == |rp|::PROV_ERR_CALLING_APP_MISMATCH);
+
+    // 5. Unique host requirement matching (rejects duplicates).
+    let rows_ok: [|rp|::HostRequirementRow; 1] = [|rp|::HostRequirementRow { boundary_id: 200u64, boundary_identity_hash: 11u64, selected_requirement_hash: 22u64, source_contract: app_c, binding_hash: 33u64, has_calling_app: true, has_native_adapter: true }];
+    let rows_dup: [|rp|::HostRequirementRow; 2] = [rows_ok[0u64], rows_ok[0u64]];
+    require_true(|rp|::matches_host_requirement(@rows_ok[..], 200u64, 11u64, 22u64, app_c, 33u64));
+    require_true(!|rp|::matches_host_requirement(@rows_dup[..], 200u64, 11u64, 22u64, app_c, 33u64));
+}
+
+public machine test_callable_and_native_runtime_plan_admission()
+    satisfies RuntimePublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    let psi_other: [u8; 32] = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+    let man: [u8; 32] = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
+    let bind_d: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let sig_d: [u8; 32] = "ssssssssssssssssssssssssssssssss";
+    let sel_p: [u8; 32] = "11111111111111111111111111111111";
+    let src_p: [u8; 32] = "22222222222222222222222222222222";
+
+    let inp: |rp|::RuntimeInputSummary = |rp|::RuntimeInputSummary {
+        psi_identity: psi,
+        manifest_identity: man,
+        entry_machine: 20u64,
+        has_target_context: true,
+        target_context_psi: psi,
+        target_name_hash: 500u64,
+        has_scalar_apps: true,
+        scalar_apps_psi: psi,
+        scalar_apps_target_hash: 500u64,
+        installation_subset_of_scalar_providers: true,
+        has_native_scope: true,
+        native_scope_hash: 777u64,
+        scope_source_native_bindings: bind_d,
+        borrowed_storage_hash: 900u64
+    };
+
+    // 1. Callable runtime provisions admit with matching borrowed storage and refuse geometry drift.
+    let call_ok: |rp|::CallableAdmitResult = |rp|::admit_callable_runtime_provisions(psi, true, 20u64, 500u64, true, psi, 900u64, @inp);
+    require_true(call_ok.status == |rp|::PROV_OK && call_ok.provisions.entry_machine == 20u64 && call_ok.provisions.has_scalar_apps);
+    let call_bad_geom: |rp|::CallableAdmitResult = |rp|::admit_callable_runtime_provisions(psi, true, 20u64, 500u64, true, psi, 999u64, @inp);
+    require_true(call_bad_geom.status == |rp|::PROV_ERR_BORROWED_STORAGE_MISMATCH);
+
+    // 2. NativeRuntimePlan admission with physical adapter (checked entry 10 -> physical entry 20).
+    let req_ok: |rp|::NativePlanAdmitInput = |rp|::NativePlanAdmitInput {
+        has_checked_entry: true,
+        checked_entry_machine: 10u64,
+        checked_entry_psi: psi,
+        checked_source_signature: sig_d,
+        source_identity: sig_d,
+        has_physical_adapter: true,
+        physical_adapter_machine: 20u64,
+        physical_adapter_psi: psi,
+        target_slot_owner_hash: 500u64,
+        target_slot_id: 3u64,
+        provider_artifact_matches: true,
+        provider_scope_hash: 777u64,
+        bindings_digest: bind_d,
+        scope_checked_entry_matches: true,
+        scope_reach_entry: 20u64,
+        scope_reach_target_hash: 500u64,
+        scope_reach_psi: psi,
+        scope_selected_providers: sel_p,
+        scope_source_providers: src_p,
+        has_installation: true
+    };
+    let adm_ok: |rp|::NativePlanAdmitResult = |rp|::admit_native_runtime_plan(@req_ok, @inp);
+    require_true(adm_ok.status == |rp|::PROV_OK && adm_ok.plan.entry_machine == 10u64 && adm_ok.plan.native_entry_machine == 20u64);
+
+    // Matches retained program and image on exact fields; rejects mismatched profile or provider closure.
+    require_true(|rp|::native_plan_matches_retained_program(@adm_ok.plan, psi, man, true, 10u64, 20u64, sig_d, 500u64, 3u64, 500u64, src_p, bind_d));
+    require_true(!|rp|::native_plan_matches_retained_program(@adm_ok.plan, psi, man, true, 10u64, 10u64, sig_d, 500u64, 3u64, 500u64, src_p, bind_d));
+    require_true(|rp|::native_plan_matches_image(@adm_ok.plan, psi, man, 20u64, 500u64, sel_p));
+    require_true(!|rp|::native_plan_matches_image(@adm_ok.plan, psi, man, 20u64, 500u64, src_p));
+
+    // Adapter pointing to a different terminal Psi is refused.
+    mutable req_bad_adapter: |rp|::NativePlanAdmitInput = req_ok;
+    req_bad_adapter.physical_adapter_psi = psi_other;
+    require_true(|rp|::admit_native_runtime_plan(@req_bad_adapter, @inp).status == |rp|::PROV_ERR_ADMITTED_ENTRY_MISMATCH);
 }

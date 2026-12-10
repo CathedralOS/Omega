@@ -270,7 +270,13 @@ impl RuntimeExecutionProvisions {
         host: &[TerminalRuntimeHostProvision],
     ) -> Result<Vec<&RuntimeComponent>, &'static str> {
         let products = self.components()?;
-        let indices = component_indices(receiver, host, products.iter().map(AsRef::as_ref))?;
+        let mut indices = Vec::new();
+        component_indices_into(
+            receiver,
+            host,
+            products.iter().map(AsRef::as_ref),
+            &mut indices,
+        )?;
         Ok(indices
             .into_iter()
             .map(|index| products[index].as_ref())
@@ -316,51 +322,62 @@ pub fn validate_component_roster<'a, A>(
     plan: &NativeRuntimePlan<A>,
     components: impl Iterator<Item = &'a RuntimeComponent> + Clone,
 ) -> Result<(), &'static str> {
+    const UNVISITED: u8 = 0;
+    const ACTIVE: u8 = 1;
+    const CHECKED: u8 = 2;
+
     let products: Vec<_> = components.collect();
-    let root = component_indices(plan.identity(), plan.host(), products.iter().copied())?;
+    let mut children = Vec::new();
+    component_indices_into(
+        plan.identity(),
+        plan.host(),
+        products.iter().copied(),
+        &mut children,
+    )?;
     if products.is_empty() {
         return Ok(());
     }
-    let mut pending: Vec<_> = root.into_iter().map(|index| (index, false)).collect();
-    let mut checked = vec![false; products.len()];
-    let mut active = vec![false; products.len()];
+    let mut pending: Vec<_> = children.iter().map(|&index| (index, false)).collect();
+    let mut state = vec![UNVISITED; products.len()];
     while let Some((index, returning)) = pending.pop() {
         if returning {
-            active[index] = false;
-            checked[index] = true;
+            state[index] = CHECKED;
             continue;
         }
-        if checked[index] {
+        if state[index] == CHECKED {
             continue;
         }
-        if std::mem::replace(&mut active[index], true) {
+        if state[index] == ACTIVE {
             return Err("component runtime roster has a cyclic supplier dependency");
         }
+        state[index] = ACTIVE;
         let runtime = products[index].runtime();
-        let children = component_indices(
+        component_indices_into(
             runtime.identity(),
             runtime.host_provisions().host(),
             products.iter().copied(),
+            &mut children,
         )?;
         pending.push((index, true));
-        pending.extend(children.into_iter().map(|child| (child, false)));
+        pending.extend(children.iter().map(|&child| (child, false)));
     }
-    if checked.contains(&false) {
+    if state.contains(&UNVISITED) {
         return Err("component runtime roster contains an unconsumed or duplicated image");
     }
     Ok(())
 }
 
-fn component_indices<'a>(
+fn component_indices_into<'a>(
     receiver: TerminalPsiIdentity,
     host: &[TerminalRuntimeHostProvision],
     components: impl Iterator<Item = &'a RuntimeComponent> + Clone,
-) -> Result<Vec<usize>, &'static str> {
+    selected: &mut Vec<usize>,
+) -> Result<(), &'static str> {
+    selected.clear();
     if host.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let receiver_identity = terminal_codec::TerminalExecutionIdentity::portable(receiver);
-    let mut selected = Vec::new();
     for provision in host {
         let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding) =
             &provision.realization
@@ -400,5 +417,5 @@ fn component_indices<'a>(
         }
         selected.push(index);
     }
-    Ok(selected)
+    Ok(())
 }
