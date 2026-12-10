@@ -219,7 +219,7 @@ impl<'a> TokenModel<'a> {
         }
 
         // Precompute `|alias|::` module qualifier flag directly in `CodeToken::flags`.
-        mark_module_alias_parts(&mut code_tokens);
+        mark_module_alias_tokens(&mut code_tokens);
 
         Self {
             tokens: code_tokens,
@@ -233,20 +233,24 @@ impl<'a> TokenModel<'a> {
     }
 }
 
-fn mark_module_alias_parts(tokens: &mut [CodeToken<'_>]) {
-    use source_syntax::tokens::PunctuationKind;
+fn mark_module_alias_tokens(code_tokens: &mut [CodeToken<'_>]) {
+    use source_syntax::code_tokens::PunctuationKind;
     let mut opening_pipe_index = 0usize;
-    while opening_pipe_index + 3 < tokens.len() {
-        if tokens[opening_pipe_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[opening_pipe_index + 1].kind == TokenKind::Identifier
-            && tokens[opening_pipe_index + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[opening_pipe_index + 3].kind
+    while opening_pipe_index + 3 < code_tokens.len() {
+        let alias_name_token_index = opening_pipe_index + 1;
+        let closing_pipe_token_index = opening_pipe_index + 2;
+        let path_separator_token_index = opening_pipe_index + 3;
+        if code_tokens[opening_pipe_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && code_tokens[alias_name_token_index].kind == TokenKind::Identifier
+            && code_tokens[closing_pipe_token_index].kind
+                == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && code_tokens[path_separator_token_index].kind
                 == TokenKind::Punctuation(PunctuationKind::ColonColon)
         {
-            tokens[opening_pipe_index].flags |= FLAG_MODULE_ALIAS_PART;
-            tokens[opening_pipe_index + 1].flags |= FLAG_MODULE_ALIAS_PART;
-            tokens[opening_pipe_index + 2].flags |= FLAG_MODULE_ALIAS_PART;
-            opening_pipe_index += 3;
+            code_tokens[opening_pipe_index].flags |= FLAG_MODULE_ALIAS_PART;
+            code_tokens[alias_name_token_index].flags |= FLAG_MODULE_ALIAS_PART;
+            code_tokens[closing_pipe_token_index].flags |= FLAG_MODULE_ALIAS_PART;
+            opening_pipe_index = path_separator_token_index;
             continue;
         }
         opening_pipe_index += 1;
