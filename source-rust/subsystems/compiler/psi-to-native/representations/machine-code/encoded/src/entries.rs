@@ -13,10 +13,10 @@ use physical_recipes::{
 };
 
 /// Origin witness for fixed-activation routines issued by stage 11.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncodingOrigin(());
 
-pub fn encoding_origin(_issuer: EncodingIssuer) -> EncodingOrigin {
+pub const fn encoding_origin(_issuer: EncodingIssuer) -> EncodingOrigin {
     EncodingOrigin(())
 }
 
@@ -30,7 +30,7 @@ pub struct CallableEntryTransport {
 }
 
 impl CallableEntryTransport {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         context: CallableContext,
         bridge: Option<NativeEntryBridgeCode>,
@@ -38,11 +38,11 @@ impl CallableEntryTransport {
         Self { context, bridge }
     }
 
-    pub fn context(&self) -> &CallableContext {
+    pub const fn context(&self) -> &CallableContext {
         &self.context
     }
 
-    pub fn bridge(&self) -> Option<&NativeEntryBridgeCode> {
+    pub const fn bridge(&self) -> Option<&NativeEntryBridgeCode> {
         self.bridge.as_ref()
     }
 
@@ -57,7 +57,7 @@ pub struct EncodedPrivateEntry {
 }
 
 impl EncodedPrivateEntry {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         identity: MachineFunctionIdentity,
         transport: CallableEntryTransport,
@@ -78,7 +78,7 @@ pub struct EncodedForeignAdapter(
 );
 
 impl EncodedForeignAdapter {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         parts: ForeignAdapterParts<NativeForeignBridgeCode, EncodedImportProgram>,
     ) -> Self {
@@ -98,7 +98,7 @@ pub struct EncodedHostedProgramEntry<Context> {
 }
 
 impl<Context> EncodedHostedProgramEntry<Context> {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         context: Context,
         program: EncodedHostedEntry,
@@ -135,7 +135,7 @@ pub struct EncodedPhysicalEntry<Context> {
 }
 
 impl<Context> EncodedPhysicalEntry<Context> {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         context: Context,
         bridge: NativeEntryBridgeCode,

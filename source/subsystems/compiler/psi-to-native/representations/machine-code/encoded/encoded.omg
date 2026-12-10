@@ -1,0 +1,89 @@
+// Issued selected-form encoding records produced by stage 11 and consumed by stage 12.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoded/src/lib.rs` 1:1.
+
+use issuer.omg as iss;
+use entries.omg as ent;
+
+// Summary of an `EncodedMachineProgram`.
+public data EncodedMachineProgramSummary [copy] {
+    arch: u8;
+    code_len: u64;
+    rodata_len: u64;
+    function_count: u32;
+    fixup_count: u32;
+}
+
+// Summary of `EncodedBodyContracts<Contracts>`.
+public data EncodedBodyContractsSummary [copy] {
+    contract_count: u32;
+    frame_count: u32;
+    max_frame_bytes: u32;
+    has_stack_demand: bool;
+}
+
+// The encoded program, encoded fixed-activation routines, and body contracts
+// issued by selected-form encoding.
+public data EncodedFunctionBody [copy] {
+    origin: |iss|::EncodingOrigin;
+    current: EncodedMachineProgramSummary;
+    contracts: EncodedBodyContractsSummary;
+    fixed_activation_count: u64;
+}
+
+public machine encoded_function_body_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    current: EncodedMachineProgramSummary,
+    contracts: EncodedBodyContractsSummary,
+    fixed_activations: @[|ent|::IssuedFixedActivationCall]
+) -> EncodedFunctionBody {
+    EncodedFunctionBody {
+        origin: |iss|::encoding_origin(issuer),
+        current: current,
+        contracts: contracts,
+        fixed_activation_count: fixed_activations.length
+    }
+}
+
+public machine encoded_function_body_current(
+    body: EncodedFunctionBody
+) -> EncodedMachineProgramSummary {
+    body.current
+}
+
+public machine encoded_function_body_contracts(
+    body: EncodedFunctionBody
+) -> EncodedBodyContractsSummary {
+    body.contracts
+}
+
+// Verify that the body and every attached fixed-activation routine carry
+// authentic stage-11 encoding origins and matching routine counts.
+public machine encoded_function_body_is_valid(
+    body: EncodedFunctionBody,
+    fixed_activations: @[|ent|::IssuedFixedActivationCall]
+) -> bool
+    terminates?
+{
+    transition !|iss|::origin_is_valid(body.origin) || body.fixed_activation_count != fixed_activations.length {
+        true -> false,
+        _ -> check_activations(fixed_activations, 0u64)
+    }
+
+    machine check_activations(
+        items: @[|ent|::IssuedFixedActivationCall],
+        i: u64
+    ) -> bool
+        requires i <= items.length
+        terminates?
+    {
+        transition i < items.length {
+            true -> {
+                transition !|iss|::origin_is_valid(items[i].origin) || items[i].body_fixup_offset > items[i].code_len {
+                    true -> false,
+                    _ -> check_activations(items, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}

@@ -1,0 +1,36 @@
+// Selected-form encoding (stage 11) alone issues encoded bodies and entries.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoded/issuer/src/lib.rs` 1:1.
+
+public const ISSUER_STAGE_SELECTED_FORM_ENCODING: u8 = 11u8;
+
+public data EncodingIssuer [copy] {
+    stage: u8;
+}
+
+public data EncodingOrigin [copy] {
+    issued: bool;
+    stage: u8;
+}
+
+public machine encoder(
+) -> EncodingIssuer {
+    EncodingIssuer { stage: ISSUER_STAGE_SELECTED_FORM_ENCODING }
+}
+
+public machine issuer_is_valid(
+    issuer: EncodingIssuer
+) -> bool {
+    issuer.stage == ISSUER_STAGE_SELECTED_FORM_ENCODING
+}
+
+public machine encoding_origin(
+    issuer: EncodingIssuer
+) -> EncodingOrigin {
+    EncodingOrigin { issued: issuer_is_valid(issuer), stage: issuer.stage }
+}
+
+public machine origin_is_valid(
+    origin: EncodingOrigin
+) -> bool {
+    origin.issued && origin.stage == ISSUER_STAGE_SELECTED_FORM_ENCODING
+}
