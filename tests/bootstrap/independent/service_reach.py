@@ -56,6 +56,21 @@ def terminal_cases():
                  b'choose(@mutable early,true);choose(@mutable late,false);'
                  b'transition early.n==7 {true->late.n,_->1}}')
     yield trial('empty-arm-choice', empty_arm, 42, standalone=True)
+    nested = (b'machine choose(outer:bool, matched:bool, inner:bool)->u8 {'
+              b'transition outer {true -> match matched {true -> 3u8, false -> {'
+              b'transition inner {true -> hit(), false -> miss()}}}, false -> 1u8} '
+              b'machine hit()->u8{42} machine miss()->u8{7}} ')
+    yield trial('transition-in-match-arm', nested +
+                b'machine main()->u8 {transition choose(true,false,true)==42 && '
+                b'choose(true,false,false)==7 && choose(true,true,false)==3 && '
+                b'choose(false,false,false)==1 {true -> 42, false -> 0}}', 42, standalone=True)
+    reversed_guards = nested.replace(b'true -> hit(), false -> miss()', b'false -> miss(), _ -> hit()')
+    yield trial('transition-in-match-arm-fallback', reversed_guards +
+                b'machine main()->u8 {transition choose(true,false,false)==7 {'
+                b'true -> choose(true,false,true), false -> 0}}', 42, standalone=True)
+    yield trial('transition-in-match-arm-wrong-result',
+                nested.replace(b'false -> miss()', b'false -> false') + b'machine main()->u8 {choose(true,false,true)}',
+                (1, 0, b'false}}}'), standalone=True)
     yield trial('empty-arm-entry', b'machine main(){transition {_-> { /* explicit Unit */ }}}',
                 0, standalone=True)
     yield trial('empty-arm-value', b'machine f(flag:bool)->u8 {transition flag {true->42,_-> {}}} '

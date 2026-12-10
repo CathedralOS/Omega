@@ -28,6 +28,34 @@ and 43 for two fresh inputs. Both refused a boolean return from a `u8` entry
 with exit 249 and empty output. Reproduce this accelerated route with the
 [construction application suites](../../../source/application/construction/README.md#construct-the-actual-compiler).
 
+The packed seed-origin Linux path then built a 74,527,282-byte Epsilon
+constructor for the same frozen request (SHA-256
+`ec8fc5364d96ebd5b9d7876d110d1adce211c0e64240307902a5ad6880bac6e2`).
+The first attempt at generation one returned guest status 2 after 1,519 CPU
+seconds and 1,994 seconds elapsed. It emitted only the nine-byte observation.
+Arena byte 2,277,511 is byte 62,921 of Product unit 219,
+`source/library/system/targets/wasm32_wasi/filesystem_impl.omg` at line 1469,
+column 29. Its outer `match` enclosed a second boolean `transition` in a braced
+arm. The parser interpreted that transition's second guard as an outer match
+arm. The ordinary Alpha planner independently retained the same source bytes.
+
+A seed-built parser isolated the same refusal at unit byte 62,921 without
+the rest of the deployment. The reduced nested machine stopped at byte 115.
+Keeping braced statements separate from the enclosing match operands made
+the reduced parser test pass. The scalar checker and Alpha emitter also
+handle a terminal nested boolean transfer with two adjacent arms, checking
+both targets under the corresponding guard and the enclosing result contract.
+The four-way execution control produced a 940-byte tape with SHA-256
+`a41350176c15e65b71f2ddf83de22f8fc6eaf077a29edd44e51da25bfb8c271b`; the
+reference Alpha machine and Linux seed both exited 42 after checking the
+four selected results.
+
+```sh
+python3 tests/bootstrap/independent/service_reach.py "$work/nested-transfer" \
+  --evaluator "$epsilon_evaluator" --case transition-in-match-arm \
+  --case transition-in-match-arm-fallback --case transition-in-match-arm-wrong-result
+```
+
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
 To capture this customer from immutable sources and check its complete file

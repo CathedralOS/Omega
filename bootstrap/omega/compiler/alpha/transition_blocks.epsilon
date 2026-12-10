@@ -19,11 +19,18 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
             OmegaStatementKind::Discard -> advance(index, base, self.emit_value(row.item_index))
             OmegaStatementKind::LocalData -> local(index, base, row.item_index)
             OmegaStatementKind::Assignment -> store(index, base, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Transition -> nested(index, base)
             OmegaStatementKind::MatchTest -> advance(index, base, self.emit_boolean_test(index, row.item_index))
             OmegaStatementKind::MatchOtherwise -> advance(index, base, self.emit_boolean_alternative(row.item_index))
             OmegaStatementKind::MatchEnd -> advance(index, base, self.tape.define_label(self.match_joins[row.item_index]))
             OmegaStatementKind::ArmJoin -> advance(index, base, self.tape.define_label(self.match_joins[row.item_index]))
             OmegaStatementKind::ArmResult -> value(index, base, row.item_index)
+            _ -> return 0
+        }
+    }
+    machine nested(index: i32, base: i32) {
+        transition self.emit_dynamic_transition(self.emit_current_state, index - base, index - base + 2) {
+            1 -> statement(index + 3, base)
             _ -> return 0
         }
     }

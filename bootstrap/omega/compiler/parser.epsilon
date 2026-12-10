@@ -6309,7 +6309,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine publish_transition_head() {
-        transition self.match_depth > 0 {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_arm_body == 0) {
             true -> match_after_subject()
             _ -> publish_transition_head_normal()
         }
@@ -7179,7 +7179,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(65) }
     }
     machine publish_transition_result_after_direct() {
-        transition self.match_depth > 0 {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_arm_body == 0) {
             true -> publish_match_arm()
             _ -> publish_transition_result_normal()
         }
@@ -7241,6 +7241,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].saved_assignment_target = self.assignment_target_expression;
         self.match_frames[frame].saved_statement_start = self.statement_start;
         self.match_frames[frame].reading_false_arm = 0;
+        self.match_frames[frame].reading_arm_body = 0;
         self.match_frames[frame].inverted_boolean = 0;
         self.match_depth = frame + 1;
         self.transition_has_subject = 1;
@@ -7618,6 +7619,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> suspended_operator_width(self.expression_frame_value_count) }
     }
     machine match_arm_block() {
+        self.match_frames[self.match_depth - 1].reading_arm_body = 1;
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
         transition (frame.named_patterns == 0) &&
             ((frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0)) {
@@ -7733,6 +7735,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(180) }
     }
     machine after_statement_arm() {
+        self.match_frames[self.match_depth - 1].reading_arm_body = 0;
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> after_statement_arm_punctuation()
             _ -> incomplete_root()
