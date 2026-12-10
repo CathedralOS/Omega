@@ -71,6 +71,13 @@ pub(crate) fn lower_domain_definition(
         None
     };
     let target_type = lower_type_reference_into_table(lowerer, &domain.target_type)?;
+    let index_sources = lowerer
+        .source_trees
+        .child_type_references(domain.index_arguments);
+    let mut index_arguments = Vec::with_capacity(index_sources.len());
+    for argument in index_sources {
+        index_arguments.push(lower_type_reference_into_table(lowerer, argument)?);
+    }
     let mut typed_domain = typed::domain::DomainDefinition {
         symbol: domain.symbol,
         name: lower_name(&domain.name),
@@ -78,12 +85,7 @@ pub(crate) fn lower_domain_definition(
         subject_symbol: domain.subject_symbol,
         type_parameters: HandleSpan::empty(),
         target_type,
-        index_arguments: lowerer
-            .source_trees
-            .child_type_references(domain.index_arguments)
-            .iter()
-            .map(|argument| lower_type_reference_into_table(lowerer, argument))
-            .collect::<Result<Vec<_>, _>>()?,
+        index_arguments,
         is_public: domain.is_public,
         alias,
         cleanup_selection: domain
@@ -163,33 +165,30 @@ pub(crate) fn lower_cleanup_selection(
     row.lexical_owner = owner;
     row.binding_declaration = selected.symbol;
     if let Some(authored) = &selected.application {
-        let target = lowerer
-            .source_trees
-            .machines
-            .iter()
-            .find(|machine| machine.symbol == selected.symbol);
-        let parameters = target.map_or(&[][..], |machine| &machine.lifetime_parameters);
-        if !authored.lifetime_arguments.is_empty()
-            && authored.lifetime_arguments.len() != parameters.len()
-        {
-            return Err(Diagnostic::error(
-                "cleanup application lifetime argument arity does not match its selected machine",
-            )
-            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument));
+        if authored.lifetime_arguments.is_empty() {
+            expression_table_mut(&mut lowerer.typed_trees)
+                .set_static_machine_application_lifetimes(application, selected.symbol, &[]);
+        } else {
+            let parameters = lowerer
+                .source_trees
+                .machine(selected.symbol)
+                .map_or(&[][..], |machine| &machine.lifetime_parameters);
+            if authored.lifetime_arguments.len() != parameters.len() {
+                return Err(Diagnostic::error(
+                    "cleanup application lifetime argument arity does not match its selected machine",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument));
+            }
+            let mut lifetimes = Vec::with_capacity(parameters.len());
+            for (parameter, argument) in parameters.iter().zip(authored.lifetime_arguments.iter()) {
+                lifetimes.push(LifetimeBinding {
+                    parameter: crate::lowerer::name::lower_name(parameter),
+                    argument: argument.clone(),
+                });
+            }
+            expression_table_mut(&mut lowerer.typed_trees)
+                .set_static_machine_application_lifetimes(application, selected.symbol, &lifetimes);
         }
-        let lifetimes = parameters
-            .iter()
-            .zip(authored.lifetime_arguments.iter())
-            .map(|(parameter, argument)| LifetimeBinding {
-                parameter: crate::lowerer::name::lower_name(parameter),
-                argument: argument.clone(),
-            })
-            .collect::<Vec<_>>();
-        expression_table_mut(&mut lowerer.typed_trees).set_static_machine_application_lifetimes(
-            application,
-            selected.symbol,
-            &lifetimes,
-        );
     }
     Ok(typed::domain::CleanupSelection {
         application,

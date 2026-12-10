@@ -1079,15 +1079,16 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     )?
                 {
                     let receiver = self.lower_value(operation.receiver)?;
-                    let operands = operation
-                        .operands
-                        .iter()
-                        .map(|operand| self.lower_value(*operand))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut operands = [typed::expression::ExpressionHandle::invalid(); 2];
+                    let operand_count = operation.operands.len();
+                    debug_assert!(operand_count <= operands.len());
+                    for (slot, operand) in operands.iter_mut().zip(operation.operands.iter()) {
+                        *slot = self.lower_value(*operand)?;
+                    }
                     let event = operation.value(
                         &mut self.target_trees.expression_table,
                         receiver,
-                        operands,
+                        &operands[..operand_count],
                     )?;
                     operation.publish(
                         self.target_trees,

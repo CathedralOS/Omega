@@ -44,37 +44,40 @@ pub(crate) fn lower_conformance(
         .typed_trees
         .type_reference_table
         .insert_type_reference_handles(operands);
-    let trait_lifetime_arguments = conformance
-    .trait_lifetime_arguments
-    .iter()
-    .map(|argument| {
-        let ordinal = conformance
-            .lifetime_parameters
-            .iter()
-            .position(|parameter| parameter == argument)
-            .ok_or_else(|| {
+    let trait_lifetime_arguments = if conformance.trait_lifetime_arguments.is_empty() {
+        Vec::new()
+    } else {
+        let mut ordinals = Vec::with_capacity(conformance.trait_lifetime_arguments.len());
+        for argument in &conformance.trait_lifetime_arguments {
+            let ordinal = conformance
+                .lifetime_parameters
+                .iter()
+                .position(|parameter| parameter == argument)
+                .ok_or_else(|| {
+                    Diagnostic::error(format!(
+                        "conformance `{}` target trait lifetime `'{}' does not name an in-scope conformance lifetime binder",
+                        conformance
+                            .alias
+                            .as_ref()
+                            .map_or("<unnamed-conformance>", |name| name.as_str()),
+                        argument.as_str(),
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                })?;
+            let ordinal = u32::try_from(ordinal).map_err(|_| {
                 Diagnostic::error(format!(
-                    "conformance `{}` target trait lifetime `'{}' does not name an in-scope conformance lifetime binder",
+                    "conformance `{}` target trait lifetime ordinal exceeds the compiler limit",
                     conformance
                         .alias
                         .as_ref()
                         .map_or("<unnamed-conformance>", |name| name.as_str()),
-                    argument.as_str(),
                 ))
                 .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
             })?;
-        u32::try_from(ordinal).map_err(|_| {
-            Diagnostic::error(format!(
-                "conformance `{}` target trait lifetime ordinal exceeds the compiler limit",
-                conformance
-                    .alias
-                    .as_ref()
-                    .map_or("<unnamed-conformance>", |name| name.as_str()),
-            ))
-            .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-        })
-    })
-    .collect::<Result<Vec<_>, _>>()?;
+            ordinals.push(ordinal);
+        }
+        ordinals
+    };
     let mut conformance = crate::source_state::trait_definition::Conformance {
         symbol: conformance.symbol,
         is_public: conformance.is_public,

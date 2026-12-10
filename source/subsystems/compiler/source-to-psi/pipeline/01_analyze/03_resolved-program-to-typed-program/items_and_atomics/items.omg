@@ -1,0 +1,247 @@
+// Stage 03 declaration item validators and lifetime-binding passes:
+// - Progress-profile domain rules (`domain.rs`)
+// - Domain cleanup static-machine lifetime binding with empty-arg fast path (`domain.rs`)
+// - Type alias asserted multiplicity check (`type_aliases.rs`)
+// - Conformance refinement refusal and trait lifetime ordinal binding (`conformance.rs`)
+// DomainClassification: 0 = None, 1 = ProgressProfile, 2 = Other
+// DomainPredicatePresence: 0 = Absent, 1 = Present
+public data DomainHeaderRow [copy] {
+    classification: u8;
+    has_alias: bool;
+    predicate_presence: u8;
+    fact_count: u32;
+    has_access_policy: bool;
+}
+
+// Progress profile validation status:
+// 0 = Ok, 1 = CannotBeAlias, 2 = MustBePredicateFree, 3 = MustDeclareAccessPolicy
+public machine validate_progress_profile_domain(
+    domain: DomainHeaderRow
+) -> u8 {
+    match domain.classification == 1u8 {
+        false -> 0u8,
+        true ->
+            match domain.has_alias {
+                true -> 1u8,
+                false ->
+                    match domain.predicate_presence != 0u8 || domain.fact_count != 0u32 {
+                        true -> 2u8,
+                        false ->
+                            match domain.has_access_policy {
+                                false -> 3u8,
+                                true -> 0u8
+                            }
+                    }
+            }
+    }
+}
+
+public data CleanupMachineRow [copy] {
+    machine_symbol: u32;
+    lifetime_param_start: u32;
+    lifetime_param_count: u32;
+}
+
+public data CleanupLifetimeBinding [copy] {
+    parameter_name_id: u32;
+    argument_name_id: u32;
+}
+
+public data CleanupBindOutcome [copy] {
+    status: u8;
+    bound_count: u32;
+    looked_up_machine: bool;
+}
+
+// Fast-paths empty lifetime arguments without touching the machine table;
+// otherwise performs direct O(1) machine-index lookup and zips parameter/argument pairs.
+public machine bind_cleanup_lifetimes(
+    machine_index: u32,
+    has_machine: bool,
+    machines: @[CleanupMachineRow],
+    machine_lifetime_params: @[u32],
+    authored_lifetime_args: @[u32],
+    out_bindings: @mutable [CleanupLifetimeBinding]
+) -> CleanupBindOutcome
+    terminates?
+{
+    match authored_lifetime_args.length == 0u64 {
+        true -> CleanupBindOutcome { status: 0u8, bound_count: 0u32, looked_up_machine: false },
+        false -> {
+            let m_idx: u64 = machine_index as u64;
+            let param_start: u64 = match has_machine && m_idx < machines.length {
+                true -> machines[m_idx].lifetime_param_start as u64,
+                false -> 0u64
+            };
+            let param_count: u64 = match has_machine && m_idx < machines.length {
+                true -> machines[m_idx].lifetime_param_count as u64,
+                false -> 0u64
+            };
+            let param_end: u64 = param_start + param_count;
+            match authored_lifetime_args.length == param_count && param_end <= machine_lifetime_params.length && param_count <= 4294967295u64 {
+                false -> CleanupBindOutcome { status: 1u8, bound_count: 0u32, looked_up_machine: true },
+                true ->
+                    match param_count <= out_bindings.length {
+                        false -> CleanupBindOutcome { status: 2u8, bound_count: 0u32, looked_up_machine: true },
+                        true -> write_cleanup_bindings(@machine_lifetime_params[param_start..param_end], authored_lifetime_args, out_bindings)
+                    }
+            }
+        }
+    }
+}
+
+machine write_cleanup_bindings(
+    params: @[u32],
+    authored_lifetime_args: @[u32],
+    out_bindings: @mutable [CleanupLifetimeBinding]
+) -> CleanupBindOutcome
+    requires params.length == authored_lifetime_args.length
+    requires params.length <= out_bindings.length
+    requires params.length <= 4294967295u64
+    terminates?
+{
+    walk(params, authored_lifetime_args, out_bindings, 0u64)
+
+    machine walk(
+        params: @[u32],
+        authored_lifetime_args: @[u32],
+        out_bindings: @mutable [CleanupLifetimeBinding],
+        pos: u64
+    ) -> CleanupBindOutcome
+        requires params.length == authored_lifetime_args.length
+        requires params.length <= out_bindings.length
+        requires params.length <= 4294967295u64
+        requires pos <= params.length
+        terminates?
+    {
+        transition pos < params.length {
+            true -> {
+                out_bindings[pos] = CleanupLifetimeBinding {
+                    parameter_name_id: params[pos],
+                    argument_name_id: authored_lifetime_args[pos]
+                };
+                walk(params, authored_lifetime_args, out_bindings, pos + 1u64)
+            },
+            _ -> CleanupBindOutcome {
+                    status: 0u8,
+                    bound_count: params.length as u32,
+                    looked_up_machine: true
+                }
+        }
+    }
+}
+
+// Multiplicity codes: 0 = None (unasserted), 1 = Unrestricted (`copy`), 2 = Affine, 3 = Linear
+// Returns 0 = Ok, 1 = TypeAliasExpansionMismatch
+public machine check_type_alias_multiplicity(
+    asserted_multiplicity: u8,
+    actual_multiplicity: u8
+) -> u8 {
+    match asserted_multiplicity == 0u8 {
+        true -> 0u8,
+        false ->
+            match asserted_multiplicity == actual_multiplicity {
+                true -> 0u8,
+                false -> 1u8
+            }
+    }
+}
+
+public data ConformanceBindOutcome [copy] {
+    status: u8;
+    ordinal_count: u32;
+}
+
+machine find_lifetime_ordinal(
+    binders: @[u32],
+    target: u32
+) -> u32
+    terminates?
+{
+    walk(binders, target, 0u64)
+
+    machine walk(
+        binders: @[u32],
+        target: u32,
+        pos: u64
+    ) -> u32
+        requires pos <= binders.length
+        terminates?
+    {
+        transition pos < binders.length {
+            true ->
+                match binders[pos] == target {
+                    true ->
+                        match pos < 4294967295u64 {
+                            true -> pos as u32,
+                            false -> 4294967295u32
+                        },
+                    false -> walk(binders, target, pos + 1u64)
+                },
+            _ -> 4294967295u32
+        }
+    }
+}
+
+public machine validate_conformance_target_and_bind_lifetimes(
+    target_is_transparent_refinement: bool,
+    conformance_lifetime_params: @[u32],
+    trait_lifetime_args: @[u32],
+    out_ordinals: @mutable [u32]
+) -> ConformanceBindOutcome
+    terminates?
+{
+    match target_is_transparent_refinement {
+        true -> ConformanceBindOutcome { status: 1u8, ordinal_count: 0u32 },
+        false ->
+            match trait_lifetime_args.length == 0u64 {
+                true -> ConformanceBindOutcome { status: 0u8, ordinal_count: 0u32 },
+                false ->
+                    match trait_lifetime_args.length <= out_ordinals.length && trait_lifetime_args.length <= 4294967295u64 {
+                        false -> ConformanceBindOutcome { status: 3u8, ordinal_count: 0u32 },
+                        true -> bind_conformance_ordinals(conformance_lifetime_params, trait_lifetime_args, out_ordinals)
+                    }
+            }
+    }
+}
+
+machine bind_conformance_ordinals(
+    conformance_lifetime_params: @[u32],
+    trait_lifetime_args: @[u32],
+    out_ordinals: @mutable [u32]
+) -> ConformanceBindOutcome
+    requires trait_lifetime_args.length <= out_ordinals.length
+    requires trait_lifetime_args.length <= 4294967295u64
+    terminates?
+{
+    walk(conformance_lifetime_params, trait_lifetime_args, out_ordinals, 0u64)
+
+    machine walk(
+        conformance_lifetime_params: @[u32],
+        trait_lifetime_args: @[u32],
+        out_ordinals: @mutable [u32],
+        pos: u64
+    ) -> ConformanceBindOutcome
+        requires trait_lifetime_args.length <= out_ordinals.length
+        requires trait_lifetime_args.length <= 4294967295u64
+        requires pos <= trait_lifetime_args.length
+        terminates?
+    {
+        transition pos < trait_lifetime_args.length {
+            true -> {
+                let ord: u32 = find_lifetime_ordinal(conformance_lifetime_params, trait_lifetime_args[pos]);
+                match ord == 4294967295u32 {
+                    true -> ConformanceBindOutcome { status: 2u8, ordinal_count: pos as u32 },
+                    false -> {
+                        out_ordinals[pos] = ord;
+                        walk(conformance_lifetime_params, trait_lifetime_args, out_ordinals, pos + 1u64)
+                    }
+                }
+            },
+            _ -> ConformanceBindOutcome {
+                    status: 0u8,
+                    ordinal_count: trait_lifetime_args.length as u32
+                }
+        }
+    }
+}
