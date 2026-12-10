@@ -6833,6 +6833,8 @@ public machine lower_sum_init(
             !vi.found -> |lcor|::fail_zero_d(ir, 191, pos),
             !|ldin|::check_sum_variant_inhabited(prog, vi, pos, ir) -> 0,
             vi.field_count == 0 && k_after == |lex|::TOK_SEMI -> emit_mc(v_i + 2, pid, vi.tag, pos, ir),
+            vi.field_count == 0 && k_after == |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, v_i + 2) == |lex|::TOK_RBRACE && |lcor|::tok_kind(ts, v_i + 3) == |lex|::TOK_SEMI ->
+                emit_mc(v_i + 4, pid, vi.tag, pos, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LPAREN ->
                 lower_sum_paren_fields(src, prog, mono, prov, ts, v_i + 2, pid, vi, pos, base, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LBRACE ->
