@@ -143,7 +143,7 @@ impl SourceSyntax {
         file: &source_files::LoadedSource,
         unit: Arc<RetainedSourceParse>,
     ) -> ParsedSourceSummary {
-        let summary = if let Some(retained_summary) = unit.summary() {
+        let mut summary = if let Some(retained_summary) = unit.summary() {
             ParsedSourceSummary {
                 source_id: file.source_id,
                 path: file.path.clone(),
@@ -172,6 +172,9 @@ impl SourceSyntax {
                 &parsed.syntax,
             )
         };
+        // The retained parse has its own syntax tree. Its handles become part
+        // of the assembled tree only when materialization relocates them.
+        summary.root_items.handles.clear();
         self.files.push(ParsedFile {
             id: summary.source_id,
             path: summary.path.clone(),

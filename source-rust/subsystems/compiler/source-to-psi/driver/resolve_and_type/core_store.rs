@@ -456,8 +456,8 @@ pub(super) fn source_selection_digest(
                         .collect()
                 } else if let Ok(parsed) = deferred.unit.parsed_unit() {
                     let unit_syntax = &parsed.syntax;
-                    source_items
-                        .handles
+                    parsed
+                        .root_items()
                         .iter()
                         .map(|&handle| encode_item_identity(unit_syntax, handle, Some(*id)))
                         .collect()
