@@ -1,0 +1,518 @@
+// 1:1 Omega port of `Copies` partition tracking, `path_overwrites_tag`,
+// and `ResultCases` join / payload exclusion from
+// `descriptors/replay/case_flow/{values.rs, result.rs}`.
+// Path segment encoding for compact 4-segment paths:
+// kind: 0 = Field(id), 1 = Case(id), 2 = FixedIndex(ord),
+//       3 = FixedRange(id), 4 = RuntimeIndex(id), 5 = AnyElement, 6 = Referent.
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data CompactPath [copy] {
+    len: u64;
+    segs: [PathSeg; 4];
+}
+
+public machine seg_field(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 0u64, id: id }
+}
+
+public machine seg_case(
+    id: u64
+) -> PathSeg {
+    PathSeg { kind: 1u64, id: id }
+}
+
+public machine seg_fixed_index(
+    ord: u64
+) -> PathSeg {
+    PathSeg { kind: 2u64, id: ord }
+}
+
+public machine seg_any_element(
+) -> PathSeg {
+    PathSeg { kind: 5u64, id: 0u64 }
+}
+
+public machine seg_referent(
+) -> PathSeg {
+    PathSeg { kind: 6u64, id: 0u64 }
+}
+
+public machine path_empty(
+) -> CompactPath
+    ensures result.len == 0u64
+{
+    let zero: PathSeg = PathSeg { kind: 0u64, id: 0u64 };
+    CompactPath { len: 0u64, segs: [zero, zero, zero, zero] }
+}
+
+public machine seg_eq(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine prefix_match_loop(
+    write: CompactPath,
+    subject: CompactPath,
+    idx: u64
+) -> bool
+    requires write.len <= 4u64
+    requires subject.len <= 4u64
+    requires idx <= subject.len
+    requires subject.len <= write.len
+    terminates by subject.len - idx
+{
+    transition (idx < subject.len) {
+        false -> true,
+        true -> {
+            transition (seg_eq(write.segs[idx], subject.segs[idx])) {
+                false -> false,
+                true -> prefix_match_loop(write, subject, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine seg_may_overlap(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    transition (seg_eq(a, b)) {
+        true -> true,
+        false -> {
+            let a_elem: bool = a.kind == 2u64 || a.kind == 3u64 || a.kind == 4u64 || a.kind == 5u64;
+            let b_elem: bool = b.kind == 2u64 || b.kind == 3u64 || b.kind == 4u64 || b.kind == 5u64;
+            transition (a_elem && b_elem) {
+                false -> false,
+                true -> {
+                    a.kind == 5u64 || b.kind == 5u64 || a.kind == 4u64 || b.kind == 4u64 || a.kind == 3u64 || b.kind == 3u64
+                }
+            }
+        }
+    }
+}
+
+machine paths_overlap_loop(
+    a: CompactPath,
+    b: CompactPath,
+    idx: u64
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+    requires idx <= 4u64
+    terminates by 4u64 - idx
+{
+    transition (idx < a.len) {
+        false -> true,
+        true -> {
+            transition (idx < b.len) {
+                false -> true,
+                true -> {
+                    transition (seg_may_overlap(a.segs[idx], b.segs[idx])) {
+                        false -> false,
+                        true -> paths_overlap_loop(a, b, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `values::path_overwrites_tag`: a store to a payload field
+// (`subject.Field(_)` or `subject.Case(_).Field(_)`) preserves the sum tag.
+public machine path_overwrites_tag(
+    write: CompactPath,
+    subject: CompactPath
+) -> bool
+    requires write.len <= 4u64
+    requires subject.len <= 4u64
+{
+    transition (subject.len < write.len) {
+        true -> {
+            transition (prefix_match_loop(write, subject, 0u64)) {
+                true -> {
+                    let tail0: PathSeg = write.segs[subject.len];
+                    transition (tail0.kind == 0u64) {
+                        true -> false,
+                        false -> {
+                            transition (tail0.kind == 1u64) {
+                                false -> paths_overlap_loop(write, subject, 0u64),
+                                true -> {
+                                    let next_idx: u64 = subject.len + 1u64;
+                                    transition (next_idx < write.len) {
+                                        false -> paths_overlap_loop(write, subject, 0u64),
+                                        true -> {
+                                            transition (write.segs[next_idx].kind == 0u64) {
+                                                true -> false,
+                                                false -> paths_overlap_loop(write, subject, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> paths_overlap_loop(write, subject, 0u64)
+            }
+        },
+        false -> paths_overlap_loop(write, subject, 0u64)
+    }
+}
+
+// Sorted partition table mirroring `Copies`.
+public data Copies [copy] {
+    len: u64;
+    groups: u64;
+    locs: [u64; 8];
+    labels: [u64; 8];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine copies_empty(
+) -> Copies
+    ensures result.len == 0u64
+{
+    Copies {
+        len: 0u64,
+        groups: 0u64,
+        locs: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        labels: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+// Partition isomorphism check mirroring `PartialEq for Copies`.
+// `paired` stores `target_label + 1` (0 = unpaired).
+machine copies_iso_loop(
+    a: Copies,
+    b: Copies,
+    idx: u64,
+    paired: [u64; 8]
+) -> bool
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+    requires a.len == b.len
+    requires idx <= a.len
+    terminates by a.len - idx
+{
+    transition (idx < a.len) {
+        false -> true,
+        true -> {
+            transition (a.locs[idx] == b.locs[idx]) {
+                false -> false,
+                true -> {
+                    let la: u64 = a.labels[idx];
+                    let lb: u64 = b.labels[idx];
+                    transition (la < 8u64 && lb < 8u64) {
+                        false -> false,
+                        true -> {
+                            let existing: u64 = paired[la];
+                            let want: u64 = lb + 1u64;
+                            transition (existing == 0u64) {
+                                true -> {
+                                    let next_p: [u64; 8] = set_u64_8(paired, la, want);
+                                    copies_iso_loop(a, b, idx + 1u64, next_p)
+                                },
+                                false -> {
+                                    transition (existing == want) {
+                                        true -> copies_iso_loop(a, b, idx + 1u64, paired),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copies_equal(
+    a: Copies,
+    b: Copies
+) -> bool
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+{
+    transition (a.groups == b.groups && a.len == b.len) {
+        false -> false,
+        true -> copies_iso_loop(a, b, 0u64, [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64])
+    }
+}
+
+// Two-pointer linear meet mirroring `Copies::meet`, returning raw matched
+// `(loc, combined_pair_key)` entries before singleton pruning.
+machine count_group_size(
+    labels: [u64; 8],
+    len: u64,
+    target: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= 8u64
+    requires idx <= len
+    requires acc <= idx
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> acc,
+        true -> {
+            transition (labels[idx] == target) {
+                true -> count_group_size(labels, len, target, idx + 1u64, acc + 1u64),
+                false -> count_group_size(labels, len, target, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+machine find_relabel(
+    seen: [u64; 8],
+    seen_len: u64,
+    key: u64,
+    idx: u64
+) -> u64
+    requires seen_len <= 8u64
+    requires idx <= seen_len
+    terminates by seen_len - idx
+{
+    transition (idx < seen_len) {
+        false -> seen_len,
+        true -> {
+            transition (seen[idx] == key) {
+                true -> idx,
+                false -> find_relabel(seen, seen_len, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine normalize_loop(
+    raw_locs: [u64; 8],
+    raw_labels: [u64; 8],
+    raw_len: u64,
+    idx: u64,
+    out_locs: [u64; 8],
+    out_labels: [u64; 8],
+    out_len: u64,
+    seen: [u64; 8],
+    seen_len: u64
+) -> Copies
+    requires raw_len <= 8u64
+    requires idx <= raw_len
+    requires out_len <= idx
+    requires seen_len <= out_len
+    ensures result.len <= 8u64
+    terminates by raw_len - idx
+{
+    transition (idx < raw_len) {
+        false -> Copies {
+                len: out_len,
+                groups: seen_len,
+                locs: out_locs,
+                labels: out_labels
+            },
+        true -> {
+            let lbl: u64 = raw_labels[idx];
+            let sz: u64 = count_group_size(raw_labels, raw_len, lbl, 0u64, 0u64);
+            transition (sz > 1u64) {
+                false -> normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, out_locs, out_labels, out_len, seen, seen_len),
+                true -> {
+                    let mapped: u64 = find_relabel(seen, seen_len, lbl, 0u64);
+                    let next_locs: [u64; 8] = set_u64_8(out_locs, out_len, raw_locs[idx]);
+                    let next_labels: [u64; 8] = set_u64_8(out_labels, out_len, mapped);
+                    transition (mapped == seen_len) {
+                        true -> {
+                            let next_seen: [u64; 8] = set_u64_8(seen, seen_len, lbl);
+                            normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, next_locs, next_labels, out_len + 1u64, next_seen, seen_len + 1u64)
+                        },
+                        false -> normalize_loop(raw_locs, raw_labels, raw_len, idx + 1u64, next_locs, next_labels, out_len + 1u64, seen, seen_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine meet_merge_loop(
+    a: Copies,
+    b: Copies,
+    i: u64,
+    j: u64,
+    raw_locs: [u64; 8],
+    raw_labels: [u64; 8],
+    raw_len: u64
+) -> Copies
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+    requires i <= a.len
+    requires j <= b.len
+    requires raw_len <= i
+    ensures result.len <= 8u64
+    terminates by 16u64 - i - j
+{
+    transition (i < a.len) {
+        false -> {
+            transition (raw_len < 2u64) {
+                true -> copies_empty(),
+                false ->
+                    normalize_loop(
+                        raw_locs,
+                        raw_labels,
+                        raw_len,
+                        0u64,
+                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                        0u64,
+                        [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                        0u64
+                    )
+            }
+        },
+        true -> {
+            transition (j < b.len) {
+                false -> {
+                    transition (raw_len < 2u64) {
+                        true -> copies_empty(),
+                        false ->
+                            normalize_loop(
+                                raw_locs,
+                                raw_labels,
+                                raw_len,
+                                0u64,
+                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                                0u64,
+                                [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+                                0u64
+                            )
+                    }
+                },
+                true -> {
+                    let la: u64 = a.locs[i];
+                    let lb: u64 = b.locs[j];
+                    transition (la < lb) {
+                        true -> meet_merge_loop(a, b, i + 1u64, j, raw_locs, raw_labels, raw_len),
+                        false -> {
+                            transition (la > lb) {
+                                true -> meet_merge_loop(a, b, i, j + 1u64, raw_locs, raw_labels, raw_len),
+                                false -> {
+                                    let l_a: u64 = a.labels[i];
+                                    let l_b: u64 = b.labels[j];
+                                    transition (l_a < 16u64 && l_b < 16u64) {
+                                        false -> copies_empty(),
+                                        true -> {
+                                            let pair_key: u64 = l_a * 16u64 + l_b;
+                                            let next_locs: [u64; 8] = set_u64_8(raw_locs, raw_len, la);
+                                            let next_labels: [u64; 8] = set_u64_8(raw_labels, raw_len, pair_key);
+                                            meet_merge_loop(a, b, i + 1u64, j + 1u64, next_locs, next_labels, raw_len + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copies_meet(
+    a: Copies,
+    b: Copies
+) -> Copies
+    requires a.len <= 8u64
+    requires b.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (a.len == 0u64 || b.len == 0u64) {
+        true -> copies_empty(),
+        false -> {
+            transition (copies_equal(a, b)) {
+                true -> a,
+                false ->
+                    meet_merge_loop(a, b, 0u64, 0u64, [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ResultCases` root-type check and case-bitmask join / payload exclusion.
+public data ResultCasesSummary [copy] {
+    root_type: u64;
+    active_case_mask: u64;
+    has_zeroed: bool;
+}
+
+public machine result_cases_join(
+    left: ResultCasesSummary,
+    right: ResultCasesSummary
+) -> ResultCasesSummary {
+    transition (left.root_type != right.root_type || left.root_type == 0u64) {
+        true -> ResultCasesSummary { root_type: 0u64, active_case_mask: 0u64, has_zeroed: false },
+        false -> {
+            let left_empty: bool = left.active_case_mask == 0u64 && !left.has_zeroed;
+            let right_empty: bool = right.active_case_mask == 0u64 && !right.has_zeroed;
+            transition (left_empty || right_empty) {
+                true -> ResultCasesSummary {
+                        root_type: left.root_type,
+                        active_case_mask: 0u64,
+                        has_zeroed: false
+                    },
+                false ->
+                    ResultCasesSummary {
+                        root_type: left.root_type,
+                        active_case_mask: left.active_case_mask | right.active_case_mask,
+                        has_zeroed: left.has_zeroed && right.has_zeroed
+                    }
+            }
+        }
+    }
+}
+
+public machine result_cases_excludes_case(
+    summary: ResultCasesSummary,
+    root_type: u64,
+    case_bit: u64
+) -> bool {
+    transition (summary.root_type != root_type || summary.active_case_mask == 0u64) {
+        true -> false,
+        false -> {
+            (summary.active_case_mask & case_bit) == 0u64
+        }
+    }
+}

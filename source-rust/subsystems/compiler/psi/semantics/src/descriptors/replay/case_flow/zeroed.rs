@@ -51,14 +51,17 @@ impl ZeroedSubtree {
     }
 
     pub(crate) fn excludes_tag(&self, rel_path: &[DescriptorPathSegment]) -> bool {
-        self.excluded
-            .iter()
-            .any(|write| values::path_overwrites_tag(write, rel_path))
+        !self.excluded.is_empty()
+            && self
+                .excluded
+                .iter()
+                .any(|write| values::path_overwrites_tag(write, rel_path))
     }
 
     /// True if adding `rel_write` would leave `self` unchanged.
     pub(crate) fn write_is_noop(&self, rel_write: &[DescriptorPathSegment]) -> bool {
-        !rel_write.is_empty()
+        !self.excluded.is_empty()
+            && !rel_write.is_empty()
             && !matches!(rel_write, [DescriptorPathSegment::AnyElement])
             && self
                 .excluded
@@ -72,6 +75,12 @@ impl ZeroedSubtree {
     pub(crate) fn exclude_write(&self, rel_write: &[DescriptorPathSegment]) -> Option<Self> {
         if rel_write.is_empty() || matches!(rel_write, [DescriptorPathSegment::AnyElement]) {
             return None;
+        }
+        if self.excluded.is_empty() {
+            return Some(Self {
+                structural_type: self.structural_type,
+                excluded: Arc::from([rel_write.to_vec()]),
+            });
         }
         if self
             .excluded
@@ -151,6 +160,9 @@ impl ZeroedSubtree {
         let sub_type = zeroed_tip(types.clone(), self.structural_type, rel)?;
         if !values::contains_case(types, sub_type, &mut Vec::new(), &mut Vec::new()) {
             return None;
+        }
+        if self.excluded.is_empty() {
+            return Some(Self::fresh(sub_type));
         }
         let mut next = Vec::new();
         for existing in self.excluded.iter() {
@@ -246,8 +258,10 @@ fn path_covers(broad: &[DescriptorPathSegment], narrow: &[DescriptorPathSegment]
 }
 
 fn compact_exclusions(paths: &mut Vec<Vec<DescriptorPathSegment>>) -> Option<()> {
-    paths.sort();
-    paths.dedup();
+    if paths.len() > 1 {
+        paths.sort();
+        paths.dedup();
+    }
     if paths.len() <= MAX_EXCLUDED_PATHS {
         return Some(());
     }

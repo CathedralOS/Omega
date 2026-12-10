@@ -86,6 +86,14 @@ impl ResultCases {
             self.zeroed.clear();
             return;
         }
+        if self.facts.is_empty() && self.zeroed.is_empty() {
+            return;
+        }
+        if other.facts.is_empty() && other.zeroed.is_empty() {
+            self.facts.clear();
+            self.zeroed.clear();
+            return;
+        }
         let mut joined_facts = BTreeMap::new();
         for (path, left_cases) in &self.facts {
             if let Some(right_cases) = other.facts.get(path) {
@@ -173,25 +181,29 @@ impl ResultCases {
             return None;
         }
         let storage = replay.canonical_storage(machine, state, result, None)?;
+        let mut subject = result.clone();
+        let result_base = result.path.len();
+        let mut destination = storage.clone();
+        let storage_base = storage.path.len();
         for (path, subtree) in &self.zeroed {
-            let mut subject = result.clone();
+            subject.path.truncate(result_base);
             subject.path.extend_from_slice(path);
             if machine.location_type_indexed(&replay.type_index, &subject, None)
                 != Some(subtree.structural_type)
             {
                 return None;
             }
-            let mut destination = storage.clone();
+            destination.path.truncate(storage_base);
             destination.path.extend_from_slice(path);
             if state.cases.zeroed.get(&destination) != Some(subtree) {
                 Arc::make_mut(&mut state.cases)
                     .zeroed
-                    .insert(destination, subtree.clone());
+                    .insert(destination.clone(), subtree.clone());
             }
         }
         let mut entries = Vec::with_capacity(self.facts.len());
         for (path, active) in &self.facts {
-            let mut subject = result.clone();
+            subject.path.truncate(result_base);
             subject.path.extend_from_slice(path);
             active.for_each_try(|case| {
                 valid_subject(
@@ -203,10 +215,10 @@ impl ResultCases {
                     },
                 )
             })?;
-            let mut destination = storage.clone();
+            destination.path.truncate(storage_base);
             destination.path.extend_from_slice(path);
             if state.cases.facts.get(&destination) != Some(active) {
-                entries.push((destination, active.clone()));
+                entries.push((destination.clone(), active.clone()));
             }
         }
         if !entries.is_empty() {
