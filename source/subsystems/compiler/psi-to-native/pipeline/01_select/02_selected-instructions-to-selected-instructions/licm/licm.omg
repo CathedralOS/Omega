@@ -1,0 +1,553 @@
+// Loop-Invariant Code Motion (LICM) core algorithms:
+// target-aware vector/GPR register pressure budgets, iterative bitset
+// dominators, natural loop discovery, load-hoisting safety rules across
+// pointer root classes, and dense-bitset loop liveness peak estimation.
+// Mirrors `selected_rewrites/vector_promotion/licm.rs`.
+
+public const MAX_HOISTED_PER_LOOP: u64 = 16u64;
+public const MAX_HOISTED_VEC_LOADS_PER_LOOP: u64 = 16u64;
+public const MAX_HOISTED_SCALAR_LOADS_AARCH64: u64 = 8u64;
+public const MAX_HOISTED_SCALAR_LOADS_X86_64: u64 = 6u64;
+public const VEC_PRESSURE_RESERVE: u64 = 4u64;
+public const GPR_PRESSURE_RESERVE: u64 = 6u64;
+public const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: u64 = 2u64;
+public const ALL_BITS_U64: u64 = 18446744073709551615u64;
+
+public const ROOT_READ_ONLY_STATIC: u8 = 0u8;
+public const ROOT_STRUCTURAL_SHARED: u8 = 1u8;
+public const ROOT_STRUCTURAL_OWNED: u8 = 2u8;
+public const ROOT_STRUCTURAL_MUTABLE: u8 = 3u8;
+public const ROOT_LOCAL: u8 = 4u8;
+public const ROOT_INCOMING: u8 = 5u8;
+public const ROOT_EXTERNAL: u8 = 6u8;
+
+public data BlockLivenessBits [copy] {
+    uses: u64;
+    defs: u64;
+    params: u64;
+    edge_out_uses: u64;
+    exit_live: u64;
+    succ_mask: u64;
+}
+
+public machine sat_sub(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a - b,
+        _ -> 0u64
+    }
+}
+
+public machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine compute_vec_headroom(
+    allocatable_vecs: u64,
+    peak_live_vecs: u64
+) -> u64 {
+    let after_reserve: u64 = sat_sub(allocatable_vecs, VEC_PRESSURE_RESERVE);
+    min_u64(sat_sub(after_reserve, peak_live_vecs), MAX_HOISTED_VEC_LOADS_PER_LOOP)
+}
+
+public machine compute_gpr_pressure_budget(
+    allocatable_gprs: u64,
+    peak_live_gprs: u64
+) -> u64 {
+    sat_sub(sat_sub(allocatable_gprs, GPR_PRESSURE_RESERVE), peak_live_gprs)
+}
+
+public machine compute_gpr_headroom(
+    allocatable_gprs: u64,
+    gpr_pressure_budget: u64
+) -> u64 {
+    let cap: u64 = match allocatable_gprs >= 24u64 {
+        true -> MAX_HOISTED_SCALAR_LOADS_AARCH64,
+        _ -> MAX_HOISTED_SCALAR_LOADS_X86_64
+    };
+    min_u64(gpr_pressure_budget, cap)
+}
+
+public machine gpr_hoist_allowed(
+    defines_gpr: bool,
+    is_ephemeral_vec_gpr: bool,
+    is_cheap_imm_op: bool,
+    hoisted_gpr_count: u64,
+    gpr_pressure_budget: u64
+) -> bool {
+    match !defines_gpr || is_ephemeral_vec_gpr {
+        true -> true,
+        _ ->
+            match is_cheap_imm_op {
+                true -> gpr_pressure_budget > CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE && hoisted_gpr_count < gpr_pressure_budget - CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE,
+                _ -> hoisted_gpr_count < gpr_pressure_budget
+            }
+    }
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+public machine popcount_u64(
+    x: u64
+) -> u64 {
+    count_bits(x, 0u64, 64u64)
+
+    machine count_bits(
+        val: u64,
+        acc: u64,
+        rem: u64
+    ) -> u64
+        requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next_acc: u64 = match (val & 1u64) != 0u64 {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_bits(val >> 1u64, next_acc, rem - 1u64)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `licm.rs::dominates`.
+public machine dominates(
+    doms: @[u64],
+    a: u64,
+    b: u64
+) -> bool
+    requires a < 64u64 && b < doms.length
+{
+    (doms[b] & bit_u64(a)) != 0u64
+}
+
+// Iterative dominator bitsets for up to 64 blocks.
+// `preds_mask[b]` has bit `p` set iff `p -> b` is a CFG edge.
+// Mirrors `licm.rs::compute_dominators`.
+public machine compute_dominators(
+    preds_mask: @[u64],
+    num_blocks: u64,
+    entry_idx: u64,
+    out_doms: @mutable [u64]
+)
+    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= out_doms.length && (num_blocks == 0u64 || entry_idx < num_blocks)
+{
+    match num_blocks == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let all_mask: u64 = match num_blocks == 64u64 {
+                true -> 18446744073709551615u64,
+                _ -> {
+                    let b: u64 = bit_u64(num_blocks);
+                    match b > 0u64 {
+                        true -> b - 1u64,
+                        _ -> 0u64
+                    }
+                }
+            };
+            init_doms(num_blocks, entry_idx, all_mask, out_doms, 0u64);
+            iterate(preds_mask, num_blocks, entry_idx, all_mask, out_doms, num_blocks);
+        }
+    }
+
+    machine init_doms(
+        n: u64,
+        entry_idx: u64,
+        all_mask: u64,
+        out_doms: @mutable [u64],
+        i: u64
+    )
+        requires n <= 64u64 && n <= out_doms.length && i <= n && entry_idx < n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                out_doms[i] = match i == entry_idx {
+                    true -> bit_u64(entry_idx),
+                    _ -> all_mask
+                };
+                init_doms(n, entry_idx, all_mask, out_doms, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine intersect_preds(
+        pmask: u64,
+        n: u64,
+        doms: @[u64],
+        p: u64,
+        acc: u64,
+        any_pred: bool
+    ) -> u64
+        requires n <= 64u64 && n <= doms.length && p <= n
+        terminates by n - p
+    {
+        transition p < n {
+            true ->
+                match (pmask & bit_u64(p)) != 0u64 {
+                    true -> {
+                        let next_acc: u64 = match any_pred {
+                            true -> acc & doms[p],
+                            _ -> doms[p]
+                        };
+                        intersect_preds(pmask, n, doms, p + 1u64, next_acc, true)
+                    },
+                    _ -> intersect_preds(pmask, n, doms, p + 1u64, acc, any_pred)
+                },
+            _ -> acc
+        }
+    }
+
+    machine pass_once(
+        preds_mask: @[u64],
+        n: u64,
+        entry_idx: u64,
+        all_mask: u64,
+        out_doms: @mutable [u64],
+        b: u64,
+        changed: bool
+    ) -> bool
+        requires n <= 64u64 && n <= preds_mask.length && n <= out_doms.length && b <= n
+        terminates by n - b
+    {
+        transition b < n {
+            true ->
+                match b == entry_idx || preds_mask[b] == 0u64 {
+                    true -> pass_once(preds_mask, n, entry_idx, all_mask, out_doms, b + 1u64, changed),
+                    _ -> {
+                        let inter: u64 = intersect_preds(preds_mask[b], n, @out_doms[..], 0u64, all_mask, false);
+                        let new_dom: u64 = inter | bit_u64(b);
+                        let did_change: bool = new_dom != out_doms[b];
+                        out_doms[b] = new_dom;
+                        pass_once(preds_mask, n, entry_idx, all_mask, out_doms, b + 1u64, changed || did_change)
+                    }
+                },
+            _ -> changed
+        }
+    }
+
+    machine iterate(
+        preds_mask: @[u64],
+        n: u64,
+        entry_idx: u64,
+        all_mask: u64,
+        out_doms: @mutable [u64],
+        rem: u64
+    )
+        requires n <= 64u64 && n <= preds_mask.length && n <= out_doms.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match pass_once(preds_mask, n, entry_idx, all_mask, out_doms, 0u64, false) {
+                    true -> iterate(preds_mask, n, entry_idx, all_mask, out_doms, rem - 1u64),
+                    _ -> {
+                    }
+                },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Natural loop body bitmask for header `header` from all back-edge sources.
+// Mirrors lines 985..1007 of `licm.rs`.
+public machine collect_natural_loop_body(
+    preds_mask: @[u64],
+    doms: @[u64],
+    num_blocks: u64,
+    header: u64
+) -> u64
+    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= doms.length && header < num_blocks
+{
+    let seed: u64 = find_back_sources(preds_mask[header], doms, num_blocks, header, 0u64, 0u64);
+    match seed == 0u64 {
+        true -> 0u64,
+        _ -> expand(preds_mask, num_blocks, bit_u64(header), seed, num_blocks)
+    }
+
+    machine find_back_sources(
+        header_preds: u64,
+        doms: @[u64],
+        n: u64,
+        header: u64,
+        p: u64,
+        acc: u64
+    ) -> u64
+        requires n <= 64u64 && n <= doms.length && header < n && p <= n
+        terminates by n - p
+    {
+        transition p < n {
+            true -> {
+                let next_acc: u64 = match (header_preds & bit_u64(p)) != 0u64 && dominates(doms, header, p) {
+                    true -> acc | bit_u64(p),
+                    _ -> acc
+                };
+                find_back_sources(header_preds, doms, n, header, p + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine collect_frontier_preds(
+        preds_mask: @[u64],
+        n: u64,
+        frontier: u64,
+        u: u64,
+        acc: u64
+    ) -> u64
+        requires n <= 64u64 && n <= preds_mask.length && u <= n
+        terminates by n - u
+    {
+        transition u < n {
+            true -> {
+                let next_acc: u64 = match (frontier & bit_u64(u)) != 0u64 {
+                    true -> acc | preds_mask[u],
+                    _ -> acc
+                };
+                collect_frontier_preds(preds_mask, n, frontier, u + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine expand(
+        preds_mask: @[u64],
+        n: u64,
+        body: u64,
+        frontier: u64,
+        rem: u64
+    ) -> u64
+        requires n <= 64u64 && n <= preds_mask.length
+        terminates by rem
+    {
+        transition rem > 0u64 && frontier != 0u64 {
+            true -> {
+                let added: u64 = frontier & (body ^ ALL_BITS_U64);
+                let next_body: u64 = body | added;
+                let next_frontier: u64 = collect_frontier_preds(preds_mask, n, added, 0u64, 0u64) & (next_body ^ ALL_BITS_U64);
+                expand(preds_mask, n, next_body, next_frontier, rem - 1u64)
+            },
+            _ -> body
+        }
+    }
+}
+
+// Mirrors the scalar/vector invariant load safety matrix in `hoist_loop_invariants`.
+public machine is_load_safe_to_hoist(
+    root_kind: u8,
+    base_off: u32,
+    byte_offset: u32,
+    load_width: u32,
+    slot_size: u64,
+    is_scalar: bool,
+    is_view_place: bool,
+    has_any_write: bool,
+    has_unknown_write: bool,
+    place_written: bool,
+    descriptor_written: bool,
+    place_escaped: bool,
+    header_prefix_non_trapping: bool
+) -> bool {
+    let total64: u64 = (base_off as u64) + (byte_offset as u64);
+    let total_ok: bool = total64 <= 4294967295u64;
+    match !total_ok {
+        true -> false,
+        _ ->
+            match root_kind == ROOT_READ_ONLY_STATIC {
+                true -> true,
+                _ ->
+                    match has_unknown_write {
+                        true -> false,
+                        _ ->
+                            match root_kind == ROOT_STRUCTURAL_SHARED || root_kind == ROOT_STRUCTURAL_OWNED || root_kind == ROOT_STRUCTURAL_MUTABLE {
+                                true -> {
+                                    let view_desc_ok: bool = is_scalar && load_width == 8u32 && is_view_place && (total64 == 0u64 || total64 == 8u64)
+                                        && !descriptor_written;
+                                    match view_desc_ok {
+                                        true -> true,
+                                        _ ->
+                                            match root_kind == ROOT_STRUCTURAL_SHARED {
+                                                true -> !place_written,
+                                                _ -> root_kind == ROOT_STRUCTURAL_OWNED && !place_escaped && !place_written
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    match root_kind == ROOT_LOCAL {
+                                        true -> !place_escaped && !place_written && total64 + (load_width as u64) <= slot_size,
+                                        _ ->
+                                            match root_kind == ROOT_INCOMING {
+                                                true ->
+                                                    !place_escaped && !place_written && (header_prefix_non_trapping || (is_scalar && total64 + (load_width as u64) <= 8u64)),
+                                                _ -> root_kind == ROOT_EXTERNAL && !has_any_write && header_prefix_non_trapping
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors dense-bitset backward liveness fixed point in `compute_loop_peak_class_live`.
+// Returns peak live register count across all loop block exits/entries.
+public machine compute_loop_peak_live_bits(
+    blocks: @[BlockLivenessBits],
+    n: u64,
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> u64
+    requires n <= 64u64 && n <=
+    blocks.length && n <= live_in.length && n <= live_out.length
+{
+    init_sets(blocks, n, live_in, live_out, 0u64);
+    iterate(blocks, n, live_in, live_out, n + 1u64);
+    scan_peak(@live_in[..], @live_out[..], n, 0u64, 0u64)
+
+    machine init_sets(
+        blocks: @[BlockLivenessBits],
+        n: u64,
+        live_in: @mutable [u64],
+        live_out: @mutable [u64],
+        i: u64
+    )
+        requires n <=
+        blocks.length && n <= live_in.length && n <= live_out.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                live_in[i] = 0u64;
+                live_out[i] = blocks[i].exit_live;
+                init_sets(blocks, n, live_in, live_out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine union_succs(
+        blocks: @[BlockLivenessBits],
+        live_in: @[u64],
+        succ_mask: u64,
+        n: u64,
+        s: u64,
+        acc: u64
+    ) -> u64
+        requires n <= 64u64 && n <=
+        blocks.length && n <= live_in.length && s <= n
+        terminates by n - s
+    {
+        transition s < n {
+            true -> {
+                let next_acc: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
+                    true -> acc | (live_in[s] & (blocks[s].params ^ ALL_BITS_U64)),
+                    _ -> acc
+                };
+                union_succs(blocks, live_in, succ_mask, n, s + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine pass_rev(
+        blocks: @[BlockLivenessBits],
+        n: u64,
+        live_in: @mutable [u64],
+        live_out: @mutable [u64],
+        rem: u64,
+        changed: bool
+    ) -> bool
+        requires n <= 64u64 && n <=
+        blocks.length && n <= live_in.length && n <= live_out.length && rem <= n
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let b: u64 = rem - 1u64;
+                let row: BlockLivenessBits = blocks[b];
+                let from_succs: u64 = union_succs(blocks, @live_in[..], row.succ_mask, n, 0u64, row.exit_live);
+                let out_bits: u64 = from_succs | row.edge_out_uses;
+                let in_bits: u64 = row.uses | (out_bits & (row.defs ^ ALL_BITS_U64));
+                let did_change: bool = out_bits != live_out[b] || in_bits != live_in[b];
+                live_out[b] = out_bits;
+                live_in[b] = in_bits;
+                pass_rev(blocks, n, live_in, live_out, b, changed || did_change)
+            },
+            _ -> changed
+        }
+    }
+
+    machine iterate(
+        blocks: @[BlockLivenessBits],
+        n: u64,
+        live_in: @mutable [u64],
+        live_out: @mutable [u64],
+        rem: u64
+    )
+        requires n <= 64u64 && n <=
+        blocks.length && n <= live_in.length && n <= live_out.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match pass_rev(blocks, n, live_in, live_out, n, false) {
+                    true -> iterate(blocks, n, live_in, live_out, rem - 1u64),
+                    _ -> {
+                    }
+                },
+            _ -> {
+            }
+        }
+    }
+
+    machine scan_peak(
+        live_in: @[u64],
+        live_out: @[u64],
+        n: u64,
+        i: u64,
+        peak: u64
+    ) -> u64
+        requires n <= live_in.length && n <= live_out.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let p1: u64 = max_u64(peak, popcount_u64(live_in[i]));
+                let p2: u64 = max_u64(p1, popcount_u64(live_out[i]));
+                scan_peak(live_in, live_out, n, i + 1u64, p2)
+            },
+            _ -> peak
+        }
+    }
+}

@@ -1,9 +1,108 @@
 use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
+use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
 use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
+
+/// Generation-stamped dense map keyed by `VirtualRegisterId`, tracking live
+/// entry count for O(1) fixed-point convergence checks.
+#[derive(Clone)]
+pub(super) struct VregStampMap<V> {
+    inner: StampMap<V>,
+    len: usize,
+}
+
+impl<V> VregStampMap<V> {
+    fn new() -> Self {
+        Self {
+            inner: StampMap::new(),
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&self, key: &VirtualRegisterId) -> Option<&V> {
+        self.inner.get(key.0)
+    }
+
+    #[inline]
+    fn insert(&mut self, key: VirtualRegisterId, value: V) {
+        if self.inner.insert(key.0, value).is_none() {
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+}
+
+/// Compact linear set for small local/incoming slot sets (typically 0..8 items).
+pub(super) struct SmallSet<T> {
+    items: Vec<T>,
+}
+
+impl<T: Eq> SmallSet<T> {
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    #[inline]
+    fn insert(&mut self, item: T) {
+        if !self.items.contains(&item) {
+            self.items.push(item);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, item: &T) -> bool {
+        self.items.contains(item)
+    }
+}
+
+/// Compact linear map for tiny per-loop CSE tables (capped at 8..16 entries).
+struct SmallMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K: Eq, V> SmallMap<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find_map(|(k, v)| (k == key).then_some(v))
+    }
+
+    #[inline]
+    fn contains_key(&self, key: &K) -> bool {
+        self.entries.iter().any(|(k, _)| k == key)
+    }
+
+    #[inline]
+    fn insert(&mut self, key: K, value: V) {
+        if let Some((_, existing)) = self.entries.iter_mut().find(|(k, _)| k == &key) {
+            *existing = value;
+        } else {
+            self.entries.push((key, value));
+        }
+    }
+
+    #[inline]
+    fn insert_if_absent(&mut self, key: K, value: V) {
+        if !self.contains_key(&key) {
+            self.entries.push((key, value));
+        }
+    }
+}
 
 const MAX_HOISTED_PER_LOOP: usize = 16;
 const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
@@ -127,9 +226,9 @@ pub(super) enum LicmPtrRoot {
 }
 
 pub(super) struct PtrOriginInfo {
-    pub(super) origins: HashMap<VirtualRegisterId, (LicmPtrRoot, u32)>,
-    pub(super) escaped_locals: HashSet<LocalStorageSlotId>,
-    pub(super) escaped_incoming: HashSet<(u32, u32)>,
+    pub(super) origins: VregStampMap<(LicmPtrRoot, u32)>,
+    pub(super) escaped_locals: SmallSet<LocalStorageSlotId>,
+    pub(super) escaped_incoming: SmallSet<(u32, u32)>,
     pub(super) escaped_owned_params: Vec<PlaceId>,
     /// Canonical function-level pointer register for each `StructuralParam` place
     /// (either its entry `StructuralParameter` vreg or its `Incoming` `Load64` vreg),
@@ -154,7 +253,7 @@ fn push_unique_place(places: &mut Vec<PlaceId>, place: PlaceId) {
 
 pub(super) fn build_pointer_origins(
     function: &SelectedFunction,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> PtrOriginInfo {
     let mut param_access_by_place: Vec<(PlaceId, StructuralAccess)> = Vec::new();
     let mut stack_by_value_places: Vec<PlaceId> = Vec::new();
@@ -179,13 +278,13 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    let vreg_origins: HashMap<VirtualRegisterId, VirtualRegisterOrigin> = function
-        .virtual_registers
-        .iter()
-        .map(|r| (r.id, r.origin))
-        .collect();
+    let mut vreg_origins: StampMap<VirtualRegisterOrigin> =
+        StampMap::with_capacity(function.virtual_registers.len());
+    for r in &function.virtual_registers {
+        vreg_origins.insert(r.id.0, r.origin);
+    }
 
-    let mut origins: HashMap<VirtualRegisterId, (LicmPtrRoot, u32)> = HashMap::new();
+    let mut origins: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
     let mut param_root_vreg: Vec<(PlaceId, VirtualRegisterId, Option<usize>)> = Vec::new();
     for r in &function.virtual_registers {
         match r.origin {
@@ -211,7 +310,8 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    let mut incoming_addr_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    let mut incoming_addr_vregs = StampSet::new();
+    let mut any_incoming_addr = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::ImageAddress {
@@ -220,7 +320,7 @@ pub(super) fn build_pointer_origins(
                 && !inst.operands.is_empty()
             {
                 let dst = inst.operands[0].virtual_register;
-                if !multi_def_vregs.contains(&dst) {
+                if !is_multi_def(dst) {
                     origins.insert(dst, (LicmPtrRoot::ReadOnlyStatic { operation, place }, 0));
                 }
                 continue;
@@ -229,7 +329,7 @@ pub(super) fn build_pointer_origins(
                 && !inst.operands.is_empty()
             {
                 let dst = inst.operands[0].virtual_register;
-                if multi_def_vregs.contains(&dst) {
+                if is_multi_def(dst) {
                     continue;
                 }
                 match slot {
@@ -241,13 +341,14 @@ pub(super) fn build_pointer_origins(
                         abi_stack_byte_offset,
                     } => {
                         if byte_offset == 0 {
-                            incoming_addr_vregs.insert(dst);
+                            incoming_addr_vregs.insert(dst.0);
+                            any_incoming_addr = true;
                         }
                         if let Some(VirtualRegisterOrigin::AbiTransport {
                             place,
                             byte_offset: 0,
                             ..
-                        }) = vreg_origins.get(&dst).copied()
+                        }) = vreg_origins.get(dst.0).copied()
                             && stack_by_value_places.contains(&place)
                             && let Some(access) = lookup_place_access(&param_access_by_place, place)
                         {
@@ -274,20 +375,20 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    if !incoming_addr_vregs.is_empty() {
+    if any_incoming_addr {
         for (b_idx, block) in function.blocks.iter().enumerate() {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::Load64 { byte_offset: 0 } = inst.kind
                     && inst.operands.len() == 2
-                    && incoming_addr_vregs.contains(&inst.operands[0].virtual_register)
+                    && incoming_addr_vregs.contains(inst.operands[0].virtual_register.0)
                 {
                     let dst = inst.operands[1].virtual_register;
-                    if !multi_def_vregs.contains(&dst)
+                    if !is_multi_def(dst)
                         && let Some(VirtualRegisterOrigin::AbiTransport {
                             place,
                             byte_offset: 0,
                             ..
-                        }) = vreg_origins.get(&dst).copied()
+                        }) = vreg_origins.get(dst.0).copied()
                         && !stack_by_value_places.contains(&place)
                         && let Some(access) = lookup_place_access(&param_access_by_place, place)
                     {
@@ -310,7 +411,7 @@ pub(super) fn build_pointer_origins(
                 match inst.kind {
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst)
+                        if !is_multi_def(dst)
                             && let Some(&orig) = origins.get(&inst.operands[0].virtual_register)
                         {
                             origins.insert(dst, orig);
@@ -320,7 +421,7 @@ pub(super) fn build_pointer_origins(
                         if inst.operands.len() == 2 =>
                     {
                         let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst)
+                        if !is_multi_def(dst)
                             && let Some(&(root, off)) =
                                 origins.get(&inst.operands[0].virtual_register)
                             && let Some(sum) = off.checked_add(byte_offset)
@@ -337,12 +438,12 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    let mut escaped_locals: HashSet<LocalStorageSlotId> = HashSet::new();
-    let mut escaped_incoming: HashSet<(u32, u32)> = HashSet::new();
+    let mut escaped_locals: SmallSet<LocalStorageSlotId> = SmallSet::new();
+    let mut escaped_incoming: SmallSet<(u32, u32)> = SmallSet::new();
     let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
     let mark_escaped = |root: LicmPtrRoot,
-                        escaped_locals: &mut HashSet<LocalStorageSlotId>,
-                        escaped_incoming: &mut HashSet<(u32, u32)>,
+                        escaped_locals: &mut SmallSet<LocalStorageSlotId>,
+                        escaped_incoming: &mut SmallSet<(u32, u32)>,
                         escaped_owned_params: &mut Vec<PlaceId>| {
         match root {
             LicmPtrRoot::Local(s) => {
@@ -425,26 +526,26 @@ pub(super) fn build_pointer_origins(
 struct LoopWriteSummary {
     has_any_write: bool,
     has_unknown_write: bool,
-    written_locals: HashSet<LocalStorageSlotId>,
-    written_incoming: HashSet<(u32, u32)>,
+    written_locals: SmallSet<LocalStorageSlotId>,
+    written_incoming: SmallSet<(u32, u32)>,
     written_places: Vec<PlaceId>,
     written_descriptor_places: Vec<PlaceId>,
 }
 
 fn analyze_loop_writes(
     function: &SelectedFunction,
-    loop_blocks: &HashSet<usize>,
-    loop_ptr_origins: &HashMap<VirtualRegisterId, (LicmPtrRoot, u32)>,
+    ordered_loop_blocks: &[usize],
+    loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
 ) -> LoopWriteSummary {
     let mut summary = LoopWriteSummary {
         has_any_write: false,
         has_unknown_write: false,
-        written_locals: HashSet::new(),
-        written_incoming: HashSet::new(),
+        written_locals: SmallSet::new(),
+        written_incoming: SmallSet::new(),
         written_places: Vec::new(),
         written_descriptor_places: Vec::new(),
     };
-    let mut loop_inst_ids: HashSet<SelectedInstructionId> = HashSet::new();
+    let mut loop_inst_ids = StampSet::new();
 
     let record_ptr_write = |ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
         summary.has_any_write = true;
@@ -470,9 +571,9 @@ fn analyze_loop_writes(
         }
     };
 
-    for &b in loop_blocks {
+    for &b in ordered_loop_blocks {
         for inst in &function.blocks[b].instructions {
-            loop_inst_ids.insert(inst.id);
+            loop_inst_ids.insert(inst.id.0);
             if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                 summary.has_any_write = true;
                 match slot {
@@ -534,7 +635,7 @@ fn analyze_loop_writes(
     }
 
     for access in &function.memory_accesses {
-        if !loop_inst_ids.contains(&access.instruction) {
+        if !loop_inst_ids.contains(access.instruction.0) {
             continue;
         }
         match access.role {
@@ -578,33 +679,64 @@ fn analyze_loop_writes(
     summary
 }
 
+#[inline]
+fn bit_set(bits: &mut [u64], idx: usize) {
+    bits[idx / 64] |= 1u64 << (idx % 64);
+}
+
+#[inline]
+fn bit_clear(bits: &mut [u64], idx: usize) {
+    bits[idx / 64] &= !(1u64 << (idx % 64));
+}
+
+#[inline]
+fn bit_test(bits: &[u64], idx: usize) -> bool {
+    (bits[idx / 64] & (1u64 << (idx % 64))) != 0
+}
+
+#[inline]
+fn bit_count(bits: &[u64]) -> usize {
+    bits.iter().map(|w| w.count_ones() as usize).sum()
+}
+
 /// Computes the peak number of simultaneously live `class_vregs` virtual registers
-/// across all instructions in `loop_blocks`.
-fn compute_loop_peak_vec_live(
+/// across all instructions in `ordered` using dense bitsets.
+#[allow(clippy::too_many_arguments)]
+fn compute_loop_peak_class_live(
     function: &SelectedFunction,
     header: usize,
-    loop_blocks: &HashSet<usize>,
+    in_loop: &[bool],
+    ordered: &[usize],
     doms: &[Vec<u64>],
     succs: &[Vec<usize>],
-    block_index_by_id: &HashMap<SelectedBlockId, usize>,
-    vec_vregs: &HashSet<VirtualRegisterId>,
+    block_index_by_id: &StampMap<usize>,
+    class_vreg_ordinal: &StampMap<usize>,
+    num_class_vregs: usize,
 ) -> usize {
-    if vec_vregs.is_empty() {
+    if num_class_vregs == 0 || ordered.is_empty() {
         return 0;
     }
 
-    // Track where each vreg in `vec_vregs` is defined so outside-loop temporaries
+    let num_blocks = function.blocks.len();
+    let local_count = ordered.len();
+    let words = num_class_vregs.div_ceil(64);
+    let mut block_to_local = vec![usize::MAX; num_blocks];
+    for (loc, &b) in ordered.iter().enumerate() {
+        block_to_local[b] = loc;
+    }
+
+    // Track where each vreg in `class_vreg_ordinal` is defined so outside-loop temporaries
     // (defined in exit/tail blocks that do not dominate the loop) are not spuriously
     // marked live-out of the loop.
-    let mut vreg_def_blocks: HashMap<VirtualRegisterId, Vec<usize>> = HashMap::new();
+    let mut vreg_def_blocks: Vec<Vec<usize>> = vec![Vec::new(); num_class_vregs];
     for r in &function.virtual_registers {
-        if !vec_vregs.contains(&r.id) {
+        let Some(&ord) = class_vreg_ordinal.get(r.id.0) else {
             continue;
-        }
+        };
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(&block)
+            && let Some(&b_idx) = block_index_by_id.get(block.0)
         {
-            vreg_def_blocks.entry(r.id).or_default().push(b_idx);
+            vreg_def_blocks[ord].push(b_idx);
         }
     }
     for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -613,40 +745,41 @@ fn compute_loop_peak_vec_live(
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) && vec_vregs.contains(&op.virtual_register)
+                ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    vreg_def_blocks
-                        .entry(op.virtual_register)
-                        .or_default()
-                        .push(b_idx);
+                    vreg_def_blocks[ord].push(b_idx);
                 }
             }
         }
     }
-    let may_be_live_out = |vreg: VirtualRegisterId| -> bool {
-        match vreg_def_blocks.get(&vreg) {
-            // Entry/structural parameters with no explicit block def are live from entry.
-            None => true,
-            Some(defs) => defs
+    let may_be_live_out = |ord: usize| -> bool {
+        let defs = &vreg_def_blocks[ord];
+        // Entry/structural parameters with no explicit block def are live from entry.
+        defs.is_empty()
+            || defs
                 .iter()
-                .any(|&db| loop_blocks.contains(&db) || dominates(doms, db, header)),
-        }
+                .any(|&db| in_loop[db] || dominates(doms, db, header))
     };
 
     // Only blocks reachable after exiting the loop can keep values live-out of the loop.
     // Scanning preheader/entry blocks would falsely mark preheader-only values live-out.
-    let mut exit_reachable: HashSet<usize> = HashSet::new();
+    let mut exit_seen = vec![false; num_blocks];
+    let mut exit_reachable: Vec<usize> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
-    for &b in loop_blocks {
+    for &b in ordered {
         for &s in &succs[b] {
-            if !loop_blocks.contains(&s) && exit_reachable.insert(s) {
+            if !in_loop[s] && !exit_seen[s] {
+                exit_seen[s] = true;
+                exit_reachable.push(s);
                 worklist.push(s);
             }
         }
     }
     while let Some(u) = worklist.pop() {
         for &v in &succs[u] {
-            if !loop_blocks.contains(&v) && exit_reachable.insert(v) {
+            if !in_loop[v] && !exit_seen[v] {
+                exit_seen[v] = true;
+                exit_reachable.push(v);
                 worklist.push(v);
             }
         }
@@ -654,155 +787,156 @@ fn compute_loop_peak_vec_live(
 
     // Any vreg defined in or dominating the loop and used in an exit-reachable block
     // is treated as live-out at exit blocks.
-    let mut used_outside_loop: HashSet<VirtualRegisterId> = HashSet::new();
+    let mut used_outside_loop = vec![0u64; words];
+    let mut any_used_outside = false;
     for &b_idx in &exit_reachable {
         let block = &function.blocks[b_idx];
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && vec_vregs.contains(&op.virtual_register)
-                    && may_be_live_out(op.virtual_register)
+                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && may_be_live_out(ord)
                 {
-                    used_outside_loop.insert(op.virtual_register);
+                    bit_set(&mut used_outside_loop, ord);
+                    any_used_outside = true;
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && vec_vregs.contains(&op.virtual_register)
-                && may_be_live_out(op.virtual_register)
+                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                && may_be_live_out(ord)
             {
-                used_outside_loop.insert(op.virtual_register);
+                bit_set(&mut used_outside_loop, ord);
+                any_used_outside = true;
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                    && vec_vregs.contains(&reg)
-                    && may_be_live_out(reg)
+                    && let Some(&ord) = class_vreg_ordinal.get(reg.0)
+                    && may_be_live_out(ord)
                 {
-                    used_outside_loop.insert(reg);
+                    bit_set(&mut used_outside_loop, ord);
+                    any_used_outside = true;
                 }
             });
         }
     }
 
-    let mut block_params: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    let mut block_params = vec![vec![0u64; words]; local_count];
     for r in &function.virtual_registers {
-        if vec_vregs.contains(&r.id)
+        if let Some(&ord) = class_vreg_ordinal.get(r.id.0)
             && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(&block)
-            && loop_blocks.contains(&b_idx)
+            && let Some(&b_idx) = block_index_by_id.get(block.0)
+            && block_to_local[b_idx] != usize::MAX
         {
-            block_params.entry(b_idx).or_default().insert(r.id);
+            bit_set(&mut block_params[block_to_local[b_idx]], ord);
         }
     }
 
-    let mut ordered: Vec<usize> = loop_blocks.iter().copied().collect();
-    ordered.sort_unstable();
+    let mut use_sets = vec![vec![0u64; words]; local_count];
+    let mut def_sets = vec![vec![0u64; words]; local_count];
+    let mut has_exit_live = vec![false; local_count];
+    let mut edge_out_uses = vec![vec![0u64; words]; local_count];
 
-    let mut use_sets: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
-    let mut def_sets: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
-    let mut exit_live: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
-
-    for &b in &ordered {
+    for (loc, &b) in ordered.iter().enumerate() {
         let block = &function.blocks[b];
-        let mut defs: HashSet<VirtualRegisterId> =
-            block_params.get(&b).cloned().unwrap_or_default();
-        let mut uses: HashSet<VirtualRegisterId> = HashSet::new();
+        def_sets[loc].copy_from_slice(&block_params[loc]);
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && vec_vregs.contains(&op.virtual_register)
-                    && !defs.contains(&op.virtual_register)
+                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && !bit_test(&def_sets[loc], ord)
                 {
-                    uses.insert(op.virtual_register);
+                    bit_set(&mut use_sets[loc], ord);
                 }
             }
             for op in &inst.operands {
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) && vec_vregs.contains(&op.virtual_register)
+                ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    defs.insert(op.virtual_register);
+                    bit_set(&mut def_sets[loc], ord);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && vec_vregs.contains(&op.virtual_register)
-                && !defs.contains(&op.virtual_register)
+                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                && !bit_test(&def_sets[loc], ord)
             {
-                uses.insert(op.virtual_register);
+                bit_set(&mut use_sets[loc], ord);
             }
         }
         let mut has_outside_succ = false;
         for succ in terminator_successors(&block.terminator) {
-            if let Some(&s_idx) = block_index_by_id.get(&succ.block)
-                && !loop_blocks.contains(&s_idx)
+            if let Some(&s_idx) = block_index_by_id.get(succ.block.0)
+                && !in_loop[s_idx]
             {
                 has_outside_succ = true;
             }
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                    && vec_vregs.contains(&reg)
-                    && !defs.contains(&reg)
+                    && let Some(&ord) = class_vreg_ordinal.get(reg.0)
                 {
-                    uses.insert(reg);
+                    bit_set(&mut edge_out_uses[loc], ord);
+                    if !bit_test(&def_sets[loc], ord) {
+                        bit_set(&mut use_sets[loc], ord);
+                    }
                 }
             });
         }
-        if has_outside_succ && !used_outside_loop.is_empty() {
-            exit_live.insert(b, used_outside_loop.clone());
+        if has_outside_succ && any_used_outside {
+            has_exit_live[loc] = true;
         }
-        use_sets.insert(b, uses);
-        def_sets.insert(b, defs);
     }
 
-    let mut live_in: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
-    let mut live_out: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
-    for &b in &ordered {
-        live_in.insert(b, HashSet::new());
-        live_out.insert(b, exit_live.get(&b).cloned().unwrap_or_default());
+    let mut live_in = vec![vec![0u64; words]; local_count];
+    let mut live_out = vec![vec![0u64; words]; local_count];
+    for loc in 0..local_count {
+        if has_exit_live[loc] {
+            live_out[loc].copy_from_slice(&used_outside_loop);
+        }
     }
 
+    let mut scratch_out = vec![0u64; words];
+    let mut scratch_in = vec![0u64; words];
     loop {
         let mut changed = false;
-        for &b in ordered.iter().rev() {
-            let mut out_set = exit_live.get(&b).cloned().unwrap_or_default();
+        for loc in (0..local_count).rev() {
+            let b = ordered[loc];
+            if has_exit_live[loc] {
+                scratch_out.copy_from_slice(&used_outside_loop);
+            } else {
+                scratch_out.fill(0);
+            }
             for &s in &succs[b] {
-                if !loop_blocks.contains(&s) {
+                let s_loc = block_to_local[s];
+                if s_loc == usize::MAX {
                     continue;
                 }
-                if let Some(s_in) = live_in.get(&s) {
-                    let s_params = block_params.get(&s);
-                    for &v in s_in {
-                        if !s_params.is_some_and(|ps| ps.contains(&v)) {
-                            out_set.insert(v);
-                        }
-                    }
+                let s_in = &live_in[s_loc];
+                let s_params = &block_params[s_loc];
+                for w in 0..words {
+                    scratch_out[w] |= s_in[w] & !s_params[w];
                 }
             }
-            for succ in terminator_successors(&function.blocks[b].terminator) {
-                successor_registers(succ, |role, reg| {
-                    if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                        && vec_vregs.contains(&reg)
-                    {
-                        out_set.insert(reg);
-                    }
-                });
+            let edge_u = &edge_out_uses[loc];
+            for w in 0..words {
+                scratch_out[w] |= edge_u[w];
             }
-            let mut in_set = use_sets[&b].clone();
-            let defs = &def_sets[&b];
-            for &v in &out_set {
-                if !defs.contains(&v) {
-                    in_set.insert(v);
-                }
+
+            let uses = &use_sets[loc];
+            let defs = &def_sets[loc];
+            for w in 0..words {
+                scratch_in[w] = uses[w] | (scratch_out[w] & !defs[w]);
             }
-            if out_set != live_out[&b] || in_set != live_in[&b] {
-                live_out.insert(b, out_set);
-                live_in.insert(b, in_set);
+
+            if scratch_out != live_out[loc] || scratch_in != live_in[loc] {
+                live_out[loc].copy_from_slice(&scratch_out);
+                live_in[loc].copy_from_slice(&scratch_in);
                 changed = true;
             }
         }
@@ -812,39 +946,42 @@ fn compute_loop_peak_vec_live(
     }
 
     let mut peak = 0usize;
-    for &b in &ordered {
+    let mut live = vec![0u64; words];
+    for (loc, &b) in ordered.iter().enumerate() {
         let block = &function.blocks[b];
-        let mut live = live_out[&b].clone();
+        live.copy_from_slice(&live_out[loc]);
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && vec_vregs.contains(&op.virtual_register)
+                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
             {
-                live.insert(op.virtual_register);
+                bit_set(&mut live, ord);
             }
         }
-        peak = peak.max(live.len());
+        peak = peak.max(bit_count(&live));
         for inst in block.instructions.iter().rev() {
             for op in &inst.operands {
                 if matches!(op.access, RegisterOperandAccess::Def)
-                    && vec_vregs.contains(&op.virtual_register)
+                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    live.insert(op.virtual_register);
+                    bit_set(&mut live, ord);
                 }
             }
-            peak = peak.max(live.len());
+            peak = peak.max(bit_count(&live));
             for op in &inst.operands {
-                if matches!(op.access, RegisterOperandAccess::Def) {
-                    live.remove(&op.virtual_register);
+                if matches!(op.access, RegisterOperandAccess::Def)
+                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                {
+                    bit_clear(&mut live, ord);
                 }
             }
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && vec_vregs.contains(&op.virtual_register)
+                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    live.insert(op.virtual_register);
+                    bit_set(&mut live, ord);
                 }
             }
-            peak = peak.max(live.len());
+            peak = peak.max(bit_count(&live));
         }
     }
     peak
@@ -949,21 +1086,19 @@ pub(super) fn hoist_loop_invariants(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     vec128_class: RegisterClassId,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
         return false;
     }
 
-    let block_index_by_id: HashMap<SelectedBlockId, usize> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
-    let Some(&entry_idx) = block_index_by_id.get(&function.entry_block) else {
+    let mut block_index_by_id: StampMap<usize> = StampMap::with_capacity(num_blocks);
+    for (i, b) in function.blocks.iter().enumerate() {
+        block_index_by_id.insert(b.id.0, i);
+    }
+    let Some(&entry_idx) = block_index_by_id.get(function.entry_block.0) else {
         return false;
     };
 
@@ -971,7 +1106,7 @@ pub(super) fn hoist_loop_invariants(
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); num_blocks];
     for (u, block) in function.blocks.iter().enumerate() {
         for succ in terminator_successors(&block.terminator) {
-            if let Some(&v) = block_index_by_id.get(&succ.block) {
+            if let Some(&v) = block_index_by_id.get(succ.block.0) {
                 succs[u].push(v);
                 preds[v].push(u);
             }
@@ -981,7 +1116,7 @@ pub(super) fn hoist_loop_invariants(
     let doms = compute_dominators(num_blocks, entry_idx, &preds, &succs);
 
     // Collect natural loops keyed by header block index, ordered innermost-first.
-    let mut loops_by_header: Vec<(usize, HashSet<usize>)> = Vec::new();
+    let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
     for h in 0..num_blocks {
         let back_sources: Vec<usize> = preds[h]
             .iter()
@@ -991,28 +1126,32 @@ pub(super) fn hoist_loop_invariants(
         if back_sources.is_empty() {
             continue;
         }
-        let mut body: HashSet<usize> = HashSet::new();
-        body.insert(h);
+        let mut in_loop = vec![false; num_blocks];
+        in_loop[h] = true;
+        let mut ordered = vec![h];
         let mut worklist = back_sources;
         while let Some(u) = worklist.pop() {
-            if body.insert(u) {
+            if !in_loop[u] {
+                in_loop[u] = true;
+                ordered.push(u);
                 for &p in &preds[u] {
-                    if !body.contains(&p) {
+                    if !in_loop[p] {
                         worklist.push(p);
                     }
                 }
             }
         }
-        loops_by_header.push((h, body));
+        ordered.sort_unstable();
+        loops_by_header.push((h, in_loop, ordered));
     }
     if loops_by_header.is_empty() {
         return false;
     }
-    loops_by_header.sort_by_key(|(h, body)| (body.len(), *h));
+    loops_by_header.sort_by_key(|(h, _, ordered)| (ordered.len(), *h));
 
     // Track single-def virtual registers across the entire function.
-    let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
-    let mut term_used_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    let mut def_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
+    let mut term_used_vregs = StampSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -1020,46 +1159,40 @@ pub(super) fn hoist_loop_invariants(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    *def_counts.entry(op.virtual_register).or_insert(0) += 1;
+                    *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
-            term_used_vregs.insert(op.virtual_register);
+            term_used_vregs.insert(op.virtual_register.0);
         }
     }
-    let reg_class_map: HashMap<VirtualRegisterId, RegisterClassId> = function
-        .virtual_registers
-        .iter()
-        .map(|r| (r.id, r.class))
-        .collect();
+    let mut reg_class_map: StampMap<RegisterClassId> =
+        StampMap::with_capacity(function.virtual_registers.len());
     let gpr64_class = environment
         .constraint(environment.selected_keys().copy_i64)
         .and_then(|row| row.operands.first().map(|o| o.class));
-    let vec_vregs: HashSet<VirtualRegisterId> = function
-        .virtual_registers
-        .iter()
-        .filter(|r| r.class == vec128_class)
-        .map(|r| r.id)
-        .collect();
-    let gpr_vregs: HashSet<VirtualRegisterId> = gpr64_class
-        .map(|gpr_class| {
-            function
-                .virtual_registers
-                .iter()
-                .filter(|r| r.class == gpr_class)
-                .map(|r| r.id)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // BlockParameters are also defs inside their defining block.
-    let mut param_block: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let mut vec_vregs: StampMap<usize> = StampMap::new();
+    let mut num_vec_vregs = 0usize;
+    let mut gpr_vregs: StampMap<usize> = StampMap::new();
+    let mut num_gpr_vregs = 0usize;
+    let mut param_block_list: Vec<(VirtualRegisterId, usize)> = Vec::new();
+    let mut param_block_map: StampMap<usize> = StampMap::new();
     for r in &function.virtual_registers {
+        reg_class_map.insert(r.id.0, r.class);
+        if r.class == vec128_class && !vec_vregs.contains_key(r.id.0) {
+            vec_vregs.insert(r.id.0, num_vec_vregs);
+            num_vec_vregs += 1;
+        }
+        if gpr64_class == Some(r.class) && !gpr_vregs.contains_key(r.id.0) {
+            gpr_vregs.insert(r.id.0, num_gpr_vregs);
+            num_gpr_vregs += 1;
+        }
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(&block)
+            && let Some(&b_idx) = block_index_by_id.get(block.0)
         {
-            param_block.insert(r.id, b_idx);
+            param_block_list.push((r.id, b_idx));
+            param_block_map.insert(r.id.0, b_idx);
         }
     }
 
@@ -1068,14 +1201,14 @@ pub(super) fn hoist_loop_invariants(
     // Never hoist an instruction whose defined register belongs to a
     // `SameHomeComponent`, because hoisting extends its live range across the
     // loop and can make it overlap its target block parameter or tied partner.
-    let mut protected_same_home_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    let mut protected_same_home_vregs = StampSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
                 if let Some(tied_op) = op.tied_to {
-                    protected_same_home_vregs.insert(op.virtual_register);
+                    protected_same_home_vregs.insert(op.virtual_register.0);
                     if let Some(used_op) = inst.operand(tied_op) {
-                        protected_same_home_vregs.insert(used_op.virtual_register);
+                        protected_same_home_vregs.insert(used_op.virtual_register.0);
                     }
                 }
             }
@@ -1083,22 +1216,22 @@ pub(super) fn hoist_loop_invariants(
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
                 if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter) {
-                    protected_same_home_vregs.insert(register);
+                    protected_same_home_vregs.insert(register.0);
                 }
             });
         }
     }
 
     // Memory reads carrying obligation evidence must not be dropped or speculatively hoisted.
-    let obligation_read_insts: HashSet<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .filter(|access| is_obligation_read_role(&access.role))
-        .map(|access| access.instruction)
-        .collect();
+    let mut obligation_read_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        if is_obligation_read_role(&access.role) {
+            obligation_read_insts.insert(access.instruction.0);
+        }
+    }
 
     let view_places = collect_borrowed_view_places(function);
-    let ptr_info = build_pointer_origins(function, multi_def_vregs);
+    let ptr_info = build_pointer_origins(function, &is_multi_def);
     let allocatable_vecs = environment
         .physical()
         .model()
@@ -1110,12 +1243,12 @@ pub(super) fn hoist_loop_invariants(
 
     let mut total_changed = false;
 
-    for (header, loop_blocks) in loops_by_header {
+    for (header, in_loop, ordered_blocks) in loops_by_header {
         // Require a unique non-loop predecessor `preheader` that unconditionally jumps to `header`.
         let outside_preds: Vec<usize> = preds[header]
             .iter()
             .copied()
-            .filter(|p| !loop_blocks.contains(p))
+            .filter(|&p| !in_loop[p])
             .collect();
         if outside_preds.len() != 1 {
             continue;
@@ -1131,7 +1264,7 @@ pub(super) fn hoist_loop_invariants(
         }
 
         // Skip loops containing calls so hoisting does not extend live ranges across call boundaries.
-        let has_call = loop_blocks.iter().any(|&b| {
+        let has_call = ordered_blocks.iter().any(|&b| {
             function.blocks[b]
                 .instructions
                 .iter()
@@ -1141,31 +1274,32 @@ pub(super) fn hoist_loop_invariants(
             continue;
         }
 
-        // Collect all vregs defined inside `loop_blocks`.
-        let mut loop_defs: HashSet<VirtualRegisterId> = HashSet::new();
-        for &b in &loop_blocks {
+        // Collect all vregs defined inside `in_loop`.
+        let mut loop_defs: StampMap<()> = StampMap::new();
+        for &b in &ordered_blocks {
             for inst in &function.blocks[b].instructions {
                 for op in &inst.operands {
                     if matches!(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        loop_defs.insert(op.virtual_register);
+                        loop_defs.insert(op.virtual_register.0, ());
                     }
                 }
             }
         }
-        for (&vreg, &b) in &param_block {
-            if loop_blocks.contains(&b) {
-                loop_defs.insert(vreg);
+        for &(vreg, b) in &param_block_list {
+            if in_loop[b] {
+                loop_defs.insert(vreg.0, ());
             }
         }
 
         // Detect pass-through loop-invariant header BlockParameters: bound to `outside`
         // from `preheader` and passed back to themselves on every backedge.
         let header_id = function.blocks[header].id;
-        let mut invariant_header_params: HashMap<VirtualRegisterId, VirtualRegisterId> =
-            HashMap::new();
+        let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
+        let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> =
+            Vec::new();
         if let SelectedTerminator::Jump { successor, .. } = &function.blocks[preheader].terminator {
             let mut candidates: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
             for binding in &successor.bindings {
@@ -1173,9 +1307,9 @@ pub(super) fn hoist_loop_invariants(
                     argument,
                     parameter,
                 } = binding.transport
-                    && !loop_defs.contains(&argument)
-                    && !multi_def_vregs.contains(&argument)
-                    && param_block.get(&parameter).copied() == Some(header)
+                    && !loop_defs.contains_key(argument.0)
+                    && !is_multi_def(argument)
+                    && param_block_map.get(parameter.0).copied() == Some(header)
                 {
                     candidates.push((parameter, argument));
                 }
@@ -1184,7 +1318,7 @@ pub(super) fn hoist_loop_invariants(
                 let back_preds: Vec<usize> = preds[header]
                     .iter()
                     .copied()
-                    .filter(|p| loop_blocks.contains(p))
+                    .filter(|&p| in_loop[p])
                     .collect();
                 for (param, outside) in candidates {
                     let all_self = !back_preds.is_empty()
@@ -1205,7 +1339,8 @@ pub(super) fn hoist_loop_invariants(
                                 })
                         });
                     if all_self {
-                        invariant_header_params.insert(param, outside);
+                        invariant_header_params.insert(param.0, outside);
+                        invariant_header_param_list.push((param, outside));
                     }
                 }
             }
@@ -1213,22 +1348,22 @@ pub(super) fn hoist_loop_invariants(
 
         // Build loop-local pointer origin map incorporating invariant header params.
         let mut loop_ptr_origins = ptr_info.origins.clone();
-        if !invariant_header_params.is_empty() {
-            for (&param, &outside) in &invariant_header_params {
+        if !invariant_header_param_list.is_empty() {
+            for &(param, outside) in &invariant_header_param_list {
                 if let Some(&orig) = ptr_info.origins.get(&outside) {
                     loop_ptr_origins.insert(param, orig);
                 }
             }
             for _ in 0..3 {
                 let prev = loop_ptr_origins.len();
-                for &b in &loop_blocks {
+                for &b in &ordered_blocks {
                     for inst in &function.blocks[b].instructions {
                         #[allow(clippy::wildcard_enum_match_arm)]
                         // Loop pointer-origin propagation tracks only CopyI64 and AddressOffset.
                         match inst.kind {
                             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                                 let dst = inst.operands[1].virtual_register;
-                                if !multi_def_vregs.contains(&dst)
+                                if !is_multi_def(dst)
                                     && let Some(&orig) =
                                         loop_ptr_origins.get(&inst.operands[0].virtual_register)
                                 {
@@ -1239,7 +1374,7 @@ pub(super) fn hoist_loop_invariants(
                                 if inst.operands.len() == 2 =>
                             {
                                 let dst = inst.operands[1].virtual_register;
-                                if !multi_def_vregs.contains(&dst)
+                                if !is_multi_def(dst)
                                     && let Some(&(root, off)) =
                                         loop_ptr_origins.get(&inst.operands[0].virtual_register)
                                     && let Some(sum) = off.checked_add(byte_offset)
@@ -1257,24 +1392,28 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        let write_summary = analyze_loop_writes(function, &loop_blocks, &loop_ptr_origins);
-        let peak_live_vecs = compute_loop_peak_vec_live(
+        let write_summary = analyze_loop_writes(function, &ordered_blocks, &loop_ptr_origins);
+        let peak_live_vecs = compute_loop_peak_class_live(
             function,
             header,
-            &loop_blocks,
+            &in_loop,
+            &ordered_blocks,
             &doms,
             &succs,
             &block_index_by_id,
             &vec_vregs,
+            num_vec_vregs,
         );
-        let peak_live_gprs = compute_loop_peak_vec_live(
+        let peak_live_gprs = compute_loop_peak_class_live(
             function,
             header,
-            &loop_blocks,
+            &in_loop,
+            &ordered_blocks,
             &doms,
             &succs,
             &block_index_by_id,
             &gpr_vregs,
+            num_gpr_vregs,
         );
         let vec_headroom = allocatable_vecs
             .saturating_sub(VEC_PRESSURE_RESERVE)
@@ -1293,17 +1432,16 @@ pub(super) fn hoist_loop_invariants(
         let mut hoisted_gpr_count = 0usize;
         let mut hoisted_vec_load_count = 0usize;
         let mut hoisted_scalar_load_count = 0usize;
-        let mut hoisted_address_offsets: HashMap<(VirtualRegisterId, u32), VirtualRegisterId> =
-            HashMap::new();
-        let mut hoisted_vec_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
-            HashMap::new();
-        let mut hoisted_scalar_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
-            HashMap::new();
-        let mut cse_remap: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-        let mut hoisted_mem_insts: HashSet<SelectedInstructionId> = HashSet::new();
-
-        let mut ordered_blocks: Vec<usize> = loop_blocks.iter().copied().collect();
-        ordered_blocks.sort_unstable();
+        let mut hoisted_address_offsets: SmallMap<(VirtualRegisterId, u32), VirtualRegisterId> =
+            SmallMap::new();
+        let mut hoisted_vec_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
+            SmallMap::new();
+        let mut hoisted_scalar_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
+            SmallMap::new();
+        let mut cse_remap: StampMap<VirtualRegisterId> = StampMap::new();
+        let mut any_cse_remap = false;
+        let mut hoisted_mem_insts = StampSet::new();
+        let mut any_hoisted_mem = false;
 
         // Precompute ephemeral GPR producers whose only uses are hoistable vector
         // consumers (invariant `PackedLoad*` or GPR->vector transfers) inside this
@@ -1313,12 +1451,11 @@ pub(super) fn hoist_loop_invariants(
             VecLoad { cse_key: (LicmPtrRoot, u32, u32) },
             VecTransfer { other_uses: Vec<VirtualRegisterId> },
         }
-        let mut non_ephemeral_gprs: HashSet<VirtualRegisterId> = HashSet::new();
-        let mut ephemeral_vec_consumers: HashMap<VirtualRegisterId, Vec<EphemeralVecConsumer>> =
-            HashMap::new();
+        let mut non_ephemeral_gprs = StampSet::new();
+        let mut ephemeral_vec_consumers: StampMap<Vec<EphemeralVecConsumer>> = StampMap::new();
         for (b_idx, block) in function.blocks.iter().enumerate() {
-            let in_loop = loop_blocks.contains(&b_idx);
-            let can_transfer_to_term = in_loop
+            let block_in_loop = in_loop[b_idx];
+            let can_transfer_to_term = block_in_loop
                 && !matches!(
                     block.terminator,
                     SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -1328,12 +1465,12 @@ pub(super) fn hoist_loop_invariants(
                     .iter()
                     .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
             for inst in &block.instructions {
-                if !in_loop {
+                if !block_in_loop {
                     for op in &inst.operands {
                         if !matches!(op.access, RegisterOperandAccess::Def)
-                            && gpr_vregs.contains(&op.virtual_register)
+                            && gpr_vregs.contains_key(op.virtual_register.0)
                         {
-                            non_ephemeral_gprs.insert(op.virtual_register);
+                            non_ephemeral_gprs.insert(op.virtual_register.0);
                         }
                     }
                     continue;
@@ -1356,15 +1493,15 @@ pub(super) fn hoist_loop_invariants(
                         .any(|o| o.access == RegisterOperandAccess::Def)
                     && inst.operands.iter().all(|o| match o.access {
                         RegisterOperandAccess::Def => {
-                            !multi_def_vregs.contains(&o.virtual_register)
-                                && !protected_same_home_vregs.contains(&o.virtual_register)
-                                && def_counts.get(&o.virtual_register).copied() == Some(1)
+                            !is_multi_def(o.virtual_register)
+                                && !protected_same_home_vregs.contains(o.virtual_register.0)
+                                && def_counts.get(o.virtual_register.0).copied() == Some(1)
                         }
                         RegisterOperandAccess::Use => true,
                         RegisterOperandAccess::UseDef => false,
                     });
                 if consumer_meta_ok
-                    && !obligation_read_insts.contains(&inst.id)
+                    && !obligation_read_insts.contains(inst.id.0)
                     && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
                     && inst.operands.len() == 2
                     && inst.operands[0].access == RegisterOperandAccess::Use
@@ -1400,7 +1537,7 @@ pub(super) fn hoist_loop_invariants(
                             if !ptr_info.escaped_locals.contains(&slot)
                                 && !write_summary.written_locals.contains(&slot) =>
                         {
-                            let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                            let slot_size = slot_size_of(slot);
                             base_off
                                 .checked_add(byte_offset)
                                 .filter(|t| {
@@ -1413,12 +1550,12 @@ pub(super) fn hoist_loop_invariants(
                         _ => None,
                     };
                     if let Some((root, total_off)) = safe_key {
-                        if gpr_vregs.contains(&ptr_vreg) {
-                            ephemeral_vec_consumers.entry(ptr_vreg).or_default().push(
-                                EphemeralVecConsumer::VecLoad {
+                        if gpr_vregs.contains_key(ptr_vreg.0) {
+                            ephemeral_vec_consumers
+                                .get_or_insert_with(ptr_vreg.0, Vec::new)
+                                .push(EphemeralVecConsumer::VecLoad {
                                     cse_key: (root, total_off, load_width),
-                                },
-                            );
+                                });
                         }
                         continue;
                     }
@@ -1440,37 +1577,37 @@ pub(super) fn hoist_loop_invariants(
                         .map(|o| o.virtual_register)
                         .collect();
                     for &u in &all_uses {
-                        if gpr_vregs.contains(&u) {
-                            ephemeral_vec_consumers.entry(u).or_default().push(
-                                EphemeralVecConsumer::VecTransfer {
+                        if gpr_vregs.contains_key(u.0) {
+                            ephemeral_vec_consumers
+                                .get_or_insert_with(u.0, Vec::new)
+                                .push(EphemeralVecConsumer::VecTransfer {
                                     other_uses: all_uses.clone(),
-                                },
-                            );
+                                });
                         }
                     }
                     continue;
                 }
                 for op in &inst.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
-                        && gpr_vregs.contains(&op.virtual_register)
+                        && gpr_vregs.contains_key(op.virtual_register.0)
                     {
-                        non_ephemeral_gprs.insert(op.virtual_register);
+                        non_ephemeral_gprs.insert(op.virtual_register.0);
                     }
                 }
             }
             for op in &terminator_instruction(&block.terminator).operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && gpr_vregs.contains(&op.virtual_register)
+                    && gpr_vregs.contains_key(op.virtual_register.0)
                 {
-                    non_ephemeral_gprs.insert(op.virtual_register);
+                    non_ephemeral_gprs.insert(op.virtual_register.0);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
                 successor_registers(succ, |role, reg| {
                     if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                        && gpr_vregs.contains(&reg)
+                        && gpr_vregs.contains_key(reg.0)
                     {
-                        non_ephemeral_gprs.insert(reg);
+                        non_ephemeral_gprs.insert(reg.0);
                     }
                 });
             }
@@ -1517,9 +1654,9 @@ pub(super) fn hoist_loop_invariants(
                             .any(|o| o.access == RegisterOperandAccess::Def)
                         && inst.operands.iter().all(|o| match o.access {
                             RegisterOperandAccess::Def => {
-                                !multi_def_vregs.contains(&o.virtual_register)
-                                    && !protected_same_home_vregs.contains(&o.virtual_register)
-                                    && def_counts.get(&o.virtual_register).copied() == Some(1)
+                                !is_multi_def(o.virtual_register)
+                                    && !protected_same_home_vregs.contains(o.virtual_register.0)
+                                    && def_counts.get(o.virtual_register.0).copied() == Some(1)
                             }
                             RegisterOperandAccess::Use => true,
                             RegisterOperandAccess::UseDef => false,
@@ -1527,35 +1664,37 @@ pub(super) fn hoist_loop_invariants(
                     let def_and_meta_ok = prov_ok && meta_without_prov_ok;
                     let uses_invariant = inst.operands.iter().all(|o| match o.access {
                         RegisterOperandAccess::Use => {
-                            !loop_defs.contains(&o.virtual_register)
-                                || invariant_header_params.contains_key(&o.virtual_register)
+                            !loop_defs.contains_key(o.virtual_register.0)
+                                || invariant_header_params.contains_key(o.virtual_register.0)
                         }
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
                     });
                     let common_ok = def_and_meta_ok && uses_invariant;
-                    let pure_common_ok =
-                        pure_alu_hoistable && prov_ok_for_pure && meta_without_prov_ok && uses_invariant;
+                    let pure_common_ok = pure_alu_hoistable
+                        && prov_ok_for_pure
+                        && meta_without_prov_ok
+                        && uses_invariant;
 
                     let def_vreg = inst
                         .operands
                         .iter()
                         .find(|o| o.access == RegisterOperandAccess::Def)
                         .map(|o| o.virtual_register);
-                    let defines_gpr = def_vreg.is_some_and(|v| gpr_vregs.contains(&v));
-                    let defines_vec = def_vreg.is_some_and(|v| vec_vregs.contains(&v));
+                    let defines_gpr = def_vreg.is_some_and(|v| gpr_vregs.contains_key(v.0));
+                    let defines_vec = def_vreg.is_some_and(|v| vec_vregs.contains_key(v.0));
                     let is_ephemeral_vec_gpr = defines_gpr
                         && def_vreg.is_some_and(|dst| {
-                            !non_ephemeral_gprs.contains(&dst)
+                            !non_ephemeral_gprs.contains(dst.0)
                                 && hoisted_vec_load_count < vec_headroom
-                                && ephemeral_vec_consumers.get(&dst).is_some_and(|consumers| {
+                                && ephemeral_vec_consumers.get(dst.0).is_some_and(|consumers| {
                                     !consumers.is_empty()
                                         && consumers.iter().all(|c| match c {
                                             EphemeralVecConsumer::VecLoad { .. } => true,
                                             EphemeralVecConsumer::VecTransfer { other_uses } => {
                                                 other_uses.iter().all(|u| {
                                                     *u == dst
-                                                        || !loop_defs.contains(u)
-                                                        || invariant_header_params.contains_key(u)
+                                                        || !loop_defs.contains_key(u.0)
+                                                        || invariant_header_params.contains_key(u.0)
                                                 })
                                             }
                                         })
@@ -1598,20 +1737,21 @@ pub(super) fn hoist_loop_invariants(
                         && inst.operands[1].access == RegisterOperandAccess::Def
                     {
                         let base_vreg = invariant_header_params
-                            .get(&inst.operands[0].virtual_register)
+                            .get(inst.operands[0].virtual_register.0)
                             .copied()
                             .unwrap_or(inst.operands[0].virtual_register);
                         let dst_vreg = inst.operands[1].virtual_register;
                         if let Some(&existing) =
                             hoisted_address_offsets.get(&(base_vreg, byte_offset))
-                            && !term_used_vregs.contains(&dst_vreg)
-                            && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
+                            && !term_used_vregs.contains(dst_vreg.0)
+                            && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
                         {
-                            loop_defs.remove(&dst_vreg);
+                            loop_defs.remove(dst_vreg.0);
                             if !is_pure_provenance(&inst.provenance) {
                                 left_provs.push(std::mem::take(&mut inst.provenance));
                             }
-                            cse_remap.insert(dst_vreg, existing);
+                            cse_remap.insert(dst_vreg.0, existing);
+                            any_cse_remap = true;
                             hoisted_any = true;
                             total_changed = true;
                             continue;
@@ -1626,11 +1766,11 @@ pub(super) fn hoist_loop_invariants(
                         for op in &mut inst.operands {
                             if op.access == RegisterOperandAccess::Use
                                 && let Some(&outside) =
-                                    invariant_header_params.get(&op.virtual_register)
+                                    invariant_header_params.get(op.virtual_register.0)
                             {
                                 op.virtual_register = outside;
                             } else if op.access == RegisterOperandAccess::Def {
-                                loop_defs.remove(&op.virtual_register);
+                                loop_defs.remove(op.virtual_register.0);
                             }
                         }
                         if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
@@ -1638,9 +1778,10 @@ pub(super) fn hoist_loop_invariants(
                             && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[1].access == RegisterOperandAccess::Def
                         {
-                            hoisted_address_offsets
-                                .entry((inst.operands[0].virtual_register, byte_offset))
-                                .or_insert(inst.operands[1].virtual_register);
+                            hoisted_address_offsets.insert_if_absent(
+                                (inst.operands[0].virtual_register, byte_offset),
+                                inst.operands[1].virtual_register,
+                            );
                         }
                         if !is_pure_provenance(&inst.provenance) {
                             left_provs.push(std::mem::take(&mut inst.provenance));
@@ -1667,7 +1808,7 @@ pub(super) fn hoist_loop_invariants(
                     }
 
                     if def_and_meta_ok
-                        && !obligation_read_insts.contains(&inst.id)
+                        && !obligation_read_insts.contains(inst.id.0)
                         && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
@@ -1675,9 +1816,9 @@ pub(super) fn hoist_loop_invariants(
                     {
                         let ptr_vreg = inst.operands[0].virtual_register;
                         let dst_vreg = inst.operands[1].virtual_register;
-                        let resolved_ptr = if !loop_defs.contains(&ptr_vreg) {
+                        let resolved_ptr = if !loop_defs.contains_key(ptr_vreg.0) {
                             Some(ptr_vreg)
-                        } else if let Some(&outside) = invariant_header_params.get(&ptr_vreg) {
+                        } else if let Some(&outside) = invariant_header_params.get(ptr_vreg.0) {
                             Some(outside)
                         } else if let Some(&(LicmPtrRoot::StructuralParam { place, .. }, 0)) =
                             loop_ptr_origins.get(&ptr_vreg)
@@ -1685,7 +1826,7 @@ pub(super) fn hoist_loop_invariants(
                                 .param_root_vreg
                                 .iter()
                                 .find_map(|&(p, v, db)| (p == place).then_some((v, db)))
-                            && !loop_defs.contains(&root_vreg)
+                            && !loop_defs.contains_key(root_vreg.0)
                             && def_block.is_none_or(|db| dominates(&doms, db, preheader))
                         {
                             Some(root_vreg)
@@ -1722,7 +1863,7 @@ pub(super) fn hoist_loop_invariants(
                                 if !ptr_info.escaped_locals.contains(&slot)
                                     && !write_summary.written_locals.contains(&slot) =>
                             {
-                                let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                                let slot_size = slot_size_of(slot);
                                 base_off
                                     .checked_add(byte_offset)
                                     .filter(|t| {
@@ -1767,14 +1908,15 @@ pub(super) fn hoist_loop_invariants(
                         if let Some((root, total_off)) = safe_load_key {
                             let cse_key = (root, total_off, load_width);
                             if let Some(&existing) = hoisted_vec_loads.get(&cse_key)
-                                && !term_used_vregs.contains(&dst_vreg)
-                                && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
+                                && !term_used_vregs.contains(dst_vreg.0)
+                                && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
                             {
-                                loop_defs.remove(&dst_vreg);
+                                loop_defs.remove(dst_vreg.0);
                                 if !is_pure_provenance(&inst.provenance) {
                                     left_provs.push(std::mem::take(&mut inst.provenance));
                                 }
-                                cse_remap.insert(dst_vreg, existing);
+                                cse_remap.insert(dst_vreg.0, existing);
+                                any_cse_remap = true;
                                 hoisted_any = true;
                                 total_changed = true;
                                 continue;
@@ -1783,12 +1925,13 @@ pub(super) fn hoist_loop_invariants(
                                 && hoisted_vec_load_count < vec_headroom
                             {
                                 inst.operands[0].virtual_register = effective_ptr;
-                                loop_defs.remove(&dst_vreg);
+                                loop_defs.remove(dst_vreg.0);
                                 if !is_pure_provenance(&inst.provenance) {
                                     left_provs.push(std::mem::take(&mut inst.provenance));
                                 }
                                 hoisted_vec_loads.insert(cse_key, dst_vreg);
-                                hoisted_mem_insts.insert(inst.id);
+                                hoisted_mem_insts.insert(inst.id.0);
+                                any_hoisted_mem = true;
                                 to_hoist.push(inst);
                                 hoisted_vec_load_count += 1;
                                 hoisted_any = true;
@@ -1799,7 +1942,7 @@ pub(super) fn hoist_loop_invariants(
                     }
 
                     if def_and_meta_ok
-                        && !obligation_read_insts.contains(&inst.id)
+                        && !obligation_read_insts.contains(inst.id.0)
                         && let Some((byte_offset, load_width)) = scalar_load_info(&inst.kind)
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
@@ -1807,9 +1950,9 @@ pub(super) fn hoist_loop_invariants(
                     {
                         let ptr_vreg = inst.operands[0].virtual_register;
                         let dst_vreg = inst.operands[1].virtual_register;
-                        let resolved_ptr = if !loop_defs.contains(&ptr_vreg) {
+                        let resolved_ptr = if !loop_defs.contains_key(ptr_vreg.0) {
                             Some(ptr_vreg)
-                        } else if let Some(&outside) = invariant_header_params.get(&ptr_vreg) {
+                        } else if let Some(&outside) = invariant_header_params.get(ptr_vreg.0) {
                             Some(outside)
                         } else if let Some(&(LicmPtrRoot::StructuralParam { place, .. }, 0)) =
                             loop_ptr_origins.get(&ptr_vreg)
@@ -1817,7 +1960,7 @@ pub(super) fn hoist_loop_invariants(
                                 .param_root_vreg
                                 .iter()
                                 .find_map(|&(p, v, db)| (p == place).then_some((v, db)))
-                            && !loop_defs.contains(&root_vreg)
+                            && !loop_defs.contains_key(root_vreg.0)
                             && def_block.is_none_or(|db| dominates(&doms, db, preheader))
                         {
                             Some(root_vreg)
@@ -1860,7 +2003,7 @@ pub(super) fn hoist_loop_invariants(
                                     if !ptr_info.escaped_locals.contains(&slot)
                                         && !write_summary.written_locals.contains(&slot) =>
                                 {
-                                    let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                                    let slot_size = slot_size_of(slot);
                                     base_off
                                         .checked_add(byte_offset)
                                         .filter(|t| {
@@ -1909,14 +2052,16 @@ pub(super) fn hoist_loop_invariants(
                             if let Some((root, total_off)) = safe_load_key {
                                 let cse_key = (root, total_off, load_width);
                                 if let Some(&existing) = hoisted_scalar_loads.get(&cse_key)
-                                    && !term_used_vregs.contains(&dst_vreg)
-                                    && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
+                                    && !term_used_vregs.contains(dst_vreg.0)
+                                    && reg_class_map.get(existing.0)
+                                        == reg_class_map.get(dst_vreg.0)
                                 {
-                                    loop_defs.remove(&dst_vreg);
+                                    loop_defs.remove(dst_vreg.0);
                                     if !is_pure_provenance(&inst.provenance) {
                                         left_provs.push(std::mem::take(&mut inst.provenance));
                                     }
-                                    cse_remap.insert(dst_vreg, existing);
+                                    cse_remap.insert(dst_vreg.0, existing);
+                                    any_cse_remap = true;
                                     hoisted_any = true;
                                     total_changed = true;
                                     continue;
@@ -1925,12 +2070,13 @@ pub(super) fn hoist_loop_invariants(
                                     && hoisted_gpr_count < gpr_pressure_budget
                                 {
                                     inst.operands[0].virtual_register = effective_ptr;
-                                    loop_defs.remove(&dst_vreg);
+                                    loop_defs.remove(dst_vreg.0);
                                     if !is_pure_provenance(&inst.provenance) {
                                         left_provs.push(std::mem::take(&mut inst.provenance));
                                     }
                                     hoisted_scalar_loads.insert(cse_key, dst_vreg);
-                                    hoisted_mem_insts.insert(inst.id);
+                                    hoisted_mem_insts.insert(inst.id.0);
+                                    any_hoisted_mem = true;
                                     to_hoist.push(inst);
                                     hoisted_scalar_load_count += 1;
                                     hoisted_gpr_count += 1;
@@ -1966,10 +2112,10 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        if !hoisted_mem_insts.is_empty() {
+        if any_hoisted_mem {
             let preheader_source_block = function.blocks[preheader].source_block();
             for access in &mut function.memory_accesses {
-                if hoisted_mem_insts.contains(&access.instruction)
+                if hoisted_mem_insts.contains(access.instruction.0)
                     && matches!(access.origin, SelectedMemoryAccessOrigin::Block(_))
                 {
                     access.origin = SelectedMemoryAccessOrigin::Block(preheader_source_block);
@@ -1977,13 +2123,13 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        if !cse_remap.is_empty() {
+        if any_cse_remap {
             for block in &mut function.blocks {
                 for inst in &mut block.instructions {
                     for op in &mut inst.operands {
                         if matches!(op.access, RegisterOperandAccess::Use) {
                             let mut cur = op.virtual_register;
-                            while let Some(&next) = cse_remap.get(&cur) {
+                            while let Some(&next) = cse_remap.get(cur.0) {
                                 cur = next;
                             }
                             op.virtual_register = cur;
@@ -2380,8 +2526,7 @@ mod tests {
             ]),
         };
 
-        let changed =
-            hoist_loop_invariants(&mut func, &env, vec_class, &HashMap::new(), &HashSet::new());
+        let changed = hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
         assert!(changed, "narrow scalar loads from SharedBorrow must hoist");
 
         let preheader_loads: Vec<&SelectedInstructionKind> = func.blocks[0]
@@ -2744,8 +2889,7 @@ mod tests {
             ]),
         };
 
-        let changed =
-            hoist_loop_invariants(&mut func, &env, vec_class, &HashMap::new(), &HashSet::new());
+        let changed = hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
         assert!(changed);
         let preheader_vec_loads = func.blocks[0]
             .instructions

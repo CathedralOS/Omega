@@ -1,10 +1,10 @@
+#[cfg(test)]
+pub(super) use super::cleanup_passes::eliminate_redundant_sign_extends;
 pub(crate) use super::cleanup_passes::fold_constant_branches;
 pub(super) use super::cleanup_passes::{
     eliminate_redundant_extensions, forward_split_store32_to_load64, fuse_compare_zero_branches,
     fuse_neon_reg_ops, pair_aarch64_packed_128_frame_transfers, split_x86_tbl_u8x16,
 };
-#[cfg(test)]
-pub(super) use super::cleanup_passes::eliminate_redundant_sign_extends;
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
@@ -1546,7 +1546,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
         let mut changed = false;
 
         let ptr_info = if !view_places.is_empty() {
-            Some(licm::build_pointer_origins(function, multi_def_vregs))
+            Some(licm::build_pointer_origins(function, |v| {
+                multi_def_vregs.contains(&v)
+            }))
         } else {
             None
         };

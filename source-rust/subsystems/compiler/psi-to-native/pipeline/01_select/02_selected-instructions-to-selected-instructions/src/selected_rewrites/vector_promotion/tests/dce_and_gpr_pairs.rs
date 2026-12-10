@@ -7,7 +7,6 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
         SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole, SelectedValueBinding,
         SelectedValueTransport,
     };
-    use std::collections::HashSet;
 
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
         .unwrap();
@@ -260,13 +259,7 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
         .unwrap()
         .operands[2]
         .class;
-    super::licm::hoist_loop_invariants(
-        &mut func,
-        &env,
-        vec128_class,
-        &std::collections::HashMap::new(),
-        &HashSet::new(),
-    );
+    super::licm::hoist_loop_invariants(&mut func, &env, vec128_class, |_| 0, |_| false);
 
     // Plain `hoisted_const` moves to preheader Block 0, whereas `edge_arg` must
     // stay inside Block 2 so its live range never overlaps `p_merge` in Block 4.

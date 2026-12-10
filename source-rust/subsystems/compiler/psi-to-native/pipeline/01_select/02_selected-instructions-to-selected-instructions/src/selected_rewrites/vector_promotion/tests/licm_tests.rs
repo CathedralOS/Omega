@@ -5,7 +5,6 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
     use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
-    use std::collections::{HashMap, HashSet};
     use target_vocabulary::{
         LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
     };
@@ -326,13 +325,7 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
         },
     ]);
 
-    let changed = super::licm::hoist_loop_invariants(
-        &mut func,
-        &env,
-        vec_class,
-        &HashMap::new(),
-        &HashSet::new(),
-    );
+    let changed = super::licm::hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
     assert!(changed);
 
     // Preheader must contain: PackedLoad128(k, 16) [11], AddressOffset(k, 80) [10], PackedLoad128(k80, 0) [12].
@@ -367,7 +360,7 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
 #[test]
 fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_written() {
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
@@ -602,8 +595,8 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
         &mut func_clean,
         &env,
         vec_class,
-        &slot_sizes,
-        &HashSet::new(),
+        |s| slot_sizes.get(&s).copied().unwrap_or(0),
+        |_| false,
     );
     let preheader_clean: Vec<_> = func_clean.blocks[0]
         .instructions
@@ -621,8 +614,8 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
         &mut func_written,
         &env,
         vec_class,
-        &slot_sizes,
-        &HashSet::new(),
+        |s| slot_sizes.get(&s).copied().unwrap_or(0),
+        |_| false,
     );
     let preheader_written: Vec<_> = func_written.blocks[0]
         .instructions
@@ -644,7 +637,6 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
     use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
-    use std::collections::{HashMap, HashSet};
     use target_vocabulary::{
         LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
     };
@@ -884,13 +876,7 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
             },
         ],
     );
-    super::licm::hoist_loop_invariants(
-        &mut func_mut,
-        &env,
-        vec_class,
-        &HashMap::new(),
-        &HashSet::new(),
-    );
+    super::licm::hoist_loop_invariants(&mut func_mut, &env, vec_class, |_| 0, |_| false);
     assert!(
         func_mut.blocks[0].instructions.is_empty(),
         "MutableBorrow PackedLoad128 must not be hoisted across loop stores"
@@ -933,13 +919,7 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
             },
         ],
     );
-    super::licm::hoist_loop_invariants(
-        &mut func_call,
-        &env,
-        vec_class,
-        &HashMap::new(),
-        &HashSet::new(),
-    );
+    super::licm::hoist_loop_invariants(&mut func_call, &env, vec_class, |_| 0, |_| false);
     assert!(
         func_call.blocks[0].instructions.is_empty(),
         "PackedLoad128 must not be hoisted out of a loop containing a call"
@@ -1115,13 +1095,7 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
         ],
         body_cap,
     );
-    super::licm::hoist_loop_invariants(
-        &mut func_cap,
-        &env,
-        vec_class,
-        &HashMap::new(),
-        &HashSet::new(),
-    );
+    super::licm::hoist_loop_invariants(&mut func_cap, &env, vec_class, |_| 0, |_| false);
     let hoisted_count = func_cap.blocks[0]
         .instructions
         .iter()
@@ -1831,8 +1805,8 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         &mut func,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     );
     assert!(
         hoisted,
@@ -2226,8 +2200,8 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         &mut func,
         &env,
         vec_class,
-        &empty_slots,
-        &empty_multi_def,
+        |s| empty_slots.get(&s).copied().unwrap_or(0),
+        |v| empty_multi_def.contains(&v),
     );
     assert!(
         !hoisted,
@@ -2250,7 +2224,6 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
         SelectedBlocks, SelectedImageAddressReference, SelectedSuccessor, SelectedSuccessorRole,
     };
     use semantic_vocabulary::{OperationId, PlaceId};
-    use std::collections::{HashMap, HashSet};
 
     for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
@@ -2512,15 +2485,8 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
             },
         ]);
 
-        let empty_slots = HashMap::new();
-        let empty_multi_def = HashSet::new();
-        let hoisted = super::licm::hoist_loop_invariants(
-            &mut func,
-            &env,
-            vec_class,
-            &empty_slots,
-            &empty_multi_def,
-        );
+        let hoisted =
+            super::licm::hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
         assert!(
             hoisted,
             "expected .rodata ImageAddress + PackedLoad128 to be hoisted"
@@ -2555,11 +2521,9 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
 #[test]
 fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
     use selected_instructions::{
-        SelectedBlocks, SelectedInstructionProvenanceData, SelectedSuccessor,
-        SelectedSuccessorRole,
+        SelectedBlocks, SelectedInstructionProvenanceData, SelectedSuccessor, SelectedSuccessorRole,
     };
     use semantic_vocabulary::ObligationId;
-    use std::collections::{HashMap, HashSet};
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
@@ -2578,18 +2542,17 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
         let gpr_class = add_row.operands[0].class;
         let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
 
-        let op_from =
-            |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
-                SelectedOperand {
-                    operand: row.operands[idx].operand,
-                    virtual_register: vreg,
-                    access: row.operands[idx].access,
-                    class: row.operands[idx].class,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: false,
-                }
-            };
+        let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+            SelectedOperand {
+                operand: row.operands[idx].operand,
+                virtual_register: vreg,
+                access: row.operands[idx].access,
+                class: row.operands[idx].class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
 
         // Entry-live invariant inputs: stride (v0), row_base (v1), x (v2).
         // Inside loop body (block 2):
@@ -2635,8 +2598,8 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             })
             .collect();
 
-        let mk_jump = |inst_id: u32, target_blk: u32, src_blk: u64, edge: u64| {
-            SelectedTerminator::Jump {
+        let mk_jump =
+            |inst_id: u32, target_blk: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
                 instruction: SelectedInstruction {
                     id: SelectedInstructionId(inst_id),
                     kind: SelectedInstructionKind::Jump,
@@ -2657,8 +2620,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     structural_bindings: vec![],
                     work: vec![],
                 },
-            }
-        };
+            };
 
         let body_insts = vec![
             SelectedInstruction {
@@ -2846,16 +2808,12 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             },
         ]);
 
-        let empty_slots = HashMap::new();
-        let empty_multi_def = HashSet::new();
-        let hoisted = super::licm::hoist_loop_invariants(
-            &mut func,
-            &env,
-            vec_class,
-            &empty_slots,
-            &empty_multi_def,
+        let hoisted =
+            super::licm::hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
+        assert!(
+            hoisted,
+            "{target:?}: expected pure integer ALU ops to hoist"
         );
-        assert!(hoisted, "{target:?}: expected pure integer ALU ops to hoist");
 
         let preheader_kinds: Vec<&SelectedInstructionKind> = func.blocks[0]
             .instructions
@@ -2863,9 +2821,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             .map(|i| &i.kind)
             .collect();
         assert!(
-            preheader_kinds
-                .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 })),
+            preheader_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 }
+            )),
             "{target:?}: expected stride*2 ShiftLeftI64Immediate in preheader, got {preheader_kinds:?}"
         );
         assert!(

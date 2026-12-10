@@ -2121,8 +2121,8 @@ fn promote_function(
         function,
         environment,
         vec128_class,
-        &slot_sizes,
-        &multi_def_vregs,
+        |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
+        |vreg| multi_def_vregs.contains(&vreg),
     ) {
         dce_and_copy_prop(
             function,
