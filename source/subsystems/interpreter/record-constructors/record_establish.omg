@@ -1,0 +1,239 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/records_and_arrays/record/record.rs.
+// Record establishment field-roster validation, scalar/structural initializer
+// checks, and package-owner recording for opened record fields.
+
+public const MAX_REC_FIELDS: u64 = 8u64;
+
+public const INIT_UNINIT: u64 = 0u64;
+public const INIT_SCALAR: u64 = 1u64;
+public const INIT_STRUCTURAL: u64 = 2u64;
+
+public const REC_OK: u64 = 0u64;
+public const REC_MALFORMED: u64 = 1u64;
+
+public data RecordDeclField [copy] {
+    field_id: u64;
+    is_erased: bool;
+    expected_type: u64;
+}
+
+public data RecordInitField [copy] {
+    field_id: u64;
+    kind: u64;
+    actual_type: u64;
+    is_owned: bool;
+    replaces_public_owner: bool;
+}
+
+public data RecordEstablishResult [copy] {
+    status: u64;
+    staged_scalars: u64;
+    staged_structurals: u64;
+    recorded_owners: u64;
+}
+
+machine sat_inc_8(
+    n: u64
+) -> u64
+    requires n <= MAX_REC_FIELDS
+    ensures result <= MAX_REC_FIELDS
+{
+    transition (n < MAX_REC_FIELDS) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_REC_FIELDS
+    }
+}
+
+machine count_live_decls(
+    decls: [RecordDeclField; 8],
+    idx: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires idx <= MAX_REC_FIELDS
+    requires acc <= MAX_REC_FIELDS
+    terminates by MAX_REC_FIELDS - idx
+{
+    transition (idx >= count || idx >= MAX_REC_FIELDS) {
+        true -> acc,
+        false -> {
+            transition (decls[idx].is_erased) {
+                true -> count_live_decls(decls, idx + 1u64, count, acc),
+                false -> count_live_decls(decls, idx + 1u64, count, sat_inc_8(acc))
+            }
+        }
+    }
+}
+
+public machine validate_record_establishment(
+    dest_occupied: bool,
+    decls: [RecordDeclField; 8],
+    decl_count: u64,
+    inits: [RecordInitField; 8],
+    init_count: u64
+) -> RecordEstablishResult {
+    transition (dest_occupied || decl_count > MAX_REC_FIELDS || init_count > MAX_REC_FIELDS) {
+        true -> RecordEstablishResult {
+                status: REC_MALFORMED,
+                staged_scalars: 0u64,
+                staged_structurals: 0u64,
+                recorded_owners: 0u64
+            },
+        false -> {
+            let live_count: u64 = count_live_decls(decls, 0u64, decl_count, 0u64);
+            transition (live_count != init_count) {
+                true -> RecordEstablishResult {
+                        status: REC_MALFORMED,
+                        staged_scalars: 0u64,
+                        staged_structurals: 0u64,
+                        recorded_owners: 0u64
+                    },
+                false -> match_fields_loop(decls, 0u64, decl_count, inits, 0u64, init_count, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine match_fields_loop(
+    decls: [RecordDeclField; 8],
+    d_idx: u64,
+    d_len: u64,
+    inits: [RecordInitField; 8],
+    i_idx: u64,
+    i_len: u64,
+    scalars: u64,
+    structs: u64,
+    owners: u64
+) -> RecordEstablishResult
+    requires d_idx <= MAX_REC_FIELDS
+    requires i_idx <= MAX_REC_FIELDS
+    requires scalars <= MAX_REC_FIELDS
+    requires structs <= MAX_REC_FIELDS
+    requires owners <= MAX_REC_FIELDS
+    terminates by MAX_REC_FIELDS - d_idx
+{
+    transition (d_idx >= d_len || d_idx >= MAX_REC_FIELDS) {
+        true -> {
+            transition (i_idx == i_len) {
+                true -> RecordEstablishResult {
+                        status: REC_OK,
+                        staged_scalars: scalars,
+                        staged_structurals: structs,
+                        recorded_owners: owners
+                    },
+                false -> RecordEstablishResult {
+                        status: REC_MALFORMED,
+                        staged_scalars: 0u64,
+                        staged_structurals: 0u64,
+                        recorded_owners: 0u64
+                    }
+            }
+        },
+        false -> {
+            let d: RecordDeclField = decls[d_idx];
+            transition (d.is_erased) {
+                true -> match_fields_loop(decls, d_idx + 1u64, d_len, inits, i_idx, i_len, scalars, structs, owners),
+                false -> {
+                    transition (i_idx >= i_len || i_idx >= MAX_REC_FIELDS) {
+                        true -> RecordEstablishResult {
+                                status: REC_MALFORMED,
+                                staged_scalars: 0u64,
+                                staged_structurals: 0u64,
+                                recorded_owners: 0u64
+                            },
+                        false -> {
+                            let f: RecordInitField = inits[i_idx];
+                            transition (f.field_id != d.field_id) {
+                                true -> RecordEstablishResult {
+                                        status: REC_MALFORMED,
+                                        staged_scalars: 0u64,
+                                        staged_structurals: 0u64,
+                                        recorded_owners: 0u64
+                                    },
+                                false -> apply_init_field(decls, d_idx, d_len, inits, i_idx, i_len, d, f, scalars, structs, owners)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inc_if(
+    cond: bool,
+    n: u64
+) -> u64
+    requires n <= MAX_REC_FIELDS
+    ensures result <= MAX_REC_FIELDS
+{
+    transition (cond) {
+        true -> sat_inc_8(n),
+        false -> n
+    }
+}
+
+machine apply_init_field(
+    decls: [RecordDeclField; 8],
+    d_idx: u64,
+    d_len: u64,
+    inits: [RecordInitField; 8],
+    i_idx: u64,
+    i_len: u64,
+    d: RecordDeclField,
+    f: RecordInitField,
+    scalars: u64,
+    structs: u64,
+    owners: u64
+) -> RecordEstablishResult
+    requires d_idx < MAX_REC_FIELDS
+    requires i_idx < MAX_REC_FIELDS
+    requires scalars <= MAX_REC_FIELDS
+    requires structs <= MAX_REC_FIELDS
+    requires owners <= MAX_REC_FIELDS
+    terminates by MAX_REC_FIELDS - d_idx
+{
+    transition (f.kind == INIT_UNINIT) {
+        true -> match_fields_loop(decls, d_idx + 1u64, d_len, inits, i_idx + 1u64, i_len, scalars, structs, owners),
+        false -> {
+            transition (f.kind == INIT_SCALAR) {
+                true -> {
+                    transition (f.actual_type != d.expected_type) {
+                        true -> RecordEstablishResult {
+                                status: REC_MALFORMED,
+                                staged_scalars: 0u64,
+                                staged_structurals: 0u64,
+                                recorded_owners: 0u64
+                            },
+                        false -> match_fields_loop(decls, d_idx + 1u64, d_len, inits, i_idx + 1u64, i_len, sat_inc_8(scalars), structs, owners)
+                    }
+                },
+                false -> {
+                    transition (!f.is_owned || f.actual_type != d.expected_type) {
+                        true -> RecordEstablishResult {
+                                status: REC_MALFORMED,
+                                staged_scalars: 0u64,
+                                staged_structurals: 0u64,
+                                recorded_owners: 0u64
+                            },
+                        false ->
+                            match_fields_loop(
+                                decls,
+                                d_idx + 1u64,
+                                d_len,
+                                inits,
+                                i_idx + 1u64,
+                                i_len,
+                                scalars,
+                                sat_inc_8(structs),
+                                inc_if(f.replaces_public_owner, owners)
+                            )
+                    }
+                }
+            }
+        }
+    }
+}

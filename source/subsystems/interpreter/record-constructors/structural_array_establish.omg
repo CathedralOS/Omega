@@ -1,0 +1,171 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/records_and_arrays/record/structural_array.rs.
+// Immutable-sequence vs fixed-array establishment routing, element cleanup
+// contract gating, and lazy active-case projected-qualification validation.
+
+public const MAX_ARR_ELEMS: u64 = 8u64;
+
+public const SHAPE_IMMUTABLE_SEQ: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_OTHER: u64 = 3u64;
+
+public const ARR_OK: u64 = 0u64;
+public const ARR_MALFORMED: u64 = 1u64;
+
+public data ArrayElementInput [copy] {
+    place_id: u64;
+    is_owned: bool;
+    element_type: u64;
+    whole_qual_mask: u64;
+    proj_qual_mask: u64;
+    inactive_proj_mask: u64;
+}
+
+public data ArrayEstablishOutcome [copy] {
+    status: u64;
+    kind: u64;
+    elements_validated: u64;
+    lazy_case_lookups: u64;
+}
+
+machine sat_inc_8(
+    n: u64
+) -> u64
+    requires n <= MAX_ARR_ELEMS
+    ensures result <= MAX_ARR_ELEMS
+{
+    transition (n < MAX_ARR_ELEMS) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_ARR_ELEMS
+    }
+}
+
+public machine validate_immutable_seq_header(
+    has_quals_or_claims: bool,
+    dest_in_use: bool,
+    elem_owns_linear_claim: bool,
+    elem_no_code_affine_cleanup: bool,
+    elem_descriptor_cleanup: bool
+) -> u64 {
+    transition (has_quals_or_claims || dest_in_use || elem_owns_linear_claim || !elem_no_code_affine_cleanup || !elem_descriptor_cleanup) {
+        true -> ARR_MALFORMED,
+        false -> ARR_OK
+    }
+}
+
+// Mirrors `execute_establish_structural_array` + lazy `validate_element_memberships`:
+// validates every element's ownership, non-self-aliasing, type, whole memberships,
+// and projected memberships (consulting `inactive_proj_mask` lazily only when a
+// required projected membership is not already present on the element).
+public machine validate_structural_array_establishment(
+    shape_kind: u64,
+    declared_len: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elems: [ArrayElementInput; 8],
+    elem_count: u64
+) -> ArrayEstablishOutcome {
+    transition (shape_kind != SHAPE_IMMUTABLE_SEQ && shape_kind != SHAPE_FIXED_ARRAY) {
+        true -> ArrayEstablishOutcome {
+                status: ARR_MALFORMED,
+                kind: shape_kind,
+                elements_validated: 0u64,
+                lazy_case_lookups: 0u64
+            },
+        false -> {
+            transition (elem_count > MAX_ARR_ELEMS || (shape_kind == SHAPE_FIXED_ARRAY && elem_count != declared_len)) {
+                true -> ArrayEstablishOutcome {
+                        status: ARR_MALFORMED,
+                        kind: shape_kind,
+                        elements_validated: 0u64,
+                        lazy_case_lookups: 0u64
+                    },
+                false ->
+                    validate_elems_loop(shape_kind, dest_place, expected_element_type, required_whole_mask, required_proj_mask, elems, 0u64, elem_count, 0u64)
+            }
+        }
+    }
+}
+
+machine validate_elems_loop(
+    shape_kind: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elems: [ArrayElementInput; 8],
+    idx: u64,
+    count: u64,
+    case_lookups: u64
+) -> ArrayEstablishOutcome
+    requires idx <= MAX_ARR_ELEMS
+    requires case_lookups <= MAX_ARR_ELEMS
+    terminates by MAX_ARR_ELEMS - idx
+{
+    transition (idx >= count || idx >= MAX_ARR_ELEMS) {
+        true -> ArrayEstablishOutcome {
+                status: ARR_OK,
+                kind: shape_kind,
+                elements_validated: count,
+                lazy_case_lookups: case_lookups
+            },
+        false -> {
+            let e: ArrayElementInput = elems[idx];
+            let whole_ok: bool = (required_whole_mask & e.whole_qual_mask) == required_whole_mask;
+            transition (!e.is_owned || e.place_id == dest_place || e.element_type != expected_element_type || !whole_ok) {
+                true -> ArrayEstablishOutcome {
+                        status: ARR_MALFORMED,
+                        kind: shape_kind,
+                        elements_validated: idx,
+                        lazy_case_lookups: case_lookups
+                    },
+                false -> {
+                    let missing_proj: u64 = required_proj_mask & (~e.proj_qual_mask);
+                    transition (missing_proj == 0u64) {
+                        true ->
+                            validate_elems_loop(
+                                shape_kind,
+                                dest_place,
+                                expected_element_type,
+                                required_whole_mask,
+                                required_proj_mask,
+                                elems,
+                                idx + 1u64,
+                                count,
+                                case_lookups
+                            ),
+                        false -> {
+                            let next_lookups: u64 = sat_inc_8(case_lookups);
+                            let excused_inactive: bool = (missing_proj & e.inactive_proj_mask) == missing_proj;
+                            transition (!excused_inactive) {
+                                true ->
+                                    ArrayEstablishOutcome {
+                                        status: ARR_MALFORMED,
+                                        kind: shape_kind,
+                                        elements_validated: idx,
+                                        lazy_case_lookups: next_lookups
+                                    },
+                                false ->
+                                    validate_elems_loop(
+                                        shape_kind,
+                                        dest_place,
+                                        expected_element_type,
+                                        required_whole_mask,
+                                        required_proj_mask,
+                                        elems,
+                                        idx + 1u64,
+                                        count,
+                                        next_lookups
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

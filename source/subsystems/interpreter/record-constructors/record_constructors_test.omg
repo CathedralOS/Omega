@@ -1,0 +1,132 @@
+// Unit tests for interpreter/record-constructors: owned-value range-scoped
+// custody staging, record establishment with erased fields & package owners,
+// and structural-array establishment with lazy projected-case checks.
+
+use owned_value_staging.omg as ov;
+use record_establish.omg as rec;
+use structural_array_establish.omg as arr;
+
+public trait RecordConstructorsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_owned_value_range_custody()
+    satisfies RecordConstructorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 2u64, path_tag: 1u64, overlaps_source: true };
+    let r1: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 1u64, overlaps_source: false };
+    let r2: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 2u64, overlaps_source: true };
+    let r3: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 9u64, path_tag: 1u64, overlaps_source: true };
+    let z: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 0u64, path_tag: 0u64, overlaps_source: false };
+    let frontier: [|ov|::OwnedFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
+
+    // Live loan rejects move before scanning frontier.
+    let loaned: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, true, |ov|::MULT_AFFINE, false, 5u64, frontier, 4u64);
+    assert_true(loaned.status == |ov|::STAGE_LIVE_LOAN && loaned.rows_inspected == 0u64);
+
+    // Range-scoped scan for place 5 skips r0, inspects r1 (no overlap) and r2 (overlap!), stops before r3.
+    let ok_aff: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, |ov|::MULT_AFFINE, false, 5u64, frontier, 4u64);
+    assert_true(ok_aff.status == |ov|::STAGE_OK && ok_aff.transfers_custody && ok_aff.rows_inspected == 2u64);
+
+    // Missing overlap for affine place 4 fails with STAGE_AFFINE_MISMATCH.
+    let miss_aff: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, |ov|::MULT_AFFINE, false, 4u64, frontier, 4u64);
+    assert_true(miss_aff.status == |ov|::STAGE_AFFINE_MISMATCH && !miss_aff.transfers_custody);
+}
+
+machine test_record_establishment()
+    satisfies RecordConstructorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: 10u64 };
+    let d1: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 2u64, is_erased: true, expected_type: 99u64 };
+    let d2: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 3u64, is_erased: false, expected_type: 20u64 };
+    let decls: [|rec|::RecordDeclField; 8] = [d0, d1, d2, d0, d0, d0, d0, d0];
+
+    let i0: |rec|::RecordInitField = |rec|::RecordInitField {
+        field_id: 1u64,
+        kind: |rec|::INIT_SCALAR,
+        actual_type: 10u64,
+        is_owned: true,
+        replaces_public_owner: false
+    };
+    let i1: |rec|::RecordInitField = |rec|::RecordInitField {
+        field_id: 3u64,
+        kind: |rec|::INIT_STRUCTURAL,
+        actual_type: 20u64,
+        is_owned: true,
+        replaces_public_owner: true
+    };
+    let inits: [|rec|::RecordInitField; 8] = [i0, i1, i0, i0, i0, i0, i0, i0];
+
+    // Erased declaration field d1 is skipped; scalar + structural + owner recorded.
+    let ok: |rec|::RecordEstablishResult = |rec|::validate_record_establishment(false, decls, 3u64, inits, 2u64);
+    assert_true(ok.status == |rec|::REC_OK && ok.staged_scalars == 1u64 && ok.staged_structurals == 1u64 && ok.recorded_owners == 1u64);
+
+    // Wrong count (providing 3 inits for 2 live fields) fails malformed.
+    let bad_cnt: |rec|::RecordEstablishResult = |rec|::validate_record_establishment(false, decls, 3u64, inits, 3u64);
+    assert_true(bad_cnt.status == |rec|::REC_MALFORMED);
+}
+
+machine test_structural_array_establishment()
+    satisfies RecordConstructorsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|arr|::validate_immutable_seq_header(false, false, false, true, true) == |arr|::ARR_OK);
+    assert_true(|arr|::validate_immutable_seq_header(false, false, true, true, true) == |arr|::ARR_MALFORMED);
+
+    let e0: |arr|::ArrayElementInput = |arr|::ArrayElementInput {
+        place_id: 1u64,
+        is_owned: true,
+        element_type: 50u64,
+        whole_qual_mask: 3u64,
+        proj_qual_mask: 4u64,
+        inactive_proj_mask: 0u64
+    };
+    let e1: |arr|::ArrayElementInput = |arr|::ArrayElementInput {
+        place_id: 2u64,
+        is_owned: true,
+        element_type: 50u64,
+        whole_qual_mask: 3u64,
+        proj_qual_mask: 0u64,
+        inactive_proj_mask: 4u64
+    };
+    let elems: [|arr|::ArrayElementInput; 8] = [e0, e1, e0, e0, e0, e0, e0, e0];
+
+    // e0 satisfies proj mask 4 directly (0 case lookups); e1 excuses missing mask 4 via inactive case (1 lazy lookup).
+    let ok: |arr|::ArrayEstablishOutcome = |arr|::validate_structural_array_establishment(|arr|::SHAPE_FIXED_ARRAY, 2u64, 9u64, 50u64, 3u64, 4u64, elems, 2u64);
+    assert_true(ok.status == |arr|::ARR_OK && ok.elements_validated == 2u64 && ok.lazy_case_lookups == 1u64);
+
+    // Self-aliasing destination place 1 is rejected.
+    let self_alias: |arr|::ArrayEstablishOutcome = |arr|::validate_structural_array_establishment(
+        |arr|::SHAPE_FIXED_ARRAY,
+        2u64,
+        1u64,
+        50u64,
+        3u64,
+        4u64,
+        elems,
+        2u64
+    );
+    assert_true(self_alias.status == |arr|::ARR_MALFORMED);
+}

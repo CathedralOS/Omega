@@ -180,11 +180,9 @@ impl TerminalExecution<'_> {
                     }
                     let transfers_custody =
                         self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
-                    let mut member_path = value.path.clone();
-                    member_path.push(StructuralPathSegment::Field(declaration.identity));
                     let home = StructuralRuntimePlace {
                         opaque_identity: value.opaque_identity,
-                        path: member_path,
+                        path: vec![StructuralPathSegment::Field(declaration.identity)],
                     };
                     storage.stage(self, argument, &child, &home, transfers_custody)?;
                     if *field_type != declaration.field_type
@@ -201,8 +199,10 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        value.projected_qualifications.sort();
-        value.projected_qualifications.dedup();
+        if value.projected_qualifications.len() > 1 {
+            value.projected_qualifications.sort();
+            value.projected_qualifications.dedup();
+        }
         storage.validate_projected_memberships(
             self,
             &value,
@@ -225,13 +225,13 @@ impl TerminalExecution<'_> {
         cursor: &mut Option<u64>,
     ) -> Result<ConstructorStorage, TerminalInterpretError> {
         let mut payload = ConstructorStorage::new(self.account.as_ref());
+        let types = self.structural_types();
         for parameter in parameters {
             if parameter.access != StructuralAccess::Owned
                 || parameter.multiplicity != StructuralMultiplicity::Unrestricted
             {
                 continue;
             }
-            let types = self.structural_types();
             let declaration = types.declaration(&parameter.structural_type)?;
             let composite = declaration.shape.is_composite_shape();
             let primitive = match declaration.shape {

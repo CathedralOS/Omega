@@ -1,0 +1,8 @@
+use record_constructors_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_record_constructors" };
+    _ = builder.tests.group::<|tests|::RecordConstructorsTests::run>();
+}

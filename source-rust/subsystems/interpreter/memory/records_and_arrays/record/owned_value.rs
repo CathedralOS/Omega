@@ -100,11 +100,19 @@ impl TerminalExecution<'_> {
             projected_qualifications,
             path: Vec::new(),
         };
+        let frontier_start = StructuralAffineDiscard {
+            place: source.place,
+            path: Vec::new(),
+            structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
+        };
         let transfers_custody = !claims.is_empty()
-            || self.live_affine_frontier.iter().any(|region| {
-                region.place == source.place
-                    && terminal_semantics::structural_paths_may_overlap(&region.path, &source.path)
-            });
+            || self
+                .live_affine_frontier
+                .range(frontier_start..)
+                .take_while(|region| region.place == source.place)
+                .any(|region| {
+                    terminal_semantics::structural_paths_may_overlap(&region.path, &source.path)
+                });
         if multiplicity != StructuralMultiplicity::Unrestricted && !transfers_custody {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }

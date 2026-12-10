@@ -1,0 +1,173 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/records_and_arrays/record/owned_value.rs.
+// Owned-value move staging: access/loan gates and range-scoped affine-frontier
+// overlap detection in O(log N + K).
+
+public const MAX_OWNED_FRONTIER: u64 = 8u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_BORROWED: u64 = 1u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const STAGE_OK: u64 = 0u64;
+public const STAGE_CLAIM_MISMATCH: u64 = 1u64;
+public const STAGE_LIVE_LOAN: u64 = 2u64;
+public const STAGE_AFFINE_MISMATCH: u64 = 3u64;
+
+public data OwnedFrontierRow [copy] {
+    place_id: u64;
+    path_tag: u64;
+    overlaps_source: bool;
+}
+
+public data StageOwnedOutcome [copy] {
+    status: u64;
+    transfers_custody: bool;
+    rows_inspected: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine sat_inc_8(
+    n: u64
+) -> u64
+    requires n <= MAX_OWNED_FRONTIER
+    ensures result <= MAX_OWNED_FRONTIER
+{
+    transition (n < MAX_OWNED_FRONTIER) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_OWNED_FRONTIER
+    }
+}
+
+machine lower_bound_owned_place(
+    rows: [OwnedFrontierRow; 8],
+    lo: u64,
+    hi: u64,
+    place_id: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= MAX_OWNED_FRONTIER
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (rows[mid].place_id < place_id) {
+                true -> lower_bound_owned_place(rows, mid + 1u64, hi, place_id, fuel - 1u64),
+                false -> lower_bound_owned_place(rows, lo, mid, place_id, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `stage_owned_value_for_move`: validates Owned access and no live loan,
+// then determines `transfers_custody` via range-scoped frontier scan over `source_place`.
+public machine check_stage_owned_value(
+    source_access: u64,
+    has_live_loan: bool,
+    multiplicity: u64,
+    has_claims: bool,
+    source_place: u64,
+    frontier: [OwnedFrontierRow; 8],
+    frontier_len: u64
+) -> StageOwnedOutcome {
+    transition (source_access != ACCESS_OWNED) {
+        true -> StageOwnedOutcome {
+                status: STAGE_CLAIM_MISMATCH,
+                transfers_custody: false,
+                rows_inspected: 0u64
+            },
+        false -> {
+            transition (has_live_loan) {
+                true -> StageOwnedOutcome {
+                        status: STAGE_LIVE_LOAN,
+                        transfers_custody: false,
+                        rows_inspected: 0u64
+                    },
+                false -> {
+                    transition (has_claims) {
+                        true -> StageOwnedOutcome {
+                                status: STAGE_OK,
+                                transfers_custody: true,
+                                rows_inspected: 0u64
+                            },
+                        false -> {
+                            let clamped: u64 = min_u64(frontier_len, MAX_OWNED_FRONTIER);
+                            let raw_start: u64 = lower_bound_owned_place(frontier, 0u64, clamped, source_place, MAX_OWNED_FRONTIER);
+                            let start: u64 = min_u64(raw_start, MAX_OWNED_FRONTIER);
+                            scan_place_overlap(frontier, start, clamped, source_place, multiplicity, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_overlap(
+    frontier: [OwnedFrontierRow; 8],
+    pos: u64,
+    len: u64,
+    source_place: u64,
+    multiplicity: u64,
+    inspected: u64
+) -> StageOwnedOutcome
+    requires pos <= MAX_OWNED_FRONTIER
+    requires inspected <= MAX_OWNED_FRONTIER
+    terminates by MAX_OWNED_FRONTIER - pos
+{
+    transition (pos >= len || pos >= MAX_OWNED_FRONTIER) {
+        true -> finalize_custody(multiplicity, false, inspected),
+        false -> {
+            let row: OwnedFrontierRow = frontier[pos];
+            let next_insp: u64 = sat_inc_8(inspected);
+            transition (row.place_id != source_place) {
+                true -> finalize_custody(multiplicity, false, next_insp),
+                false -> {
+                    transition (row.overlaps_source) {
+                        true -> finalize_custody(multiplicity, true, next_insp),
+                        false -> scan_place_overlap(frontier, pos + 1u64, len, source_place, multiplicity, next_insp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_custody(
+    multiplicity: u64,
+    transfers_custody: bool,
+    inspected: u64
+) -> StageOwnedOutcome {
+    transition (multiplicity != MULT_UNRESTRICTED && !transfers_custody) {
+        true -> StageOwnedOutcome {
+                status: STAGE_AFFINE_MISMATCH,
+                transfers_custody: false,
+                rows_inspected: inspected
+            },
+        false -> StageOwnedOutcome {
+                status: STAGE_OK,
+                transfers_custody: transfers_custody,
+                rows_inspected: inspected
+            }
+    }
+}
