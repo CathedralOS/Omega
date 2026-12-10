@@ -1,0 +1,220 @@
+use owned_shape_transfers.omg as ost;
+
+public trait OwnedShapeTransfersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_owned_shape_and_plain_referent_shape()
+    satisfies OwnedShapeTransfersTests::run
+    crashes? Trap
+{
+    // Mirrors `owned_shape.rs::tests`:
+    // 1: Counter = Record { Scalar } (plain owned)
+    // 2: MutCounter = &mut Counter
+    // 3: SharedCounter = &Counter
+    // 4: Keeper = Record { MutCounter } (has_erased_lifetimes = true) -> accepted by plain_referent, rejected by plain_owned
+    // 5: Holder = Record { SharedCounter } (has_erased_lifetimes = true)
+    // 6: MutHolder = &mut Holder
+    // 7: EscapingKeeper = Record { MutHolder } -> REFUSED by plain_referent (mut borrow of descriptor holder!)
+    // 8: OpaqueBorrowing = Opaque (has_erased_lifetimes = true) -> REFUSED by plain_referent and plain_owned
+    // 9: SharedByteRec = Record { BytesSharedView } -> refused by plain_owned, ACCEPTED by owned_shared_byte
+    let fields: [|ost|::ShapeField; 5] = [
+        |ost|::ShapeField {
+            kind: |ost|::FIELD_SCALAR,
+            target_type: 0u64,
+            is_erased_relevance: false
+        },
+        |ost|::ShapeField {
+            kind: |ost|::FIELD_STRUCTURAL,
+            target_type: 2u64,
+            is_erased_relevance: false
+        },
+        |ost|::ShapeField {
+            kind: |ost|::FIELD_STRUCTURAL,
+            target_type: 3u64,
+            is_erased_relevance: false
+        },
+        |ost|::ShapeField {
+            kind: |ost|::FIELD_STRUCTURAL,
+            target_type: 6u64,
+            is_erased_relevance: false
+        },
+        |ost|::ShapeField {
+            kind: |ost|::FIELD_BYTES_SHARED_VIEW,
+            target_type: 0u64,
+            is_erased_relevance: false
+        }
+    ];
+    let types: [|ost|::ShapeType; 9] = [
+        |ost|::ShapeType {
+            id: 1u64,
+            shape: |ost|::SHAPE_RECORD_OR_SUM,
+            has_erased_lifetimes: false,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 1u64
+        },
+        |ost|::ShapeType {
+            id: 2u64,
+            shape: |ost|::SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            child_type: 1u64,
+            access: |ost|::ACCESS_MUTABLE,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ost|::ShapeType {
+            id: 3u64,
+            shape: |ost|::SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            child_type: 1u64,
+            access: |ost|::ACCESS_SHARED,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ost|::ShapeType {
+            id: 4u64,
+            shape: |ost|::SHAPE_RECORD_OR_SUM,
+            has_erased_lifetimes: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 1u64,
+            fields_len: 1u64
+        },
+        |ost|::ShapeType {
+            id: 5u64,
+            shape: |ost|::SHAPE_RECORD_OR_SUM,
+            has_erased_lifetimes: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |ost|::ShapeType {
+            id: 6u64,
+            shape: |ost|::SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            child_type: 5u64,
+            access: |ost|::ACCESS_MUTABLE,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ost|::ShapeType {
+            id: 7u64,
+            shape: |ost|::SHAPE_RECORD_OR_SUM,
+            has_erased_lifetimes: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 3u64,
+            fields_len: 1u64
+        },
+        |ost|::ShapeType {
+            id: 8u64,
+            shape: |ost|::SHAPE_OPAQUE,
+            has_erased_lifetimes: true,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ost|::ShapeType {
+            id: 9u64,
+            shape: |ost|::SHAPE_RECORD_OR_SUM,
+            has_erased_lifetimes: false,
+            child_type: 0u64,
+            access: 0u8,
+            fields_start: 4u64,
+            fields_len: 1u64
+        }
+    ];
+
+    require_true(|ost|::check_owned_shape(@types[..], @fields[..], 1u64, false));
+    require_true(!|ost|::check_owned_shape(@types[..], @fields[..], 9u64, false));
+    require_true(|ost|::check_owned_shape(@types[..], @fields[..], 9u64, true));
+
+    require_true(|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 4u64));
+    require_true(!|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 7u64));
+    require_true(!|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 8u64));
+}
+
+public machine test_transfer_source_membership_gaps()
+    satisfies OwnedShapeTransfersTests::run
+    crashes? Trap
+{
+    // Domains:
+    // 1: pure predicate (no routes)
+    // 2: routed domain (has routes), requires 3
+    // 3: routed prerequisite (has routes)
+    // 4: pure predicate requiring 3 (routed!)
+    let domains: [|ost|::DomainInfo; 4] = [
+        |ost|::DomainInfo {
+            id: 1u64,
+            has_establishment_routes: false,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 2u64,
+            has_establishment_routes: true,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 3u64,
+            has_establishment_routes: true,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 4u64,
+            has_establishment_routes: false,
+            known_prerequisites: true
+        }
+    ];
+    let edges: [|ost|::DomainReqEdge; 2] = [
+        |ost|::DomainReqEdge { from_domain: 2u64, req_domain: 3u64 },
+        |ost|::DomainReqEdge { from_domain: 4u64, req_domain: 3u64 }
+    ];
+    mutable routed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Claiming pure domain 1 with nothing supplied -> GAP_OK
+    let c_pure: [u64; 1] = [1u64];
+    let s_none: [u64; 0] = [];
+    let g1: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_pure[..], @s_none[..], @mutable routed[..]);
+    require_true(g1.status == |ost|::GAP_OK && g1.routed_count == 0u64);
+
+    // Claiming domain 4 (requires routed 3) with nothing supplied -> GAP_NEEDS_ROUTED_PROOF with [3]
+    let c_need3: [u64; 1] = [4u64];
+    let g2: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_need3[..], @s_none[..], @mutable routed[..]);
+    require_true(g2.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g2.routed_count == 1u64 && routed[0u64] == 3u64);
+
+    // Claiming domain 4 when source holds domain 2 (which supplies 3!) -> GAP_OK!
+    let s_dom2: [u64; 1] = [2u64];
+    let g3: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_need3[..], @s_dom2[..], @mutable routed[..]);
+    require_true(g3.status == |ost|::GAP_OK && g3.routed_count == 0u64);
+
+    // Claiming absent domain 99 -> GAP_ABSENT_DOMAIN
+    let c_absent: [u64; 1] = [99u64];
+    let g4: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_absent[..], @s_dom2[..], @mutable routed[..]);
+    require_true(g4.status == |ost|::GAP_ABSENT_DOMAIN);
+}

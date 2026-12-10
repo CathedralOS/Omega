@@ -1,0 +1,922 @@
+// 1:1 Omega port of `descriptors/descriptor_results/{owned_shape.rs, transfer_sources.rs}`:
+// - `check_owned_shape`: `plain_owned_shape` / `owned_shared_byte_descriptor_shape`
+//   with cycle rejection and dense completion tracking
+// - `check_owned_plain_referent_shape`: owned aggregate whose carried borrows
+//   cannot write descriptors into caller-visible storage
+// - `classify_transfer_membership_gap`: transfer source membership prerequisite
+//   validation collecting missing routed prerequisites for membership testing
+
+public const SHAPE_OWNED_LEAF: u8 = 0u8;
+public const SHAPE_OPAQUE: u8 = 1u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 2u8;
+public const SHAPE_TYPE_PARAM: u8 = 3u8;
+public const SHAPE_BYTES_OWNED: u8 = 4u8;
+public const SHAPE_BYTES_SHARED_VIEW: u8 = 5u8;
+public const SHAPE_BYTES_MUT_VIEW: u8 = 6u8;
+public const SHAPE_REFERENCE: u8 = 7u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 8u8;
+public const SHAPE_RECORD_OR_SUM: u8 = 9u8;
+public const SHAPE_FIXED_ARRAY: u8 = 10u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_BYTES_OWNED: u8 = 2u8;
+public const FIELD_BYTES_SHARED_VIEW: u8 = 3u8;
+public const FIELD_BYTES_MUT_VIEW: u8 = 4u8;
+public const FIELD_ERASED: u8 = 5u8;
+
+public const GAP_OK: u8 = 0u8;
+public const GAP_NEEDS_ROUTED_PROOF: u8 = 1u8;
+public const GAP_ABSENT_DOMAIN: u8 = 2u8;
+
+public const MAX_TYPES: u64 = 16u64;
+
+public data ShapeField [copy] {
+    kind: u8;
+    target_type: u64;
+    is_erased_relevance: bool;
+}
+
+public data ShapeType [copy] {
+    id: u64;
+    shape: u8;
+    has_erased_lifetimes: bool;
+    child_type: u64;
+    access: u8;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data DomainInfo [copy] {
+    id: u64;
+    has_establishment_routes: bool;
+    known_prerequisites: bool;
+}
+
+public data DomainReqEdge [copy] {
+    from_domain: u64;
+    req_domain: u64;
+}
+
+public data TransferGapOut [copy] {
+    status: u8;
+    routed_count: u64;
+}
+
+/// 1:1 port of `plain_owned_shape` (`shared_byte_slots == false`) and
+/// `owned_shared_byte_descriptor_shape` (`shared_byte_slots == true`).
+public machine check_owned_shape(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    root_id: u64,
+    shared_byte_slots: bool
+) -> bool {
+    match types.length > MAX_TYPES {
+        true -> false,
+        _ -> {
+            // 0 = unvisited, 1 = active on stack (cycle -> false!), 2 = completed true
+            mutable state: [u8; 16] = [
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8
+            ];
+            mutable stack_idx: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_cur: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let ridx: u64 = find_shape_type(types, root_id, 0u64);
+            match ridx >= types.length {
+                true -> false,
+                _ -> {
+                    state [ridx] = 1u8;
+                    stack_idx[0u64] = ridx;
+                    stack_cur[0u64] = 0u64;
+                    owned_shape_dfs(types, fields_pool, shared_byte_slots, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..], 1u64, 128u64)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `owned_plain_referent_shape`: every mutable/write referent must
+/// satisfy `check_owned_shape(..., false)` while shared borrows recurse.
+public machine check_owned_plain_referent_shape(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    root_id: u64
+) -> bool {
+    match types.length > MAX_TYPES {
+        true -> false,
+        _ -> {
+            mutable state: [u8; 16] = [
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8
+            ];
+            mutable stack_idx: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_cur: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let ridx: u64 = find_shape_type(types, root_id, 0u64);
+            match ridx >= types.length {
+                true -> false,
+                _ -> {
+                    state [ridx] = 1u8;
+                    stack_idx[0u64] = ridx;
+                    stack_cur[0u64] = 0u64;
+                    plain_referent_dfs(types, fields_pool, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..], 1u64, 128u64)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `validate_transfer_source_memberships` prerequisite gap check:
+/// computes missing prerequisite closure for each claimed domain against
+/// `supplied_domains` and emits every unsupplied prerequisite that has
+/// `has_establishment_routes == true` into `out_routed`.
+public machine classify_transfer_membership_gap(
+    domains: @[DomainInfo],
+    req_edges: @[DomainReqEdge],
+    claimed_domains: @[u64],
+    supplied_domains: @[u64],
+    out_routed: @mutable [u64]
+) -> TransferGapOut {
+    claim_loop(domains, req_edges, claimed_domains, supplied_domains, out_routed, 0u64, 0u64)
+}
+
+machine owned_shape_dfs(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    shared_byte_slots: bool,
+    state: @mutable [u8],
+    stack_idx: @mutable [u64],
+    stack_cur: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES
+            || sp > MAX_TYPES {
+        true -> sp == 0u64,
+        _ -> {
+            let tidx: u64 = stack_idx[sp - 1u64];
+            let cur: u64 = stack_cur[sp - 1u64];
+            match tidx >= types.length {
+                true -> false,
+                _ -> {
+                    let t: ShapeType = types[tidx];
+                    match cur == 0u64 && t.has_erased_lifetimes && !shared_byte_slots {
+                        true -> false,
+                        _ ->
+                            match t.shape == SHAPE_TYPE_PARAM || t.shape == SHAPE_BORROWING_OPAQUE || t.shape == SHAPE_ELEMENT_VIEW || t.shape == SHAPE_REFERENCE
+                                    || t.shape == SHAPE_BYTES_MUT_VIEW {
+                                true -> false,
+                                _ ->
+                                    match t.shape == SHAPE_BYTES_SHARED_VIEW {
+                                        true ->
+                                            match shared_byte_slots {
+                                                false -> false,
+                                                _ -> {
+                                                    state [tidx] = 2u8;
+                                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                }
+                                            },
+                                        _ ->
+                                            match t.shape == SHAPE_OWNED_LEAF || t.shape == SHAPE_OPAQUE || t.shape == SHAPE_BYTES_OWNED {
+                                                true -> {
+                                                    state [tidx] = 2u8;
+                                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                },
+                                                _ ->
+                                                    match t.shape == SHAPE_FIXED_ARRAY {
+                                                        true ->
+                                                            match cur > 0u64 {
+                                                                true -> {
+                                                                    state [tidx] = 2u8;
+                                                                    owned_shape_dfs(
+                                                                        types,
+                                                                        fields_pool,
+                                                                        shared_byte_slots,
+                                                                        state,
+                                                                        stack_idx,
+                                                                        stack_cur,
+                                                                        sp - 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                _ -> {
+                                                                    stack_cur[sp - 1u64] = 1u64;
+                                                                    let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                                    match cidx >= types.length || state [cidx] == 1u8 {
+                                                                        true -> false,
+                                                                        _ ->
+                                                                            match state [cidx] == 2u8 {
+                                                                                true ->
+                                                                                    owned_shape_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        shared_byte_slots,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match sp < MAX_TYPES {
+                                                                                        true -> {
+                                                                                            state [cidx] = 1u8;
+                                                                                            stack_idx[sp] = cidx;
+                                                                                            stack_cur[sp] = 0u64;
+                                                                                            owned_shape_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                shared_byte_slots,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        },
+                                                                                        _ -> false
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            // SHAPE_RECORD_OR_SUM
+                                                            match cur >= t.fields_len {
+                                                                true -> {
+                                                                    state [tidx] = 2u8;
+                                                                    owned_shape_dfs(
+                                                                        types,
+                                                                        fields_pool,
+                                                                        shared_byte_slots,
+                                                                        state,
+                                                                        stack_idx,
+                                                                        stack_cur,
+                                                                        sp - 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                _ -> {
+                                                                    stack_cur[sp - 1u64] = cur + 1u64;
+                                                                    match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                                        false -> false,
+                                                                        _ -> {
+                                                                            let f: ShapeField = fields_pool[t.fields_start + cur];
+                                                                            match f.is_erased_relevance {
+                                                                                true ->
+                                                                                    match f.kind == FIELD_ERASED {
+                                                                                        true ->
+                                                                                            owned_shape_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                shared_byte_slots,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp,
+                                                                                                fuel - 1u64
+                                                                                            ),
+                                                                                        _ -> false
+                                                                                    },
+                                                                                _ ->
+                                                                                    match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED
+                                                                                            || (f.kind == FIELD_BYTES_SHARED_VIEW && shared_byte_slots) {
+                                                                                        true ->
+                                                                                            owned_shape_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                shared_byte_slots,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp,
+                                                                                                fuel - 1u64
+                                                                                            ),
+                                                                                        _ ->
+                                                                                            match f.kind == FIELD_STRUCTURAL {
+                                                                                                false -> false,
+                                                                                                _ -> {
+                                                                                                    let cidx: u64 = find_shape_type(types, f.target_type, 0u64);
+                                                                                                    match cidx >= types.length || state [cidx] == 1u8 {
+                                                                                                        true -> false,
+                                                                                                        _ ->
+                                                                                                            match state [cidx] == 2u8 {
+                                                                                                                true ->
+                                                                                                                    owned_shape_dfs(
+                                                                                                                        types,
+                                                                                                                        fields_pool,
+                                                                                                                        shared_byte_slots,
+                                                                                                                        state,
+                                                                                                                        stack_idx,
+                                                                                                                        stack_cur,
+                                                                                                                        sp,
+                                                                                                                        fuel - 1u64
+                                                                                                                    ),
+                                                                                                                _ ->
+                                                                                                                    match sp < MAX_TYPES {
+                                                                                                                        true -> {
+                                                                                                                            state [cidx] = 1u8;
+                                                                                                                            stack_idx[sp] = cidx;
+                                                                                                                            stack_cur[sp] = 0u64;
+                                                                                                                            owned_shape_dfs(
+                                                                                                                                types,
+                                                                                                                                fields_pool,
+                                                                                                                                shared_byte_slots,
+                                                                                                                                state,
+                                                                                                                                stack_idx,
+                                                                                                                                stack_cur,
+                                                                                                                                sp + 1u64,
+                                                                                                                                fuel - 1u64
+                                                                                                                            )
+                                                                                                                        },
+                                                                                                                        _ -> false
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plain_referent_dfs(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    state: @mutable [u8],
+    stack_idx: @mutable [u64],
+    stack_cur: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES
+            || sp > MAX_TYPES {
+        true -> sp == 0u64,
+        _ -> {
+            let tidx: u64 = stack_idx[sp - 1u64];
+            let cur: u64 = stack_cur[sp - 1u64];
+            match tidx >= types.length {
+                true -> false,
+                _ -> {
+                    let t: ShapeType = types[tidx];
+                    match t.shape == SHAPE_TYPE_PARAM || t.shape == SHAPE_BORROWING_OPAQUE || (t.shape == SHAPE_OPAQUE && t.has_erased_lifetimes) {
+                        true -> false,
+                        _ ->
+                            match t.shape == SHAPE_OWNED_LEAF || t.shape == SHAPE_OPAQUE || t.shape == SHAPE_BYTES_OWNED || t.shape == SHAPE_BYTES_SHARED_VIEW
+                                    || t.shape == SHAPE_BYTES_MUT_VIEW {
+                                true -> {
+                                    state [tidx] = 2u8;
+                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                },
+                                _ ->
+                                    match t.shape == SHAPE_REFERENCE || t.shape == SHAPE_ELEMENT_VIEW {
+                                        true ->
+                                            match cur > 0u64 {
+                                                true -> {
+                                                    state [tidx] = 2u8;
+                                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                },
+                                                _ -> {
+                                                    stack_cur[sp - 1u64] = 1u64;
+                                                    match t.access == ACCESS_SHARED {
+                                                        true -> {
+                                                            let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                            match cidx >= types.length || state [cidx] == 1u8 {
+                                                                true -> false,
+                                                                _ ->
+                                                                    match state [cidx] == 2u8 {
+                                                                        true ->
+                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                                        _ ->
+                                                                            match sp < MAX_TYPES {
+                                                                                true -> {
+                                                                                    state [cidx] = 1u8;
+                                                                                    stack_idx[sp] = cidx;
+                                                                                    stack_cur[sp] = 0u64;
+                                                                                    plain_referent_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                _ -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            match t.access == ACCESS_MUTABLE || t.access == ACCESS_WRITE_ONLY {
+                                                                true ->
+                                                                    match check_owned_shape(types, fields_pool, t.child_type, false) {
+                                                                        true ->
+                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                                        _ -> false
+                                                                    },
+                                                                _ -> false
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        _ ->
+                                            match t.shape == SHAPE_FIXED_ARRAY {
+                                                true ->
+                                                    match cur > 0u64 {
+                                                        true -> {
+                                                            state [tidx] = 2u8;
+                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                        },
+                                                        _ -> {
+                                                            stack_cur[sp - 1u64] = 1u64;
+                                                            let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                            match cidx >= types.length || state [cidx] == 1u8 {
+                                                                true -> false,
+                                                                _ ->
+                                                                    match state [cidx] == 2u8 {
+                                                                        true ->
+                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                                        _ ->
+                                                                            match sp < MAX_TYPES {
+                                                                                true -> {
+                                                                                    state [cidx] = 1u8;
+                                                                                    stack_idx[sp] = cidx;
+                                                                                    stack_cur[sp] = 0u64;
+                                                                                    plain_referent_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                _ -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                _ ->
+                                                    // SHAPE_RECORD_OR_SUM
+                                                    match cur >= t.fields_len {
+                                                        true -> {
+                                                            state [tidx] = 2u8;
+                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                        },
+                                                        _ -> {
+                                                            stack_cur[sp - 1u64] = cur + 1u64;
+                                                            match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                                false -> false,
+                                                                _ -> {
+                                                                    let f: ShapeField = fields_pool[t.fields_start + cur];
+                                                                    match f.is_erased_relevance {
+                                                                        true ->
+                                                                            match f.kind == FIELD_ERASED {
+                                                                                true ->
+                                                                                    plain_referent_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                _ -> false
+                                                                            },
+                                                                        _ ->
+                                                                            match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED || f.kind == FIELD_BYTES_SHARED_VIEW
+                                                                                    || f.kind == FIELD_BYTES_MUT_VIEW {
+                                                                                true ->
+                                                                                    plain_referent_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match f.kind == FIELD_STRUCTURAL {
+                                                                                        false -> false,
+                                                                                        _ -> {
+                                                                                            let cidx: u64 = find_shape_type(types, f.target_type, 0u64);
+                                                                                            match cidx >= types.length || state [cidx] == 1u8 {
+                                                                                                true -> false,
+                                                                                                _ ->
+                                                                                                    match state [cidx] == 2u8 {
+                                                                                                        true ->
+                                                                                                            plain_referent_dfs(
+                                                                                                                types,
+                                                                                                                fields_pool,
+                                                                                                                state,
+                                                                                                                stack_idx,
+                                                                                                                stack_cur,
+                                                                                                                sp,
+                                                                                                                fuel - 1u64
+                                                                                                            ),
+                                                                                                        _ ->
+                                                                                                            match sp < MAX_TYPES {
+                                                                                                                true -> {
+                                                                                                                    state [cidx] = 1u8;
+                                                                                                                    stack_idx[sp] = cidx;
+                                                                                                                    stack_cur[sp] = 0u64;
+                                                                                                                    plain_referent_dfs(
+                                                                                                                        types,
+                                                                                                                        fields_pool,
+                                                                                                                        state,
+                                                                                                                        stack_idx,
+                                                                                                                        stack_cur,
+                                                                                                                        sp + 1u64,
+                                                                                                                        fuel - 1u64
+                                                                                                                    )
+                                                                                                                },
+                                                                                                                _ -> false
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine claim_loop(
+    domains: @[DomainInfo],
+    req_edges: @[DomainReqEdge],
+    claimed: @[u64],
+    supplied: @[u64],
+    out_routed: @mutable [u64],
+    idx: u64,
+    routed_count: u64
+) -> TransferGapOut
+    requires idx <= claimed.length && routed_count <= out_routed.length
+    terminates by claimed.length - idx
+{
+    match idx >= claimed.length {
+        true -> {
+            let st: u8 = match routed_count > 0u64 {
+                true -> GAP_NEEDS_ROUTED_PROOF,
+                _ -> GAP_OK
+            };
+            TransferGapOut { status: st, routed_count: routed_count }
+        },
+        _ -> {
+            let dom_id: u64 = claimed[idx];
+            let didx: u64 = find_domain(domains, dom_id, 0u64);
+            match didx >= domains.length || !domains[didx].known_prerequisites {
+                true -> TransferGapOut { status: GAP_ABSENT_DOMAIN, routed_count: 0u64 },
+                _ -> {
+                    // Collect closure of dom_id (including dom_id itself) and check against supplied closure
+                    mutable closure: [u64; 16] = [
+                        dom_id,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let clen: u64 = expand_domain_closure(req_edges, @mutable closure[..], 0u64, 1u64);
+                    let next_rc: u64 = match clen <= 16u64 {
+                        true -> collect_missing_routed(domains, req_edges, @closure[0u64..clen], supplied, out_routed, 0u64, routed_count),
+                        _ -> routed_count
+                    };
+                    match next_rc <= out_routed.length {
+                        true -> claim_loop(domains, req_edges, claimed, supplied, out_routed, idx + 1u64, next_rc),
+                        _ -> TransferGapOut {
+                                status: GAP_NEEDS_ROUTED_PROOF,
+                                routed_count: out_routed.length
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_domain_closure(
+    edges: @[DomainReqEdge],
+    closure: @mutable [u64],
+    q_idx: u64,
+    count: u64
+) -> u64
+    requires q_idx <= closure.length && count <= closure.length
+    terminates by closure.length - q_idx
+{
+    match q_idx >= count || q_idx >= closure.length {
+        true -> count,
+        _ -> {
+            let cur: u64 = closure[q_idx];
+            let next_c: u64 = add_req_neighbors(edges, cur, closure, count, 0u64);
+            match next_c <= closure.length {
+                true -> expand_domain_closure(edges, closure, q_idx + 1u64, next_c),
+                _ -> count
+            }
+        }
+    }
+}
+
+machine add_req_neighbors(
+    edges: @[DomainReqEdge],
+    cur: u64,
+    closure: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= edges.length && count <= closure.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> count,
+        _ -> {
+            let e: DomainReqEdge = edges[idx];
+            match e.from_domain == cur && !contains_u64(closure, count, e.req_domain, 0u64) && count < closure.length {
+                true -> {
+                    closure[count] = e.req_domain;
+                    add_req_neighbors(edges, cur, closure, count + 1u64, idx + 1u64)
+                },
+                _ -> add_req_neighbors(edges, cur, closure, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_missing_routed(
+    domains: @[DomainInfo],
+    req_edges: @[DomainReqEdge],
+    req_closure: @[u64],
+    supplied: @[u64],
+    out_routed: @mutable [u64],
+    idx: u64,
+    rc: u64
+) -> u64
+    requires idx <= req_closure.length && rc <= out_routed.length
+    terminates by req_closure.length - idx
+{
+    match idx >= req_closure.length {
+        true -> rc,
+        _ -> {
+            let req_id: u64 = req_closure[idx];
+            let is_supplied: bool = any_supplied_reaches(req_edges, supplied, req_id, 0u64);
+            match is_supplied {
+                true -> collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc),
+                _ -> {
+                    let didx: u64 = find_domain(domains, req_id, 0u64);
+                    let routed: bool = match didx < domains.length {
+                        true -> domains[didx].has_establishment_routes,
+                        _ -> false
+                    };
+                    match routed && !contains_u64(out_routed, rc, req_id, 0u64) && rc < out_routed.length {
+                        true -> {
+                            out_routed[rc] = req_id;
+                            collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc + 1u64)
+                        },
+                        _ -> collect_missing_routed(domains, req_edges, req_closure, supplied, out_routed, idx + 1u64, rc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_supplied_reaches(
+    edges: @[DomainReqEdge],
+    supplied: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= supplied.length
+    terminates by supplied.length - idx
+{
+    match idx >= supplied.length {
+        true -> false,
+        _ -> {
+            let s: u64 = supplied[idx];
+            mutable cl: [u64; 16] = [
+                s,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let clen: u64 = expand_domain_closure(edges, @mutable cl[..], 0u64, 1u64);
+            let hit: bool = match clen <= 16u64 {
+                true -> contains_u64(@cl[..], clen, target, 0u64),
+                _ -> false
+            };
+            match hit {
+                true -> true,
+                _ -> any_supplied_reaches(edges, supplied, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_shape_type(
+    types: @[ShapeType],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> types.length,
+        _ ->
+            match types[idx].id == id {
+                true -> idx,
+                _ -> find_shape_type(types, id, idx + 1u64)
+            }
+    }
+}
+
+machine find_domain(
+    domains: @[DomainInfo],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    match idx >= domains.length {
+        true -> domains.length,
+        _ ->
+            match domains[idx].id == id {
+                true -> idx,
+                _ -> find_domain(domains, id, idx + 1u64)
+            }
+    }
+}
+
+machine contains_u64(
+    arr: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        _ ->
+            match arr[idx] == target {
+                true -> true,
+                _ -> contains_u64(arr, len, target, idx + 1u64)
+            }
+    }
+}

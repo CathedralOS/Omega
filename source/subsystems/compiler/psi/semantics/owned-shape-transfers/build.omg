@@ -1,0 +1,8 @@
+use owned_shape_transfers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "owned_shape_transfers" };
+    _ = builder.tests.group::<|test|::OwnedShapeTransfersTests::run>();
+}

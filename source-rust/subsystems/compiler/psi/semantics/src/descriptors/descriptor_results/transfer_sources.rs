@@ -99,9 +99,8 @@ pub fn validate_transfer_source_memberships(
         );
     let mut pending_routed = Vec::new();
     for (add_path, domain) in additions {
-        let declaration = domains
-            .iter()
-            .find(|row| row.id == *domain)
+        let declaration = module
+            .structural_domain(*domain)
             .ok_or("value transfer domain is absent")?;
         let (supplied, _) = terminal_psi::StructuralPathQualification::select(
             &current.qualifications,
@@ -121,14 +120,16 @@ pub fn validate_transfer_source_memberships(
         let root_type = machine
             .structural_place_type(source)
             .ok_or("value transfer cannot establish unsupplied routed prerequisites")?;
+        let type_index = analyses.types();
         let mut tests = Vec::with_capacity(pending_routed.len());
+        let mut full_path = path.to_vec();
+        let base_len = full_path.len();
         for (add_path, domain) in pending_routed {
-            let mut full_path = path.to_vec();
+            full_path.truncate(base_len);
             full_path.extend_from_slice(add_path);
-            let place = crate::descriptors::descriptor_lifetimes::descriptor_location(
-                types, source, root_type, &full_path, None,
-            )
-            .ok_or("value transfer cannot establish unsupplied routed prerequisites")?;
+            let place = type_index
+                .descriptor_location(source, root_type, &full_path, None)
+                .ok_or("value transfer cannot establish unsupplied routed prerequisites")?;
             tests.push(crate::membership_facts::MembershipTest {
                 position,
                 subject: crate::membership_facts::TestedMembership::Structural { place, domain },
