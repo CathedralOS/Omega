@@ -1,0 +1,877 @@
+// Scalar IEEE-754 float promotion helpers:
+// supported op classification, half-open byte range overlap, 4-lane binary32
+// horizontal sum tree matching, target bridging mode resolution, non-escaping
+// frame-address fixed-point propagation, per-block vreg/store invalidation,
+// and CFG reverse postorder traversal.
+// Mirrors `selected_rewrites/vector_promotion/scalar_float_promotion.rs`.
+
+public const OP_ADD: u8 = 0u8;
+public const OP_SUBTRACT: u8 = 1u8;
+public const OP_MULTIPLY: u8 = 2u8;
+public const OP_DIVIDE: u8 = 3u8;
+public const OP_MINIMUM: u8 = 4u8;
+public const OP_MAXIMUM: u8 = 5u8;
+public const OP_SQUARE_ROOT: u8 = 6u8;
+public const OP_CONVERT_FORMAT: u8 = 7u8;
+public const OP_COMPARE_EQ: u8 = 8u8;
+public const OP_COMPARE_NE: u8 = 9u8;
+public const OP_COMPARE_LT: u8 = 10u8;
+public const OP_COMPARE_LE: u8 = 11u8;
+public const OP_COMPARE_GT: u8 = 12u8;
+public const OP_COMPARE_GE: u8 = 13u8;
+public const OP_OTHER: u8 = 14u8;
+
+public const BRIDGE_UNSUPPORTED: u8 = 0u8;
+public const BRIDGE_VEC128_DIRECT: u8 = 1u8;
+public const BRIDGE_FLOAT64_BRIDGED: u8 = 2u8;
+public const BRIDGE_PACKED_GPR: u8 = 3u8;
+
+public const FRAME_INST_OTHER: u8 = 0u8;
+public const FRAME_INST_FRAME_ADDRESS: u8 = 1u8;
+public const FRAME_INST_ADDRESS_OFFSET: u8 = 2u8;
+public const FRAME_INST_COPY_I64: u8 = 3u8;
+
+public const ADDR_KIND_NONE: u8 = 0u8;
+public const ADDR_KIND_OFFSET: u8 = 1u8;
+public const ADDR_KIND_INDEXED: u8 = 2u8;
+
+public data HsumPlan [copy] {
+    matched: bool;
+    shuf1: u8;
+    swap_vadd: bool;
+    shuf2: u8;
+    swap_sadd: bool;
+}
+
+public data FrameAddrInst [copy] {
+    kind: u8;
+    slot: u32;
+    byte_offset: u32;
+    src_vreg: u32;
+    dst_vreg: u32;
+}
+
+public data FrameAddrEntry [copy] {
+    known: bool;
+    slot: u32;
+    byte_offset: u32;
+}
+
+public data GprXmmEntry [copy] {
+    active: bool;
+    gpr: u32;
+    is_double: bool;
+    xmm: u32;
+}
+
+public data PendingLoadEntry [copy] {
+    active: bool;
+    gpr: u32;
+    addr_kind: u8;
+    base: u32;
+    index: u32;
+    byte_offset: u32;
+    shift: u8;
+    is_double: bool;
+}
+
+public data LocalVec128StoreEntry [copy] {
+    active: bool;
+    slot: u32;
+    byte_offset: u32;
+    vec_vreg: u32;
+}
+
+public data CfgBlockEdges [copy] {
+    succ_count: u8;
+    succ0: u32;
+    succ1: u32;
+}
+
+public machine is_supported_binary(
+    op: u8
+) -> bool {
+    op == OP_ADD || op == OP_SUBTRACT || op == OP_MULTIPLY || op == OP_DIVIDE || op == OP_MINIMUM || op == OP_MAXIMUM
+}
+
+public machine is_supported_unary(
+    op: u8
+) -> bool {
+    op == OP_SQUARE_ROOT || op == OP_CONVERT_FORMAT
+}
+
+public machine is_supported_compare(
+    op: u8
+) -> bool {
+    op == OP_COMPARE_EQ || op == OP_COMPARE_NE || op == OP_COMPARE_LT || op == OP_COMPARE_LE || op == OP_COMPARE_GT || op == OP_COMPARE_GE
+}
+
+public machine unary_source_is_double(
+    op: u8,
+    dst_double: bool
+) -> bool {
+    match op == OP_CONVERT_FORMAT {
+        true -> !dst_double,
+        _ -> dst_double
+    }
+}
+
+public machine ranges_overlap(
+    off_a: u32,
+    len_a: u32,
+    off_b: u32,
+    len_b: u32
+) -> bool {
+    let a0: u64 = off_a as u64;
+    let b0: u64 = off_b as u64;
+    let end_a: u64 = a0 + (len_a as u64);
+    let end_b: u64 = b0 + (len_b as u64);
+    a0 < end_b && b0 < end_a
+}
+
+// Mirrors `scalar_float_promotion.rs::match_f32x4_hsum_tree`.
+public machine match_f32x4_hsum_tree(
+    a0: u8,
+    a1: u8,
+    b0: u8,
+    b1: u8
+) -> HsumPlan {
+    match a0 == 0u8 && a1 == 2u8 && b0 == 1u8 && b1 == 3u8 {
+        true -> HsumPlan {
+                matched: true,
+                shuf1: 0x0eu8,
+                swap_vadd: false,
+                shuf2: 0x01u8,
+                swap_sadd: false
+            },
+        _ ->
+            match a0 == 1u8 && a1 == 3u8 && b0 == 0u8 && b1 == 2u8 {
+                true -> HsumPlan {
+                        matched: true,
+                        shuf1: 0x0eu8,
+                        swap_vadd: false,
+                        shuf2: 0x01u8,
+                        swap_sadd: true
+                    },
+                _ ->
+                    match a0 == 2u8 && a1 == 0u8 && b0 == 3u8 && b1 == 1u8 {
+                        true -> HsumPlan {
+                                matched: true,
+                                shuf1: 0x0eu8,
+                                swap_vadd: true,
+                                shuf2: 0x01u8,
+                                swap_sadd: false
+                            },
+                        _ ->
+                            match a0 == 3u8 && a1 == 1u8 && b0 == 2u8 && b1 == 0u8 {
+                                true -> HsumPlan {
+                                        matched: true,
+                                        shuf1: 0x0eu8,
+                                        swap_vadd: true,
+                                        shuf2: 0x01u8,
+                                        swap_sadd: true
+                                    },
+                                _ ->
+                                    match a0 == 0u8 && a1 == 1u8 && b0 == 2u8 && b1 == 3u8 {
+                                        true -> HsumPlan {
+                                                matched: true,
+                                                shuf1: 0xb1u8,
+                                                swap_vadd: false,
+                                                shuf2: 0x02u8,
+                                                swap_sadd: false
+                                            },
+                                        _ ->
+                                            match a0 == 2u8 && a1 == 3u8 && b0 == 0u8 && b1 == 1u8 {
+                                                true -> HsumPlan {
+                                                        matched: true,
+                                                        shuf1: 0xb1u8,
+                                                        swap_vadd: false,
+                                                        shuf2: 0x02u8,
+                                                        swap_sadd: true
+                                                    },
+                                                _ ->
+                                                    match a0 == 1u8 && a1 == 0u8 && b0 == 3u8 && b1 == 2u8 {
+                                                        true -> HsumPlan {
+                                                                matched: true,
+                                                                shuf1: 0xb1u8,
+                                                                swap_vadd: true,
+                                                                shuf2: 0x02u8,
+                                                                swap_sadd: false
+                                                            },
+                                                        _ ->
+                                                            match a0 == 3u8 && a1 == 2u8 && b0 == 1u8 && b1 == 0u8 {
+                                                                true ->
+                                                                    HsumPlan {
+                                                                        matched: true,
+                                                                        shuf1: 0xb1u8,
+                                                                        swap_vadd: true,
+                                                                        shuf2: 0x02u8,
+                                                                        swap_sadd: true
+                                                                    },
+                                                                _ -> HsumPlan {
+                                                                        matched: false,
+                                                                        shuf1: 0u8,
+                                                                        swap_vadd: false,
+                                                                        shuf2: 0u8,
+                                                                        swap_sadd: false
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `ScalarFloatKeys::resolve` bridging-mode selection.
+public machine resolve_bridge_mode(
+    has_scalar_ops: bool,
+    bits_use_vec128: bool,
+    bits_use_float64: bool,
+    has_packed_gpr_bridge: bool,
+    ops_match_vec128: bool,
+    ops_match_float64: bool
+) -> u8 {
+    match !has_scalar_ops {
+        true -> BRIDGE_UNSUPPORTED,
+        _ ->
+            match bits_use_vec128 {
+                true ->
+                    match ops_match_vec128 {
+                        true -> BRIDGE_VEC128_DIRECT,
+                        _ -> BRIDGE_UNSUPPORTED
+                    },
+                _ ->
+                    match bits_use_float64 {
+                        true ->
+                            match ops_match_float64 {
+                                true -> BRIDGE_FLOAT64_BRIDGED,
+                                _ -> BRIDGE_UNSUPPORTED
+                            },
+                        _ ->
+                            match has_packed_gpr_bridge && ops_match_vec128 {
+                                true -> BRIDGE_PACKED_GPR,
+                                _ -> BRIDGE_UNSUPPORTED
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`.
+public machine collect_non_escaping_frame_addrs(
+    insts: @[FrameAddrInst],
+    inst_count: u64,
+    non_escaping_slot: @[bool],
+    multi_def: @[bool],
+    out_addrs: @mutable [FrameAddrEntry]
+)
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
+{
+    let out_len: u64 = out_addrs.length;
+    clear_out(out_addrs, 0u64);
+    seed_frame_addrs(insts, inst_count, non_escaping_slot, multi_def, out_addrs, 0u64);
+    propagate(insts, inst_count, multi_def, out_addrs, out_len);
+
+    machine clear_out(
+        out_addrs: @mutable [FrameAddrEntry],
+        i: u64
+    )
+        requires i <= out_addrs.length
+        terminates by out_addrs.length - i
+    {
+        transition i < out_addrs.length {
+            true -> {
+                out_addrs[i] = FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 };
+                clear_out(out_addrs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine seed_frame_addrs(
+        insts: @[FrameAddrInst],
+        n: u64,
+        non_escaping_slot: @[bool],
+        multi_def: @[bool],
+        out_addrs: @mutable [FrameAddrEntry],
+        i: u64
+    )
+        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: FrameAddrInst = insts[i];
+                let slot_idx: u64 = row.slot as u64;
+                let dst_idx: u64 = row.dst_vreg as u64;
+                match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length {
+                    true ->
+                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] {
+                            true -> {
+                                out_addrs[dst_idx] = FrameAddrEntry { known: true, slot: row.slot, byte_offset: row.byte_offset };
+                            },
+                            _ -> {
+                            }
+                        },
+                    _ -> {
+                    }
+                };
+                seed_frame_addrs(insts, n, non_escaping_slot, multi_def, out_addrs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine propagate_pass(
+        insts: @[FrameAddrInst],
+        n: u64,
+        multi_def: @[bool],
+        out_addrs: @mutable [FrameAddrEntry],
+        i: u64,
+        changed: bool
+    ) -> bool
+        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: FrameAddrInst = insts[i];
+                let src_idx: u64 = row.src_vreg as u64;
+                let dst_idx: u64 = row.dst_vreg as u64;
+                let did_change: bool = match src_idx < out_addrs.length && dst_idx < out_addrs.length {
+                    true ->
+                        match !multi_def[dst_idx] && !out_addrs[dst_idx].known && out_addrs[src_idx].known {
+                            true -> {
+                                let base_entry: FrameAddrEntry = out_addrs[src_idx];
+                                match row.kind == FRAME_INST_ADDRESS_OFFSET {
+                                    true -> {
+                                        let sum64: u64 = (base_entry.byte_offset as u64) + (row.byte_offset as u64);
+                                        match sum64 <= 4294967295u64 {
+                                            true -> {
+                                                out_addrs[dst_idx] = FrameAddrEntry {
+                                                    known: true,
+                                                    slot: base_entry.slot,
+                                                    byte_offset: sum64 as u32
+                                                };
+                                                true
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ ->
+                                        match row.kind == FRAME_INST_COPY_I64 {
+                                            true -> {
+                                                out_addrs[dst_idx] = base_entry;
+                                                true
+                                            },
+                                            _ -> false
+                                        }
+                                }
+                            },
+                            _ -> false
+                        },
+                    _ -> false
+                };
+                propagate_pass(insts, n, multi_def, out_addrs, i + 1u64, changed || did_change)
+            },
+            _ -> changed
+        }
+    }
+
+    machine propagate(
+        insts: @[FrameAddrInst],
+        n: u64,
+        multi_def: @[bool],
+        out_addrs: @mutable [FrameAddrEntry],
+        rem: u64
+    )
+        requires n <= insts.length && out_addrs.length <= multi_def.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match propagate_pass(insts, n, multi_def, out_addrs, 0u64, false) {
+                    true -> propagate(insts, n, multi_def, out_addrs, rem - 1u64),
+                    _ -> {
+                    }
+                },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_float_promotion.rs::invalidate_vreg`.
+public machine invalidate_vreg(
+    vreg: u32,
+    gpr_to_xmm: @mutable [GprXmmEntry],
+    pending_loads: @mutable [PendingLoadEntry],
+    local_stores: @mutable [LocalVec128StoreEntry]
+) {
+    clear_gx(vreg, gpr_to_xmm, 0u64);
+    clear_pl(vreg, pending_loads, 0u64);
+    clear_st(vreg, local_stores, 0u64);
+
+    machine clear_gx(
+        vreg: u32,
+        gpr_to_xmm: @mutable [GprXmmEntry],
+        i: u64
+    )
+        requires i <= gpr_to_xmm.length
+        terminates by gpr_to_xmm.length - i
+    {
+        transition i < gpr_to_xmm.length {
+            true -> {
+                let row: GprXmmEntry = gpr_to_xmm[i];
+                match row.active && (row.gpr == vreg || row.xmm == vreg) {
+                    true -> {
+                        gpr_to_xmm[i] = GprXmmEntry { active: false, gpr: 0u32, is_double: false, xmm: 0u32 };
+                    },
+                    _ -> {
+                    }
+                };
+                clear_gx(vreg, gpr_to_xmm, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_pl(
+        vreg: u32,
+        pending_loads: @mutable [PendingLoadEntry],
+        i: u64
+    )
+        requires i <= pending_loads.length
+        terminates by pending_loads.length - i
+    {
+        transition i < pending_loads.length {
+            true -> {
+                let row: PendingLoadEntry = pending_loads[i];
+                let drop_row: bool = row.active && (row.gpr == vreg || (row.addr_kind == ADDR_KIND_OFFSET && row.base == vreg) || (row.addr_kind == ADDR_KIND_INDEXED
+                    && (row.base == vreg || row.index == vreg)) || row.addr_kind == ADDR_KIND_NONE);
+                match drop_row {
+                    true -> {
+                        pending_loads[i] = PendingLoadEntry {
+                            active: false,
+                            gpr: 0u32,
+                            addr_kind: ADDR_KIND_NONE,
+                            base: 0u32,
+                            index: 0u32,
+                            byte_offset: 0u32,
+                            shift: 0u8,
+                            is_double: false
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                clear_pl(vreg, pending_loads, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_st(
+        vreg: u32,
+        local_stores: @mutable [LocalVec128StoreEntry],
+        i: u64
+    )
+        requires i <= local_stores.length
+        terminates by local_stores.length - i
+    {
+        transition i < local_stores.length {
+            true -> {
+                let row: LocalVec128StoreEntry = local_stores[i];
+                match row.active && row.vec_vreg == vreg {
+                    true -> {
+                        local_stores[i] = LocalVec128StoreEntry { active: false, slot: 0u32, byte_offset: 0u32, vec_vreg: 0u32 };
+                    },
+                    _ -> {
+                    }
+                };
+                clear_st(vreg, local_stores, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors store-alias invalidation on Store(4/8) / PackedStore128 in `promote_scalar_floats`.
+public machine invalidate_store_at_frame(
+    store_base: u32,
+    store_offset: u32,
+    store_len: u32,
+    frame_addrs: @[FrameAddrEntry],
+    pending_loads: @mutable [PendingLoadEntry],
+    local_stores: @mutable [LocalVec128StoreEntry]
+) {
+    let base_idx: u64 = store_base as u64;
+    let known_base: bool = match base_idx < frame_addrs.length {
+        true -> frame_addrs[base_idx].known,
+        _ -> false
+    };
+    match known_base {
+        true -> {
+            let base_entry: FrameAddrEntry = frame_addrs[base_idx];
+            let total64: u64 = (base_entry.byte_offset as u64) + (store_offset as u64);
+            let total_ok: bool = total64 <= 4294967295u64;
+            let total_off: u32 = match total_ok {
+                true -> total64 as u32,
+                _ -> 0u32
+            };
+            evict_stores(base_entry.slot, total_ok, total_off, store_len, local_stores, 0u64);
+            evict_loads_for_slot(base_entry.slot, frame_addrs, pending_loads, 0u64);
+        },
+        _ -> clear_all_loads(pending_loads, 0u64)
+    }
+
+    machine evict_stores(
+        slot: u32,
+        total_ok: bool,
+        total_off: u32,
+        store_len: u32,
+        local_stores: @mutable [LocalVec128StoreEntry],
+        i: u64
+    )
+        requires i <= local_stores.length
+        terminates by local_stores.length - i
+    {
+        transition i < local_stores.length {
+            true -> {
+                let row: LocalVec128StoreEntry = local_stores[i];
+                let drop_row: bool = match row.active && row.slot == slot {
+                    true ->
+                        match total_ok {
+                            true -> ranges_overlap(row.byte_offset, 16u32, total_off, store_len),
+                            _ -> true
+                        },
+                    _ -> false
+                };
+                match drop_row {
+                    true -> {
+                        local_stores[i] = LocalVec128StoreEntry { active: false, slot: 0u32, byte_offset: 0u32, vec_vreg: 0u32 };
+                    },
+                    _ -> {
+                    }
+                };
+                evict_stores(slot, total_ok, total_off, store_len, local_stores, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine evict_loads_for_slot(
+        slot: u32,
+        frame_addrs: @[FrameAddrEntry],
+        pending_loads: @mutable [PendingLoadEntry],
+        i: u64
+    )
+        requires i <= pending_loads.length
+        terminates by pending_loads.length - i
+    {
+        transition i < pending_loads.length {
+            true -> {
+                let row: PendingLoadEntry = pending_loads[i];
+                let drop_row: bool = match row.active {
+                    true ->
+                        match row.addr_kind == ADDR_KIND_OFFSET {
+                            true -> {
+                                let lb: u64 = row.base as u64;
+                                match lb < frame_addrs.length {
+                                    true -> frame_addrs[lb].known && frame_addrs[lb].slot == slot,
+                                    _ -> false
+                                }
+                            },
+                            _ -> row.addr_kind == ADDR_KIND_NONE
+                        },
+                    _ -> false
+                };
+                match drop_row {
+                    true -> {
+                        pending_loads[i] = PendingLoadEntry {
+                            active: false,
+                            gpr: 0u32,
+                            addr_kind: ADDR_KIND_NONE,
+                            base: 0u32,
+                            index: 0u32,
+                            byte_offset: 0u32,
+                            shift: 0u8,
+                            is_double: false
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                evict_loads_for_slot(slot, frame_addrs, pending_loads, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine clear_all_loads(
+        pending_loads: @mutable [PendingLoadEntry],
+        i: u64
+    )
+        requires i <= pending_loads.length
+        terminates by pending_loads.length - i
+    {
+        transition i < pending_loads.length {
+            true -> {
+                pending_loads[i] = PendingLoadEntry {
+                    active: false,
+                    gpr: 0u32,
+                    addr_kind: ADDR_KIND_NONE,
+                    base: 0u32,
+                    index: 0u32,
+                    byte_offset: 0u32,
+                    shift: 0u8,
+                    is_double: false
+                };
+                clear_all_loads(pending_loads, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors iterative reverse-postorder CFG traversal in `promote_scalar_floats`.
+public machine compute_rpo(
+    blocks: @[CfgBlockEdges],
+    block_count: u64,
+    entry_idx: u64,
+    out_rpo: @mutable [u32]
+) -> u64
+    requires block_count <=
+    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count)
+{
+    match block_count == 0u64 {
+        true -> 0u64,
+        _ -> {
+            mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+            mutable stack_node: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack_expanded: [bool; 32] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable post_order: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+            stack_node[0u64] = entry_idx;
+            let raw_post_len: u64 = dfs(
+                blocks,
+                block_count,
+                @mutable visited[..],
+                @mutable stack_node[..],
+                @mutable stack_expanded[..],
+                1u64,
+                @mutable post_order[..],
+                0u64,
+                64u64
+            );
+            let post_len: u64 = match raw_post_len <= 8u64 {
+                true -> raw_post_len,
+                _ -> 8u64
+            };
+            let raw_out_len: u64 = reverse_copy(@post_order[..], post_len, out_rpo, 0u64);
+            let out_len: u64 = match raw_out_len <= out_rpo.length {
+                true -> raw_out_len,
+                _ -> out_rpo.length
+            };
+            append_unvisited(@visited[..], block_count, out_rpo, 0u64, out_len)
+        }
+    }
+
+    machine dfs(
+        blocks: @[CfgBlockEdges],
+        block_count: u64,
+        visited: @mutable [bool],
+        stack_node: @mutable [u64],
+        stack_expanded: @mutable [bool],
+        sp: u64,
+        post_order: @mutable [u32],
+        post_len: u64,
+        fuel: u64
+    ) -> u64
+        requires block_count <= 8u64 && block_count <=
+        blocks.length
+            && block_count <= visited.length
+            && block_count <= post_order.length
+            && sp <= stack_node.length
+            && stack_node.length == stack_expanded.length
+            && post_len <= post_order.length
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            true -> {
+                let top: u64 = sp - 1u64;
+                let u: u64 = stack_node[top];
+                let expanded: bool = stack_expanded[top];
+                match expanded {
+                    true ->
+                        match u < block_count && post_len < post_order.length {
+                            true -> {
+                                post_order[post_len] = u as u32;
+                                dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len + 1u64, fuel - 1u64)
+                            },
+                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, fuel - 1u64)
+                        },
+                    _ ->
+                        match u < block_count && !visited[u] {
+                            true -> {
+                                visited[u] = true;
+                                stack_node[top] = u;
+                                stack_expanded[top] = true;
+                                let sp1: u64 = top + 1u64;
+                                let edges: CfgBlockEdges = blocks[u];
+                                let sp2: u64 = match edges.succ_count >= 1u8 {
+                                    true -> {
+                                        let v0: u64 = edges.succ0 as u64;
+                                        match v0 < block_count && !visited[v0] && sp1 < stack_node.length {
+                                            true -> {
+                                                stack_node[sp1] = v0;
+                                                stack_expanded[sp1] = false;
+                                                sp1 + 1u64
+                                            },
+                                            _ -> sp1
+                                        }
+                                    },
+                                    _ -> sp1
+                                };
+                                let sp3: u64 = match edges.succ_count >= 2u8 {
+                                    true -> {
+                                        let v1: u64 = edges.succ1 as u64;
+                                        match v1 < block_count && !visited[v1] && sp2 < stack_node.length {
+                                            true -> {
+                                                stack_node[sp2] = v1;
+                                                stack_expanded[sp2] = false;
+                                                sp2 + 1u64
+                                            },
+                                            _ -> sp2
+                                        }
+                                    },
+                                    _ -> sp2
+                                };
+                                dfs(blocks, block_count, visited, stack_node, stack_expanded, sp3, post_order, post_len, fuel - 1u64)
+                            },
+                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, fuel - 1u64)
+                        }
+                }
+            },
+            _ -> post_len
+        }
+    }
+
+    machine reverse_copy(
+        post_order: @[u32],
+        post_len: u64,
+        out_rpo: @mutable [u32],
+        i: u64
+    ) -> u64
+        requires post_len <= post_order.length && i <= post_len && i <= out_rpo.length
+        terminates by post_len - i
+    {
+        transition i < post_len && i < out_rpo.length {
+            true -> {
+                let src_idx: u64 = post_len - 1u64 - i;
+                out_rpo[i] = post_order[src_idx];
+                reverse_copy(post_order, post_len, out_rpo, i + 1u64)
+            },
+            _ -> i
+        }
+    }
+
+    machine append_unvisited(
+        visited: @[bool],
+        block_count: u64,
+        out_rpo: @mutable [u32],
+        i: u64,
+        out_len: u64
+    ) -> u64
+        requires block_count <= 8u64 && block_count <= visited.length && i <= block_count && out_len <= out_rpo.length
+        terminates by block_count - i
+    {
+        transition i < block_count && out_len < out_rpo.length {
+            true ->
+                match !visited[i] {
+                    true -> {
+                        out_rpo[out_len] = i as u32;
+                        append_unvisited(visited, block_count, out_rpo, i + 1u64, out_len + 1u64)
+                    },
+                    _ -> append_unvisited(visited, block_count, out_rpo, i + 1u64, out_len)
+                },
+            _ -> out_len
+        }
+    }
+}

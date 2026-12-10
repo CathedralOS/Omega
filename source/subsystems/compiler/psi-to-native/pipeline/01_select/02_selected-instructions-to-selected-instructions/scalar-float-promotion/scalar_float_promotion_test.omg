@@ -1,0 +1,181 @@
+use scalar_float_promotion.omg as sfp;
+
+public trait ScalarFloatPromotionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_ops_hsum_and_bridge_modes()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|sfp|::is_supported_binary(|sfp|::OP_ADD));
+    require_true(|sfp|::is_supported_binary(|sfp|::OP_MAXIMUM));
+    require_true(!|sfp|::is_supported_binary(|sfp|::OP_SQUARE_ROOT));
+    require_true(|sfp|::is_supported_unary(|sfp|::OP_SQUARE_ROOT));
+    require_true(|sfp|::is_supported_unary(|sfp|::OP_CONVERT_FORMAT));
+    require_true(|sfp|::is_supported_compare(|sfp|::OP_COMPARE_LE));
+    require_true(!|sfp|::is_supported_compare(|sfp|::OP_OTHER));
+
+    require_true(|sfp|::unary_source_is_double(|sfp|::OP_SQUARE_ROOT, true));
+    require_true(!|sfp|::unary_source_is_double(|sfp|::OP_CONVERT_FORMAT, true));
+    require_true(|sfp|::unary_source_is_double(|sfp|::OP_CONVERT_FORMAT, false));
+
+    require_true(|sfp|::ranges_overlap(0u32, 16u32, 12u32, 4u32));
+    require_true(!|sfp|::ranges_overlap(0u32, 16u32, 16u32, 4u32));
+    require_true(!|sfp|::ranges_overlap(20u32, 4u32, 0u32, 16u32));
+
+    let plan_a: |sfp|::HsumPlan = |sfp|::match_f32x4_hsum_tree(0u8, 2u8, 1u8, 3u8);
+    require_true(plan_a.matched && plan_a.shuf1 == 0x0eu8 && !plan_a.swap_vadd && plan_a.shuf2 == 0x01u8 && !plan_a.swap_sadd);
+
+    let plan_b: |sfp|::HsumPlan = |sfp|::match_f32x4_hsum_tree(3u8, 2u8, 1u8, 0u8);
+    require_true(plan_b.matched && plan_b.shuf1 == 0xb1u8 && plan_b.swap_vadd && plan_b.shuf2 == 0x02u8 && plan_b.swap_sadd);
+
+    let plan_none: |sfp|::HsumPlan = |sfp|::match_f32x4_hsum_tree(0u8, 0u8, 1u8, 2u8);
+    require_true(!plan_none.matched);
+
+    require_true(|sfp|::resolve_bridge_mode(true, true, false, true, true, false) == |sfp|::BRIDGE_VEC128_DIRECT);
+    require_true(|sfp|::resolve_bridge_mode(true, false, true, true, false, true) == |sfp|::BRIDGE_FLOAT64_BRIDGED);
+    require_true(|sfp|::resolve_bridge_mode(true, false, false, true, true, false) == |sfp|::BRIDGE_PACKED_GPR);
+    require_true(|sfp|::resolve_bridge_mode(true, false, true, false, true, false) == |sfp|::BRIDGE_UNSUPPORTED);
+}
+
+public machine test_frame_addrs_invalidation_and_rpo()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+    terminates?
+{
+    let insts: [|sfp|::FrameAddrInst; 4] = [
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_COPY_I64,
+            slot: 0u32,
+            byte_offset: 0u32,
+            src_vreg: 2u32,
+            dst_vreg: 3u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
+            slot: 0u32,
+            byte_offset: 12u32,
+            src_vreg: 1u32,
+            dst_vreg: 2u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_FRAME_ADDRESS,
+            slot: 1u32,
+            byte_offset: 4u32,
+            src_vreg: 0u32,
+            dst_vreg: 1u32
+        },
+        |sfp|::FrameAddrInst {
+            kind: |sfp|::FRAME_INST_FRAME_ADDRESS,
+            slot: 2u32,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            dst_vreg: 4u32
+        }
+    ];
+    let non_escaping: [bool; 4] = [false, true, false, false];
+    let multi_def: [bool; 6] = [false, false, false, false, false, false];
+    mutable addrs: [|sfp|::FrameAddrEntry; 6] = [
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 }
+    ];
+
+    |sfp|::collect_non_escaping_frame_addrs(@insts[..], 4u64, @non_escaping[..], @multi_def[..], @mutable addrs[..]);
+    require_true(addrs[1u64].known && addrs[1u64].slot == 1u32 && addrs[1u64].byte_offset == 4u32);
+    require_true(addrs[2u64].known && addrs[2u64].slot == 1u32 && addrs[2u64].byte_offset == 16u32);
+    require_true(addrs[3u64].known && addrs[3u64].slot == 1u32 && addrs[3u64].byte_offset == 16u32);
+    require_true(!addrs[4u64].known);
+
+    mutable gx: [|sfp|::GprXmmEntry; 2] = [
+        |sfp|::GprXmmEntry { active: true, gpr: 5u32, is_double: false, xmm: 9u32 },
+        |sfp|::GprXmmEntry { active: true, gpr: 6u32, is_double: true, xmm: 10u32 }
+    ];
+    mutable pl: [|sfp|::PendingLoadEntry; 2] = [
+        |sfp|::PendingLoadEntry {
+            active: true,
+            gpr: 7u32,
+            addr_kind: |sfp|::ADDR_KIND_OFFSET,
+            base: 1u32,
+            index: 0u32,
+            byte_offset: 0u32,
+            shift: 0u8,
+            is_double: false
+        },
+        |sfp|::PendingLoadEntry {
+            active: true,
+            gpr: 8u32,
+            addr_kind: |sfp|::ADDR_KIND_INDEXED,
+            base: 11u32,
+            index: 12u32,
+            byte_offset: 0u32,
+            shift: 2u8,
+            is_double: false
+        }
+    ];
+    mutable stores: [|sfp|::LocalVec128StoreEntry; 2] = [
+        |sfp|::LocalVec128StoreEntry { active: true, slot: 1u32, byte_offset: 0u32, vec_vreg: 9u32 },
+        |sfp|::LocalVec128StoreEntry {
+            active: true,
+            slot: 1u32,
+            byte_offset: 32u32,
+            vec_vreg: 10u32
+        }
+    ];
+
+    |sfp|::invalidate_store_at_frame(1u32, 0u32, 4u32, @addrs[..], @mutable pl[..], @mutable stores[..]);
+    require_true(!stores[0u64].active);
+    require_true(stores[1u64].active);
+    require_true(!pl[0u64].active);
+    require_true(pl[1u64].active);
+
+    |sfp|::invalidate_vreg(10u32, @mutable gx[..], @mutable pl[..], @mutable stores[..]);
+    require_true(gx[0u64].active);
+    require_true(!gx[1u64].active);
+    require_true(!stores[1u64].active);
+
+    |sfp|::invalidate_vreg(12u32, @mutable gx[..], @mutable pl[..], @mutable stores[..]);
+    require_true(!pl[1u64].active);
+
+    // Diamond CFG 0 -> {1, 2}, 1 -> 3, 2 -> 3, plus unreachable block 4.
+    let cfg: [|sfp|::CfgBlockEdges; 5] = [
+        |sfp|::CfgBlockEdges { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
+        |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 },
+        |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    ];
+    mutable rpo: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let rpo_len: u64 = |sfp|::compute_rpo(@cfg[..], 5u64, 0u64, @mutable rpo[..]);
+    require_true(rpo_len == 5u64);
+    require_true(rpo[0u64] == 0u32);
+    require_true(rpo[3u64] == 3u32);
+    require_true(rpo[4u64] == 4u32);
+}
