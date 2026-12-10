@@ -1582,6 +1582,53 @@ fn optimize_pure_region(
         new_inst_count += 1;
     }
 
+    // Track original last use of external virtual registers so we never define a
+    // live-out root early in the schedule while an external register that
+    // originally died at or before that root's definition is still live.
+    let mut orig_last_ext_use: Vec<Option<usize>> = vec![None; vreg_cap];
+    let mut used_ext_vregs: Vec<VirtualRegisterId> = Vec::new();
+    for (orig_pos, inst) in region.iter().enumerate() {
+        for op in &inst.operands {
+            if op.access == RegisterOperandAccess::Def {
+                continue;
+            }
+            let idx = op.virtual_register.0 as usize;
+            if idx < vreg_cap && !defined_in_region[idx] {
+                if orig_last_ext_use[idx].is_none() {
+                    used_ext_vregs.push(op.virtual_register);
+                }
+                orig_last_ext_use[idx] = Some(orig_pos);
+            }
+        }
+    }
+    let mut new_last_ext_use: Vec<Option<usize>> = vec![None; vreg_cap];
+    let mut class_sched_pos: Vec<Option<usize>> = vec![None; eg.class_count()];
+    for (sched_idx, &c) in schedule.iter().enumerate() {
+        let root = eg.find_const(c);
+        class_sched_pos[root.0 as usize] = Some(sched_idx);
+        let cost = dp.class_cost(&eg, root)?;
+        let node = eg.node(cost.best_node);
+        let (children, child_count) = node.children();
+        for &child in &children[..child_count] {
+            let child_root = eg.find_const(child);
+            if let Some(child_cost) = dp.class_cost(&eg, child_root)
+                && let ENode::External(v) | ENode::ExternalVec(v) = eg.node(child_cost.best_node)
+                && (v.0 as usize) < vreg_cap
+            {
+                new_last_ext_use[v.0 as usize] = Some(sched_idx);
+            }
+        }
+    }
+    for &(dst_vreg, _) in &live_out_vregs {
+        let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
+        let cost = dp.class_cost(&eg, rc)?;
+        if let ENode::External(v) | ENode::ExternalVec(v) = eg.node(cost.best_node)
+            && (v.0 as usize) < vreg_cap
+        {
+            new_last_ext_use[v.0 as usize] = Some(schedule.len());
+        }
+    }
+
     // Account for any CopyI64 / PackedCopy128Reg needed when a live-out root
     // simplifies to an External vreg or shares an e-class with an earlier live-out root.
     let mut primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>> =
@@ -1599,7 +1646,14 @@ fn optimize_pure_region(
                 return None;
             }
             extra_copies += 1;
-        } else if primary_root_for_class[rc.0 as usize].is_none() {
+        } else if primary_root_for_class[rc.0 as usize].is_none()
+            && let Some(sched_idx) = class_sched_pos[rc.0 as usize]
+            && !used_ext_vregs.iter().any(|&v| {
+                let vi = v.0 as usize;
+                orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos)
+                    && new_last_ext_use[vi].is_some_and(|u| u > sched_idx)
+            })
+        {
             primary_root_for_class[rc.0 as usize] = Some((dst_vreg, orig_pos));
         } else {
             if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
@@ -1610,6 +1664,7 @@ fn optimize_pure_region(
     }
 
     let total_new_insts = new_inst_count + extra_copies;
+    let new_cycles = new_cycles.saturating_add(extra_copies as u32);
     let old_peak = region_peak_live_regs(region, vreg_cap, &defined_in_region, &live_out_vregs);
     let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &root_classes);
 
@@ -1684,12 +1739,98 @@ fn optimize_pure_region(
 
     // Emit CopyI64 for any live-out root that simplified to an external vreg
     // or shares its canonical e-class with another live-out root.
+    // Emit copies reading external vregs first (using a scratch if an external
+    // vreg is copied to multiple live-out roots or an earlier live-out copy
+    // would overlap a later external source) so no live-out root overlaps an
+    // external register that died earlier in the original region.
+    let mut ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
+    let mut internal_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
     for &(dst_vreg, orig_pos) in &live_out_vregs {
         let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
         let src_vreg = class_vreg[rc.0 as usize]?;
         if src_vreg == dst_vreg {
             continue;
         }
+        let is_ext_src =
+            (src_vreg.0 as usize) < vreg_cap && !defined_in_region[src_vreg.0 as usize];
+        if is_ext_src {
+            ext_copies.push((src_vreg, dst_vreg, orig_pos));
+        } else {
+            internal_copies.push((src_vreg, dst_vreg, orig_pos));
+        }
+    }
+    let needs_ext_scratch = ext_copies
+        .iter()
+        .enumerate()
+        .any(|(i, &(_, _, orig_pos_i))| {
+            ext_copies[i + 1..].iter().any(|&(src_j, _, _)| {
+                let vi = src_j.0 as usize;
+                vi < vreg_cap && orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos_i)
+            })
+        });
+    let mut ext_scratch_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut deferred_ext_copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
+    for i in 0..ext_copies.len() {
+        let (src_vreg, dst_vreg, orig_pos) = ext_copies[i];
+        let mut actual_src = ext_scratch_map
+            .iter()
+            .find(|&&(ext, _)| ext == src_vreg)
+            .map(|&(_, scratch)| scratch);
+        if actual_src.is_none()
+            && (needs_ext_scratch || ext_copies[i + 1..].iter().any(|&(s, _, _)| s == src_vreg))
+        {
+            let id = alloc_inst_id(next_inst_id);
+            let scratch = if is_vec128[dst_vreg.0 as usize] {
+                alloc_scratch_vreg(
+                    next_vreg_id,
+                    emit_rows.vec128_class?,
+                    true,
+                    id,
+                    new_scratch_vregs,
+                )
+            } else {
+                alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
+            };
+            let scratch_copy = if is_vec128[dst_vreg.0 as usize] {
+                emit_rows.build_vec_copy(
+                    src_vreg,
+                    scratch,
+                    id,
+                    SelectedInstructionProvenance::default(),
+                )?
+            } else {
+                emit_rows.build_copy(
+                    src_vreg,
+                    scratch,
+                    id,
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            emitted.push(scratch_copy);
+            ext_scratch_map.push((src_vreg, scratch));
+            actual_src = Some(scratch);
+        }
+        if let Some(scratch) = actual_src
+            && needs_ext_scratch
+        {
+            deferred_ext_copies.push((scratch, dst_vreg, orig_pos));
+            continue;
+        }
+        let resolved_src = actual_src.unwrap_or(src_vreg);
+        let orig = &region[orig_pos];
+        let mut prov = orig.provenance.clone();
+        if !attached_merged_prov {
+            merge_provenance_into(&mut prov, &merged_region_prov);
+            attached_merged_prov = true;
+        }
+        let copy_inst = if is_vec128[dst_vreg.0 as usize] {
+            emit_rows.build_vec_copy(resolved_src, dst_vreg, orig.id, prov)?
+        } else {
+            emit_rows.build_copy(resolved_src, dst_vreg, orig.id, prov)
+        };
+        emitted.push(copy_inst);
+    }
+    for (src_vreg, dst_vreg, orig_pos) in deferred_ext_copies.into_iter().chain(internal_copies) {
         let orig = &region[orig_pos];
         let mut prov = orig.provenance.clone();
         if !attached_merged_prov {
@@ -2886,7 +3027,13 @@ fn merge_provenance_into(
         }
     }
     for work in src.work {
-        if !dst.work.contains(&work) {
+        if let Some(existing) = dst
+            .work
+            .iter_mut()
+            .find(|existing| existing.site == work.site)
+        {
+            existing.units = existing.units.saturating_add(work.units);
+        } else {
             dst.work.push(work);
         }
     }
@@ -4723,5 +4870,38 @@ mod tests {
         selected_instructions::compaction::prune_dead_metadata(&mut func);
         selected_instructions::compaction::renumber_function(&mut func);
         selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn aegraph_merges_work_provenance_without_duplicate_sites() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use selected_instructions::SelectedInstructionProvenanceData;
+        use semantic_vocabulary::OperationId;
+
+        let op = OperationId::new(82).unwrap();
+        let mut a = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![op],
+            values: vec![],
+            edges: vec![],
+            obligations: vec![],
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Operation(op),
+                units: 1,
+            }],
+        });
+        let b = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![op],
+            values: vec![],
+            edges: vec![],
+            obligations: vec![],
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Operation(op),
+                units: 2,
+            }],
+        });
+        merge_provenance_into(&mut a, &b);
+        assert!(a.work_settles_only_claimed_sites());
+        assert_eq!(a.as_data().work.len(), 1);
+        assert_eq!(a.as_data().work[0].units, 3);
     }
 }

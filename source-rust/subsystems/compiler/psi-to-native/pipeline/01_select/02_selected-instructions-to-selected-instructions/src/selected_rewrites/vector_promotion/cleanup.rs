@@ -75,7 +75,13 @@ pub(super) fn merge_provenance_into(
     ops.extend(std::mem::take(&mut target.operations));
     target.operations = ops;
     let mut work = source.work;
-    work.extend(std::mem::take(&mut target.work));
+    for item in std::mem::take(&mut target.work) {
+        if let Some(existing) = work.iter_mut().find(|w| w.site == item.site) {
+            existing.units = existing.units.saturating_add(item.units);
+        } else {
+            work.push(item);
+        }
+    }
     target.work = work;
     if !source.obligations.is_empty() {
         let mut obligations = source.obligations;
