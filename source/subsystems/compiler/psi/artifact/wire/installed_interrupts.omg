@@ -1,0 +1,452 @@
+/*
+Psi/artifact/wire/installed_interrupts.omg:
+1:1 Omega port of static interrupt installation validation from
+`source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/installed_interrupts.rs`.
+Short-circuits modules with zero interrupt install calls and zero registrations
+(0 allocations), and validates exact 1:1 call-site matching and disjoint
+strictly-increasing callback application indices using flat sorted arrays.
+*/
+
+public const II_OK: u8 = 0u8;
+public const II_ERR_CALL_MISMATCH: u8 = 1u8;
+public const II_ERR_EMPTY_CALLBACKS: u8 = 2u8;
+public const II_ERR_BAD_CALLBACK: u8 = 3u8;
+public const II_ERR_UNMATCHED_INSTALL_CALL: u8 = 4u8;
+public const II_ERR_OVERFLOW: u8 = 5u8;
+
+public const II_MAX_ITEMS: u64 = 32u64;
+
+public data InterruptInstallCall [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    installer_boundary: u32;
+}
+
+public data InterruptCallbackSpec [copy] {
+    registrar_machine: u32;
+    registrar_operation: u32;
+    application_index: u32;
+    entry_admitted: bool;
+}
+
+public data InterruptRegistrationSpec [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    installer_boundary: u32;
+    callbacks_start: u32;
+    callbacks_len: u32;
+}
+
+public data InstalledInterruptsScratch [copy] {
+    calls: [InterruptInstallCall; 32];
+    calls_matched: [bool; 32];
+    calls_len: u64;
+    callback_ids: [u32; 32];
+    callback_ids_len: u64;
+}
+
+machine ii_call_key_lt(
+    a_m: u32,
+    a_op: u32,
+    b_m: u32,
+    b_op: u32
+) -> bool
+    reaches none
+    terminates?
+{
+    a_m < b_m || (a_m == b_m && a_op < b_op)
+}
+
+machine ii_calls_lb(
+    scratch: @InstalledInterruptsScratch,
+    lo: u64,
+    hi: u64,
+    m_id: u32,
+    op_id: u32
+) -> u64
+    requires lo <= hi && hi <= II_MAX_ITEMS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let c: InterruptInstallCall = scratch.calls[mid];
+            transition ii_call_key_lt(c.machine_id, c.operation_id, m_id, op_id) {
+                true -> ii_calls_lb(scratch, mid + 1u64, hi, m_id, op_id),
+                _ -> ii_calls_lb(scratch, lo, mid, m_id, op_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ii_calls_shift(
+    scratch: @mutable InstalledInterruptsScratch,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < II_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            scratch.calls[cur] = scratch.calls[cur - 1u64];
+            scratch.calls_matched[cur] = scratch.calls_matched[cur - 1u64];
+            ii_calls_shift(scratch, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ii_load_calls(
+    install_calls: @[InterruptInstallCall],
+    scratch: @mutable InstalledInterruptsScratch,
+    i: u64
+) -> u8
+    requires i <= install_calls.length
+    reaches none
+    terminates?
+{
+    transition i < install_calls.length {
+        true -> {
+            let c: InterruptInstallCall = install_calls[i];
+            let clen: u64 = scratch.calls_len;
+            transition clen <= II_MAX_ITEMS {
+                true -> {
+                    let pos: u64 = ii_calls_lb(scratch, 0u64, clen, c.machine_id, c.operation_id);
+                    transition pos < clen {
+                        true -> {
+                            transition scratch.calls[pos].machine_id == c.machine_id && scratch.calls[pos].operation_id == c.operation_id {
+                                true -> {
+                                    scratch.calls[pos].installer_boundary = c.installer_boundary;
+                                    ii_load_calls(install_calls, scratch, i + 1u64)
+                                },
+                                _ -> {
+                                    transition clen < II_MAX_ITEMS {
+                                        true -> {
+                                            ii_calls_shift(scratch, pos, clen);
+                                            scratch.calls[pos] = c;
+                                            scratch.calls_matched[pos] = false;
+                                            scratch.calls_len = clen + 1u64;
+                                            ii_load_calls(install_calls, scratch, i + 1u64)
+                                        },
+                                        _ -> II_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition clen < II_MAX_ITEMS {
+                                true -> {
+                                    ii_calls_shift(scratch, pos, clen);
+                                    scratch.calls[pos] = c;
+                                    scratch.calls_matched[pos] = false;
+                                    scratch.calls_len = clen + 1u64;
+                                    ii_load_calls(install_calls, scratch, i + 1u64)
+                                },
+                                _ -> II_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> II_ERR_OVERFLOW
+            }
+        },
+        _ -> II_OK
+    }
+}
+
+machine ii_cb_lb(
+    scratch: @InstalledInterruptsScratch,
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= II_MAX_ITEMS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition scratch.callback_ids[mid] < target {
+                true -> ii_cb_lb(scratch, mid + 1u64, hi, target),
+                _ -> ii_cb_lb(scratch, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ii_cb_shift(
+    scratch: @mutable InstalledInterruptsScratch,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < II_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            scratch.callback_ids[cur] = scratch.callback_ids[cur - 1u64];
+            ii_cb_shift(scratch, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Returns 0=inserted, 1=duplicate, 2=overflow.
+machine ii_cb_insert(
+    scratch: @mutable InstalledInterruptsScratch,
+    app_idx: u32
+) -> u8
+    reaches none
+    terminates?
+{
+    let n: u64 = scratch.callback_ids_len;
+    transition n <= II_MAX_ITEMS {
+        true -> {
+            let pos: u64 = ii_cb_lb(scratch, 0u64, n, app_idx);
+            transition pos < n {
+                true -> {
+                    transition scratch.callback_ids[pos] == app_idx {
+                        true -> 1u8,
+                        _ -> {
+                            transition n < II_MAX_ITEMS {
+                                true -> {
+                                    ii_cb_shift(scratch, pos, n);
+                                    scratch.callback_ids[pos] = app_idx;
+                                    scratch.callback_ids_len = n + 1u64;
+                                    0u8
+                                },
+                                _ -> 2u8
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n < II_MAX_ITEMS && pos <= n {
+                        true -> {
+                            ii_cb_shift(scratch, pos, n);
+                            scratch.callback_ids[pos] = app_idx;
+                            scratch.callback_ids_len = n + 1u64;
+                            0u8
+                        },
+                        _ -> 2u8
+                    }
+                }
+            }
+        },
+        _ -> 2u8
+    }
+}
+
+machine ii_seed_existing_callbacks(
+    existing_cb_ids: @[u32],
+    scratch: @mutable InstalledInterruptsScratch,
+    i: u64
+) -> u8
+    requires i <= existing_cb_ids.length
+    reaches none
+    terminates?
+{
+    transition i < existing_cb_ids.length {
+        true -> {
+            let res: u8 = ii_cb_insert(scratch, existing_cb_ids[i]);
+            transition res == 2u8 {
+                true -> II_ERR_OVERFLOW,
+                _ -> ii_seed_existing_callbacks(existing_cb_ids, scratch, i + 1u64)
+            }
+        },
+        _ -> II_OK
+    }
+}
+
+machine ii_check_reg_callbacks(
+    callbacks: @[InterruptCallbackSpec],
+    scratch: @mutable InstalledInterruptsScratch,
+    reg_m: u32,
+    reg_op: u32,
+    i: u64,
+    end: u64,
+    has_prev: bool,
+    prev_app: u32
+) -> u8
+    requires i <= end && end <= callbacks.length
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let cb: InterruptCallbackSpec = callbacks[i];
+            transition cb.registrar_machine != reg_m || cb.registrar_operation != reg_op || !cb.entry_admitted || (has_prev && prev_app >= cb.application_index) {
+                true -> II_ERR_BAD_CALLBACK,
+                _ -> {
+                    let ins: u8 = ii_cb_insert(scratch, cb.application_index);
+                    transition ins == 0u8 {
+                        true -> ii_check_reg_callbacks(callbacks, scratch, reg_m, reg_op, i + 1u64, end, true, cb.application_index),
+                        _ -> {
+                            transition ins == 1u8 {
+                                true -> II_ERR_BAD_CALLBACK,
+                                _ -> II_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> II_OK
+    }
+}
+
+machine ii_check_registrations(
+    regs: @[InterruptRegistrationSpec],
+    callbacks: @[InterruptCallbackSpec],
+    scratch: @mutable InstalledInterruptsScratch,
+    i: u64,
+    has_prev: bool,
+    prev_m: u32,
+    prev_op: u32
+) -> u8
+    requires i <= regs.length
+    reaches none
+    terminates?
+{
+    transition i < regs.length {
+        true -> {
+            let reg: InterruptRegistrationSpec = regs[i];
+            let order_bad: bool = has_prev && !ii_call_key_lt(prev_m, prev_op, reg.machine_id, reg.operation_id);
+            let clen: u64 = scratch.calls_len;
+            transition order_bad {
+                true -> II_ERR_CALL_MISMATCH,
+                _ -> {
+                    transition clen <= II_MAX_ITEMS {
+                        true -> {
+                            let pos: u64 = ii_calls_lb(scratch, 0u64, clen, reg.machine_id, reg.operation_id);
+                            transition pos < clen {
+                                true -> {
+                                    let c: InterruptInstallCall = scratch.calls[pos];
+                                    transition c.machine_id != reg.machine_id || c.operation_id != reg.operation_id || c.installer_boundary != reg.installer_boundary
+                                            || scratch.calls_matched[pos] {
+                                        true -> II_ERR_CALL_MISMATCH,
+                                        _ -> {
+                                            scratch.calls_matched[pos] = true;
+                                            transition reg.callbacks_len == 0u32 {
+                                                true -> II_ERR_EMPTY_CALLBACKS,
+                                                _ -> {
+                                                    let cb_start: u64 = reg.callbacks_start as u64;
+                                                    let cb_end: u64 = cb_start + (reg.callbacks_len as u64);
+                                                    transition cb_start <= cb_end && cb_end <= callbacks.length {
+                                                        true -> {
+                                                            let st: u8 = ii_check_reg_callbacks(
+                                                                callbacks,
+                                                                scratch,
+                                                                reg.machine_id,
+                                                                reg.operation_id,
+                                                                cb_start,
+                                                                cb_end,
+                                                                false,
+                                                                0u32
+                                                            );
+                                                            transition st != II_OK {
+                                                                true -> st,
+                                                                _ ->
+                                                                    ii_check_registrations(
+                                                                        regs,
+                                                                        callbacks,
+                                                                        scratch,
+                                                                        i + 1u64,
+                                                                        true,
+                                                                        reg.machine_id,
+                                                                        reg.operation_id
+                                                                    )
+                                                            }
+                                                        },
+                                                        _ -> II_ERR_OVERFLOW
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> II_ERR_CALL_MISMATCH
+                            }
+                        },
+                        _ -> II_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> II_OK
+    }
+}
+
+machine ii_all_calls_matched(
+    scratch: @InstalledInterruptsScratch,
+    i: u64,
+    n: u64
+) -> u8
+    requires n <= II_MAX_ITEMS && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition !scratch.calls_matched[i] {
+                true -> II_ERR_UNMATCHED_INSTALL_CALL,
+                _ -> ii_all_calls_matched(scratch, i + 1u64, n)
+            }
+        },
+        _ -> II_OK
+    }
+}
+
+public machine ii_validate_installed_interrupts(
+    install_calls: @[InterruptInstallCall],
+    existing_cb_ids: @[u32],
+    regs: @[InterruptRegistrationSpec],
+    callbacks: @[InterruptCallbackSpec],
+    scratch: @mutable InstalledInterruptsScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    // Zero-work fast path when a module has no static interrupt installations.
+    transition install_calls.length == 0u64 && regs.length == 0u64 {
+        true -> II_OK,
+        _ -> {
+            scratch.calls_len = 0u64;
+            scratch.callback_ids_len = 0u64;
+            let st1: u8 = ii_load_calls(install_calls, scratch, 0u64);
+            transition st1 != II_OK {
+                true -> st1,
+                _ -> {
+                    let st2: u8 = ii_seed_existing_callbacks(existing_cb_ids, scratch, 0u64);
+                    transition st2 != II_OK {
+                        true -> st2,
+                        _ -> {
+                            let st3: u8 = ii_check_registrations(regs, callbacks, scratch, 0u64, false, 0u32, 0u32);
+                            transition st3 != II_OK {
+                                true -> st3,
+                                _ -> {
+                                    let clen: u64 = scratch.calls_len;
+                                    transition clen <= II_MAX_ITEMS {
+                                        true -> ii_all_calls_matched(scratch, 0u64, clen),
+                                        _ -> II_ERR_OVERFLOW
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
