@@ -87,8 +87,14 @@ pub(in super::super) fn decided(
     if let Some(answer) = from_values(left, right, order, positive) {
         return Some(answer);
     }
+    if evidence.common.is_empty() && evidence.witness.is_empty() && evidence.obligations.is_empty()
+    {
+        return None;
+    }
     let accepts = |actual: Ordering| (actual == order) == positive;
-    let terms = left.term().zip(right.term());
+    let terms = (!evidence.obligations.is_empty())
+        .then(|| left.term().zip(right.term()))
+        .flatten();
     let mut answer = None;
     for candidate in [Ordering::Less, Ordering::Equal, Ordering::Greater] {
         if !evidence

@@ -1,0 +1,892 @@
+// 1:1 port of external boundary atomic classification and whole-module
+// O(V + E) spin reachability & call-graph cycle detection
+// (source-rust/.../storage/synchronization/spin/returned.rs).
+
+public const SHAPE_SCALAR: u64 = 0u64;
+public const SHAPE_ATOMIC_CELL: u64 = 1u64;
+public const SHAPE_OPAQUE: u64 = 2u64;
+public const SHAPE_REFERENCE: u64 = 3u64;
+public const SHAPE_RECORD: u64 = 4u64;
+
+public const EXEC_NORMAL: u64 = 0u64;
+public const EXEC_COMPILER_PRIMITIVE: u64 = 1u64;
+public const EXEC_STATIC_INTERRUPT: u64 = 2u64;
+public const EXEC_HOSTED_OR_NUMERIC: u64 = 3u64;
+
+public const BOUNDARY_FAIL_CLOSED: u64 = 9999u64;
+
+public data TypeNode [copy] {
+    type_id: u64;
+    has_erased_lifetimes: bool;
+    shape: u64;
+    has_atomic_field: bool;
+    child_a: u64;
+    child_b: u64;
+}
+
+public data BoundaryDecl [copy] {
+    boundary_id: u64;
+    exec_kind: u64;
+    has_abi: bool;
+    has_callbacks_or_sync: bool;
+    attachment_type: u64;
+    result_type: u64;
+    param_count: u64;
+    param_0_type: u64;
+    param_1_type: u64;
+    param_2_type: u64;
+}
+
+public data MachineNode [copy] {
+    machine_id: u64;
+    has_backedge: bool;
+    direct_atomic: bool;
+    has_callback: bool;
+    calls_non_local_atomic_boundary: bool;
+    terminates: bool;
+}
+
+public data CallEdge [copy] {
+    caller_slot: u64;
+    callee_slot: u64;
+}
+
+data U64Stack [copy] {
+    items: [u64; 32];
+    len: u64;
+}
+
+data DfsFrame [copy] {
+    node: u64;
+    edge_idx: u64;
+}
+
+data DfsStack [copy] {
+    frames: [DfsFrame; 32];
+    len: u64;
+}
+
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine bit_set(
+    mask: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    mask | (1u64 << slot)
+}
+
+machine color_get(
+    colors: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    let shift: u64 = slot * 2u64;
+    (colors >> shift) & 3u64
+}
+
+machine color_set(
+    colors: u64,
+    slot: u64,
+    c: u64
+) -> u64
+    requires slot < 32u64
+{
+    let shift: u64 = slot * 2u64;
+    let old_bits: u64 = (colors >> shift) & 3u64;
+    let new_bits: u64 = c & 3u64;
+    (colors ^ (old_bits << shift)) ^ (new_bits << shift)
+}
+
+machine zero_u64s32(
+) -> [u64; 32] {
+    [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ]
+}
+
+machine empty_stack(
+) -> U64Stack
+    ensures result.len <= 32u64
+{
+    U64Stack { items: zero_u64s32(), len: 0u64 }
+}
+
+machine stack_push(
+    s: U64Stack,
+    v: u64
+) -> U64Stack
+    requires s.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (s.len < 32u64) {
+        true -> {
+            mutable next: [u64; 32] = s.items;
+            next[s.len] = v;
+            U64Stack { items: next, len: s.len + 1u64 }
+        },
+        false -> s
+    }
+}
+
+machine empty_dfs_stack(
+) -> DfsStack
+    ensures result.len <= 32u64
+{
+    let z: DfsFrame = DfsFrame { node: 0u64, edge_idx: 0u64 };
+    DfsStack {
+        frames: [
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z,
+            z
+        ],
+        len: 0u64
+    }
+}
+
+machine dfs_stack_push(
+    s: DfsStack,
+    node: u64,
+    edge_idx: u64
+) -> DfsStack
+    requires s.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (s.len < 32u64) {
+        true -> {
+            mutable next: [DfsFrame; 32] = s.frames;
+            next[s.len] = DfsFrame { node: node, edge_idx: edge_idx };
+            DfsStack { frames: next, len: s.len + 1u64 }
+        },
+        false -> s
+    }
+}
+
+machine find_type_index(
+    types: @[TypeNode],
+    idx: u64,
+    type_id: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    transition (idx < types.length) {
+        false -> types.length,
+        true -> {
+            let t: TypeNode = types[idx];
+            transition (t.type_id == type_id) {
+                true -> idx,
+                false -> find_type_index(types, idx + 1u64, type_id)
+            }
+        }
+    }
+}
+
+machine find_boundary_index(
+    boundaries: @[BoundaryDecl],
+    idx: u64,
+    boundary_id: u64
+) -> u64
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition (idx < boundaries.length) {
+        false -> boundaries.length,
+        true -> {
+            let b: BoundaryDecl = boundaries[idx];
+            transition (b.boundary_id == boundary_id) {
+                true -> idx,
+                false -> find_boundary_index(boundaries, idx + 1u64, boundary_id)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `is_inert_compiler_boundary`.
+public machine is_inert_compiler_boundary(
+    boundaries: @[BoundaryDecl],
+    boundary_id: u64
+) -> bool {
+    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    transition (idx < boundaries.length) {
+        false -> false,
+        true -> {
+            let b: BoundaryDecl = boundaries[idx];
+            b.exec_kind == EXEC_COMPILER_PRIMITIVE || b.exec_kind == EXEC_STATIC_INTERRUPT
+        }
+    }
+}
+
+/// 1:1 port of `structural_type_may_contain_atomic` with leaf fast path + cycle-safe DFS.
+public machine structural_type_may_contain_atomic(
+    types: @[TypeNode],
+    root_id: u64
+) -> bool {
+    let root_idx: u64 = find_type_index(types, 0u64, root_id);
+    transition (root_idx < types.length) {
+        false -> true,
+        true -> {
+            let root: TypeNode = types[root_idx];
+            transition (root.has_erased_lifetimes || root.shape == SHAPE_ATOMIC_CELL || root.shape == SHAPE_OPAQUE) {
+                true -> true,
+                false -> {
+                    transition (root.shape == SHAPE_SCALAR) {
+                        true -> false,
+                        false -> {
+                            let s0: U64Stack = stack_push(empty_stack(), root_id);
+                            type_atomic_walk(types, s0, 0u64, 64u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine type_atomic_walk(
+    types: @[TypeNode],
+    stack: U64Stack,
+    visited_mask: u64,
+    fuel: u64
+) -> bool
+    requires stack.len <= 32u64
+    terminates by fuel
+{
+    transition (stack.len == 0u64) {
+        true -> false,
+        false -> {
+            transition (fuel == 0u64) {
+                true -> true,
+                false -> {
+                    let top_idx: u64 = stack.len - 1u64;
+                    let cur_id: u64 = stack.items[top_idx];
+                    let popped: U64Stack = U64Stack { items: stack.items, len: top_idx };
+                    let tidx: u64 = find_type_index(types, 0u64, cur_id);
+                    transition (tidx < types.length) {
+                        false -> true,
+                        true -> {
+                            transition (tidx < 32u64) {
+                                false -> true,
+                                true -> {
+                                    transition (bit_get(visited_mask, tidx)) {
+                                        true -> type_atomic_walk(types, popped, visited_mask, fuel - 1u64),
+                                        false -> {
+                                            let next_visited: u64 = bit_set(visited_mask, tidx);
+                                            let node: TypeNode = types[tidx];
+                                            transition (node.has_erased_lifetimes || node.shape == SHAPE_ATOMIC_CELL || node.shape == SHAPE_OPAQUE
+                                                    || node.has_atomic_field) {
+                                                true -> true,
+                                                false -> {
+                                                    let s1: U64Stack = push_if_nonzero(popped, node.child_a);
+                                                    let s2: U64Stack = push_if_nonzero(s1, node.child_b);
+                                                    type_atomic_walk(types, s2, next_visited, fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_if_nonzero(
+    stack: U64Stack,
+    type_id: u64
+) -> U64Stack
+    requires stack.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (type_id != 0u64) {
+        true -> stack_push(stack, type_id),
+        false -> stack
+    }
+}
+
+machine boundary_header_pure(
+    types: @[TypeNode],
+    b: BoundaryDecl
+) -> bool {
+    transition (!b.has_abi || b.has_callbacks_or_sync) {
+        true -> false,
+        false -> {
+            let attach_ok: bool = b.attachment_type == 0u64 || !structural_type_may_contain_atomic(types, b.attachment_type);
+            let result_ok: bool = b.result_type == 0u64 || !structural_type_may_contain_atomic(types, b.result_type);
+            attach_ok && result_ok
+        }
+    }
+}
+
+/// 1:1 port of `pure_external_boundary_atomic_param_indices` returning a bitmask
+/// (or `BOUNDARY_FAIL_CLOSED` for `None`).
+public machine pure_external_boundary_atomic_param_mask(
+    types: @[TypeNode],
+    boundaries: @[BoundaryDecl],
+    boundary_id: u64
+) -> u64 {
+    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    transition (idx < boundaries.length) {
+        false -> BOUNDARY_FAIL_CLOSED,
+        true -> {
+            let b: BoundaryDecl = boundaries[idx];
+            transition (b.exec_kind == EXEC_HOSTED_OR_NUMERIC) {
+                true -> 0u64,
+                false -> {
+                    transition (!boundary_header_pure(types, b)) {
+                        true -> BOUNDARY_FAIL_CLOSED,
+                        false -> {
+                            let m0: u64 = param_atomic_bit(types, b.param_count > 0u64, b.param_0_type, 1u64);
+                            let m1: u64 = param_atomic_bit(types, b.param_count > 1u64, b.param_1_type, 2u64);
+                            let m2: u64 = param_atomic_bit(types, b.param_count > 2u64, b.param_2_type, 4u64);
+                            m0 | m1 | m2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine param_atomic_bit(
+    types: @[TypeNode],
+    active: bool,
+    type_id: u64,
+    bit: u64
+) -> u64 {
+    transition (active && structural_type_may_contain_atomic(types, type_id)) {
+        true -> bit,
+        false -> 0u64
+    }
+}
+
+/// 1:1 port of `is_non_atomic_external_boundary` with short-circuiting param scan.
+public machine is_non_atomic_external_boundary(
+    types: @[TypeNode],
+    boundaries: @[BoundaryDecl],
+    boundary_id: u64
+) -> bool {
+    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    transition (idx < boundaries.length) {
+        false -> false,
+        true -> {
+            let b: BoundaryDecl = boundaries[idx];
+            transition (b.exec_kind == EXEC_HOSTED_OR_NUMERIC) {
+                true -> true,
+                false -> {
+                    transition (!boundary_header_pure(types, b)) {
+                        true -> false,
+                        false -> {
+                            let p0_bad: bool = b.param_count > 0u64 && structural_type_may_contain_atomic(types, b.param_0_type);
+                            transition (p0_bad) {
+                                true -> false,
+                                false -> {
+                                    let p1_bad: bool = b.param_count > 1u64 && structural_type_may_contain_atomic(types, b.param_1_type);
+                                    transition (p1_bad) {
+                                        true -> false,
+                                        false -> {
+                                            !(b.param_count > 2u64 && structural_type_may_contain_atomic(types, b.param_2_type))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BackwardResult [copy] {
+    found_spin: bool;
+    can_observe: u64;
+}
+
+/// 1:1 port of whole-module `may_any_machine_spin` in `spin/returned.rs`.
+public machine may_any_machine_spin(
+    machines: @[MachineNode],
+    edges: @[CallEdge]
+) -> bool {
+    transition (machines.length == 0u64) {
+        true -> false,
+        false -> {
+            let scan_res: u64 = scan_direct_machines(machines, 0u64, false, false);
+            // 0 = no atomic, 1 = immediate spin, 2 = atomic + no callback
+            transition (scan_res == 0u64) {
+                true -> false,
+                false -> {
+                    transition (scan_res == 1u64) {
+                        true -> true,
+                        false -> {
+                            // Phase 1: Backward propagation from direct_atomic along callers
+                            let obs0: u64 = seed_observer_mask(machines, 0u64, 0u64);
+                            let bw_res: BackwardResult = backward_fixpoint(machines, edges, obs0, 32u64);
+                            transition (bw_res.found_spin) {
+                                true -> true,
+                                false -> {
+                                    // Phase 2: Forward propagation to non-Terminates backedge callees
+                                    transition (forward_fixpoint(machines, edges, bw_res.can_observe, 32u64)) {
+                                        true -> true,
+                                        false -> {
+                                            // Phase 3: 3-color DFS cycle check on can_observe subgraph
+                                            dfs_cycle_all(machines.length, edges, bw_res.can_observe, 0u64, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_direct_machines(
+    machines: @[MachineNode],
+    idx: u64,
+    any_atomic: bool,
+    any_callback: bool
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition (idx < machines.length) {
+        false -> {
+            transition (!any_atomic) {
+                true -> 0u64,
+                false -> {
+                    transition (any_callback) {
+                        true -> 1u64,
+                        false -> 2u64
+                    }
+                }
+            }
+        },
+        true -> {
+            let m: MachineNode = machines[idx];
+            let atomic_or_ext: bool = m.direct_atomic || m.calls_non_local_atomic_boundary;
+            transition (atomic_or_ext && m.has_backedge) {
+                true -> 1u64,
+                false -> {
+                    let next_atomic: bool = any_atomic || atomic_or_ext;
+                    let next_cb: bool = any_callback || m.has_callback || m.calls_non_local_atomic_boundary;
+                    scan_direct_machines(machines, idx + 1u64, next_atomic, next_cb)
+                }
+            }
+        }
+    }
+}
+
+machine seed_observer_mask(
+    machines: @[MachineNode],
+    idx: u64,
+    mask: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition (idx < machines.length) {
+        false -> mask,
+        true -> {
+            let m: MachineNode = machines[idx];
+            transition (idx < 32u64) {
+                true -> {
+                    transition (m.direct_atomic || m.has_callback) {
+                        true -> seed_observer_mask(machines, idx + 1u64, bit_set(mask, idx)),
+                        false -> seed_observer_mask(machines, idx + 1u64, mask)
+                    }
+                },
+                false -> seed_observer_mask(machines, idx + 1u64, mask)
+            }
+        }
+    }
+}
+
+data StepMaskRes [copy] {
+    found_spin: bool;
+    next_mask: u64;
+}
+
+machine backward_step_edges(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    eidx: u64,
+    mask: u64
+) -> StepMaskRes
+    requires eidx <= edges.length
+    terminates by edges.length - eidx
+{
+    transition (eidx < edges.length) {
+        false -> StepMaskRes { found_spin: false, next_mask: mask },
+        true -> {
+            let e: CallEdge = edges[eidx];
+            let caller: u64 = e.caller_slot;
+            let callee: u64 = e.callee_slot;
+            transition (caller < machines.length && caller < 32u64 && callee < 32u64) {
+                false -> backward_step_edges(machines, edges, eidx + 1u64, mask),
+                true -> {
+                    transition (bit_get(mask, callee)) {
+                        false -> backward_step_edges(machines, edges, eidx + 1u64, mask),
+                        true -> {
+                            let cm: MachineNode = machines[caller];
+                            transition (cm.has_backedge) {
+                                true -> StepMaskRes { found_spin: true, next_mask: mask },
+                                false -> backward_step_edges(machines, edges, eidx + 1u64, bit_set(mask, caller))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine backward_fixpoint(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    mask: u64,
+    fuel: u64
+) -> BackwardResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> BackwardResult { found_spin: false, can_observe: mask },
+        false -> {
+            let step: StepMaskRes = backward_step_edges(machines, edges, 0u64, mask);
+            transition (step.found_spin) {
+                true -> BackwardResult { found_spin: true, can_observe: step.next_mask },
+                false -> {
+                    transition (step.next_mask == mask) {
+                        true -> BackwardResult { found_spin: false, can_observe: mask },
+                        false -> backward_fixpoint(machines, edges, step.next_mask, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine forward_step_edges(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    eidx: u64,
+    reached: u64
+) -> StepMaskRes
+    requires eidx <= edges.length
+    terminates by edges.length - eidx
+{
+    transition (eidx < edges.length) {
+        false -> StepMaskRes { found_spin: false, next_mask: reached },
+        true -> {
+            let e: CallEdge = edges[eidx];
+            let caller: u64 = e.caller_slot;
+            let callee: u64 = e.callee_slot;
+            transition (caller < 32u64 && callee < machines.length && callee < 32u64) {
+                false -> forward_step_edges(machines, edges, eidx + 1u64, reached),
+                true -> {
+                    transition (bit_get(reached, caller)) {
+                        false -> forward_step_edges(machines, edges, eidx + 1u64, reached),
+                        true -> {
+                            let dm: MachineNode = machines[callee];
+                            transition (dm.has_backedge && !dm.terminates) {
+                                true -> StepMaskRes { found_spin: true, next_mask: reached },
+                                false -> forward_step_edges(machines, edges, eidx + 1u64, bit_set(reached, callee))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine forward_fixpoint(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    reached: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            let step: StepMaskRes = forward_step_edges(machines, edges, 0u64, reached);
+            transition (step.found_spin) {
+                true -> true,
+                false -> {
+                    transition (step.next_mask == reached) {
+                        true -> false,
+                        false -> forward_fixpoint(machines, edges, step.next_mask, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DfsRunRes [copy] {
+    found_cycle: bool;
+    colors: u64;
+}
+
+machine dfs_cycle_all(
+    count: u64,
+    edges: @[CallEdge],
+    can_observe: u64,
+    colors: u64,
+    start: u64
+) -> bool
+    requires start <= count
+    terminates by count - start
+{
+    transition (start < count) {
+        false -> false,
+        true -> {
+            transition (start < 32u64) {
+                false -> dfs_cycle_all(count, edges, can_observe, colors, start + 1u64),
+                true -> {
+                    transition (bit_get(can_observe, start) && color_get(colors, start) == 0u64) {
+                        false -> dfs_cycle_all(count, edges, can_observe, colors, start + 1u64),
+                        true -> {
+                            let nc: u64 = color_set(colors, start, 1u64);
+                            let s0: DfsStack = dfs_stack_push(empty_dfs_stack(), start, 0u64);
+                            let res: DfsRunRes = dfs_cycle_walk(edges, can_observe, nc, s0, 256u64);
+                            transition (res.found_cycle) {
+                                true -> true,
+                                false -> dfs_cycle_all(count, edges, can_observe, res.colors, start + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dfs_cycle_walk(
+    edges: @[CallEdge],
+    can_observe: u64,
+    colors: u64,
+    stack: DfsStack,
+    fuel: u64
+) -> DfsRunRes
+    requires stack.len <= 32u64
+    terminates by fuel
+{
+    transition (stack.len == 0u64 || fuel == 0u64) {
+        true -> DfsRunRes { found_cycle: false, colors: colors },
+        false -> {
+            let top: u64 = stack.len - 1u64;
+            let frame: DfsFrame = stack.frames[top];
+            let node: u64 = frame.node;
+            let eidx: u64 = frame.edge_idx;
+            transition (eidx < edges.length) {
+                false -> {
+                    let popped: DfsStack = DfsStack { frames: stack.frames, len: top };
+                    transition (node < 32u64) {
+                        true -> dfs_cycle_walk(edges, can_observe, color_set(colors, node, 2u64), popped, fuel - 1u64),
+                        false -> dfs_cycle_walk(edges, can_observe, colors, popped, fuel - 1u64)
+                    }
+                },
+                true -> {
+                    mutable updated_frames: [DfsFrame; 32] = stack.frames;
+                    updated_frames[top] = DfsFrame { node: node, edge_idx: eidx + 1u64 };
+                    let stepped: DfsStack = DfsStack { frames: updated_frames, len: stack.len };
+                    let e: CallEdge = edges[eidx];
+                    let nxt: u64 = e.callee_slot;
+                    transition (nxt < 32u64) {
+                        false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64),
+                        true -> {
+                            transition (e.caller_slot == node && bit_get(can_observe, nxt)) {
+                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64),
+                                true -> {
+                                    let c: u64 = color_get(colors, nxt);
+                                    transition (c == 1u64) {
+                                        true -> DfsRunRes { found_cycle: true, colors: colors },
+                                        false -> {
+                                            transition (c == 0u64) {
+                                                true -> {
+                                                    let nc: u64 = color_set(colors, nxt, 1u64);
+                                                    let pushed: DfsStack = dfs_stack_push(stepped, nxt, 0u64);
+                                                    dfs_cycle_walk(edges, can_observe, nc, pushed, fuel - 1u64)
+                                                },
+                                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `may_observe` local reachability over `machines` and `edges`.
+public machine may_observe_from(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    start_slot: u64
+) -> bool {
+    transition (start_slot < machines.length && start_slot < 32u64) {
+        false -> false,
+        true -> {
+            let reached0: u64 = bit_set(0u64, start_slot);
+            may_observe_fixpoint(machines, edges, reached0, 32u64)
+        }
+    }
+}
+
+machine any_reached_observes(
+    machines: @[MachineNode],
+    idx: u64,
+    reached: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    transition (idx < machines.length) {
+        false -> false,
+        true -> {
+            transition (idx < 32u64) {
+                false -> any_reached_observes(machines, idx + 1u64, reached),
+                true -> {
+                    let m: MachineNode = machines[idx];
+                    transition (bit_get(reached, idx) && (m.direct_atomic || m.has_callback || m.calls_non_local_atomic_boundary)) {
+                        true -> true,
+                        false -> any_reached_observes(machines, idx + 1u64, reached)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reach_step_edges(
+    edges: @[CallEdge],
+    eidx: u64,
+    reached: u64
+) -> u64
+    requires eidx <= edges.length
+    terminates by edges.length - eidx
+{
+    transition (eidx < edges.length) {
+        false -> reached,
+        true -> {
+            let e: CallEdge = edges[eidx];
+            let caller: u64 = e.caller_slot;
+            let callee: u64 = e.callee_slot;
+            transition (caller < 32u64 && callee < 32u64) {
+                false -> reach_step_edges(edges, eidx + 1u64, reached),
+                true -> {
+                    transition (bit_get(reached, caller)) {
+                        true -> reach_step_edges(edges, eidx + 1u64, bit_set(reached, callee)),
+                        false -> reach_step_edges(edges, eidx + 1u64, reached)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine may_observe_fixpoint(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    reached: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (any_reached_observes(machines, 0u64, reached)) {
+        true -> true,
+        false -> {
+            transition (fuel == 0u64) {
+                true -> false,
+                false -> {
+                    let next_r: u64 = reach_step_edges(edges, 0u64, reached);
+                    transition (next_r == reached) {
+                        true -> false,
+                        false -> may_observe_fixpoint(machines, edges, next_r, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
