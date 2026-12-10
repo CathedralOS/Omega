@@ -33,25 +33,71 @@ impl SyntaxTextOwner {
     }
 
     pub fn retain_from(&mut self, other: &Self) {
-        for source in &other.sources {
-            if let Err(position) = self
-                .sources
-                .binary_search_by_key(&source.generation, |source| source.generation)
-            {
-                self.sources.insert(position, source.clone());
+        if other.sources.is_empty() {
+            return;
+        }
+        if self.sources.is_empty() {
+            self.sources.clone_from(&other.sources);
+            return;
+        }
+        if self
+            .sources
+            .last()
+            .is_some_and(|last| last.generation < other.sources[0].generation)
+        {
+            self.sources.extend(other.sources.iter().cloned());
+            return;
+        }
+        let mut left = std::mem::take(&mut self.sources).into_iter().peekable();
+        let mut right = other.sources.iter().peekable();
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
+            match l.generation.cmp(&r.generation) {
+                std::cmp::Ordering::Less => merged.push(left.next().unwrap()),
+                std::cmp::Ordering::Equal => {
+                    merged.push(left.next().unwrap());
+                    right.next();
+                }
+                std::cmp::Ordering::Greater => merged.push(right.next().unwrap().clone()),
             }
         }
+        merged.extend(left);
+        merged.extend(right.cloned());
+        self.sources = merged;
     }
 
     pub fn adopt(&mut self, other: Self) {
-        for source in other.sources {
-            if let Err(position) = self
-                .sources
-                .binary_search_by_key(&source.generation, |source| source.generation)
-            {
-                self.sources.insert(position, source);
+        if other.sources.is_empty() {
+            return;
+        }
+        if self.sources.is_empty() {
+            self.sources = other.sources;
+            return;
+        }
+        if self
+            .sources
+            .last()
+            .is_some_and(|last| last.generation < other.sources[0].generation)
+        {
+            self.sources.extend(other.sources);
+            return;
+        }
+        let mut left = std::mem::take(&mut self.sources).into_iter().peekable();
+        let mut right = other.sources.into_iter().peekable();
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
+            match l.generation.cmp(&r.generation) {
+                std::cmp::Ordering::Less => merged.push(left.next().unwrap()),
+                std::cmp::Ordering::Equal => {
+                    merged.push(left.next().unwrap());
+                    right.next();
+                }
+                std::cmp::Ordering::Greater => merged.push(right.next().unwrap()),
             }
         }
+        merged.extend(left);
+        merged.extend(right);
+        self.sources = merged;
     }
 }
 
