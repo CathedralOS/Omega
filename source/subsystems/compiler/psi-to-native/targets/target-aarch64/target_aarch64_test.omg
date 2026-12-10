@@ -9,6 +9,7 @@ use {backend_target}/aarch64_features.omg as af;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/register_model.omg as rm;
 use {backend_register_model}/preservation_storage.omg as ps;
+use {backend_register_model}/constraint_catalog.omg as cc;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use {backend_calling_conventions}/plans.omg as pl;
 use import_thunk.omg as it;
@@ -22,6 +23,7 @@ use inspection.omg as insp;
 use physical_model.omg as pm;
 use preservation_storage.omg as aps;
 use form_effects.omg as fe;
+use calling_and_keys.omg as ck;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -42,6 +44,9 @@ public data TargetAarch64Bufs {
     pres_groups: [|ps|::PreservationStorageGroup; 19];
     pres_names: [u8; 256];
     pres_units: [u16; 32];
+    call_rows: [|cc|::RegisterInstructionConstraint; 256];
+    call_ops: [|cc|::RegisterOperandConstraint; 2048];
+    call_units: [u16; 512];
 }
 
 public trait TargetAarch64Tests {
@@ -557,4 +562,203 @@ machine test_form_effects(
     assert_true(!ta_x17.some);
     let ta_cb: |fe|::OptTableAddress = |fe|::table_call_address(true, 64u32, false, true, @p_ok[..], @r_empty[..], @spans[..], @p_ok[..], true, 0u64);
     assert_true(!ta_cb.some);
+}
+
+machine test_calling_and_keys(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // ABI & platform register reservation (`constraint_keys.rs`).
+    assert_true(|ck|::aarch64_selected_abi(|tp|::target_linux_arm64()) == |ck|::ABI_AAPCS64);
+    assert_true(|ck|::aarch64_selected_abi(|tp|::target_macos_arm64()) == |ck|::ABI_DARWIN);
+    assert_true(|ck|::aarch64_selected_abi(|tp|::target_windows_arm64()) == |ck|::ABI_DARWIN);
+    assert_true(|ck|::aarch64_selected_abi(|tp|::target_linux_x64()) == |ck|::ABI_NONE);
+    assert_true(!|ck|::aarch64_reserves_platform_register(|tp|::target_linux_arm64()));
+    assert_true(|ck|::aarch64_reserves_platform_register(|tp|::target_macos_arm64()));
+    assert_true(|ck|::aarch64_reserves_platform_register(|tp|::target_windows_arm64()));
+
+    // Target-conditioned hosted I/O keys and call-key counts.
+    let hr_lin: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_linux_arm64());
+    let hr_mac: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_macos_arm64());
+    let hr_win: |ck|::OptKey = |ck|::aarch64_hosted_read_byte_key(|tp|::target_windows_arm64());
+    assert_true(hr_lin.some && hr_lin.key.variant == |ck|::INSN_HOSTED_READ_LINUX);
+    assert_true(hr_mac.some && hr_mac.key.variant == |ck|::INSN_DARWIN_HOSTED_READ);
+    assert_true(!hr_win.some);
+
+    let cnt_lin: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_linux_arm64());
+    let cnt_mac: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_macos_arm64());
+    let cnt_win: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_windows_arm64());
+    let cnt_x64: |ck|::TargetCallKeyCounts = |ck|::aarch64_target_call_key_counts(|tp|::target_linux_x64());
+    assert_true(cnt_lin.valid && cnt_lin.call_unit_count == 9u64 && cnt_lin.call_unit_mixed_count == 144u64);
+    assert_true(cnt_lin.call_scalar_count == 306u64 && cnt_lin.call_aggregate_count == 612u64);
+    assert_true(cnt_lin.call_normalized_foreign_count == 15u64 && cnt_lin.has_hosted_io);
+    assert_true(cnt_mac.valid && cnt_mac.call_normalized_foreign_count == 1u64 && cnt_mac.has_hosted_io);
+    assert_true(cnt_win.valid && cnt_win.call_normalized_foreign_count == 1u64 && !cnt_win.has_hosted_io);
+    assert_true(cnt_lin.return_aggregate_count == 3u64 && cnt_lin.return_float_count == 1u64);
+    assert_true(cnt_lin.ordinary_call_count == 1071u64 && !cnt_x64.valid);
+
+    // Key ranges across AAPCS64 vs Darwin.
+    assert_true(|ck|::register_call_key_at(false, 0u64).variant == 3u32);
+    assert_true(|ck|::register_call_key_at(false, 2u64).variant == 2u32);
+    assert_true(|ck|::register_call_key_at(true, 0u64).variant == 11u32);
+    assert_true(|ck|::register_unit_call_key_at(false, 8u64).variant == 708u32);
+    assert_true(|ck|::register_unit_call_key_at(true, 8u64).variant == 728u32);
+    assert_true(|ck|::mixed_unit_call_key_at(false, 71u64).variant == 871u32);
+    assert_true(|ck|::mixed_unit_call_key_at(true, 0u64).variant == 872u32);
+    assert_true(|ck|::mixed_aggregate_call_key_at(false, 143u64).variant == 1243u32);
+    assert_true(|ck|::float_scalar_call_key_at(true, 152u64).variant == 1952u32);
+    assert_true(|ck|::indirect_aggregate_call_key_at(false, 80u64).variant == 2280u32);
+    assert_true(|ck|::vector128_unit_call_key_at(true, 71u64).variant == 5071u32);
+    assert_true(|ck|::vector128_scalar_call_key_at(false, 143u64).variant == 4243u32);
+    assert_true(|ck|::vector128_aggregate_call_key_at(true, 368u64).variant == 5668u32);
+    assert_true(|ck|::vector128_return_key(false).variant == 4000u32 && |ck|::vector128_return_key(true).variant == 5000u32);
+
+    // Emit 72 mixed-unit rows + 72 vector128-unit rows + derived x0/x0+x1/q0/x8 rows + 14 Linux syscalls.
+    // Seed a synthetic base call row with clobbers [x0(0), x1(1), x2(2), v0_lo(33), v0_hi(34), nzcv(97)].
+    bufs.call_units[0u64] = 0u16;
+    bufs.call_units[1u64] = 1u16;
+    bufs.call_units[2u64] = 2u16;
+    bufs.call_units[3u64] = 33u16;
+    bufs.call_units[4u64] = 34u16;
+    bufs.call_units[5u64] = 97u16;
+    let base_row: |cc|::RegisterInstructionConstraint = |cc|::RegisterInstructionConstraint {
+        id: 0u16,
+        key: |ck|::register_unit_call_key_at(false, 0u64),
+        operands: |rv|::SliceRange { start: 0u64, end: 0u64 },
+        implicit_uses: |rv|::SliceRange { start: 0u64, end: 0u64 },
+        implicit_defs: |rv|::SliceRange { start: 0u64, end: 0u64 },
+        clobbers: |rv|::SliceRange { start: 0u64, end: 6u64 }
+    };
+    let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 6u64 };
+    let c1: |ck|::CallRowPoolCursor = |ck|::append_bank_unit_call_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        512u64,
+        c0,
+        base_row,
+        false,
+        false
+    );
+    assert_true(c1.ok && c1.row_len == 72u64);
+    // Row 0 = 0 x-regs + 1 d-reg (d0); Row 71 = 8 x-regs + 8 d-regs (16 ops).
+    assert_true(bufs.call_rows[0u64].key.variant == 800u32);
+    assert_true(range_len_eq(bufs.call_rows[0u64].operands, 1u64));
+    assert_true(op_view_eq(@bufs.call_ops[..], bufs.call_rows[0u64].operands.start, |pm|::view_d(0u8)));
+    assert_true(bufs.call_rows[71u64].key.variant == 871u32);
+    assert_true(range_len_eq(bufs.call_rows[71u64].operands, 16u64));
+
+    let c2: |ck|::CallRowPoolCursor = |ck|::append_bank_unit_call_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        512u64,
+        c1,
+        base_row,
+        true,
+        true
+    );
+    assert_true(c2.ok && c2.row_len == 144u64);
+    assert_true(bufs.call_rows[72u64].key.variant == 5000u32);
+    assert_true(op_view_eq(@bufs.call_ops[..], bufs.call_rows[72u64].operands.start, |pm|::view_q(0u8)));
+
+    // Derive x0+x1 aggregate call from row 0: strips x0 & x1 from clobbers (6 -> 4 units), adds 2 Def ops.
+    let src0: |cc|::RegisterInstructionConstraint = bufs.call_rows[0u64];
+    let c3: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_extra_ops(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c2,
+        src0,
+        |ck|::mixed_aggregate_call_key_at(false, 72u64),
+        2u8,
+        |ck|::op_def_x0(),
+        |ck|::op_def_x1(),
+        true,
+        |ck|::unit_range_x0_lo(),
+        |ck|::unit_range_x0_x1_hi()
+    );
+    assert_true(c3.ok && c3.row_len == 145u64);
+    assert_true(range_len_eq(bufs.call_rows[144u64].operands, 3u64));
+    assert_true(range_len_eq(bufs.call_rows[144u64].clobbers, 4u64));
+
+    // Derive q0 vector128 aggregate call from row 72: strips v0_lo & v0_hi (6 -> 4 units).
+    let src72: |cc|::RegisterInstructionConstraint = bufs.call_rows[72u64];
+    let c4: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_extra_ops(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c3,
+        src72,
+        |ck|::vector128_aggregate_call_key_at(true, 144u64),
+        1u8,
+        |ck|::op_def_q0(),
+        |ck|::op_def_q0(),
+        true,
+        |ck|::unit_range_v0_lo(),
+        |ck|::unit_range_v0_hi()
+    );
+    assert_true(c4.ok && c4.row_len == 146u64);
+    assert_true(range_len_eq(bufs.call_rows[145u64].clobbers, 4u64));
+
+    // Derive indirect x8 call from row 0: preserves clobbers unchanged (6 units), appends x8 Use.
+    let c5: |ck|::CallRowPoolCursor = |ck|::derive_call_row_with_extra_ops(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c4,
+        src0,
+        |ck|::indirect_aggregate_call_key_at(false, 9u64),
+        1u8,
+        |ck|::op_use_x8(),
+        |ck|::op_use_x8(),
+        false,
+        0u16,
+        0u16
+    );
+    assert_true(c5.ok && c5.row_len == 147u64);
+    assert_true(range_len_eq(bufs.call_rows[146u64].clobbers, 6u64));
+
+    // Append all 14 Linux AArch64 system calls (rows 147..161).
+    let c6: |ck|::CallRowPoolCursor = |ck|::append_linux_system_call_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c5
+    );
+    assert_true(c6.ok && c6.row_len == 161u64);
+    // Syscall 0 (idx 0): 0 args, unit return -> 0 ops, 8 clobbers.
+    assert_true(bufs.call_rows[147u64].key.variant == 100u32);
+    assert_true(range_len_eq(bufs.call_rows[147u64].operands, 0u64));
+    assert_true(range_len_eq(bufs.call_rows[147u64].clobbers, 8u64));
+    // Syscall 13 (idx 13): 6 args + x0 Def -> 7 ops, 7 clobbers (x0 stripped).
+    assert_true(bufs.call_rows[160u64].key.variant == 113u32);
+    assert_true(range_len_eq(bufs.call_rows[160u64].operands, 7u64));
+    assert_true(range_len_eq(bufs.call_rows[160u64].clobbers, 7u64));
+
+    machine range_len_eq(
+        r: |rv|::SliceRange,
+        expected: u64
+    ) -> bool {
+        transition r.start <= r.end {
+            true -> {
+                r.end - r.start == expected
+            },
+            _ -> false
+        }
+    }
+
+    machine op_view_eq(
+        ops: @[|cc|::RegisterOperandConstraint],
+        idx: u64,
+        expected_view: u16
+    ) -> bool {
+        transition idx < ops.length {
+            true -> {
+                ops[idx].fixed_view == expected_view
+            },
+            _ -> false
+        }
+    }
 }
