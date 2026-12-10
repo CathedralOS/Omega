@@ -1,0 +1,277 @@
+// 1:1 Omega port of `WeakParams`, `DestinationOverlapTracker`, and pairwise
+// write-conflict rules from `descriptors/replay/engine/transfer.rs`.
+
+public machine overlap_index_threshold(
+) -> u64 {
+    8u64
+}
+
+// WeakParams state tags: 0 = None, 1 = One, 2 = Multiple
+public data WeakParams [copy] {
+    state: u64;
+    param: u64;
+}
+
+public machine weak_params_none(
+) -> WeakParams {
+    WeakParams { state: 0u64, param: 0u64 }
+}
+
+public machine weak_params_insert(
+    wp: WeakParams,
+    param: u64
+) -> WeakParams {
+    transition (wp.state == 0u64) {
+        true -> WeakParams { state: 1u64, param: param },
+        false -> {
+            transition (wp.state == 1u64 && wp.param == param) {
+                true -> wp,
+                false -> WeakParams { state: 2u64, param: 0u64 }
+            }
+        }
+    }
+}
+
+public machine weak_params_has_other_than(
+    wp: WeakParams,
+    param: u64
+) -> bool {
+    transition (wp.state == 0u64) {
+        true -> false,
+        false -> {
+            transition (wp.state == 1u64) {
+                true -> {
+                    wp.param != param
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+public data Location4 [copy] {
+    root: u64;
+    segs: [u64; 4];
+    len: u64;
+}
+
+public machine loc_whole(
+    root: u64
+) -> Location4
+    ensures result.len == 0u64
+{
+    Location4 { root: root, segs: [0u64, 0u64, 0u64, 0u64], len: 0u64 }
+}
+
+public machine loc_1(
+    root: u64,
+    s0: u64
+) -> Location4
+    ensures result.len == 1u64
+{
+    Location4 { root: root, segs: [s0, 0u64, 0u64, 0u64], len: 1u64 }
+}
+
+public machine loc_2(
+    root: u64,
+    s0: u64,
+    s1: u64
+) -> Location4
+    ensures result.len == 2u64
+{
+    Location4 { root: root, segs: [s0, s1, 0u64, 0u64], len: 2u64 }
+}
+
+public machine loc_3(
+    root: u64,
+    s0: u64,
+    s1: u64,
+    s2: u64
+) -> Location4
+    ensures result.len == 3u64
+{
+    Location4 { root: root, segs: [s0, s1, s2, 0u64], len: 3u64 }
+}
+
+machine segs_match_prefix(
+    a: [u64; 4],
+    b: [u64; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true -> {
+            transition (a[idx] == b[idx]) {
+                false -> false,
+                true -> segs_match_prefix(a, b, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine loc_contains(
+    outer: Location4,
+    inner: Location4
+) -> bool
+    requires outer.len <= 4u64
+    requires inner.len <= 4u64
+{
+    transition (outer.root == inner.root && outer.len <= inner.len) {
+        false -> false,
+        true -> segs_match_prefix(outer.segs, inner.segs, outer.len, 0u64)
+    }
+}
+
+public machine loc_equal(
+    a: Location4,
+    b: Location4
+) -> bool
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    transition (a.root == b.root && a.len == b.len) {
+        false -> false,
+        true -> segs_match_prefix(a.segs, b.segs, a.len, 0u64)
+    }
+}
+
+public data WriteDestination [copy] {
+    loc: Location4;
+    strong: bool;
+    parameter: u64;
+}
+
+public machine empty_destination(
+) -> WriteDestination {
+    WriteDestination { loc: loc_whole(0u64), strong: false, parameter: 0u64 }
+}
+
+public machine writes_conflict(
+    prev: WriteDestination,
+    loc: Location4,
+    strong: bool,
+    parameter: u64
+) -> bool
+    requires prev.loc.len <= 4u64
+    requires loc.len <= 4u64
+{
+    let same_loc: bool = loc_equal(prev.loc, loc);
+    let selected_alternative: bool = (strong != prev.strong) && (prev.parameter == parameter) && same_loc;
+    let either_strong: bool = strong || prev.strong;
+    let overlaps: bool = loc_contains(loc, prev.loc) || loc_contains(prev.loc, loc);
+    (!selected_alternative) && either_strong && overlaps
+}
+
+public data OverlapTracker [copy] {
+    entries: [WriteDestination; 8];
+    len: u64;
+    indexed: bool;
+}
+
+public machine overlap_tracker_empty(
+) -> OverlapTracker
+    ensures result.len == 0u64
+{
+    let d: WriteDestination = empty_destination();
+    OverlapTracker { entries: [d, d, d, d, d, d, d, d], len: 0u64, indexed: false }
+}
+
+machine pick_dest(
+    cond: bool,
+    a: WriteDestination,
+    b: WriteDestination
+) -> WriteDestination {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_dest_8(
+    arr: [WriteDestination; 8],
+    slot: u64,
+    val: WriteDestination
+) -> [WriteDestination; 8] {
+    [
+        pick_dest(slot == 0u64, val, arr[0u64]),
+        pick_dest(slot == 1u64, val, arr[1u64]),
+        pick_dest(slot == 2u64, val, arr[2u64]),
+        pick_dest(slot == 3u64, val, arr[3u64]),
+        pick_dest(slot == 4u64, val, arr[4u64]),
+        pick_dest(slot == 5u64, val, arr[5u64]),
+        pick_dest(slot == 6u64, val, arr[6u64]),
+        pick_dest(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine has_conflict_scan(
+    tracker: OverlapTracker,
+    loc: Location4,
+    strong: bool,
+    parameter: u64,
+    idx: u64
+) -> bool
+    requires tracker.len <= 8u64
+    requires idx <= tracker.len
+    requires loc.len <= 4u64
+    terminates by tracker.len - idx
+{
+    transition (idx < tracker.len) {
+        false -> false,
+        true -> {
+            let entry: WriteDestination = tracker.entries[idx];
+            transition (entry.loc.len <= 4u64) {
+                false -> true,
+                true -> {
+                    transition (writes_conflict(entry, loc, strong, parameter)) {
+                        true -> true,
+                        false -> has_conflict_scan(tracker, loc, strong, parameter, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data InsertOutcome [copy] {
+    accepted: bool;
+    tracker: OverlapTracker;
+}
+
+public machine overlap_tracker_check_and_insert(
+    tracker: OverlapTracker,
+    loc: Location4,
+    strong: bool,
+    parameter: u64
+) -> InsertOutcome
+    requires tracker.len <= 8u64
+    requires loc.len <= 4u64
+    ensures result.tracker.len <= 8u64
+{
+    transition (has_conflict_scan(tracker, loc, strong, parameter, 0u64)) {
+        true -> InsertOutcome { accepted: false, tracker: tracker },
+        false -> {
+            transition (tracker.len < 8u64) {
+                false -> InsertOutcome { accepted: false, tracker: tracker },
+                true -> {
+                    let next_entry: WriteDestination = WriteDestination { loc: loc, strong: strong, parameter: parameter };
+                    let next_len: u64 = tracker.len + 1u64;
+                    let promoted: bool = tracker.indexed || (next_len >= overlap_index_threshold());
+                    InsertOutcome {
+                        accepted: true,
+                        tracker: OverlapTracker {
+                            entries: set_dest_8(tracker.entries, tracker.len, next_entry),
+                            len: next_len,
+                            indexed: promoted
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

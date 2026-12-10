@@ -160,10 +160,14 @@ impl<'a> Replay<'a> {
         }
 
         if !places_strictly_sorted {
-            indirect.sort_unstable();
-            indirect.dedup();
-            unknown_projected_roots.sort_unstable();
-            unknown_projected_roots.dedup();
+            if indirect.len() > 1 {
+                indirect.sort_unstable();
+                indirect.dedup();
+            }
+            if unknown_projected_roots.len() > 1 {
+                unknown_projected_roots.sort_unstable();
+                unknown_projected_roots.dedup();
+            }
         }
         debug_assert!(indirect.windows(2).all(|w| w[0] < w[1]));
         debug_assert!(unknown_projected_roots.windows(2).all(|w| w[0] < w[1]));
@@ -1108,12 +1112,14 @@ impl<'a> Replay<'a> {
                 } else {
                     self.read_contents_with_depth(machine, before, query.as_ref()?, reads)
                 };
-                let mut captured = LocationMap::new();
+                let mut captured: Vec<(DescriptorLocation, Value)> = Vec::new();
                 if borrowed_storage {
-                    Arc::make_mut(&mut after.arrival_backing)
-                        .insert(binding.parameter.clone(), value);
+                    if after.arrival_backing.get(&binding.parameter) != Some(&value) {
+                        Arc::make_mut(&mut after.arrival_backing)
+                            .insert(binding.parameter.clone(), value);
+                    }
                 } else {
-                    captured.insert(binding.parameter.clone(), value);
+                    captured.push((binding.parameter.clone(), value));
                 }
 
                 let inventory = self.slot_kind.owned_inventory_indexed(
@@ -1136,10 +1142,10 @@ impl<'a> Replay<'a> {
                             .cloned()
                             .map(DescriptorContentsStep::Address),
                     );
-                    captured.insert(
+                    captured.push((
                         slot,
                         self.read_contents_with_depth(machine, before, &source, reads),
-                    );
+                    ));
                 }
                 for (location, value) in captured {
                     if after.slots.get(&location) != Some(&value) {
@@ -1154,7 +1160,6 @@ impl<'a> Replay<'a> {
             if !parameter.path.is_empty() {
                 return None;
             }
-            let structural_type = *machine.place_types.get(&parameter.root)?;
             let shape = &self.type_index.find(structural_type)?.shape;
             if carries_backing(shape) {
                 continue;
@@ -1248,22 +1253,30 @@ impl<'a> Replay<'a> {
         after.contents_invalidated |= summary.invalidates_contents;
         if summary.invalidates_contents {
             after.cases = Arc::default();
-            let mut actuals = call.arguments.iter().flatten().cloned().collect::<Vec<_>>();
-            actuals.extend(
-                call.argument_contents
-                    .iter()
-                    .flatten()
-                    .map(DescriptorContentsQuery::observation),
-            );
-            let changed = after
-                .slots
-                .keys()
-                .filter(|location| {
-                    location.path.last() == Some(&DescriptorPathSegment::UnknownContents)
-                        && actuals.iter().any(|actual| actual.contains(location))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            let mut changed = Vec::new();
+            for actual in call.arguments.iter().flatten() {
+                for (location, value) in after.slots.values.descendants(actual) {
+                    if value.is_some()
+                        && location.path.last() == Some(&DescriptorPathSegment::UnknownContents)
+                    {
+                        changed.push(location.clone());
+                    }
+                }
+            }
+            for query in call.argument_contents.iter().flatten() {
+                let actual = query.observation();
+                for (location, value) in after.slots.values.descendants(&actual) {
+                    if value.is_some()
+                        && location.path.last() == Some(&DescriptorPathSegment::UnknownContents)
+                    {
+                        changed.push(location.clone());
+                    }
+                }
+            }
+            if changed.len() > 1 {
+                changed.sort_unstable();
+                changed.dedup();
+            }
             // The value remains established, but an unknown mutation
             // cannot preserve its entry contents as an exact snapshot.
             for location in changed {
@@ -1284,9 +1297,11 @@ impl<'a> Replay<'a> {
                 .owned_slots_indexed(&self.type_index, result.root, ty)
                 .ok_or("the call result's borrowed fields cannot be identified")?;
             after.slots_mut().replace_subtree(result.clone(), None);
-            after
-                .contents_mut()
-                .retain(|query, _| !result.contains(&query.observation()));
+            if !after.contents.is_empty() {
+                after
+                    .contents_mut()
+                    .retain(|query, _| !result.contains(&query.observation()));
+            }
             super::super::case_flow::retire_location(after, result);
         }
         let mut replacements = match &summary.effects {
@@ -1477,10 +1492,12 @@ impl<'a> Replay<'a> {
             } else {
                 Vec::new()
             };
+            let mut visit_path = Vec::new();
             for slot in slots {
+                visit_path.clear();
                 slot.visit(
                     result_type,
-                    &mut Vec::new(),
+                    &mut visit_path,
                     &mut |path, containing_type, slot| {
                         let mut destination = result.clone();
                         destination.path.extend_from_slice(path);
