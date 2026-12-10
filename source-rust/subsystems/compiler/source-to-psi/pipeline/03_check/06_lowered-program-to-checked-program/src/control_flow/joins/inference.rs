@@ -177,7 +177,10 @@ fn infer<'a>(
                     && incoming.iter().any(|&(edge, _)| {
                         dirty_blocks.iter().any(|&dirty| {
                             graph
-                                .dominates(ProgramPoint::BlockEntry(dirty), ProgramPoint::Edge(edge))
+                                .dominates(
+                                    ProgramPoint::BlockEntry(dirty),
+                                    ProgramPoint::Edge(edge),
+                                )
                                 .unwrap_or(true)
                         })
                     }));
@@ -960,14 +963,45 @@ impl MonotoneInputBounds {
 
         let value_count = tables.values.len();
         let mut const_int: Vec<Option<IntegerValue>> = vec![None; value_count];
+        // For unsigned integer values `v`, `diff_bound[v] = Some((minuend, subtrahend))`
+        // records that `0 <= v <= minuend - subtrahend` (from `ExactIntegerSubtract`,
+        // preserved under unsigned division, right shift, and remainder), so
+        // `subtrahend + v <= minuend`.
+        let mut diff_bound: Vec<Option<(ValueId, ValueId)>> = vec![None; value_count];
         for &block_id in rpo {
             let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
             for op in &block.operations {
-                if let terminal_psi::OperationKind::IntegerConstant { value } = &op.kind
-                    && let Some(res) = op.result.as_scalar()
-                    && let Some(at) = Self::value_slot(tables, res.id)
-                {
-                    const_int[at] = Some(*value);
+                let Some(res) = op.result.as_scalar() else {
+                    continue;
+                };
+                let Some(at) = Self::value_slot(tables, res.id) else {
+                    continue;
+                };
+                match &op.kind {
+                    terminal_psi::OperationKind::IntegerConstant { value } => {
+                        const_int[at] = Some(*value);
+                    }
+                    terminal_psi::OperationKind::ExactIntegerSubtract { left, right, .. }
+                        if matches!(
+                            res.scalar_type,
+                            ScalarType::Integer(int_ty) if int_ty.sign() == IntegerSign::Unsigned
+                        ) =>
+                    {
+                        diff_bound[at] = Some((*left, *right));
+                    }
+                    terminal_psi::OperationKind::ExactIntegerDivide { left, .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { left, .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { value: left, .. }
+                        if matches!(
+                            res.scalar_type,
+                            ScalarType::Integer(int_ty) if int_ty.sign() == IntegerSign::Unsigned
+                        ) =>
+                    {
+                        if let Some(left_at) = Self::value_slot(tables, *left) {
+                            diff_bound[at] = diff_bound[left_at];
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1093,6 +1127,13 @@ impl MonotoneInputBounds {
                             |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| lower[at]);
                         let hi =
                             |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| upper[at]);
+                        let bounded_by_diff = |base: ValueId, delta: ValueId| {
+                            Self::value_slot(tables, delta)
+                                .and_then(|at| diff_bound[at])
+                                .is_some_and(|(minuend, subtrahend)| {
+                                    subtrahend == base && hi(minuend)
+                                })
+                        };
                         let (new_lo, new_hi) = match &op.kind {
                             terminal_psi::OperationKind::ExactIntegerAdd {
                                 left, right, ..
@@ -1100,7 +1141,9 @@ impl MonotoneInputBounds {
                                 IntegerSign::Unsigned => (
                                     lo(*left) || lo(*right),
                                     (hi(*left) && is_zero(*right))
-                                        || (hi(*right) && is_zero(*left)),
+                                        || (hi(*right) && is_zero(*left))
+                                        || bounded_by_diff(*left, *right)
+                                        || bounded_by_diff(*right, *left),
                                 ),
                                 IntegerSign::Signed => (
                                     (lo(*left) && is_nonneg_const(*right))
@@ -1120,6 +1163,12 @@ impl MonotoneInputBounds {
                                     hi(*left) && is_nonneg_const(*right),
                                 ),
                             },
+                            terminal_psi::OperationKind::ExactIntegerDivide { left, .. }
+                            | terminal_psi::OperationKind::ExactIntegerRemainder { left, .. }
+                            | terminal_psi::OperationKind::ExactIntegerShiftRight {
+                                value: left,
+                                ..
+                            } if integer.sign() == IntegerSign::Unsigned => (false, hi(*left)),
                             terminal_psi::OperationKind::ByteSequenceLength { source }
                             | terminal_psi::OperationKind::ElementViewLength { source }
                                 if source.path.is_empty() && formal_view.is_some() =>
@@ -1690,5 +1739,83 @@ terminates by remaining
         let mismatched = rewrite_backedge_erased(&|_| ScalarTerm::Boolean(true));
         let refused = crate::judge(Ok(mismatched)).expect_err("type mismatch must refuse");
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn unsigned_midpoint_binary_search_proves_both_endpoint_bounds() {
+        let div_source = r#"
+machine entry(arr: @[u64; 16], lo: u64, hi: u64, target: u64) -> u64
+requires lo <= hi && hi <= 16u64
+ensures result >= lo, result <= hi
+terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < target {
+                true -> entry(arr, mid + 1u64, hi, target),
+                _ -> entry(arr, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+"#;
+        let accepted_div =
+            crate::judge(Ok(lower_entry(div_source))).expect("judge division midpoint search");
+        assert!(
+            matches!(accepted_div, RouteVerdict::Accepted(_)),
+            "division midpoint binary search must prove result >= lo and result <= hi: {accepted_div:?}"
+        );
+
+        let halve_source = r#"
+machine entry(n: u64) -> u64
+ensures result <= n
+terminates?
+{
+    transition n > 1u64 {
+        true -> entry(n / 2u64),
+        _ -> n
+    }
+}
+"#;
+        let accepted_halve =
+            crate::judge(Ok(lower_entry(halve_source))).expect("judge unsigned halving loop");
+        assert!(
+            matches!(accepted_halve, RouteVerdict::Accepted(_)),
+            "unsigned halving loop must prove result <= n: {accepted_halve:?}"
+        );
+
+        // Negative twin: returning `lo + 1u64` violates `result <= hi` when `lo == hi`.
+        let invalid_source = r#"
+machine entry(arr: @[u64; 16], lo: u64, hi: u64, target: u64) -> u64
+requires lo <= hi && hi < 16u64
+ensures result >= lo, result <= hi
+terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < target {
+                true -> entry(arr, mid + 1u64, hi, target),
+                _ -> entry(arr, lo, mid, target)
+            }
+        },
+        _ -> { lo + 1u64 }
+    }
+}
+"#;
+        let rejected =
+            crate::judge(Ok(lower_entry(invalid_source))).expect("judge invalid midpoint search");
+        assert!(
+            matches!(
+                rejected,
+                RouteVerdict::Rejected { ref unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            ),
+            "out-of-range binary search exit must still reject at NormalGuarantee: {rejected:?}"
+        );
     }
 }
