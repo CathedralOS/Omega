@@ -224,7 +224,7 @@ impl RepresentationView {
             .layout
             .leaves
             .iter()
-            .find(|leaf| leaf.path == path && leaf.scalar_type == expected)
+            .find(|leaf| leaf.scalar_type == expected && leaf.path == path)
             .ok_or(malformed())?;
         let element = view
             .window
@@ -362,20 +362,52 @@ impl TerminalExecution<'_> {
         let ElementViewBacking::Representation(representation) = &view.backing else {
             return Err(malformed());
         };
-        let (position, _) = representation.scalar_position(
-            view,
-            index,
-            path,
-            expected,
-            self.closed_scalar(expected)?,
-        )?;
+        let closed = self.closed_scalar(expected)?;
+        let (position, _) = representation.scalar_position(view, index, path, expected, closed)?;
+        let width = scalar_width(closed)?;
         let mut bits = 0_u64;
-        for byte_index in 0..scalar_width(self.closed_scalar(expected)?)? {
-            let index = position.checked_add(byte_index).ok_or(malformed())?;
-            let byte = self.representation_storage_byte(&representation.storage, index)?;
-            bits |= u64::from(byte) << (byte_index * 8);
+        match &representation.storage {
+            ByteStorage::Provider {
+                allocation,
+                offset,
+                length,
+            } => {
+                if position.checked_add(width).is_none_or(|end| end > *length) {
+                    return Err(malformed());
+                }
+                let abs = offset.checked_add(position).ok_or(malformed())?;
+                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
+                    self.provider_storage.allocations.get(*allocation)
+                else {
+                    return Err(malformed());
+                };
+                let bytes = allocation
+                    .bytes()
+                    .read()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                let slice = bytes.get(abs..abs + width).ok_or(malformed())?;
+                for (byte_index, &byte) in slice.iter().enumerate() {
+                    bits |= u64::from(byte) << (byte_index * 8);
+                }
+            }
+            ByteStorage::Immutable(bytes) => {
+                for byte_index in 0..width {
+                    let byte = bytes
+                        .get(position.checked_add(byte_index).ok_or(malformed())?)
+                        .copied()
+                        .ok_or(malformed())?;
+                    bits |= u64::from(byte) << (byte_index * 8);
+                }
+            }
+            _ => {
+                for byte_index in 0..width {
+                    let index = position.checked_add(byte_index).ok_or(malformed())?;
+                    let byte = self.representation_storage_byte(&representation.storage, index)?;
+                    bits |= u64::from(byte) << (byte_index * 8);
+                }
+            }
         }
-        decode_scalar(expected, self.closed_scalar(expected)?, bits)
+        decode_scalar(expected, closed, bits)
     }
 
     fn representation_storage_byte(
@@ -470,26 +502,21 @@ impl TerminalExecution<'_> {
         let ElementViewBacking::Representation(representation) = &view.backing else {
             return Err(malformed());
         };
-        let (position, _) = representation.scalar_position(
-            view,
-            index,
-            path,
-            scalar.scalar_type(),
-            self.closed_scalar(scalar.scalar_type())?,
-        )?;
+        let closed = self.closed_scalar(scalar.scalar_type())?;
+        let (position, _) =
+            representation.scalar_position(view, index, path, scalar.scalar_type(), closed)?;
+        let width = scalar_width(closed)?;
         match &representation.storage {
             ByteStorage::Provider {
                 allocation,
                 offset,
                 length,
             } => {
-                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
-                let width = scalar_width(scalar_type)?;
                 if position.checked_add(width).is_none_or(|end| end > *length) {
                     return Err(malformed());
                 }
                 let abs = offset.checked_add(position).ok_or(malformed())?;
-                let bits = encode_scalar(scalar, scalar_type)?;
+                let bits = encode_scalar(scalar, closed)?;
                 let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
                     self.provider_storage.allocations.get_mut(*allocation)
                 else {
@@ -507,13 +534,11 @@ impl TerminalExecution<'_> {
             }
             ByteStorage::Array { storage, offset } => {
                 let position = offset.checked_add(position).ok_or(malformed())?;
-                let width = scalar_width(self.closed_scalar(scalar.scalar_type())?)?;
                 let extent = self.stored_byte_array_length(storage)?;
                 if position.checked_add(width).is_none_or(|end| end > extent) {
                     return Err(malformed());
                 }
-                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
-                let bits = encode_scalar(scalar, scalar_type)?;
+                let bits = encode_scalar(scalar, closed)?;
                 for byte_index in 0..width {
                     self.stored_byte_array_write(
                         storage,

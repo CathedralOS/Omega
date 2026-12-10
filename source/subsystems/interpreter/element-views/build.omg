@@ -1,0 +1,8 @@
+use element_views_test.omg as evtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_element_views" };
+    _ = builder.tests.group::<|evtest|::InterpreterElementViewsTests::run>();
+}
