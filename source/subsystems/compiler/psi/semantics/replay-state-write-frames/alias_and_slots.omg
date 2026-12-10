@@ -1,0 +1,124 @@
+// 1:1 Omega port of `AliasIndex::may_redirect_for_root`, `StorageResolution`
+// coordinate classification, `Slots::has_unknown_ancestor`, and `merge_slots`
+// join semantics from `descriptors/replay/engine/state.rs`.
+// root_indep: 0 = Dependent(None), 1 = IndependentIndirect(Some(false)),
+//             2 = IndependentDirectFields(Some(true)).
+public machine may_redirect_for_root(
+    root_indep: u64,
+    path_len: u64,
+    contains_referent: bool,
+    ends_with_unknown_contents: bool
+) -> bool {
+    transition (root_indep == 0u64) {
+        true -> true,
+        false -> {
+            transition (path_len == 0u64) {
+                true -> false,
+                false -> {
+                    transition (root_indep == 1u64) {
+                        true -> true,
+                        false -> {
+                            contains_referent || ends_with_unknown_contents
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// StorageResolution variant:
+// 0 = Unique, 1 = CapturedEntry, 2 = Projected, 3 = Alternatives,
+// 4 = OpaqueLocation, 5 = OpaqueProjection, 6 = OpaqueAlternatives.
+// Coordinate kind: 0 = None, 1 = Local, 2 = Projected.
+public machine resolution_singular_kind(
+    variant: u64
+) -> u64 {
+    transition (variant == 0u64 || variant == 1u64 || variant == 4u64) {
+        true -> 1u64,
+        false -> {
+            transition (variant == 2u64 || variant == 5u64) {
+                true -> 2u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine resolution_is_unavailable(
+    variant: u64
+) -> bool {
+    variant == 4u64 || variant == 5u64 || variant == 6u64
+}
+
+// Mirrors `Slots::has_unknown_ancestor` using root fast-path + prefix mask.
+// `unknown_prefix_mask`: bit k (0-based) is set if path[..k+1] is recorded as None.
+public machine has_unknown_ancestor(
+    path_len: u64,
+    root_may_have_unknown_projected: bool,
+    unknown_prefix_mask: u64
+) -> bool
+    requires path_len <= 8u64
+{
+    transition (path_len == 0u64 || !root_may_have_unknown_projected) {
+        true -> false,
+        false -> {
+            let valid_bits: u64 = (1u64 << path_len) - 1u64;
+            (unknown_prefix_mask & valid_bits) != 0u64
+        }
+    }
+}
+
+// Mirrors `merge_slots` value lattice join for one slot:
+// state: 0 = Absent, 1 = Unknown(None), 2 = Known(origin_mask; bit 0 = Empty sentinel).
+public data SlotMergeInput [copy] {
+    prev_state: u64;
+    prev_mask: u64;
+    prev_excluded_by_case: bool;
+    arr_state: u64;
+    arr_mask: u64;
+    arr_excluded_by_case: bool;
+}
+
+public data SlotMergeResult [copy] {
+    changed: bool;
+    next_state: u64;
+    next_mask: u64;
+}
+
+public machine merge_slot_entry(
+    input: SlotMergeInput
+) -> SlotMergeResult {
+    // Unknown is absorbing on existing slots.
+    transition (input.prev_state == 1u64) {
+        true -> SlotMergeResult { changed: false, next_state: 1u64, next_mask: 0u64 },
+        false -> {
+            transition (input.arr_state == 1u64) {
+                true -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
+                false -> {
+                    transition (input.prev_state == 2u64 && input.arr_state == 2u64) {
+                        false -> SlotMergeResult { changed: true, next_state: 1u64, next_mask: 0u64 },
+                        true -> {
+                            // Empty sentinel is bit 0 alone (mask == 1).
+                            transition (input.prev_mask == 1u64 && input.prev_excluded_by_case) {
+                                true -> SlotMergeResult { changed: true, next_state: 2u64, next_mask: input.arr_mask },
+                                false -> {
+                                    let arr_ignored_empty: bool = input.arr_mask == 1u64 && input.arr_excluded_by_case;
+                                    let arr_is_subset: bool = (input.arr_mask & input.prev_mask) == input.arr_mask;
+                                    transition (arr_ignored_empty || arr_is_subset) {
+                                        true -> SlotMergeResult { changed: false, next_state: 2u64, next_mask: input.prev_mask },
+                                        false -> SlotMergeResult {
+                                                changed: true,
+                                                next_state: 2u64,
+                                                next_mask: input.prev_mask | input.arr_mask
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

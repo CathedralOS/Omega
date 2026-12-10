@@ -1,0 +1,139 @@
+use alias_and_slots.omg as al;
+use write_frame_policy.omg as wf;
+
+public trait PsiSemanticsReplayStateWriteFramesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_alias_index_and_unknown_ancestor()
+    satisfies PsiSemanticsReplayStateWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Dependent root (0) always redirects
+    assert_true(|al|::may_redirect_for_root(0u64, 0u64, false, false));
+    // Independent with direct fields (2): whole or plain field does not redirect; Referent / UnknownContents does
+    assert_true(!|al|::may_redirect_for_root(2u64, 0u64, false, false));
+    assert_true(!|al|::may_redirect_for_root(2u64, 2u64, false, false));
+    assert_true(|al|::may_redirect_for_root(2u64, 2u64, true, false));
+    assert_true(|al|::may_redirect_for_root(2u64, 2u64, false, true));
+    // Independent without direct fields (1): whole doesn't redirect, any non-empty path does
+    assert_true(!|al|::may_redirect_for_root(1u64, 0u64, false, false));
+    assert_true(|al|::may_redirect_for_root(1u64, 1u64, false, false));
+
+    // StorageResolution singular coordinate and unavailability
+    assert_true(|al|::resolution_singular_kind(0u64) == 1u64 && !|al|::resolution_is_unavailable(0u64));
+    assert_true(|al|::resolution_singular_kind(2u64) == 2u64 && !|al|::resolution_is_unavailable(2u64));
+    assert_true(|al|::resolution_singular_kind(3u64) == 0u64);
+    assert_true(|al|::resolution_singular_kind(4u64) == 1u64 && |al|::resolution_is_unavailable(4u64));
+
+    // has_unknown_ancestor fast-paths and prefix probing
+    assert_true(!|al|::has_unknown_ancestor(0u64, true, 255u64));
+    assert_true(!|al|::has_unknown_ancestor(3u64, false, 255u64));
+    assert_true(!|al|::has_unknown_ancestor(2u64, true, 4u64));
+    assert_true(|al|::has_unknown_ancestor(3u64, true, 4u64));
+}
+
+public machine test_slot_merge_lattice()
+    satisfies PsiSemanticsReplayStateWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unknown is absorbing
+    let u1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
+        prev_state: 1u64,
+        prev_mask: 0u64,
+        prev_excluded_by_case: false,
+        arr_state: 2u64,
+        arr_mask: 2u64,
+        arr_excluded_by_case: false
+    });
+    assert_true(!u1.changed && u1.next_state == 1u64);
+
+    // Excluded empty previous slot gets replaced by arriving non-empty slot
+    let e1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
+        prev_state: 2u64,
+        prev_mask: 1u64,
+        prev_excluded_by_case: true,
+        arr_state: 2u64,
+        arr_mask: 4u64,
+        arr_excluded_by_case: false
+    });
+    assert_true(e1.changed && e1.next_state == 2u64 && e1.next_mask == 4u64);
+
+    // Subset arriving slot is unchanged; disjoint arriving slot unions
+    let s1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
+        prev_state: 2u64,
+        prev_mask: 6u64,
+        prev_excluded_by_case: false,
+        arr_state: 2u64,
+        arr_mask: 2u64,
+        arr_excluded_by_case: false
+    });
+    assert_true(!s1.changed && s1.next_mask == 6u64);
+
+    let j1: |al|::SlotMergeResult = |al|::merge_slot_entry(|al|::SlotMergeInput {
+        prev_state: 2u64,
+        prev_mask: 2u64,
+        prev_excluded_by_case: false,
+        arr_state: 2u64,
+        arr_mask: 8u64,
+        arr_excluded_by_case: false
+    });
+    assert_true(j1.changed && j1.next_mask == 10u64);
+}
+
+public machine test_write_frame_policy_and_scc_publication()
+    satisfies PsiSemanticsReplayStateWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Access-view provider vs resident extent view vs plain RAM (mirrors slice12 test)
+    assert_true(|wf|::is_extent_access_view_origin(0u64, true, false));
+    assert_true(|wf|::is_extent_access_view_origin(1u64, false, true));
+    assert_true(!|wf|::is_extent_access_view_origin(0u64, false, false));
+    assert_true(!|wf|::is_extent_access_view_origin(1u64, false, false));
+
+    assert_true(|wf|::provider_call_has_no_descriptor_writes(0u64, false));
+    assert_true(|wf|::provider_call_has_no_descriptor_writes(1u64, true));
+    assert_true(!|wf|::provider_call_has_no_descriptor_writes(1u64, false));
+    assert_true(!|wf|::provider_call_has_no_descriptor_writes(3u64, true));
+
+    // Fixed write classification
+    assert_true(|wf|::classify_fixed_write(true, false, 2u64, true) == 0u64);
+    assert_true(|wf|::classify_fixed_write(false, true, 0u64, false) == 2u64);
+    assert_true(|wf|::classify_fixed_write(false, false, 0u64, false) == 1u64);
+    assert_true(|wf|::classify_fixed_write(false, false, 1u64, true) == 1u64);
+    assert_true(|wf|::classify_fixed_write(false, false, 1u64, false) == 2u64);
+    assert_true(|wf|::classify_fixed_write(false, false, 2u64, true) == 2u64);
+    assert_true(|wf|::classify_fixed_write(false, false, 5u64, true) == 0u64);
+
+    // Arg location classification
+    assert_true(|wf|::classify_arg_location(0u64, true, false, false, true) == 0u64);
+    assert_true(|wf|::classify_arg_location(1u64, true, false, false, true) == 0u64);
+    assert_true(|wf|::classify_arg_location(1u64, true, true, false, true) == 3u64);
+    assert_true(|wf|::classify_arg_location(2u64, true, false, false, true) == 1u64);
+    assert_true(|wf|::classify_arg_location(2u64, true, false, true, true) == 2u64);
+    assert_true(|wf|::classify_arg_location(2u64, true, false, false, false) == 2u64);
+
+    // SCC publication safety
+    assert_true(|wf|::precise_write_frame_publishable(5u64, 3u64));
+    assert_true(|wf|::precise_write_frame_publishable(3u64, 3u64));
+    assert_true(!|wf|::precise_write_frame_publishable(2u64, 3u64));
+}

@@ -1,0 +1,8 @@
+use replay_state_write_frames_test.omg as rswtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_state_write_frames" };
+    _ = builder.tests.group::<|rswtest|::PsiSemanticsReplayStateWriteFramesTests::run>();
+}

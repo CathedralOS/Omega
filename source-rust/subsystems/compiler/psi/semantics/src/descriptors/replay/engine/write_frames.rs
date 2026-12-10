@@ -203,24 +203,32 @@ impl<'a> Replay<'a> {
         else {
             return false;
         };
-        let mut prefix = Vec::new();
+        let mut address_len = 0usize;
         let mut last_referent = None;
         for step in &query.steps {
             match step {
                 DescriptorContentsStep::Address(segment) => {
                     if *segment == DescriptorPathSegment::Referent {
-                        last_referent = Some(prefix.len());
+                        last_referent = Some(address_len);
                     }
-                    prefix.push(*segment);
+                    address_len += 1;
                 }
                 DescriptorContentsStep::Element { .. } => break,
             }
         }
         let carrier = match last_referent {
-            Some(index) => DescriptorLocation {
-                root: query.root,
-                path: prefix[..index].to_vec(),
-            },
+            Some(index) => {
+                let mut path = Vec::with_capacity(index);
+                for step in &query.steps[..index] {
+                    if let DescriptorContentsStep::Address(segment) = step {
+                        path.push(*segment);
+                    }
+                }
+                DescriptorLocation {
+                    root: query.root,
+                    path,
+                }
+            }
             None => DescriptorLocation::whole(query.root),
         };
         let Some(origins) = self
@@ -377,19 +385,13 @@ impl<'a> Replay<'a> {
         let machine = self
             .machine(identity)
             .ok_or("storage write has no owning machine")?;
-        if !machine.flow.contains_key(&position) {
-            return Err("storage write has no operation or edge cut");
-        }
-        if self.prepare_states(identity).is_none() {
-            return Ok(None);
-        }
-        let machine = self
-            .machine(identity)
-            .ok_or("storage write owner disappeared")?;
         let step = machine
             .flow
             .get(&position)
-            .ok_or("storage write cut disappeared")?;
+            .ok_or("storage write has no operation or edge cut")?;
+        if self.prepare_states(identity).is_none() {
+            return Ok(None);
+        }
         if machine.unresolved_contents_writes.contains(&position) {
             return Ok(None);
         }
@@ -636,8 +638,10 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        located.sort_unstable();
-        located.dedup();
+        if located.len() > 1 {
+            located.sort_unstable();
+            located.dedup();
+        }
         Ok(Some(located))
     }
 
@@ -664,7 +668,7 @@ impl<'a> Replay<'a> {
             .ok_or("write frame has no prepared body summary")?;
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
-        summary.storage_frame.writes = Some(Arc::new(None));
+        summary.storage_frame.writes = Some(StorageFrame::unknown_writes());
         let writes = self.infer_write_frame(identity)?;
         self.summaries
             .get_mut(&identity)
@@ -761,8 +765,10 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        callees.sort_unstable();
-        callees.dedup();
+        if callees.len() > 1 {
+            callees.sort_unstable();
+            callees.dedup();
+        }
         let summary = self
             .summaries
             .get_mut(&identity)
@@ -771,7 +777,7 @@ impl<'a> Replay<'a> {
             .ok_or("write frame has no prepared body summary")?;
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
-        summary.storage_frame.writes = Some(Arc::new(None));
+        summary.storage_frame.writes = Some(StorageFrame::unknown_writes());
         let my_depth = active.len();
         active.push(identity);
         let mut min_cycle_depth = usize::MAX;
@@ -809,16 +815,21 @@ impl<'a> Replay<'a> {
         if self.summary(identity, 0).is_none() {
             return Ok(());
         }
+        if self
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .is_some_and(|summary| summary.storage_frame.accesses.is_some())
+        {
+            return Ok(());
+        }
         let summary = self
             .summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
             .map(Arc::make_mut)
             .ok_or("access frame has no prepared body summary")?;
-        if summary.storage_frame.accesses.is_some() {
-            return Ok(());
-        }
-        summary.storage_frame.accesses = Some(Arc::new(None));
+        summary.storage_frame.accesses = Some(StorageFrame::unknown_accesses());
         let accesses = self.infer_access_frame(identity, &[], true)?;
         self.summaries
             .get_mut(&identity)
@@ -974,6 +985,9 @@ impl<'a> Replay<'a> {
                 }
                 frame.push(write);
             }
+        }
+        if frame.len() <= 1 {
+            return Ok(Some(frame));
         }
         frame.sort_unstable();
         let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(frame.len());
@@ -1530,16 +1544,18 @@ impl<'a> Replay<'a> {
                 }
             }
         }
-        fixed_writes.sort_unstable();
-        let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(fixed_writes.len());
-        for write in fixed_writes {
-            if !normalized
-                .last()
-                .is_some_and(|prior| prior.contains(&write))
-            {
-                normalized.push(write);
+        let normalized = if fixed_writes.len() <= 1 {
+            fixed_writes
+        } else {
+            fixed_writes.sort_unstable();
+            let mut deduped: Vec<StorageWriteTarget> = Vec::with_capacity(fixed_writes.len());
+            for write in fixed_writes {
+                if !deduped.last().is_some_and(|prior| prior.contains(&write)) {
+                    deduped.push(write);
+                }
             }
-        }
+            deduped
+        };
         Ok(RawDirectWriteFrameDependency {
             fixed: Some((normalized, projections)),
             forwarded,
