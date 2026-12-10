@@ -1,0 +1,141 @@
+// Exact structural case custody and edge payload transport, ported 1:1 from
+// `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/program/structural_case.rs`.
+
+public const CASE_MAX_PAYLOADS: u64 = 16u64;
+
+public const DISPATCH_LOCAL: u8 = 0u8;
+public const DISPATCH_BORROWED: u8 = 1u8;
+
+public const TRANSPORT_UNMATERIALIZED: u8 = 0u8;
+public const TRANSPORT_UNUSED: u8 = 1u8;
+public const TRANSPORT_REGISTERS: u8 = 2u8;
+
+public data OptionalU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public data OptionalU32 [copy] {
+    present: bool;
+    value: u32;
+}
+
+public data SelectedCaseDispatchSource [copy] {
+    kind: u8;
+    local_slot: u32;
+    has_local_place: bool;
+    place_id: u64;
+    pointer_vreg: u32;
+    byte_size: u32;
+}
+
+public data SelectedCasePayloadTransport [copy] {
+    kind: u8;
+    argument_vreg: u32;
+    parameter_vreg: u32;
+}
+
+public data SelectedCasePayloadBinding [copy] {
+    field_id: u64;
+    byte_offset: u32;
+    byte_size: u32;
+    transport: SelectedCasePayloadTransport;
+}
+
+public data SelectedStructuralCaseEdge {
+    source: SelectedCaseDispatchSource;
+    case_id: u64;
+    case_tag: u64;
+    payload_len: u64;
+    payloads: [SelectedCasePayloadBinding; 16];
+    cleanup_count: u64;
+}
+
+public machine dispatch_source_local(
+    local_slot: u32,
+    has_place: bool,
+    place_id: u64
+) -> SelectedCaseDispatchSource {
+    SelectedCaseDispatchSource {
+        kind: DISPATCH_LOCAL,
+        local_slot: local_slot,
+        has_local_place: has_place,
+        place_id: place_id,
+        pointer_vreg: 0u32,
+        byte_size: 0u32
+    }
+}
+
+public machine dispatch_source_borrowed(
+    place_id: u64,
+    pointer_vreg: u32,
+    byte_size: u32
+) -> SelectedCaseDispatchSource {
+    SelectedCaseDispatchSource {
+        kind: DISPATCH_BORROWED,
+        local_slot: 0u32,
+        has_local_place: true,
+        place_id: place_id,
+        pointer_vreg: pointer_vreg,
+        byte_size: byte_size
+    }
+}
+
+public machine dispatch_source_place(
+    source: SelectedCaseDispatchSource
+) -> OptionalU64 {
+    match source.kind == DISPATCH_BORROWED {
+        true -> OptionalU64 { present: true, value: source.place_id },
+        _ ->
+            match source.has_local_place {
+                true -> OptionalU64 { present: true, value: source.place_id },
+                _ -> OptionalU64 { present: false, value: 0u64 }
+            }
+    }
+}
+
+public machine dispatch_source_byte_size(
+    source: SelectedCaseDispatchSource
+) -> OptionalU32 {
+    match source.kind == DISPATCH_BORROWED {
+        true -> OptionalU32 { present: true, value: source.byte_size },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
+public machine dispatch_source_local_slot(
+    source: SelectedCaseDispatchSource
+) -> OptionalU32 {
+    match source.kind == DISPATCH_LOCAL {
+        true -> OptionalU32 { present: true, value: source.local_slot },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
+public machine case_edge_init(
+    edge: @mutable SelectedStructuralCaseEdge,
+    source: SelectedCaseDispatchSource,
+    case_id: u64,
+    case_tag: u64
+) {
+    edge.source = source;
+    edge.case_id = case_id;
+    edge.case_tag = case_tag;
+    edge.payload_len = 0u64;
+    edge.cleanup_count = 0u64;
+}
+
+public machine case_edge_push_payload(
+    edge: @mutable SelectedStructuralCaseEdge,
+    binding: SelectedCasePayloadBinding
+) -> bool {
+    let n: u64 = edge.payload_len;
+    match n < CASE_MAX_PAYLOADS {
+        true -> {
+            edge.payloads[n] = binding;
+            edge.payload_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}

@@ -19,12 +19,23 @@ use operation_operands::values::ValueBinding;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
 use target_vocabulary::TerminalPsiProvenance;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SelectedFunction {
     pub contracts: std::sync::Arc<SelectedFunctionContracts>,
     pub entry_block: SelectedBlockId,
     pub blocks: crate::SelectedBlocks,
 }
+
+impl PartialEq for SelectedFunction {
+    fn eq(&self, other: &Self) -> bool {
+        self.entry_block == other.entry_block
+            && (std::sync::Arc::ptr_eq(&self.contracts, &other.contracts)
+                || self.contracts == other.contracts)
+            && self.blocks == other.blocks
+    }
+}
+
+impl Eq for SelectedFunction {}
 
 /// Cloned selected functions share these facts while their control graphs change.
 /// Contract edits detach the chunk, so one function cannot change another's facts.

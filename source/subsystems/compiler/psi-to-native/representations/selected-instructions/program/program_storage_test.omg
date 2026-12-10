@@ -1,0 +1,153 @@
+// Unit & parity tests for `structural_case.omg` and `selected_functions.omg`.
+
+use selected_functions.omg as sf;
+use structural_case.omg as sc;
+
+public data ProgramStorageTestBufs {
+    edge: |sc|::SelectedStructuralCaseEdge;
+    func: |sf|::SelectedFunctionSummary;
+    base_tbl: |sf|::SelectedFunctionsTable;
+    cur_tbl: |sf|::SelectedFunctionsTable;
+}
+
+public trait ProgramStorageTests {
+    machine run(
+        bufs: @mutable ProgramStorageTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ProgramStorageTestFn = machine(bufs: @mutable ProgramStorageTestBufs) crashes? Trap terminates?;
+
+public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProgramStorageTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_structural_case_dispatch_and_payload_transport(
+    bufs: @mutable ProgramStorageTestBufs
+)
+    satisfies ProgramStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let local_with_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(3u32, true, 42u64);
+    let local_no_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(4u32, false, 0u64);
+    let borrowed: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_borrowed(99u64, 7u32, 24u32);
+
+    let lp: |sc|::OptionalU64 = |sc|::dispatch_source_place(local_with_place);
+    require_true(lp.present && lp.value == 42u64);
+    require_true(!|sc|::dispatch_source_place(local_no_place).present);
+    require_true(!|sc|::dispatch_source_byte_size(local_with_place).present);
+    let ls: |sc|::OptionalU32 = |sc|::dispatch_source_local_slot(local_with_place);
+    require_true(ls.present && ls.value == 3u32);
+
+    let bp: |sc|::OptionalU64 = |sc|::dispatch_source_place(borrowed);
+    require_true(bp.present && bp.value == 99u64);
+    let bs: |sc|::OptionalU32 = |sc|::dispatch_source_byte_size(borrowed);
+    require_true(bs.present && bs.value == 24u32);
+    require_true(!|sc|::dispatch_source_local_slot(borrowed).present);
+
+    |sc|::case_edge_init(@mutable bufs.edge, borrowed, 5u64, 1u64);
+    let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
+        field_id: 10u64,
+        byte_offset: 8u32,
+        byte_size: 8u32,
+        transport: |sc|::SelectedCasePayloadTransport {
+            kind: |sc|::TRANSPORT_REGISTERS,
+            argument_vreg: 11u32,
+            parameter_vreg: 12u32
+        }
+    };
+    require_true(|sc|::case_edge_push_payload(@mutable bufs.edge, binding));
+    require_true(bufs.edge.payload_len == 1u64);
+    require_true(bufs.edge.payloads[0u64].transport.parameter_vreg == 12u32);
+}
+
+public machine test_selected_functions_dense_ids_and_paged_sharing(
+    bufs: @mutable ProgramStorageTestBufs
+)
+    satisfies ProgramStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.func.machine_id = 1u64;
+    bufs.func.entry_block = 0u32;
+    bufs.func.has_structural_result = true;
+    bufs.func.structural_result_place = 77u64;
+    bufs.func.block_len = 2u64;
+    bufs.func.block_ids[0u64] = 0u32;
+    bufs.func.block_ids[1u64] = 1u32;
+    bufs.func.vreg_len = 2u64;
+    bufs.func.vregs[0u64] = |sf|::VRegDescriptor {
+        id: 0u32,
+        origin_kind: |sf|::VREG_ORIGIN_ENTRY_PARAM,
+        inst_id: 0u32,
+        place_id: 0u64,
+        byte_offset: 0u32,
+        has_entry_fixed_view: false,
+        has_definition_site: false
+    };
+    bufs.func.vregs[1u64] = |sf|::VRegDescriptor {
+        id: 1u32,
+        origin_kind: |sf|::VREG_ORIGIN_ABI_TRANSPORT,
+        inst_id: 0u32,
+        place_id: 77u64,
+        byte_offset: 0u32,
+        has_entry_fixed_view: true,
+        has_definition_site: false
+    };
+    bufs.func.param_block_len = 2u64;
+    bufs.func.param_blocks[0u64] = |sf|::StructuralBlockParamEntry { block_id: 1u64, row_count: 1u64 };
+    bufs.func.param_blocks[1u64] = |sf|::StructuralBlockParamEntry { block_id: 4u64, row_count: 2u64 };
+
+    require_true(|sf|::fn_ids_are_positions(@bufs.func));
+    let b1: |sf|::OptionalIndex = |sf|::fn_block_index(@bufs.func, 1u32);
+    require_true(b1.present && b1.index == 1u64);
+    require_true(!|sf|::fn_block_index(@bufs.func, 5u32).present);
+    require_true(|sf|::fn_is_entry_register(@bufs.func, bufs.func.vregs[0u64]));
+    require_true(|sf|::fn_is_entry_register(@bufs.func, bufs.func.vregs[1u64]));
+
+    // Out-of-order block param table fails `ids_are_positions`.
+    bufs.func.param_blocks[1u64].block_id = 1u64;
+    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
+
+    // Paged SelectedFunctionsTable: no-op replace preserves page storage id; real replace detaches page.
+    |sf|::functions_table_init(@mutable bufs.base_tbl);
+    require_true(|sf|::functions_table_push(@mutable bufs.base_tbl, 10u64));
+    require_true(|sf|::functions_table_push(@mutable bufs.base_tbl, 11u64));
+    bufs.cur_tbl = bufs.base_tbl;
+    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 0u64);
+
+    let orig_page_id: u64 = bufs.cur_tbl.pages[0u64].page_storage_id;
+    let orig_slot_id: u64 = bufs.cur_tbl.pages[0u64].entries[1u64].storage_id;
+    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, orig_slot_id));
+    require_true(bufs.cur_tbl.pages[0u64].page_storage_id == orig_page_id);
+    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 0u64);
+
+    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, 999u64));
+    require_true(bufs.cur_tbl.pages[0u64].page_storage_id != orig_page_id);
+    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 1u64);
+}

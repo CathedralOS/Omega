@@ -1,0 +1,343 @@
+// Dense selected-function identity invariants and paged copy-on-write storage
+// semantics, ported 1:1 from `control_flow.rs` and `functions.rs`.
+
+public const SF_MAX_BLOCKS: u64 = 16u64;
+public const SF_MAX_VREGS: u64 = 16u64;
+public const SF_MAX_BLOCK_PARAMS: u64 = 8u64;
+public const SF_PAGE_SIZE: u64 = 8u64;
+public const SF_MAX_PAGES: u64 = 4u64;
+public const SF_MAX_FUNCTIONS: u64 = 32u64;
+
+public const VREG_ORIGIN_ENTRY_PARAM: u8 = 0u8;
+public const VREG_ORIGIN_STRUCTURAL_PARAM: u8 = 1u8;
+public const VREG_ORIGIN_ABI_TRANSPORT: u8 = 2u8;
+public const VREG_ORIGIN_INSTRUCTION: u8 = 3u8;
+
+public data StructuralBlockParamEntry [copy] {
+    block_id: u64;
+    row_count: u64;
+}
+
+public data VRegDescriptor [copy] {
+    id: u32;
+    origin_kind: u8;
+    inst_id: u32;
+    place_id: u64;
+    byte_offset: u32;
+    has_entry_fixed_view: bool;
+    has_definition_site: bool;
+}
+
+public data SelectedFunctionSummary {
+    machine_id: u64;
+    entry_block: u32;
+    has_structural_result: bool;
+    structural_result_place: u64;
+    block_len: u64;
+    block_ids: [u32; 16];
+    vreg_len: u64;
+    vregs: [VRegDescriptor; 16];
+    param_block_len: u64;
+    param_blocks: [StructuralBlockParamEntry; 8];
+}
+
+// Tracks logical storage identities (generations) for pages and function slots
+// to verify copy-on-write detachment and O(1) unchanged-page/entry skipping.
+public data FunctionSlotRef [copy] {
+    machine_id: u64;
+    storage_id: u64;
+}
+
+public data FunctionPageSummary [copy] {
+    page_storage_id: u64;
+    len: u64;
+    entries: [FunctionSlotRef; 8];
+}
+
+public data SelectedFunctionsTable [copy] {
+    len: u64;
+    page_count: u64;
+    next_storage_id: u64;
+    pages: [FunctionPageSummary; 4];
+}
+
+public data OptionalIndex [copy] {
+    present: bool;
+    index: u64;
+}
+
+public machine fn_block_index(
+    f: @SelectedFunctionSummary,
+    block_id: u32
+) -> OptionalIndex {
+    let idx: u64 = block_id as u64;
+    let limit: u64 = match f.block_len <= SF_MAX_BLOCKS {
+        true -> f.block_len,
+        _ -> SF_MAX_BLOCKS
+    };
+    match idx < limit {
+        true ->
+            match f.block_ids[idx] == block_id {
+                true -> OptionalIndex { present: true, index: idx },
+                _ -> OptionalIndex { present: false, index: 0u64 }
+            },
+        _ -> OptionalIndex { present: false, index: 0u64 }
+    }
+}
+
+public machine fn_ids_are_positions(
+    f: @SelectedFunctionSummary
+) -> bool
+    terminates?
+{
+    let blen: u64 = match f.block_len <= SF_MAX_BLOCKS {
+        true -> f.block_len,
+        _ -> SF_MAX_BLOCKS
+    };
+    let vlen: u64 = match f.vreg_len <= SF_MAX_VREGS {
+        true -> f.vreg_len,
+        _ -> SF_MAX_VREGS
+    };
+    let plen: u64 = match f.param_block_len <= SF_MAX_BLOCK_PARAMS {
+        true -> f.param_block_len,
+        _ -> SF_MAX_BLOCK_PARAMS
+    };
+    check_blocks(f, 0u64, blen) && check_vregs(f, 0u64, vlen) && check_params(f, 0u64, plen)
+
+    machine check_blocks(
+        f: @SelectedFunctionSummary,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= SF_MAX_BLOCKS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition (f.block_ids[i] as u64) == i {
+                    true -> check_blocks(f, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_vregs(
+        f: @SelectedFunctionSummary,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= SF_MAX_VREGS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition (f.vregs[i].id as u64) == i {
+                    true -> check_vregs(f, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_params(
+        f: @SelectedFunctionSummary,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= SF_MAX_BLOCK_PARAMS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let non_empty: bool = f.param_blocks[i].row_count > 0u64;
+                let ordered: bool = match i > 0u64 {
+                    true -> f.param_blocks[i - 1u64].block_id < f.param_blocks[i].block_id,
+                    _ -> true
+                };
+                transition non_empty && ordered {
+                    true -> check_params(f, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine fn_is_entry_register(
+    f: @SelectedFunctionSummary,
+    reg: VRegDescriptor
+) -> bool {
+    match reg.origin_kind == VREG_ORIGIN_ENTRY_PARAM || reg.origin_kind == VREG_ORIGIN_STRUCTURAL_PARAM {
+        true -> true,
+        _ ->
+            match reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT && reg.inst_id == 0u32 && reg.byte_offset == 0u32 {
+                true -> reg.has_entry_fixed_view && !reg.has_definition_site && f.has_structural_result && f.structural_result_place == reg.place_id,
+                _ -> false
+            }
+    }
+}
+
+public machine functions_table_init(
+    tbl: @mutable SelectedFunctionsTable
+) {
+    tbl.len = 0u64;
+    tbl.page_count = 0u64;
+    tbl.next_storage_id = 1u64;
+}
+
+public machine functions_table_push(
+    tbl: @mutable SelectedFunctionsTable,
+    machine_id: u64
+) -> bool {
+    let n: u64 = tbl.len;
+    match n < SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
+        false -> false,
+        _ -> {
+            let fn_sid: u64 = tbl.next_storage_id;
+            tbl.next_storage_id = fn_sid + 1u64;
+            let p_idx: u64 = n / SF_PAGE_SIZE;
+            let e_idx: u64 = n % SF_PAGE_SIZE;
+            match e_idx == 0u64 {
+                true -> {
+                    let page_sid: u64 = tbl.next_storage_id;
+                    tbl.next_storage_id = page_sid + 1u64;
+                    tbl.pages[p_idx].page_storage_id = page_sid;
+                    tbl.pages[p_idx].len = 0u64;
+                    tbl.page_count = p_idx + 1u64;
+                },
+                _ -> {
+                }
+            };
+            tbl.pages[p_idx].entries[e_idx] = FunctionSlotRef { machine_id: machine_id, storage_id: fn_sid };
+            tbl.pages[p_idx].len = e_idx + 1u64;
+            tbl.len = n + 1u64;
+            true
+        }
+    }
+}
+
+// Replaces the shared function at `index`. When `new_storage_id` already
+// matches the slot, returns true without detaching the enclosing page.
+public machine functions_table_replace_shared(
+    tbl: @mutable SelectedFunctionsTable,
+    index: u64,
+    machine_id: u64,
+    new_storage_id: u64
+) -> bool {
+    match index < tbl.len && tbl.len <= SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
+        false -> false,
+        _ -> {
+            let p_idx: u64 = index / SF_PAGE_SIZE;
+            let e_idx: u64 = index % SF_PAGE_SIZE;
+            let cur: FunctionSlotRef = tbl.pages[p_idx].entries[e_idx];
+            match cur.storage_id == new_storage_id {
+                true -> true,
+                _ -> {
+                    let page_sid: u64 = tbl.next_storage_id;
+                    tbl.next_storage_id = page_sid + 1u64;
+                    tbl.pages[p_idx].page_storage_id = page_sid;
+                    tbl.pages[p_idx].entries[e_idx] = FunctionSlotRef { machine_id: machine_id, storage_id: new_storage_id };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Counts functions whose storage identity changed relative to `baseline`,
+// skipping whole shared pages and unchanged entries in O(1).
+public machine functions_table_count_changed_since(
+    cur: @SelectedFunctionsTable,
+    baseline: @SelectedFunctionsTable
+) -> u64
+    terminates?
+{
+    let p_limit: u64 = match cur.page_count <= SF_MAX_PAGES {
+        true -> cur.page_count,
+        _ -> SF_MAX_PAGES
+    };
+    let b_limit: u64 = match baseline.page_count <= SF_MAX_PAGES {
+        true -> baseline.page_count,
+        _ -> SF_MAX_PAGES
+    };
+    scan_pages(cur, baseline, 0u64, p_limit, b_limit, 0u64)
+
+    machine scan_pages(
+        cur: @SelectedFunctionsTable,
+        baseline: @SelectedFunctionsTable,
+        p: u64,
+        p_limit: u64,
+        b_limit: u64,
+        acc: u64
+    ) -> u64
+        requires p_limit <= SF_MAX_PAGES && b_limit <= SF_MAX_PAGES && acc <= SF_MAX_FUNCTIONS
+        terminates?
+    {
+        transition p < p_limit {
+            true -> {
+                let c_len: u64 = clamp_page_len(cur.pages[p].len);
+                let delta: u64 = match p < b_limit {
+                    true ->
+                        match cur.pages[p].page_storage_id == baseline.pages[p].page_storage_id {
+                            true -> 0u64,
+                            _ -> {
+                                let b_len: u64 = clamp_page_len(baseline.pages[p].len);
+                                scan_entries(cur, baseline, p, 0u64, c_len, b_len, 0u64)
+                            }
+                        },
+                    _ -> c_len
+                };
+                let next_acc: u64 = match delta <= SF_MAX_FUNCTIONS - acc {
+                    true -> acc + delta,
+                    _ -> SF_MAX_FUNCTIONS
+                };
+                scan_pages(cur, baseline, p + 1u64, p_limit, b_limit, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine clamp_page_len(
+        raw: u64
+    ) -> u64
+        ensures result <= SF_PAGE_SIZE
+    {
+        match raw <= SF_PAGE_SIZE {
+            true -> raw,
+            _ -> SF_PAGE_SIZE
+        }
+    }
+
+    machine scan_entries(
+        cur: @SelectedFunctionsTable,
+        baseline: @SelectedFunctionsTable,
+        p: u64,
+        e: u64,
+        c_len: u64,
+        b_len: u64,
+        acc: u64
+    ) -> u64
+        requires p < SF_MAX_PAGES && c_len <= SF_PAGE_SIZE && b_len <= SF_PAGE_SIZE && acc <= SF_PAGE_SIZE
+        ensures result <= SF_PAGE_SIZE
+        terminates?
+    {
+        transition e < c_len {
+            true -> {
+                let same: bool = match e < b_len {
+                    true -> cur.pages[p].entries[e].storage_id == baseline.pages[p].entries[e].storage_id,
+                    _ -> false
+                };
+                let next_acc: u64 = match !same && acc < SF_PAGE_SIZE {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                scan_entries(cur, baseline, p, e + 1u64, c_len, b_len, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
