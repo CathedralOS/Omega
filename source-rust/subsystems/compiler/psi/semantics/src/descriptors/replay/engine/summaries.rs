@@ -213,15 +213,21 @@ impl<'a> Replay<'a> {
                     path: relative.path.clone(),
                     origins: Vec::new(),
                 };
+                let mut slot_type: Option<Option<StructuralTypeId>> = None;
                 for origin in origins {
+                    let expected_type =
+                        if matches!(origin, Origin::Storage(_) | Origin::CapturedStorage(_)) {
+                            *slot_type.get_or_insert_with(|| {
+                                machine.location_type_indexed(&self.type_index, &source, None)
+                            })
+                        } else {
+                            None
+                        };
                     let mut incoming = self.exported_result(
                         machine,
                         states,
                         &origin,
-                        (
-                            &source.path,
-                            machine.location_type_indexed(&self.type_index, &source, None),
-                        ),
+                        (&source.path, expected_type),
                         depth + 1,
                     )?;
                     incoming.path = relative.path.clone();
@@ -682,7 +688,7 @@ impl<'a> Replay<'a> {
             return Some((summary, true));
         }
         let mut result_cases: Option<super::super::case_flow::ResultCases> = None;
-        let mut unknown_results: Vec<Vec<DescriptorPathSegment>> = Vec::new();
+        let mut unknown_results: BTreeSet<Vec<DescriptorPathSegment>> = BTreeSet::new();
         let mut result_contents: Option<Vec<DescriptorResultSlot>> = None;
         let result = if let Some(returns) = &machine.returns {
             let mut slots: Option<Vec<DescriptorResultSlot>> = None;
@@ -785,9 +791,7 @@ impl<'a> Replay<'a> {
                     // of the body: its effects are known, and only what
                     // backs this one slot is not.
                     let Some(origins) = self.read(machine, state, &location) else {
-                        if !unknown_results.contains(&slot.path) {
-                            unknown_results.push(slot.path.clone());
-                        }
+                        unknown_results.insert(slot.path.clone());
                         continue;
                     };
                     if origins.is_empty() {
@@ -798,15 +802,21 @@ impl<'a> Replay<'a> {
                     {
                         continue;
                     }
+                    let mut slot_type: Option<Option<StructuralTypeId>> = None;
                     for origin in origins {
+                        let expected_type =
+                            if matches!(origin, Origin::Storage(_) | Origin::CapturedStorage(_)) {
+                                *slot_type.get_or_insert_with(|| {
+                                    machine.location_type_indexed(&self.type_index, &location, None)
+                                })
+                            } else {
+                                None
+                            };
                         slot.merge(self.exported_result(
                             machine,
                             HistoryStates::Map(&states),
                             &origin,
-                            (
-                                &location.path,
-                                machine.location_type_indexed(&self.type_index, &location, None),
-                            ),
+                            (&location.path, expected_type),
                             0,
                         )?)?;
                     }
@@ -830,7 +840,9 @@ impl<'a> Replay<'a> {
                 return None;
             }
             let mut slots = slots?;
-            slots.retain(|slot| !unknown_results.contains(&slot.path));
+            if !unknown_results.is_empty() {
+                slots.retain(|slot| !unknown_results.contains(&slot.path));
+            }
             for slot in &mut slots {
                 if slot.origins.is_empty() {
                     if !result_type
@@ -1012,6 +1024,14 @@ impl<'a> Replay<'a> {
             .filter_map(|position| completed.get(position))
             .flat_map(|state| state.contents.keys().cloned())
             .collect::<BTreeSet<_>>();
+        let mut written_index: Option<BTreeMap<(usize, Vec<DescriptorContentsStep>), usize>> =
+            (!contents.is_empty() && written.len() > 16).then(|| {
+                written
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (position, steps, _))| ((*position, steps.clone()), idx))
+                    .collect()
+            });
         for query in contents {
             let (parameter, _, root_type) = self.parameter(machine, query.root)?;
             query.validate_indexed(&self.type_index, root_type)?;
@@ -1027,12 +1047,23 @@ impl<'a> Replay<'a> {
             // is one destination, so it is one effect holding both
             // readings: a caller refuses two effects of one call that
             // write the same storage, since nothing orders them.
-            match written
-                .iter_mut()
-                .find(|(position, steps, _)| *position == parameter && *steps == query.steps)
-            {
-                Some((_, _, published)) => published.extend(origins),
-                None => written.push((parameter, query.steps, origins)),
+            if let Some(index) = &mut written_index {
+                let key = (parameter, query.steps);
+                if let Some(&idx) = index.get(&key) {
+                    written[idx].2.extend(origins);
+                } else {
+                    let idx = written.len();
+                    written.push((key.0, key.1.clone(), origins));
+                    index.insert(key, idx);
+                }
+            } else {
+                match written
+                    .iter_mut()
+                    .find(|(position, steps, _)| *position == parameter && *steps == query.steps)
+                {
+                    Some((_, _, published)) => published.extend(origins),
+                    None => written.push((parameter, query.steps, origins)),
+                }
             }
         }
         let mut effects = Vec::with_capacity(written.len());
@@ -1053,7 +1084,7 @@ impl<'a> Replay<'a> {
             result: ResultObservations::Observed {
                 slots: result,
                 contents,
-                unknown: unknown_results,
+                unknown: unknown_results.into_iter().collect(),
             },
             result_cases,
             effects: if unobserved.is_empty() {

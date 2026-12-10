@@ -897,45 +897,95 @@ impl<'a> Replay<'a> {
             transfer,
             case_storage,
         )?;
-        let assigned_contains = |location: &DescriptorLocation| {
-            assigned
-                .binary_search_by(|(existing, _)| existing.cmp(location))
-                .is_ok()
-        };
         let mut cleared: Vec<(DescriptorLocation, Value)> = Vec::new();
         if !definitions.is_empty() {
+            let has_assigned = !assigned.is_empty();
             for definition in definitions.as_ref() {
+                let mut cursor = if has_assigned {
+                    assigned.partition_point(|(existing, _)| existing < definition)
+                } else {
+                    0
+                };
+                let def_in_assigned =
+                    has_assigned && cursor < assigned.len() && &assigned[cursor].0 == definition;
                 let mut saw_exact = false;
                 for (location, value) in base.slots.values.descendants(definition) {
                     if location == definition {
                         saw_exact = true;
                     }
-                    if value.is_some() && !assigned_contains(location) {
+                    let in_assigned = if has_assigned {
+                        while cursor < assigned.len() && &assigned[cursor].0 < location {
+                            cursor += 1;
+                        }
+                        cursor < assigned.len() && &assigned[cursor].0 == location
+                    } else {
+                        false
+                    };
+                    if value.is_some() && !in_assigned {
                         cleared.push((location.clone(), None));
                     }
                 }
-                if !saw_exact
-                    && !assigned_contains(definition)
-                    && base.slots.get(definition) != Some(&None)
-                {
+                if !saw_exact && !def_in_assigned && base.slots.get(definition) != Some(&None) {
                     cleared.push((definition.clone(), None));
                 }
             }
         }
-        let mut updates: Vec<(DescriptorLocation, Value)> =
-            Vec::with_capacity(cleared.len() + assigned.len());
-        updates.extend(cleared);
-        for (location, value) in assigned {
-            if base.slots.get(&location) != Some(&value) {
-                updates.push((location, value));
+        let mut filtered_assigned: Vec<(DescriptorLocation, Value)> =
+            Vec::with_capacity(assigned.len());
+        if assigned.len() <= 8 {
+            for (location, value) in assigned {
+                if base.slots.get(&location) != Some(&value) {
+                    filtered_assigned.push((location, value));
+                }
+            }
+        } else {
+            let mut assigned_iter = assigned.into_iter();
+            while !assigned_iter.as_slice().is_empty() {
+                let root = assigned_iter.as_slice()[0].0.root;
+                let run_len = assigned_iter
+                    .as_slice()
+                    .iter()
+                    .take_while(|(loc, _)| loc.root == root)
+                    .count();
+                let mut existing_rows = base.slots.values.rows_for_root(root).peekable();
+                if existing_rows.peek().is_none() {
+                    filtered_assigned.extend(assigned_iter.by_ref().take(run_len));
+                } else if run_len <= 8 {
+                    for (location, value) in assigned_iter.by_ref().take(run_len) {
+                        if base.slots.get(&location) != Some(&value) {
+                            filtered_assigned.push((location, value));
+                        }
+                    }
+                } else {
+                    for (location, value) in assigned_iter.by_ref().take(run_len) {
+                        while let Some(&(existing_loc, _)) = existing_rows.peek() {
+                            if existing_loc < &location {
+                                let _ = existing_rows.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        let matches_existing =
+                            existing_rows
+                                .peek()
+                                .is_some_and(|&(existing_loc, existing_val)| {
+                                    existing_loc == &location && existing_val.as_ref() == &value
+                                });
+                        if !matches_existing {
+                            filtered_assigned.push((location, value));
+                        }
+                    }
+                }
             }
         }
-        if !updates.is_empty() {
-            if !updates.windows(2).all(|w| w[0].0 < w[1].0) {
-                updates.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let updates = if cleared.is_empty() {
+            filtered_assigned
+        } else {
+            if !cleared.windows(2).all(|w| w[0].0 < w[1].0) {
+                cleared.sort_by(|(a, _), (b, _)| a.cmp(b));
                 let mut deduped: Vec<(DescriptorLocation, Value)> =
-                    Vec::with_capacity(updates.len());
-                for entry in updates {
+                    Vec::with_capacity(cleared.len());
+                for entry in cleared {
                     if let Some(last) = deduped.last_mut()
                         && last.0 == entry.0
                     {
@@ -944,8 +994,30 @@ impl<'a> Replay<'a> {
                         deduped.push(entry);
                     }
                 }
-                updates = deduped;
+                cleared = deduped;
             }
+            if filtered_assigned.is_empty() {
+                cleared
+            } else {
+                let mut merged = Vec::with_capacity(cleared.len() + filtered_assigned.len());
+                let mut left = cleared.into_iter().peekable();
+                let mut right = filtered_assigned.into_iter().peekable();
+                while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+                    match lk.cmp(rk) {
+                        std::cmp::Ordering::Less => merged.push(left.next().expect("peeked")),
+                        std::cmp::Ordering::Greater => merged.push(right.next().expect("peeked")),
+                        std::cmp::Ordering::Equal => {
+                            let _ = left.next();
+                            merged.push(right.next().expect("peeked"));
+                        }
+                    }
+                }
+                merged.extend(left);
+                merged.extend(right);
+                merged
+            }
+        };
+        if !updates.is_empty() {
             after.slots_mut().insert_sorted_batch(updates);
         }
         Self::install_contents(&mut after, target_replacements);
@@ -1249,35 +1321,64 @@ impl<'a> Replay<'a> {
                 unknown
             }
         };
-        let mut destinations = Vec::new();
-        for effect in summary.effects.known_writes() {
+        let known_writes = summary.effects.known_writes();
+        let result_slot_count = call
+            .result
+            .as_ref()
+            .and_then(|_| (!summary.result.is_unobserved()).then(|| summary.result.slots()))
+            .flatten()
+            .map_or(0, Vec::len);
+        let reuse_origins = known_writes.len() + result_slot_count > 4;
+        let mut substituted_origins: BTreeMap<SubstitutionKey<'_>, Value> = BTreeMap::new();
+        let is_within_region = matches!(
+            call.target,
+            DescriptorInvocationTarget::Public {
+                extent: semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
+                ..
+            }
+        );
+        let mut destinations = DestinationOverlapTracker::new();
+        for effect in known_writes {
+            let mut precomputed_origins: Option<OriginSet> = None;
             if !effect.origins.is_empty()
                 && effect
                     .origins
                     .iter()
                     .all(|origin| effect.keeps_incoming_slot(origin))
-                && effect.origins.iter().any(|origin| {
-                    self.substitute_with_depth(machine, before, call, origin, reads)
-                        .is_none()
-                })
             {
-                continue;
+                let mut combined = OriginSet::new();
+                let mut any_none = false;
+                for origin in &effect.origins {
+                    let substituted = substitute_origin(
+                        self,
+                        machine,
+                        before,
+                        call,
+                        origin,
+                        reads,
+                        reuse_origins,
+                        &mut substituted_origins,
+                    );
+                    match substituted {
+                        Some(origins) => combined.extend(origins),
+                        None => {
+                            any_none = true;
+                            break;
+                        }
+                    }
+                }
+                if any_none {
+                    continue;
+                }
+                precomputed_origins = Some(combined);
             }
             let destination = self
                 .actual_contents(machine, call, effect.parameter, &effect.steps)
                 .ok_or("a callee write has no corresponding caller argument")?;
-            super::super::case_flow::retire_query(
-                self,
-                machine,
-                before,
-                after,
-                &destination,
-                case_storage,
-                reads,
-            );
             let targets = self
                 .contents_targets_with_depth(machine, before, &destination, reads)
                 .ok_or("cannot locate the storage a borrowed call argument writes")?;
+            super::super::case_flow::retire_targets(after, &targets, case_storage);
             if targets.iter().any(|target| {
                 matches!(
                     target,
@@ -1297,50 +1398,52 @@ impl<'a> Replay<'a> {
                         ..
                     })
                 );
-            for target in targets {
+            for target in &targets {
                 if let DescriptorPayloadTarget::Storage {
                     location,
                     completed: None,
                 } = target
                 {
-                    if destinations.iter().any(
-                        |(previous, definite, parameter): &(DescriptorLocation, bool, usize)| {
-                            // One formal can hold an unconditional value and a
-                            // later selected replacement. Replay joins both
-                            // possible origins at their common storage slot.
-                            let selected_alternative = strong != *definite
-                                && *parameter == effect.parameter
-                                && *previous == location;
-                            !selected_alternative
-                                && (strong || *definite)
-                                && (location.contains(previous) || previous.contains(&location))
-                        },
-                    ) {
-                        return Err("two call writes overlap in the caller");
-                    }
-                    destinations.push((location, strong, effect.parameter));
+                    destinations.check_and_insert(location, strong, effect.parameter)?;
                 }
             }
-            let mut origins = OriginSet::new();
-            let mut dropped_retired_incoming = false;
-            for origin in &effect.origins {
-                match self.substitute_with_depth(machine, before, call, origin, reads) {
-                    Some(substituted) => origins.extend(substituted),
-                    None if effect.keeps_incoming_slot(origin) => {
-                        dropped_retired_incoming = true;
-                    }
-                    None => {
-                        return Err("a reference written by the callee has no source in this call");
+            let origins = if let Some(origins) = precomputed_origins {
+                origins
+            } else {
+                let mut origins = OriginSet::new();
+                let mut dropped_retired_incoming = false;
+                for origin in &effect.origins {
+                    let substituted = substitute_origin(
+                        self,
+                        machine,
+                        before,
+                        call,
+                        origin,
+                        reads,
+                        reuse_origins,
+                        &mut substituted_origins,
+                    );
+                    match substituted {
+                        Some(substituted) => origins.extend(substituted),
+                        None if effect.keeps_incoming_slot(origin) => {
+                            dropped_retired_incoming = true;
+                        }
+                        None => {
+                            return Err(
+                                "a reference written by the callee has no source in this call",
+                            );
+                        }
                     }
                 }
-            }
-            if origins.is_empty() && dropped_retired_incoming {
-                continue;
-            }
-            self.contents_replacements_with_depth(
+                if origins.is_empty() && dropped_retired_incoming {
+                    continue;
+                }
+                origins
+            };
+            self.apply_target_replacements(
                 machine,
                 before,
-                &destination,
+                &targets,
                 Some(origins),
                 &mut replacements,
                 reads,
@@ -1362,6 +1465,12 @@ impl<'a> Replay<'a> {
                     .slots()
                     .ok_or("the callee has no account of its returned references")?
             };
+            let within_region_projection = is_within_region.then(|| {
+                let mut region = Projection::new(&[]);
+                region.forget_address();
+                region.into_within_region_enclosing_storage()
+            });
+            let mut substituted_results: BTreeMap<SubstitutionKey<'_>, Value> = BTreeMap::new();
             let use_direct_vec = replacements.is_empty();
             let mut slot_updates: Vec<(DescriptorLocation, Value)> = if use_direct_vec {
                 Vec::with_capacity(slots.len())
@@ -1385,9 +1494,47 @@ impl<'a> Replay<'a> {
                                 origins.insert(Origin::Storage(destination.clone()));
                                 continue;
                             }
-                            match self
-                                .substitute_result_with_depth(machine, before, call, origin, reads)
+                            let substituted = if let Some(region) = &within_region_projection
+                                && !matches!(origin, DescriptorStoredOrigin::NativeAddress { .. })
                             {
+                                if reuse_origins
+                                    && let Some(key) = SubstitutionKey::from_origin(origin)
+                                {
+                                    if let Some(existing) = substituted_results.get(&key) {
+                                        existing.clone()
+                                    } else {
+                                        let base = substitute_origin(
+                                            self,
+                                            machine,
+                                            before,
+                                            call,
+                                            origin,
+                                            reads,
+                                            true,
+                                            &mut substituted_origins,
+                                        );
+                                        let projected = self.project(machine, base, Some(region));
+                                        substituted_results.insert(key, projected.clone());
+                                        projected
+                                    }
+                                } else {
+                                    self.substitute_result_with_depth(
+                                        machine, before, call, origin, reads,
+                                    )
+                                }
+                            } else {
+                                substitute_origin(
+                                    self,
+                                    machine,
+                                    before,
+                                    call,
+                                    origin,
+                                    reads,
+                                    reuse_origins,
+                                    &mut substituted_origins,
+                                )
+                            };
+                            match substituted {
                                 Some(substituted) => origins.extend(substituted),
                                 None => {
                                     known = false;
@@ -1692,6 +1839,347 @@ impl<'a> Replay<'a> {
                 .ready()?
                 .invocations
                 .get(&(position, owner)),
+        }
+    }
+}
+
+const OVERLAP_INDEX_THRESHOLD: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SubstitutionKey<'a> {
+    Empty,
+    Parameter(usize, &'a Projection),
+    IncomingSlot(usize, &'a [DescriptorPathSegment]),
+    IncomingContents(usize, &'a [DescriptorContentsStep], &'a Projection),
+    Literal(MachineId, PlaceId),
+    Invocation(StructuralTypeId, &'a Projection),
+}
+
+impl<'a> SubstitutionKey<'a> {
+    fn from_origin(origin: &'a DescriptorStoredOrigin) -> Option<Self> {
+        match origin {
+            DescriptorStoredOrigin::Empty => Some(Self::Empty),
+            DescriptorStoredOrigin::Parameter {
+                position,
+                projection,
+            } => Some(Self::Parameter(*position, projection)),
+            DescriptorStoredOrigin::IncomingSlot { position, path } => {
+                Some(Self::IncomingSlot(*position, path.as_slice()))
+            }
+            DescriptorStoredOrigin::IncomingContents {
+                position,
+                steps,
+                projection,
+            } => Some(Self::IncomingContents(
+                *position,
+                steps.as_slice(),
+                projection,
+            )),
+            DescriptorStoredOrigin::Literal { machine, place } => {
+                Some(Self::Literal(*machine, *place))
+            }
+            DescriptorStoredOrigin::Invocation {
+                carrier_type,
+                projection,
+            } => Some(Self::Invocation(*carrier_type, projection)),
+            _ => None,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn substitute_origin<'a>(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    before: &State,
+    call: &DescriptorInvocation,
+    origin: &'a DescriptorStoredOrigin,
+    reads: &DescriptorReadDepth<'_>,
+    reuse: bool,
+    table: &mut BTreeMap<SubstitutionKey<'a>, Value>,
+) -> Value {
+    if reuse && let Some(key) = SubstitutionKey::from_origin(origin) {
+        if let Some(existing) = table.get(&key) {
+            return existing.clone();
+        }
+        let value = replay.substitute_with_depth(machine, before, call, origin, reads);
+        table.insert(key, value.clone());
+        return value;
+    }
+    replay.substitute_with_depth(machine, before, call, origin, reads)
+}
+
+#[derive(Clone, Copy, Default)]
+enum WeakParams {
+    #[default]
+    None,
+    One(usize),
+    Multiple,
+}
+
+impl WeakParams {
+    fn insert(&mut self, param: usize) {
+        *self = match *self {
+            Self::None => Self::One(param),
+            Self::One(existing) if existing == param => Self::One(existing),
+            Self::One(_) | Self::Multiple => Self::Multiple,
+        };
+    }
+
+    fn has_other_than(self, param: usize) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(existing) => existing != param,
+            Self::Multiple => true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct DestEntry {
+    strong: Option<usize>,
+    weak: WeakParams,
+}
+
+#[derive(Default)]
+struct RootDestinations {
+    all: BTreeMap<Vec<DescriptorPathSegment>, DestEntry>,
+    strong_only: BTreeSet<Vec<DescriptorPathSegment>>,
+}
+
+impl RootDestinations {
+    fn insert(&mut self, path: Vec<DescriptorPathSegment>, strong: bool, parameter: usize) {
+        if strong {
+            self.strong_only.insert(path.clone());
+        }
+        let entry = self.all.entry(path).or_default();
+        if strong {
+            entry.strong = Some(parameter);
+        } else {
+            entry.weak.insert(parameter);
+        }
+    }
+
+    fn accepts(&self, path: &[DescriptorPathSegment], strong: bool, parameter: usize) -> bool {
+        if let Some(entry) = self.all.get(path) {
+            if strong {
+                if entry.strong.is_some() || entry.weak.has_other_than(parameter) {
+                    return false;
+                }
+            } else if let Some(strong_param) = entry.strong
+                && strong_param != parameter
+            {
+                return false;
+            }
+        }
+        if strong {
+            for prefix_len in 0..path.len() {
+                if self.all.contains_key(&path[..prefix_len]) {
+                    return false;
+                }
+            }
+            if self
+                .all
+                .range::<[DescriptorPathSegment], _>((
+                    std::ops::Bound::Excluded(path),
+                    std::ops::Bound::Unbounded,
+                ))
+                .next()
+                .is_some_and(|(next_path, _)| next_path.starts_with(path))
+            {
+                return false;
+            }
+        } else {
+            for prefix_len in 0..path.len() {
+                if self.strong_only.contains(&path[..prefix_len]) {
+                    return false;
+                }
+            }
+            if self
+                .strong_only
+                .range::<[DescriptorPathSegment], _>((
+                    std::ops::Bound::Excluded(path),
+                    std::ops::Bound::Unbounded,
+                ))
+                .next()
+                .is_some_and(|next_path| next_path.starts_with(path))
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+enum DestinationOverlapTracker {
+    Small(Vec<(DescriptorLocation, bool, usize)>),
+    /// Sorted by `PlaceId` (a single call writes at most a few distinct roots).
+    Indexed(Vec<(PlaceId, RootDestinations)>),
+}
+
+impl DestinationOverlapTracker {
+    fn new() -> Self {
+        Self::Small(Vec::new())
+    }
+
+    fn check_and_insert(
+        &mut self,
+        location: &DescriptorLocation,
+        strong: bool,
+        parameter: usize,
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Small(entries) => {
+                if entries.iter().any(|(previous, definite, prev_param)| {
+                    // One formal can hold an unconditional value and a
+                    // later selected replacement. Replay joins both
+                    // possible origins at their common storage slot.
+                    let selected_alternative =
+                        strong != *definite && *prev_param == parameter && previous == location;
+                    !selected_alternative
+                        && (strong || *definite)
+                        && (location.contains(previous) || previous.contains(location))
+                }) {
+                    return Err("two call writes overlap in the caller");
+                }
+                entries.push((location.clone(), strong, parameter));
+                if entries.len() > OVERLAP_INDEX_THRESHOLD {
+                    let prev = std::mem::take(entries);
+                    let mut roots: Vec<(PlaceId, RootDestinations)> = Vec::new();
+                    for (loc, is_strong, param) in prev {
+                        let slot = match roots.binary_search_by_key(&loc.root, |(id, _)| *id) {
+                            Ok(idx) => &mut roots[idx].1,
+                            Err(idx) => {
+                                roots.insert(idx, (loc.root, RootDestinations::default()));
+                                &mut roots[idx].1
+                            }
+                        };
+                        slot.insert(loc.path, is_strong, param);
+                    }
+                    *self = Self::Indexed(roots);
+                }
+                Ok(())
+            }
+            Self::Indexed(roots) => {
+                let path = location.path.as_slice();
+                match roots.binary_search_by_key(&location.root, |(id, _)| *id) {
+                    Ok(idx) => {
+                        if !roots[idx].1.accepts(path, strong, parameter) {
+                            return Err("two call writes overlap in the caller");
+                        }
+                        roots[idx]
+                            .1
+                            .insert(location.path.clone(), strong, parameter);
+                    }
+                    Err(idx) => {
+                        let mut bucket = RootDestinations::default();
+                        bucket.insert(location.path.clone(), strong, parameter);
+                        roots.insert(idx, (location.root, bucket));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod overlap_tracker_tests {
+    use super::*;
+    use semantic_vocabulary::{PlaceId, StructuralFieldId};
+
+    fn loc(root: u64, fields: &[u64]) -> DescriptorLocation {
+        DescriptorLocation {
+            root: PlaceId::new(root).expect("non-zero place"),
+            path: fields
+                .iter()
+                .map(|&id| {
+                    DescriptorPathSegment::Field(
+                        StructuralFieldId::new(id).expect("non-zero field"),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn brute_force_accepts(
+        existing: &[(DescriptorLocation, bool, usize)],
+        location: &DescriptorLocation,
+        strong: bool,
+        parameter: usize,
+    ) -> bool {
+        !existing.iter().any(|(previous, definite, prev_param)| {
+            let selected_alternative =
+                strong != *definite && *prev_param == parameter && previous == location;
+            !selected_alternative
+                && (strong || *definite)
+                && (location.contains(previous) || previous.contains(location))
+        })
+    }
+
+    #[test]
+    fn destination_overlap_tracker_matches_pairwise_oracle_across_promotion_and_conflicts() {
+        let mut tracker = DestinationOverlapTracker::new();
+        let mut accepted: Vec<(DescriptorLocation, bool, usize)> = Vec::new();
+
+        // Populate past OVERLAP_INDEX_THRESHOLD to promote from Small to Indexed.
+        for field in 1..=12u64 {
+            let target = loc(1, &[field, 1]);
+            assert!(brute_force_accepts(&accepted, &target, true, 0));
+            assert!(tracker.check_and_insert(&target, true, 0).is_ok());
+            accepted.push((target, true, 0));
+        }
+        assert!(matches!(tracker, DestinationOverlapTracker::Indexed(_)));
+
+        // Positive and negative probe cases covering exact matches, selected
+        // alternatives, multi-parameter weak writes, ancestors, descendants, and siblings.
+        let probes: &[(DescriptorLocation, bool, usize, bool)] = &[
+            // Positive: weak alternative on exact same slot and same parameter.
+            (loc(1, &[3, 1]), false, 0, true),
+            // Negative: weak write on exact same slot from a different parameter.
+            (loc(1, &[3, 1]), false, 1, false),
+            // Negative: duplicate strong write on exact same slot.
+            (loc(1, &[3, 1]), true, 0, false),
+            // Negative: strict ancestor strong write overlaps existing descendant.
+            (loc(1, &[3]), true, 0, false),
+            // Negative: strict ancestor weak write overlaps existing strong descendant.
+            (loc(1, &[3]), false, 0, false),
+            // Negative: whole-root strong write overlaps existing projected writes.
+            (loc(1, &[]), true, 0, false),
+            // Negative: strict descendant strong write overlaps existing ancestor.
+            (loc(1, &[3, 1, 2]), true, 0, false),
+            // Negative: strict descendant weak write overlaps existing strong ancestor.
+            (loc(1, &[3, 1, 2]), false, 0, false),
+            // Positive: disjoint sibling on same root.
+            (loc(1, &[3, 2]), true, 0, true),
+            // Positive: two weak writes from different params on a fresh slot.
+            (loc(2, &[1, 1]), false, 1, true),
+            (loc(2, &[1, 1]), false, 2, true),
+            // Positive: weak descendant of a weak ancestor (no strong write).
+            (loc(2, &[1, 1, 5]), false, 1, true),
+            // Negative: strong write on a slot with multiple weak parameters.
+            (loc(2, &[1, 1]), true, 1, false),
+            // Negative: strong ancestor over existing weak writes.
+            (loc(2, &[1]), true, 1, false),
+            // Positive: weak write then strong write on same param and exact slot.
+            (loc(2, &[2, 1]), false, 4, true),
+            (loc(2, &[2, 1]), true, 4, true),
+            // Negative: subsequent weak write from another param now conflicts with strong.
+            (loc(2, &[2, 1]), false, 5, false),
+        ];
+
+        for (target, strong, param, expected_ok) in probes {
+            let oracle = brute_force_accepts(&accepted, target, *strong, *param);
+            assert_eq!(oracle, *expected_ok, "oracle mismatch for {target:?}");
+            let result = tracker.check_and_insert(target, *strong, *param);
+            assert_eq!(
+                result.is_ok(),
+                *expected_ok,
+                "tracker mismatch for {target:?}"
+            );
+            if result.is_ok() {
+                accepted.push((target.clone(), *strong, *param));
+            }
         }
     }
 }

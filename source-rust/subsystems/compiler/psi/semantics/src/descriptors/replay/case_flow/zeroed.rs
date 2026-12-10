@@ -94,6 +94,47 @@ impl ZeroedSubtree {
         })
     }
 
+    /// Record a batch of writes beneath this zeroed root without allocating
+    /// intermediate `Arc` slices. Returns `None` when every write is already
+    /// covered (unchanged), `Some(None)` when a write or compaction invalidates
+    /// the entire root, and `Some(Some(next))` when exclusions changed.
+    pub(crate) fn exclude_writes_batch<'a>(
+        &self,
+        rel_writes: impl IntoIterator<Item = &'a [DescriptorPathSegment]>,
+    ) -> Option<Option<Self>> {
+        let mut next: Option<Vec<Vec<DescriptorPathSegment>>> = None;
+        for rel_write in rel_writes {
+            if rel_write.is_empty() || matches!(rel_write, [DescriptorPathSegment::AnyElement]) {
+                return Some(None);
+            }
+            let covered = match &next {
+                Some(paths) => paths
+                    .iter()
+                    .any(|existing| path_covers(existing, rel_write)),
+                None => self
+                    .excluded
+                    .iter()
+                    .any(|existing| path_covers(existing, rel_write)),
+            };
+            if covered {
+                continue;
+            }
+            let paths = next.get_or_insert_with(|| self.excluded.to_vec());
+            paths.retain(|existing| !path_covers(rel_write, existing));
+            paths.push(rel_write.to_vec());
+            if paths.len() > MAX_EXCLUDED_PATHS && compact_exclusions(paths).is_none() {
+                return Some(None);
+            }
+        }
+        let mut paths = next?;
+        paths.sort();
+        paths.dedup();
+        Some(Some(Self {
+            structural_type: self.structural_type,
+            excluded: Arc::from(paths),
+        }))
+    }
+
     /// Project a zeroed subtree down to a strict descendant at `rel`, for
     /// copying/moving a field or fixed-array element out of a zeroed owner.
     pub(crate) fn slice_descendant<'a>(
@@ -532,6 +573,69 @@ mod tests {
                 ]
             ),
             Some(cid(1))
+        );
+    }
+
+    #[test]
+    fn exclude_writes_batch_matches_sequential_across_widening_and_invalidation() {
+        let base = ZeroedSubtree::fresh(tid(ARRAY));
+        // Cross MAX_EXCLUDED_PATHS (64) on field 1, then add a write on field 2.
+        // Batch compaction must trigger at the exact same threshold as sequential
+        // updates so field 2's write is not over-widened into AnyElement.
+        let mut writes: Vec<Vec<DescriptorPathSegment>> = (0..=MAX_EXCLUDED_PATHS as u64)
+            .map(|i| {
+                vec![
+                    DescriptorPathSegment::FixedIndex(i),
+                    DescriptorPathSegment::Field(fid(1)),
+                ]
+            })
+            .collect();
+        writes.push(vec![
+            DescriptorPathSegment::FixedIndex(7),
+            DescriptorPathSegment::Field(fid(2)),
+        ]);
+        // Duplicate/subsumed write after widening must be a no-op.
+        writes.push(vec![
+            DescriptorPathSegment::FixedIndex(99),
+            DescriptorPathSegment::Field(fid(1)),
+        ]);
+
+        let mut sequential = Some(base.clone());
+        for write in &writes {
+            sequential = sequential.and_then(|cur| cur.exclude_write(write));
+        }
+        let batched = base.exclude_writes_batch(writes.iter().map(Vec::as_slice));
+        assert_eq!(batched, Some(sequential.clone()));
+
+        // Re-applying already-covered writes reports None (unchanged).
+        let already = sequential.unwrap();
+        assert_eq!(
+            already.exclude_writes_batch([
+                [
+                    DescriptorPathSegment::FixedIndex(12),
+                    DescriptorPathSegment::Field(fid(1)),
+                ]
+                .as_slice(),
+                [
+                    DescriptorPathSegment::FixedIndex(7),
+                    DescriptorPathSegment::Field(fid(2)),
+                ]
+                .as_slice(),
+            ]),
+            None
+        );
+
+        // Negative twin: a whole-array AnyElement write invalidates the entire root.
+        assert_eq!(
+            already.exclude_writes_batch([
+                [
+                    DescriptorPathSegment::FixedIndex(8),
+                    DescriptorPathSegment::Field(fid(2)),
+                ]
+                .as_slice(),
+                [DescriptorPathSegment::AnyElement].as_slice(),
+            ]),
+            Some(None)
         );
     }
 }
