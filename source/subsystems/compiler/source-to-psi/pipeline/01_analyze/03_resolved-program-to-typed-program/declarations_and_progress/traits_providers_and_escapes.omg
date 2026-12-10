@@ -1,0 +1,556 @@
+// Stage 03 trait refinement validation, provider-default selection finalization,
+// and package-opening witness escape/invalidation tracking over flat tables.
+// Mirrors:
+// - `declarations/items/trait_definition.rs`
+// - `declarations/items/provider_defaults.rs`
+// - `expressions/package_escapes.rs`
+// --- Trait refinement clauses (`trait_definition.rs`) ---
+
+public const REFINE_OK: u8 = 0u8;
+public const REFINE_ERR_NO_REQUIREMENT: u8 = 1u8;
+public const REFINE_ERR_OVERLOADED_REQUIREMENT: u8 = 2u8;
+public const REFINE_ERR_DUPLICATE_CLAUSE: u8 = 3u8;
+public const REFINE_ERR_ADDS_SUSPENDS: u8 = 4u8;
+public const REFINE_ERR_ADDS_BLOCKS: u8 = 5u8;
+public const REFINE_ERR_NARROWS_EMPTY_REACH: u8 = 6u8;
+public const REFINE_ERR_WILDCARD_COMBINED: u8 = 7u8;
+
+public const REACH_MODE_INHERITED: u8 = 0u8;
+public const REACH_MODE_INDEPENDENT_BOUNDED: u8 = 1u8;
+public const REACH_MODE_CONCRETE: u8 = 2u8;
+
+public data BaseTraitMachine [copy] {
+    name_id: u32;
+    suspends: bool;
+    blocks: bool;
+    reaches_open: bool;
+    has_nonempty_reach_row: bool;
+}
+
+public data RefinementClauseInput [copy] {
+    has_requirement_name: bool;
+    requirement_name_id: u32;
+    clause_suspends: bool;
+    clause_blocks: bool;
+    service_reach_count: u32;
+    has_wildcard_reach: bool;
+    has_reach_keyword: bool;
+}
+
+public data RefinementCheckResult [copy] {
+    status: u8;
+    reach_mode: u8;
+    covered_count: u64;
+}
+
+machine check_single_machine_narrowing(
+    clause: RefinementClauseInput,
+    base_m: BaseTraitMachine
+) -> u8 {
+    match clause.clause_suspends && !base_m.suspends {
+        true -> REFINE_ERR_ADDS_SUSPENDS,
+        _ ->
+            match clause.clause_blocks && !base_m.blocks {
+                true -> REFINE_ERR_ADDS_BLOCKS,
+                _ ->
+                    match clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row {
+                        true -> REFINE_ERR_NARROWS_EMPTY_REACH,
+                        _ -> REFINE_OK
+                    }
+            }
+    }
+}
+
+machine resolve_clause_reach_mode(
+    clause: RefinementClauseInput
+) -> u8 {
+    match !clause.has_reach_keyword {
+        true -> REACH_MODE_INHERITED,
+        _ ->
+            match clause.has_wildcard_reach {
+                true -> REACH_MODE_INDEPENDENT_BOUNDED,
+                _ -> REACH_MODE_CONCRETE
+            }
+    }
+}
+
+machine seen_has(
+    seen_names: @[u32],
+    seen_len: u64,
+    needle: u32,
+    idx: u64
+) -> bool
+    requires idx <= seen_len && seen_len <= seen_names.length
+    terminates?
+{
+    transition idx < seen_len {
+        true ->
+            match seen_names[idx] == needle {
+                true -> true,
+                _ -> seen_has(seen_names, seen_len, needle, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+// Validates a trait refinement clause without cloning `base_machines` or allocating
+// a `HashSet<String>` for seen named requirements (mirrors `trait_definition.rs`).
+public machine validate_refinement_clause(
+    base_machines: @[BaseTraitMachine],
+    clause: RefinementClauseInput,
+    seen_names: @mutable [u32],
+    seen_len: u64
+) -> RefinementCheckResult
+    requires seen_len <= seen_names.length
+    terminates?
+{
+    match clause.has_requirement_name {
+        true -> match_named(base_machines, clause, seen_names, seen_len, 0u64, 0u8, 0u64),
+        _ -> check_all_base(base_machines, clause, 0u64)
+    }
+
+    machine match_named(
+        base_machines: @[BaseTraitMachine],
+        clause: RefinementClauseInput,
+        seen_names: @mutable [u32],
+        seen_len: u64,
+        idx: u64,
+        hits: u8,
+        first_idx: u64
+    ) -> RefinementCheckResult
+        requires idx <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
+        terminates?
+    {
+        transition idx < base_machines.length {
+            true ->
+                match base_machines[idx].name_id == clause.requirement_name_id {
+                    true ->
+                        match hits >= 1u8 {
+                            true -> RefinementCheckResult {
+                                    status: REFINE_ERR_OVERLOADED_REQUIREMENT,
+                                    reach_mode: REACH_MODE_INHERITED,
+                                    covered_count: 0u64
+                                },
+                            _ -> match_named(base_machines, clause, seen_names, seen_len, idx + 1u64, 1u8, idx)
+                        },
+                    _ -> match_named(base_machines, clause, seen_names, seen_len, idx + 1u64, hits, first_idx)
+                },
+            _ ->
+                match hits == 0u8 || first_idx >= base_machines.length {
+                    true -> RefinementCheckResult {
+                            status: REFINE_ERR_NO_REQUIREMENT,
+                            reach_mode: REACH_MODE_INHERITED,
+                            covered_count: 0u64
+                        },
+                    _ ->
+                        match seen_has(seen_names, seen_len, clause.requirement_name_id, 0u64) {
+                            true -> RefinementCheckResult {
+                                    status: REFINE_ERR_DUPLICATE_CLAUSE,
+                                    reach_mode: REACH_MODE_INHERITED,
+                                    covered_count: 0u64
+                                },
+                            _ -> {
+                                let narrow: u8 = check_single_machine_narrowing(clause, base_machines[first_idx]);
+                                match narrow != REFINE_OK {
+                                    true -> RefinementCheckResult {
+                                            status: narrow,
+                                            reach_mode: REACH_MODE_INHERITED,
+                                            covered_count: 0u64
+                                        },
+                                    _ ->
+                                        match clause.has_wildcard_reach && clause.service_reach_count > 1u32 {
+                                            true ->
+                                                RefinementCheckResult {
+                                                    status: REFINE_ERR_WILDCARD_COMBINED,
+                                                    reach_mode: REACH_MODE_INHERITED,
+                                                    covered_count: 0u64
+                                                },
+                                            _ -> {
+                                                match seen_len < seen_names.length {
+                                                    true -> {
+                                                        seen_names[seen_len] = clause.requirement_name_id;
+                                                    },
+                                                    _ -> {
+                                                    }
+                                                };
+                                                RefinementCheckResult {
+                                                    status: REFINE_OK,
+                                                    reach_mode: resolve_clause_reach_mode(clause),
+                                                    covered_count: 1u64
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_all_base(
+        base_machines: @[BaseTraitMachine],
+        clause: RefinementClauseInput,
+        idx: u64
+    ) -> RefinementCheckResult
+        requires idx <= base_machines.length
+        terminates?
+    {
+        transition idx < base_machines.length {
+            true -> {
+                let narrow: u8 = check_single_machine_narrowing(clause, base_machines[idx]);
+                match narrow != REFINE_OK {
+                    true -> RefinementCheckResult {
+                            status: narrow,
+                            reach_mode: REACH_MODE_INHERITED,
+                            covered_count: 0u64
+                        },
+                    _ -> check_all_base(base_machines, clause, idx + 1u64)
+                }
+            },
+            _ ->
+                match clause.has_wildcard_reach && clause.service_reach_count > 1u32 {
+                    true -> RefinementCheckResult {
+                            status: REFINE_ERR_WILDCARD_COMBINED,
+                            reach_mode: REACH_MODE_INHERITED,
+                            covered_count: 0u64
+                        },
+                    _ -> RefinementCheckResult {
+                            status: REFINE_OK,
+                            reach_mode: resolve_clause_reach_mode(clause),
+                            covered_count: base_machines.length
+                        }
+                }
+        }
+    }
+}
+
+// --- Provider-default in-place finalization (`provider_defaults.rs`) ---
+
+public const SEL_TARGET_LATE_CALL: u8 = 0u8;
+public const SEL_TARGET_PROVIDER_INTRINSIC: u8 = 1u8;
+public const SEL_TARGET_OTHER: u8 = 2u8;
+
+public const PROV_OK: u8 = 0u8;
+public const PROV_ERR_LOST_CUSTODY: u8 = 1u8;
+
+public data ProviderFinalizeResult [copy] {
+    status: u8;
+    finalized_count: u64;
+    already_finalized_count: u64;
+}
+
+// Finalizes provider-default selection targets in place without cloning the
+// authored declaration selection table (mirrors `provider_defaults.rs`).
+public machine finalize_provider_selections_in_place(
+    occurrences: @[u32],
+    selections: @mutable [u8]
+) -> ProviderFinalizeResult
+    terminates?
+{
+    walk(occurrences, selections, 0u64, 0u64, 0u64)
+
+    machine walk(
+        occurrences: @[u32],
+        selections: @mutable [u8],
+        idx: u64,
+        fin: u64,
+        already: u64
+    ) -> ProviderFinalizeResult
+        requires idx <= occurrences.length
+        terminates?
+    {
+        transition idx < occurrences.length {
+            true -> {
+                let occ: u64 = occurrences[idx] as u64;
+                match occ >= selections.length {
+                    true -> ProviderFinalizeResult {
+                            status: PROV_ERR_LOST_CUSTODY,
+                            finalized_count: fin,
+                            already_finalized_count: already
+                        },
+                    _ -> {
+                        let cur: u8 = selections[occ];
+                        match cur == SEL_TARGET_PROVIDER_INTRINSIC {
+                            true -> {
+                                let na: u64 = match already < 4294967295u64 {
+                                    true -> already + 1u64,
+                                    _ -> already
+                                };
+                                walk(occurrences, selections, idx + 1u64, fin, na)
+                            },
+                            _ ->
+                                match cur == SEL_TARGET_LATE_CALL {
+                                    true -> {
+                                        selections[occ] = SEL_TARGET_PROVIDER_INTRINSIC;
+                                        let nf: u64 = match fin < 4294967295u64 {
+                                            true -> fin + 1u64,
+                                            _ -> fin
+                                        };
+                                        walk(occurrences, selections, idx + 1u64, nf, already)
+                                    },
+                                    _ -> ProviderFinalizeResult {
+                                            status: PROV_ERR_LOST_CUSTODY,
+                                            finalized_count: fin,
+                                            already_finalized_count: already
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ProviderFinalizeResult {
+                    status: PROV_OK,
+                    finalized_count: fin,
+                    already_finalized_count: already
+                }
+        }
+    }
+}
+
+// --- Package-opening witness escape & invalidation (`package_escapes.rs`) ---
+
+public const ESC_OK: u8 = 0u8;
+public const ESC_ERR_WITNESS_ESCAPE: u8 = 1u8;
+public const ESC_ERR_DEPENDENT_MISMATCH: u8 = 2u8;
+public const ESC_ERR_OPENING_INVALIDATED: u8 = 3u8;
+
+public data StateOpeningRow [copy] {
+    state_symbol: u32;
+    witness_symbol: u32;
+}
+
+public data OpeningRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine openings_lower_bound(
+    openings: @[StateOpeningRow],
+    state_symbol: u32,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= openings.length
+    ensures result <= openings.length
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match openings[mid].state_symbol < state_symbol {
+                true -> openings_lower_bound(openings, state_symbol, mid + 1u64, hi),
+                _ -> openings_lower_bound(openings, state_symbol, lo, mid)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine openings_upper_bound(
+    openings: @[StateOpeningRow],
+    state_symbol: u32,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= openings.length
+    ensures result >= lo && result <= openings.length
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match openings[mid].state_symbol <= state_symbol {
+                true -> openings_upper_bound(openings, state_symbol, mid + 1u64, hi),
+                _ -> openings_upper_bound(openings, state_symbol, lo, mid)
+            }
+        },
+        _ -> lo
+    }
+}
+
+// Binary-searches a state-sorted package-opening table (`partition_point` + range),
+// skipping states with no openings in O(log K) without allocating.
+public machine find_state_openings_range(
+    openings: @[StateOpeningRow],
+    state_symbol: u32
+) -> OpeningRange
+    ensures result.start <= openings.length
+    ensures result.count <= openings.length - result.start
+    terminates?
+{
+    let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length);
+    let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length);
+    OpeningRange { start: start, count: end - start }
+}
+
+public data WitnessBindingRow [copy] {
+    symbol: u32;
+    stale: bool;
+}
+
+public const STMT_OP_READ_BINDING: u8 = 0u8;
+public const STMT_OP_LOCAL_INIT: u8 = 1u8;
+public const STMT_OP_ASSIGN: u8 = 2u8;
+public const STMT_OP_RETURN: u8 = 3u8;
+
+public data EscapeEventRow [copy] {
+    op: u8;
+    target_symbol: u32;
+    source_carries: bool;
+    dest_carries: bool;
+    dest_is_projected: bool;
+    source_preserves: bool;
+    type_is_inferred: bool;
+    type_mentions_witness: bool;
+    replaces_subject: bool;
+}
+
+machine find_binding(
+    bindings: @[WitnessBindingRow],
+    len: u64,
+    sym: u32,
+    idx: u64
+) -> u64
+    requires idx <= len && len <= bindings.length
+    ensures result <= len
+    terminates?
+{
+    transition idx < len {
+        true ->
+            match bindings[idx].symbol == sym {
+                true -> idx,
+                _ -> find_binding(bindings, len, sym, idx + 1u64)
+            },
+        _ -> len
+    }
+}
+
+machine invalidate_all(
+    bindings: @mutable [WitnessBindingRow],
+    len: u64,
+    idx: u64
+) -> u64
+    requires idx <= len && len <= bindings.length
+    ensures result == len
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let b: WitnessBindingRow = bindings[idx];
+            bindings[idx] = WitnessBindingRow { symbol: b.symbol, stale: true };
+            invalidate_all(bindings, len, idx + 1u64)
+        },
+        _ -> len
+    }
+}
+
+machine record_binding(
+    bindings: @mutable [WitnessBindingRow],
+    len: u64,
+    sym: u32
+) -> u64
+    requires len <= bindings.length
+    ensures result <= bindings.length
+    terminates?
+{
+    let hit: u64 = find_binding(bindings, len, sym, 0u64);
+    match hit < len {
+        true -> len,
+        _ ->
+            match len < bindings.length {
+                true -> {
+                    bindings[len] = WitnessBindingRow { symbol: sym, stale: false };
+                    len + 1u64
+                },
+                _ -> len
+            }
+    }
+}
+
+// Simulates WitnessBindings record/invalidate/read/assignment/return escape checks
+// (mirrors `package_escapes::Scope::{statements, blocks}`).
+public machine check_witness_escape_events(
+    events: @[EscapeEventRow],
+    bindings: @mutable [WitnessBindingRow],
+    binding_len: u64
+) -> u8
+    requires binding_len <= bindings.length
+    terminates?
+{
+    walk(events, 0u64, bindings, binding_len)
+
+    machine walk(
+        events: @[EscapeEventRow],
+        idx: u64,
+        bindings: @mutable [WitnessBindingRow],
+        len: u64
+    ) -> u8
+        requires idx <= events.length && len <= bindings.length
+        terminates?
+    {
+        transition idx < events.length {
+            true -> {
+                let ev: EscapeEventRow = events[idx];
+                match ev.op == STMT_OP_READ_BINDING {
+                    true -> {
+                        let hit: u64 = find_binding(bindings, len, ev.target_symbol, 0u64);
+                        match hit < len {
+                            true ->
+                                match bindings[hit].stale {
+                                    true -> ESC_ERR_OPENING_INVALIDATED,
+                                    _ -> walk(events, idx + 1u64, bindings, len)
+                                },
+                            _ -> walk(events, idx + 1u64, bindings, len)
+                        }
+                    },
+                    _ ->
+                        match ev.op == STMT_OP_RETURN {
+                            true ->
+                                match ev.source_carries {
+                                    true -> ESC_ERR_WITNESS_ESCAPE,
+                                    _ -> walk(events, idx + 1u64, bindings, len)
+                                },
+                            _ ->
+                                match ev.op == STMT_OP_LOCAL_INIT {
+                                    true ->
+                                        match ev.source_carries {
+                                            true ->
+                                                match !ev.type_is_inferred && !ev.type_mentions_witness {
+                                                    true -> ESC_ERR_WITNESS_ESCAPE,
+                                                    _ -> {
+                                                        let nlen: u64 = record_binding(bindings, len, ev.target_symbol);
+                                                        walk(events, idx + 1u64, bindings, nlen)
+                                                    }
+                                                },
+                                            _ -> walk(events, idx + 1u64, bindings, len)
+                                        },
+                                    _ -> {
+                                        // STMT_OP_ASSIGN
+                                        let dest_eff: bool = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
+                                        match ev.source_carries && !dest_eff {
+                                            true -> ESC_ERR_WITNESS_ESCAPE,
+                                            _ ->
+                                                match dest_eff && ev.dest_is_projected && !ev.source_preserves {
+                                                    true -> ESC_ERR_DEPENDENT_MISMATCH,
+                                                    _ -> {
+                                                        let nlen: u64 = match ev.source_carries {
+                                                            true -> record_binding(bindings, len, ev.target_symbol),
+                                                            _ -> len
+                                                        };
+                                                        let _inv: u64 = match ev.replaces_subject {
+                                                            true -> invalidate_all(bindings, nlen, 0u64),
+                                                            _ -> nlen
+                                                        };
+                                                        walk(events, idx + 1u64, bindings, nlen)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            },
+            _ -> ESC_OK
+        }
+    }
+}

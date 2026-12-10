@@ -21,28 +21,26 @@ pub(crate) fn finalize_provider_default_calls_in_cohort(
                 crate::source_state::machine::MachinePurpose::ProviderDefaults;
         }
     }
-    let occurrences = typed
-        .machines()
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, machine)| {
-            cohort.owns_machine(*ordinal, machine.symbol)
-                && machine.purpose == crate::source_state::machine::MachinePurpose::ProviderDefaults
-        })
-        .flat_map(|(_, machine)| provider_default_call_occurrences(typed, machine))
-        .collect::<Vec<_>>();
-    if occurrences.is_empty() {
-        return Ok(());
+    let mut occurrences = Vec::new();
+    for (ordinal, machine) in typed.machines().iter().enumerate() {
+        if cohort.owns_machine(ordinal, machine.symbol)
+            && machine.purpose == crate::source_state::machine::MachinePurpose::ProviderDefaults
+        {
+            collect_provider_default_call_occurrences(typed, machine, &mut occurrences);
+        }
     }
-    let mut selections = typed.authored_declaration_selections().clone();
     for occurrence in occurrences {
-        if selections.get(occurrence).is_some_and(|selection| {
-            selection.target() == Target::Intrinsic(Intrinsic::BuildProviderSelection)
-        }) {
+        if typed
+            .authored_declaration_selections()
+            .get(occurrence)
+            .is_some_and(|selection| {
+                selection.target() == Target::Intrinsic(Intrinsic::BuildProviderSelection)
+            })
+        {
             continue;
         }
-        selections
-            .finalize_intrinsic(
+        typed
+            .finalize_authored_intrinsic_selection(
                 occurrence,
                 Binding::CheckedCall,
                 Intrinsic::BuildProviderSelection,
@@ -54,15 +52,14 @@ pub(crate) fn finalize_provider_default_calls_in_cohort(
                 .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
             })?;
     }
-    typed.retain_authored_declaration_selections(selections);
     Ok(())
 }
 
-fn provider_default_call_occurrences(
+fn collect_provider_default_call_occurrences(
     typed: &TypedTrees,
     machine: &crate::source_state::machine::Machine,
-) -> Vec<AuthoredDeclarationSelectionOccurrenceId> {
-    let mut occurrences = Vec::new();
+    occurrences: &mut Vec<AuthoredDeclarationSelectionOccurrenceId>,
+) {
     for state in typed.machine_states(machine) {
         for statement in typed.statement_table.statements(state.statement_nodes) {
             match statement {
@@ -101,5 +98,4 @@ fn provider_default_call_occurrences(
             }
         }
     }
-    occurrences
 }
