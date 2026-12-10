@@ -6,6 +6,7 @@ use dynamic_layout.omg as dl;
 use dynamic_executable.omg as de;
 use dynamic_relocation.omg as dr;
 use shared_component.omg as sc;
+use imports.omg as imp;
 
 public data ElfTestBufs {
     file_buf: [u8; 16384];
@@ -14,6 +15,10 @@ public data ElfTestBufs {
     gnu: |dt|::ElfGnuHash;
     dyn_plan: |dl|::DynamicLayoutPlan;
     dyn_frags: [|dt|::FileFragment; 32];
+    imp_slot_to_row: [u32; 8];
+    imp_reloc_counts: [u64; 8];
+    imp_seen_ids: [u64; 8];
+    imp_requests: [|imp|::ElfImportRequest; 8];
 }
 
 public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap terminates?;
@@ -772,4 +777,252 @@ public machine test_dynamic_relocation_and_shared_component_elf(
     // Setting W+X (flags = 7) on RX PT_LOAD (phdr 1 at offset 124) must reject!
     bufs.file_buf[124u64] = 7u8;
     require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+}
+
+public machine test_canonical_referenced_imports_and_custody(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Direct "$ORIGIN/" component path formatting.
+    let comp_file: [u8; 10] = "libcomp.so";
+    let fmt_ok: |cb|::WriteResult = |imp|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[..]);
+    require_ok(fmt_ok.ok && fmt_ok.next_pos == 18u64);
+    require_ok(bufs.table_buf[0u64] == 36u8 && bufs.table_buf[7u64] == 47u8 && bufs.table_buf[8u64] == 108u8 && bufs.table_buf[17u64] == 111u8);
+    let fmt_small: |cb|::WriteResult = |imp|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[0..10]);
+    require_ok(!fmt_small.ok);
+
+    // 2. Canonical extraction: 2 valid imports (versioned + component), 1 unreferenced import, 1 local symbol.
+    let syms: [|imp|::SymbolRecord; 4] = [
+        |imp|::SymbolRecord {
+            alive: true,
+            generation: 1u32,
+            kind: |imp|::SYM_KIND_FUNCTION,
+            section: |imp|::SECTION_TEXT,
+            offset: 0u64,
+            size: 16u64
+        },
+        |imp|::SymbolRecord {
+            alive: true,
+            generation: 2u32,
+            kind: |imp|::SYM_KIND_IMPORT,
+            section: |imp|::SECTION_NONE,
+            offset: 0u64,
+            size: 0u64
+        },
+        |imp|::SymbolRecord {
+            alive: true,
+            generation: 1u32,
+            kind: |imp|::SYM_KIND_IMPORT,
+            section: |imp|::SECTION_NONE,
+            offset: 0u64,
+            size: 0u64
+        },
+        |imp|::SymbolRecord {
+            alive: true,
+            generation: 1u32,
+            kind: |imp|::SYM_KIND_IMPORT,
+            section: |imp|::SECTION_NONE,
+            offset: 0u64,
+            size: 0u64
+        }
+    ];
+    let imports: [|imp|::ImportRow; 3] = [
+        |imp|::ImportRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
+            target_arch: |tp|::ARCH_X86_64,
+            target_os: |tp|::FAMILY_LINUX,
+            compatibility_identity: 0x1111u64,
+            object: |dt|::NameSpan { start: 0u64, len: 9u64 },
+            symbol: |dt|::NameSpan { start: 9u64, len: 5u64 },
+            version: |dt|::NameSpan { start: 14u64, len: 5u64 }
+        },
+        |imp|::ImportRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            plan_kind: |imp|::IMPORT_PLAN_COMPONENT,
+            target_arch: |tp|::ARCH_X86_64,
+            target_os: |tp|::FAMILY_LINUX,
+            compatibility_identity: 0x2222u64,
+            object: |dt|::NameSpan { start: 0u64, len: 10u64 },
+            symbol: |dt|::NameSpan { start: 10u64, len: 5u64 },
+            version: |dt|::NameSpan { start: 0u64, len: 0u64 }
+        },
+        |imp|::ImportRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 3u32, generation: 1u32 },
+            plan_kind: |imp|::IMPORT_PLAN_COMPONENT,
+            target_arch: |tp|::ARCH_X86_64,
+            target_os: |tp|::FAMILY_LINUX,
+            compatibility_identity: 0x3333u64,
+            object: |dt|::NameSpan { start: 0u64, len: 10u64 },
+            symbol: |dt|::NameSpan { start: 10u64, len: 6u64 },
+            version: |dt|::NameSpan { start: 0u64, len: 0u64 }
+        }
+    ];
+    // Relocations: 2 sites to import 0, 1 stale site (old generation 1 on slot 1 -> ignored), 1 local site, 1 site to import 1.
+    let rels: [|imp|::RelocationRow; 5] = [
+        |imp|::RelocationRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            section: |imp|::SECTION_TEXT,
+            offset: 3u64,
+            kind: 1u8,
+            addend: 0i64
+        },
+        |imp|::RelocationRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 1u32 },
+            section: |imp|::SECTION_TEXT,
+            offset: 7u64,
+            kind: 1u8,
+            addend: 0i64
+        },
+        |imp|::RelocationRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 0u32, generation: 1u32 },
+            section: |imp|::SECTION_TEXT,
+            offset: 11u64,
+            kind: 1u8,
+            addend: 0i64
+        },
+        |imp|::RelocationRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            section: |imp|::SECTION_TEXT,
+            offset: 15u64,
+            kind: 1u8,
+            addend: 0i64
+        },
+        |imp|::RelocationRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            section: |imp|::SECTION_TEXT,
+            offset: 20u64,
+            kind: 1u8,
+            addend: 0i64
+        }
+    ];
+    let ok_res: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @imports[..],
+        @rels[..],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(ok_res.status == |imp|::ELF_IMPORT_OK && ok_res.request_count == 2u64);
+    require_ok(bufs.imp_requests[0u64].import_row == 0u64 && bufs.imp_requests[0u64].reloc_count == 2u64);
+    require_ok(bufs.imp_requests[1u64].import_row == 1u64 && bufs.imp_requests[1u64].reloc_count == 1u64);
+
+    // 3. Duplicate import row for the same symbol handle rejects.
+    let dup_sym_imports: [|imp|::ImportRow; 2] = [imports[0u64], imports[0u64]];
+    let r_dup_sym: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @dup_sym_imports[..],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_dup_sym.status == |imp|::ELF_IMPORT_ERR_DUPLICATE_SYMBOL);
+
+    // 4. Stale import symbol handle rejects.
+    let stale_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 1u32 }, plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 9u64 }, symbol: |dt|::NameSpan { start: 9u64, len: 5u64 }, version: |dt|::NameSpan { start: 14u64, len: 5u64 } }];
+    let r_stale: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @stale_imp[..],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_stale.status == |imp|::ELF_IMPORT_ERR_INVALID_SYMBOL);
+
+    // 5. Target drift, non-ELF locator, missing plan, ambiguous identity, and missing import row all reject.
+    let r_drift: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_AARCH64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @imports[0..1],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_drift.status == |imp|::ELF_IMPORT_ERR_TARGET_MISMATCH);
+
+    let non_elf_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imp|::IMPORT_PLAN_NON_ELF_FOREIGN, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 0u64 }, symbol: |dt|::NameSpan { start: 0u64, len: 0u64 }, version: |dt|::NameSpan { start: 0u64, len: 0u64 } }];
+    let r_non_elf: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @non_elf_imp[..],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_non_elf.status == |imp|::ELF_IMPORT_ERR_NON_ELF_LOCATOR);
+
+    let no_plan_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imp|::IMPORT_PLAN_NONE, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 0u64 }, symbol: |dt|::NameSpan { start: 0u64, len: 0u64 }, version: |dt|::NameSpan { start: 0u64, len: 0u64 } }];
+    let r_no_plan: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @no_plan_imp[..],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_no_plan.status == |imp|::ELF_IMPORT_ERR_MISSING_PLAN);
+
+    let ambig_imps: [|imp|::ImportRow; 2] = [
+        imports[0u64],
+        |imp|::ImportRow {
+            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
+            target_arch: |tp|::ARCH_X86_64,
+            target_os: |tp|::FAMILY_LINUX,
+            compatibility_identity: 0x1111u64,
+            object: |dt|::NameSpan { start: 0u64, len: 9u64 },
+            symbol: |dt|::NameSpan { start: 9u64, len: 5u64 },
+            version: |dt|::NameSpan { start: 14u64, len: 5u64 }
+        }
+    ];
+    let r_ambig: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @ambig_imps[..],
+        @rels[0..0],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_ambig.status == |imp|::ELF_IMPORT_ERR_AMBIGUOUS_IDENTITY);
+
+    // Relocation referencing import symbol (slot 1) when no import rows exist rejects.
+    let r_missing_row: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
+        |tp|::ARCH_X86_64,
+        |tp|::FAMILY_LINUX,
+        @syms[..],
+        @imports[0..0],
+        @rels[0..1],
+        @mutable bufs.imp_slot_to_row[..],
+        @mutable bufs.imp_reloc_counts[..],
+        @mutable bufs.imp_seen_ids[..],
+        @mutable bufs.imp_requests[..]
+    );
+    require_ok(r_missing_row.status == |imp|::ELF_IMPORT_ERR_MISSING_IMPORT_ROW);
 }

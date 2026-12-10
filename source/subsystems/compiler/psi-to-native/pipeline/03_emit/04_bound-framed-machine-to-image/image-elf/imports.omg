@@ -1,0 +1,417 @@
+// Canonical referenced ELF import request extraction and custody validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/imports.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use dynamic_tables.omg as dt;
+
+public const ELF_IMPORT_OK: u8 = 0u8;
+public const ELF_IMPORT_ERR_DUPLICATE_SYMBOL: u8 = 1u8;
+public const ELF_IMPORT_ERR_INVALID_SYMBOL: u8 = 2u8;
+public const ELF_IMPORT_ERR_BAD_SYMBOL_KIND: u8 = 3u8;
+public const ELF_IMPORT_ERR_NON_ELF_LOCATOR: u8 = 4u8;
+public const ELF_IMPORT_ERR_MISSING_PLAN: u8 = 5u8;
+public const ELF_IMPORT_ERR_TARGET_MISMATCH: u8 = 6u8;
+public const ELF_IMPORT_ERR_AMBIGUOUS_IDENTITY: u8 = 7u8;
+public const ELF_IMPORT_ERR_MISSING_IMPORT_ROW: u8 = 8u8;
+public const ELF_IMPORT_ERR_CAPACITY: u8 = 9u8;
+
+public const IMPORT_PLAN_NONE: u8 = 0u8;
+public const IMPORT_PLAN_ELF_VERSIONED: u8 = 1u8;
+public const IMPORT_PLAN_COMPONENT: u8 = 2u8;
+public const IMPORT_PLAN_NON_ELF_FOREIGN: u8 = 3u8;
+
+public const SYM_KIND_FUNCTION: u8 = 0u8;
+public const SYM_KIND_IMPORT: u8 = 1u8;
+public const SYM_KIND_OBJECT: u8 = 2u8;
+
+public const SECTION_NONE: u8 = 0u8;
+public const SECTION_TEXT: u8 = 1u8;
+public const SECTION_DATA: u8 = 2u8;
+
+public const ROW_UNSET: u32 = 4294967295u32;
+
+public data SymbolHandle [copy] {
+    slot: u32;
+    generation: u32;
+}
+
+public data SymbolRecord [copy] {
+    alive: bool;
+    generation: u32;
+    kind: u8;
+    section: u8;
+    offset: u64;
+    size: u64;
+}
+
+public data ImportRow [copy] {
+    symbol_handle: SymbolHandle;
+    plan_kind: u8;
+    target_arch: u8;
+    target_os: u8;
+    compatibility_identity: u64;
+    object: |dt|::NameSpan;
+    symbol: |dt|::NameSpan;
+    version: |dt|::NameSpan;
+}
+
+public data RelocationRow [copy] {
+    symbol_handle: SymbolHandle;
+    section: u8;
+    offset: u64;
+    kind: u8;
+    addend: i64;
+}
+
+public data ElfImportRequest [copy] {
+    import_row: u64;
+    symbol_handle: SymbolHandle;
+    plan_kind: u8;
+    target_arch: u8;
+    compatibility_identity: u64;
+    object: |dt|::NameSpan;
+    symbol: |dt|::NameSpan;
+    version: |dt|::NameSpan;
+    reloc_count: u64;
+}
+
+public data CanonicalImportsResult [copy] {
+    status: u8;
+    request_count: u64;
+    offending_row: u64;
+}
+
+// Formats `"$ORIGIN/" + filename` directly into `out` without formatting overhead.
+public machine format_origin_component_path(
+    filename: @[u8],
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    ensures result.next_pos <= out.length
+    reaches none
+{
+    match filename.length <= 18446744073709551607u64 && out.length >= 8u64 && filename.length <= out.length - 8u64 {
+        false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+        true -> {
+            out[0u64] = 36u8; // '$'
+            out[1u64] = 79u8; // 'O'
+            out[2u64] = 82u8; // 'R'
+            out[3u64] = 73u8; // 'I'
+            out[4u64] = 71u8; // 'G'
+            out[5u64] = 73u8; // 'I'
+            out[6u64] = 78u8; // 'N'
+            out[7u64] = 47u8; // '/'
+            copy_bytes(filename, 0u64, out, 8u64)
+        }
+    }
+
+    machine copy_bytes(
+        src: @[u8],
+        idx: u64,
+        dst: @mutable [u8],
+        pos: u64
+    ) -> |cb|::WriteResult
+        requires idx <= src.length && pos <= dst.length
+        ensures result.next_pos <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        transition idx < src.length && pos < dst.length {
+            false -> |cb|::WriteResult { ok: idx >= src.length, next_pos: pos },
+            true -> {
+                dst[pos] = src[idx];
+                copy_bytes(src, idx + 1u64, dst, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine is_valid_symbol(
+    symbols: @[SymbolRecord],
+    handle: SymbolHandle
+) -> bool
+    reaches none
+{
+    let slot: u64 = handle.slot as u64;
+    match slot < symbols.length {
+        false -> false,
+        true -> {
+            let sym: SymbolRecord = symbols[slot];
+            sym.alive && sym.generation == handle.generation
+        }
+    }
+}
+
+machine fail_imports(
+    status: u8,
+    row: u64
+) -> CanonicalImportsResult
+    ensures result.request_count == 0u64
+    reaches none
+{
+    CanonicalImportsResult { status: status, request_count: 0u64, offending_row: row }
+}
+
+// Validates all ELF import rows and returns canonical requests for every import
+// referenced by at least one live relocation, using an O(1) dense symbol-slot
+// table instead of sorting and binary-searching symbol handles.
+public machine canonical_referenced_imports(
+    image_arch: u8,
+    image_os: u8,
+    symbols: @[SymbolRecord],
+    imports: @[ImportRow],
+    relocations: @[RelocationRow],
+    slot_to_row: @mutable [u32],
+    reloc_counts: @mutable [u64],
+    seen_identities: @mutable [u64],
+    out_requests: @mutable [ElfImportRequest]
+) -> CanonicalImportsResult
+    ensures result.request_count <= out_requests.length
+    reaches none
+{
+    match slot_to_row.length >= symbols.length && reloc_counts.length >= imports.length && seen_identities.length >= imports.length && out_requests.length >= imports.length
+            && imports.length < 4294967295u64 {
+        false -> fail_imports(ELF_IMPORT_ERR_CAPACITY, 0u64),
+        true -> {
+            let _c1: u64 = clear_u32(slot_to_row, 0u64, symbols.length, ROW_UNSET);
+            let _c2: u64 = clear_u64(reloc_counts, 0u64, imports.length, 0u64);
+            let check_res: CanonicalImportsResult = validate_imports(image_arch, image_os, symbols, imports, slot_to_row, seen_identities, 0u64);
+            match check_res.status != ELF_IMPORT_OK {
+                true -> fail_imports(check_res.status, check_res.offending_row),
+                false -> {
+                    let rel_res: CanonicalImportsResult = count_relocations(
+                        symbols,
+                        relocations,
+                        @slot_to_row[0..symbols.length],
+                        reloc_counts,
+                        imports.length,
+                        0u64
+                    );
+                    match rel_res.status != ELF_IMPORT_OK {
+                        true -> fail_imports(rel_res.status, rel_res.offending_row),
+                        false -> collect_referenced(imports, @reloc_counts[0..imports.length], out_requests, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_u32(
+        buf: @mutable [u32],
+        idx: u64,
+        count: u64,
+        val: u32
+    ) -> u64
+        requires count <= buf.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> idx,
+            true -> {
+                buf[idx] = val;
+                clear_u32(buf, idx + 1u64, count, val)
+            }
+        }
+    }
+
+    machine clear_u64(
+        buf: @mutable [u64],
+        idx: u64,
+        count: u64,
+        val: u64
+    ) -> u64
+        requires count <= buf.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> idx,
+            true -> {
+                buf[idx] = val;
+                clear_u64(buf, idx + 1u64, count, val)
+            }
+        }
+    }
+
+    machine has_identity(
+        seen: @[u64],
+        count: u64,
+        id: u64,
+        idx: u64
+    ) -> bool
+        requires count <= seen.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> false,
+            true ->
+                match seen[idx] == id {
+                    true -> true,
+                    false -> has_identity(seen, count, id, idx + 1u64)
+                }
+        }
+    }
+
+    machine validate_imports(
+        img_arch: u8,
+        img_os: u8,
+        syms: @[SymbolRecord],
+        imps: @[ImportRow],
+        s2r: @mutable [u32],
+        seen: @mutable [u64],
+        row: u64
+    ) -> CanonicalImportsResult
+        requires s2r.length >= syms.length && seen.length >= imps.length && imps.length < 4294967295u64 && row <= imps.length
+        ensures result.request_count == 0u64
+        reaches none
+        terminates by imps.length - row
+    {
+        transition row < imps.length {
+            false -> CanonicalImportsResult {
+                    status: ELF_IMPORT_OK,
+                    request_count: 0u64,
+                    offending_row: 0u64
+                },
+            true -> {
+                let imp: ImportRow = imps[row];
+                let slot: u64 = imp.symbol_handle.slot as u64;
+                match slot < syms.length {
+                    false -> fail_imports(ELF_IMPORT_ERR_INVALID_SYMBOL, row),
+                    true -> {
+                        let sym: SymbolRecord = syms[slot];
+                        match sym.alive && sym.generation == imp.symbol_handle.generation {
+                            false -> fail_imports(ELF_IMPORT_ERR_INVALID_SYMBOL, row),
+                            true ->
+                                match s2r[slot] != ROW_UNSET {
+                                    true -> fail_imports(ELF_IMPORT_ERR_DUPLICATE_SYMBOL, row),
+                                    false ->
+                                        match sym.kind != SYM_KIND_IMPORT || sym.section != SECTION_NONE || sym.offset != 0u64 || sym.size != 0u64 {
+                                            true -> fail_imports(ELF_IMPORT_ERR_BAD_SYMBOL_KIND, row),
+                                            false ->
+                                                match imp.plan_kind {
+                                                    0u8 -> fail_imports(ELF_IMPORT_ERR_MISSING_PLAN, row),
+                                                    3u8 -> fail_imports(ELF_IMPORT_ERR_NON_ELF_LOCATOR, row),
+                                                    _ ->
+                                                        match imp.plan_kind != IMPORT_PLAN_ELF_VERSIONED && imp.plan_kind != IMPORT_PLAN_COMPONENT {
+                                                            true -> fail_imports(ELF_IMPORT_ERR_NON_ELF_LOCATOR, row),
+                                                            false -> {
+                                                                let valid_linux: bool = imp.target_os == |tp|::FAMILY_LINUX && imp.target_os == img_os
+                                                                    && imp.target_arch == img_arch && (imp.target_arch == |tp|::ARCH_X86_64 || imp.target_arch == |tp|::ARCH_AARCH64);
+                                                                match !valid_linux {
+                                                                    true -> fail_imports(ELF_IMPORT_ERR_TARGET_MISMATCH, row),
+                                                                    false ->
+                                                                        match has_identity(@seen[0..row], row, imp.compatibility_identity, 0u64) {
+                                                                            true -> fail_imports(ELF_IMPORT_ERR_AMBIGUOUS_IDENTITY, row),
+                                                                            false -> {
+                                                                                seen[row] = imp.compatibility_identity;
+                                                                                s2r[slot] = row as u32;
+                                                                                validate_imports(img_arch, img_os, syms, imps, s2r, seen, row + 1u64)
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_relocations(
+        syms: @[SymbolRecord],
+        rels: @[RelocationRow],
+        s2r: @[u32],
+        counts: @mutable [u64],
+        imp_len: u64,
+        idx: u64
+    ) -> CanonicalImportsResult
+        requires s2r.length == syms.length && counts.length >= imp_len && idx <= rels.length
+        ensures result.request_count == 0u64
+        reaches none
+        terminates by rels.length - idx
+    {
+        transition idx < rels.length {
+            false -> CanonicalImportsResult {
+                    status: ELF_IMPORT_OK,
+                    request_count: 0u64,
+                    offending_row: 0u64
+                },
+            true -> {
+                let rel: RelocationRow = rels[idx];
+                let slot: u64 = rel.symbol_handle.slot as u64;
+                match is_valid_symbol(syms, rel.symbol_handle) && slot < syms.length && slot < s2r.length {
+                    false -> count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64),
+                    true -> {
+                        let sym: SymbolRecord = syms[slot];
+                        match sym.kind != SYM_KIND_IMPORT {
+                            true -> count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64),
+                            false -> {
+                                let row_u32: u32 = s2r[slot];
+                                let row_u64: u64 = row_u32 as u64;
+                                match row_u32 == ROW_UNSET || row_u64 >= imp_len || row_u64 >= counts.length {
+                                    true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, idx),
+                                    false -> {
+                                        let cur: u64 = counts[row_u64];
+                                        match cur == 18446744073709551615u64 {
+                                            true -> fail_imports(ELF_IMPORT_ERR_CAPACITY, idx),
+                                            false -> {
+                                                counts[row_u64] = cur + 1u64;
+                                                count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_referenced(
+        imps: @[ImportRow],
+        counts: @[u64],
+        out: @mutable [ElfImportRequest],
+        row: u64,
+        out_idx: u64
+    ) -> CanonicalImportsResult
+        requires counts.length == imps.length && out.length >= imps.length && row <= imps.length && out_idx <= row
+        ensures result.request_count <= out.length
+        reaches none
+        terminates by imps.length - row
+    {
+        transition row < imps.length {
+            false -> CanonicalImportsResult {
+                    status: ELF_IMPORT_OK,
+                    request_count: out_idx,
+                    offending_row: 0u64
+                },
+            true ->
+                match counts[row] == 0u64 {
+                    true -> collect_referenced(imps, counts, out, row + 1u64, out_idx),
+                    false -> {
+                        let imp: ImportRow = imps[row];
+                        out[out_idx] = ElfImportRequest {
+                            import_row: row,
+                            symbol_handle: imp.symbol_handle,
+                            plan_kind: imp.plan_kind,
+                            target_arch: imp.target_arch,
+                            compatibility_identity: imp.compatibility_identity,
+                            object: imp.object,
+                            symbol: imp.symbol,
+                            version: imp.version,
+                            reloc_count: counts[row]
+                        };
+                        collect_referenced(imps, counts, out, row + 1u64, out_idx + 1u64)
+                    }
+                }
+        }
+    }
+}
