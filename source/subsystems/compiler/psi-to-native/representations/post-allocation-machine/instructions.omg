@@ -1,0 +1,157 @@
+// Post-allocation machine instructions, physical addressing payloads, control-flow
+// containers, and phase receipts.
+// Mirrors `instructions.rs`, `control_flow.rs`, and `evidence.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use operands.omg as op;
+
+// MachineAlternativeChoiceRule tags.
+public const CHOICE_RULE_UNIQUE_APPLICABLE_IN_CATALOG_ORDER_V1: u8 = 0u8;
+
+// PhysicalAddressOperation tags (24 variants matching instructions.rs).
+public const ADDR_NONE: u8 = 0u8;
+public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 1u8;
+public const ADDR_SAVE_FLOATING_CONTROL: u8 = 2u8;
+public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 3u8;
+public const ADDR_LOAD_PACKED: u8 = 4u8;
+public const ADDR_STORE_PACKED: u8 = 5u8;
+public const ADDR_HOSTED_READ_BYTE: u8 = 6u8;
+public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 7u8;
+public const ADDR_STORE: u8 = 8u8;
+public const ADDR_ADDRESS_OFFSET: u8 = 9u8;
+public const ADDR_LOAD_SCALED_INDEX: u8 = 10u8;
+public const ADDR_LOAD8_INDEXED: u8 = 11u8;
+public const ADDR_LOAD_INDEXED: u8 = 12u8;
+public const ADDR_STORE_INDEXED: u8 = 13u8;
+public const ADDR_COMPARE_MEM_I64: u8 = 14u8;
+public const ADDR_COMPARE_MEM_I64_IMM: u8 = 15u8;
+public const ADDR_ADD_MEM_I64: u8 = 16u8;
+public const ADDR_LOAD64: u8 = 17u8;
+public const ADDR_LOAD8: u8 = 18u8;
+public const ADDR_LOAD16: u8 = 19u8;
+public const ADDR_LOAD32: u8 = 20u8;
+public const ADDR_STORE64: u8 = 21u8;
+public const ADDR_LOAD_FRAME: u8 = 22u8;
+public const ADDR_STORE_FRAME: u8 = 23u8;
+public const ADDR_FRAME_ADDRESS: u8 = 24u8;
+
+public data PhysicalAddressOperation [copy] {
+    kind: u8;
+    base_operand: u16;
+    index_operand: u16;
+    slot: u32;
+    byte_offset_u32: u32;
+    byte_offset_i32: i32;
+    byte_size: u8;
+    scale: u8;
+    element_bytes: u16;
+    mem_on_left: bool;
+    form_or_width: u8;
+    contract: [u8; 32];
+}
+
+public data PostAllocationMachineInstruction [copy] {
+    instruction_id: u32;
+    alternative_index: u32;
+    operands_range: |rv|::SliceRange;
+    address: PhysicalAddressOperation;
+    implicit_unit_uses: |rv|::RegisterUnitList6;
+    implicit_unit_defs: |rv|::RegisterUnitList6;
+    implicit_unit_clobbers: |rv|::RegisterUnitList6;
+    unit_uses: |rv|::RegisterUnitList6;
+    unit_defs: |rv|::RegisterUnitList6;
+    unit_clobbers: |rv|::RegisterUnitList6;
+}
+
+public data PostAllocationMachineBlock [copy] {
+    block_id: u32;
+    instructions_range: |rv|::SliceRange;
+}
+
+public data PostAllocationMachineFunction [copy] {
+    machine_id: u64;
+    local_storage_slot_count: u32;
+    outgoing_argument_count: u32;
+    blocks_range: |rv|::SliceRange;
+}
+
+public data PostAllocationMachinePhaseReceipt [copy] {
+    complete_selection: [u8; 32];
+    phase_selections: [u8; 32];
+}
+
+public data OptFootprintIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine find_operand_footprint(
+    inst: @PostAllocationMachineInstruction,
+    operand_pool: @[|op|::PhysicalOperandFootprint],
+    operand: u16
+) -> OptFootprintIndex
+    terminates?
+{
+    let r: |rv|::SliceRange = inst.operands_range;
+    match r.start <= r.end && r.end <= operand_pool.length {
+        true -> scan(operand_pool, r.start, r.end, operand),
+        _ -> OptFootprintIndex { found: false, index: 0u64 }
+    }
+
+    machine scan(
+        pool: @[|op|::PhysicalOperandFootprint],
+        i: u64,
+        end: u64,
+        target: u16
+    ) -> OptFootprintIndex
+        requires i <= end && end <= pool.length
+        terminates?
+    {
+        match i < end {
+            false -> OptFootprintIndex { found: false, index: 0u64 },
+            _ ->
+                match pool[i].operand == target {
+                    true -> OptFootprintIndex { found: true, index: i },
+                    _ -> scan(pool, i + 1u64, end, target)
+                }
+        }
+    }
+}
+
+public machine count_function_instructions(
+    blocks: @[PostAllocationMachineBlock],
+    blocks_range: |rv|::SliceRange
+) -> u64
+    terminates?
+{
+    match blocks_range.start <= blocks_range.end && blocks_range.end <= blocks.length {
+        true -> sum_loop(blocks, blocks_range.start, blocks_range.end, 0u64),
+        _ -> 0u64
+    }
+
+    machine sum_loop(
+        blocks: @[PostAllocationMachineBlock],
+        i: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires i <= end && end <=
+        blocks.length
+        terminates?
+    {
+        match i < end {
+            false -> acc,
+            _ -> {
+                let ir: |rv|::SliceRange = blocks[i].instructions_range;
+                let len: u64 = match ir.start <= ir.end {
+                    true -> ir.end - ir.start,
+                    _ -> 0u64
+                };
+                match len <= 18446744073709551615u64 - acc {
+                    true -> sum_loop(blocks, i + 1u64, end, acc + len),
+                    _ -> 18446744073709551615u64
+                }
+            }
+        }
+    }
+}

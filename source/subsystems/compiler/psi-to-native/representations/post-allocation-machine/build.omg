@@ -1,0 +1,12 @@
+use {omega}/build/dependency.omg;
+use post_allocation_machine_test.omg as pamt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "post_allocation_machine" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/register-model" }));
+    _ = builder.tests.group::<|pamt|::PostAllocationMachineTests::run, |pamt|::with_pam_bufs>();
+}

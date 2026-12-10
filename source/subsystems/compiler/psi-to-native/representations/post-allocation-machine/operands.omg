@@ -1,0 +1,27 @@
+// Physical register storage, read/write unit footprints, and instruction-qualified
+// physical dependency reads.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/src/operands.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+
+public data QualifiedPhysicalRead [copy] {
+    source_instruction: u32;
+    operand: u16;
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+    units: |rv|::RegisterUnitList6;
+}
+
+public data PhysicalOperandFootprint [copy] {
+    operand: u16;
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+    access: u8;
+    storage_units: |rv|::RegisterUnitList6;
+    read_units: |rv|::RegisterUnitList6;
+    write_units: |rv|::RegisterUnitList6;
+    has_write_semantics: bool;
+    write_semantics: u8;
+}
