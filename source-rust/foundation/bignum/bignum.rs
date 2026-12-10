@@ -14,8 +14,8 @@ mod magnitudes;
 mod tests;
 
 use magnitudes::{
-    add_magnitudes, cmp_magnitudes, div_rem_magnitudes, mul_magnitudes, mul_magnitudes_by_u64,
-    short_div_rem, sub_magnitudes,
+    add_magnitudes, cmp_magnitudes, div_rem_magnitudes, mul_add_u64_in_place, mul_magnitudes,
+    short_div_rem_in_place, sub_magnitudes,
 };
 use std::cmp::Ordering;
 use std::fmt;
@@ -41,6 +41,10 @@ impl BigInt {
 
     pub fn is_zero(&self) -> bool {
         self.magnitude.is_empty()
+    }
+
+    pub fn is_one(&self) -> bool {
+        !self.negative && self.magnitude.as_slice() == [1]
     }
 
     pub fn is_negative(&self) -> bool {
@@ -274,30 +278,49 @@ impl BigInt {
     }
 
     pub fn add(&self, other: &Self) -> Self {
-        if self.negative == other.negative {
-            return Self {
-                negative: self.negative,
-                magnitude: add_magnitudes(&self.magnitude, &other.magnitude),
-            }
-            .normalized();
-        }
-        match cmp_magnitudes(&self.magnitude, &other.magnitude) {
-            Ordering::Equal => Self::zero(),
-            Ordering::Greater => Self {
-                negative: self.negative,
-                magnitude: sub_magnitudes(&self.magnitude, &other.magnitude),
-            }
-            .normalized(),
-            Ordering::Less => Self {
-                negative: other.negative,
-                magnitude: sub_magnitudes(&other.magnitude, &self.magnitude),
-            }
-            .normalized(),
-        }
+        Self::add_signed(
+            self.negative,
+            &self.magnitude,
+            other.negative,
+            &other.magnitude,
+        )
     }
 
     pub fn sub(&self, other: &Self) -> Self {
-        self.add(&other.negate())
+        Self::add_signed(
+            self.negative,
+            &self.magnitude,
+            !other.negative && !other.is_zero(),
+            &other.magnitude,
+        )
+    }
+
+    fn add_signed(
+        left_negative: bool,
+        left_magnitude: &[u64],
+        right_negative: bool,
+        right_magnitude: &[u64],
+    ) -> Self {
+        if left_negative == right_negative {
+            return Self {
+                negative: left_negative,
+                magnitude: add_magnitudes(left_magnitude, right_magnitude),
+            }
+            .normalized();
+        }
+        match cmp_magnitudes(left_magnitude, right_magnitude) {
+            Ordering::Equal => Self::zero(),
+            Ordering::Greater => Self {
+                negative: left_negative,
+                magnitude: sub_magnitudes(left_magnitude, right_magnitude),
+            }
+            .normalized(),
+            Ordering::Less => Self {
+                negative: right_negative,
+                magnitude: sub_magnitudes(right_magnitude, left_magnitude),
+            }
+            .normalized(),
+        }
     }
 
     pub fn mul(&self, other: &Self) -> Self {
@@ -386,24 +409,45 @@ impl BigInt {
     }
 
     pub fn gcd(&self, other: &Self) -> Self {
+        if self.is_zero() {
+            return other.abs();
+        }
+        if other.is_zero() {
+            return self.abs();
+        }
+        if self.magnitude.len() == 1 && other.magnitude.len() == 1 {
+            let mut x = self.magnitude[0];
+            let mut y = other.magnitude[0];
+            while y != 0 {
+                let rem = x % y;
+                x = y;
+                y = rem;
+            }
+            return Self::from_u64(x);
+        }
+        if let Some(bits) = other.power_of_two_exponent() {
+            return Self::from_u64(1).shl_bits(bits.min(self.trailing_zero_bits()));
+        }
+        if let Some(bits) = self.power_of_two_exponent() {
+            return Self::from_u64(1).shl_bits(bits.min(other.trailing_zero_bits()));
+        }
         let mut a = self.abs();
         let mut b = other.abs();
-        if a.is_zero() {
-            return b;
-        }
-        if b.is_zero() {
-            return a;
-        }
-        if let Some(bits) = b.power_of_two_exponent() {
-            return Self::from_u64(1).shl_bits(bits.min(a.trailing_zero_bits()));
-        }
-        if let Some(bits) = a.power_of_two_exponent() {
-            return Self::from_u64(1).shl_bits(bits.min(b.trailing_zero_bits()));
-        }
         while !b.is_zero() {
-            let (_, remainder) = a.div_rem(&b).expect("b is nonzero");
+            if a.magnitude.len() == 1 && b.magnitude.len() == 1 {
+                let mut x = a.magnitude[0];
+                let mut y = b.magnitude[0];
+                while y != 0 {
+                    let rem = x % y;
+                    x = y;
+                    y = rem;
+                }
+                return Self::from_u64(x);
+            }
+            let (_, mut remainder) = a.div_rem(&b).expect("b is nonzero");
+            remainder.negative = false;
             a = b;
-            b = remainder.abs();
+            b = remainder;
         }
         a
     }
@@ -422,8 +466,7 @@ impl BigInt {
         let mut magnitude: Vec<u64> = Vec::new();
         for character in digits.chars() {
             let digit = character.to_digit(base)?;
-            magnitude = mul_magnitudes_by_u64(&magnitude, u64::from(base));
-            magnitude = add_magnitudes(&magnitude, &[u64::from(digit)]);
+            mul_add_u64_in_place(&mut magnitude, u64::from(base), u64::from(digit));
         }
         Some(
             Self {
@@ -442,11 +485,17 @@ impl BigInt {
         if digits.is_empty() {
             return None;
         }
-        let mut magnitude: Vec<u64> = Vec::new();
-        for chunk in DecimalChunks::new(digits) {
-            let (chunk_value, chunk_scale) = chunk?;
-            magnitude = mul_magnitudes_by_u64(&magnitude, chunk_scale);
-            magnitude = add_magnitudes(&magnitude, &[chunk_value]);
+        Self::from_decimal_parts(negative, digits, "")
+    }
+
+    fn from_decimal_parts(negative: bool, whole: &str, fraction: &str) -> Option<Self> {
+        let total_digits = whole.len() + fraction.len();
+        let mut magnitude: Vec<u64> = Vec::with_capacity((total_digits / 19) + 1);
+        for digits in [whole, fraction] {
+            for chunk in DecimalChunks::new(digits) {
+                let (chunk_value, chunk_scale) = chunk?;
+                mul_add_u64_in_place(&mut magnitude, chunk_scale, chunk_value);
+            }
         }
         Some(
             Self {
@@ -545,12 +594,11 @@ impl fmt::Display for BigInt {
             formatter.write_str("-")?;
         }
         const CHUNK: u64 = 10_000_000_000_000_000_000;
-        let mut chunks: Vec<u64> = Vec::new();
+        let mut chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
         let mut magnitude = self.magnitude.clone();
         while !magnitude.is_empty() {
-            let (quotient, remainder) = short_div_rem(&magnitude, CHUNK);
+            let remainder = short_div_rem_in_place(&mut magnitude, CHUNK);
             chunks.push(remainder);
-            magnitude = quotient;
         }
         let mut chunks = chunks.into_iter().rev();
         if let Some(leading) = chunks.next() {
@@ -629,16 +677,17 @@ impl BigRational {
             fractional_scale,
             places,
         } = DecimalParts::parse(text)?;
-        let digits = format!("{whole}{fraction}");
-        let mut numerator = BigInt::from_decimal_str(&digits)?;
+        let mut numerator = BigInt::from_decimal_parts(false, whole, fraction)?;
         let denominator = if fractional_scale {
             pow10(places)
         } else {
-            numerator = numerator.mul(&pow10(places));
+            if places != 0 {
+                numerator = numerator.mul(&pow10(places));
+            }
             BigInt::from_u64(1)
         };
-        if negative {
-            numerator = numerator.negate();
+        if negative && !numerator.is_zero() {
+            numerator.negative = true;
         }
         let mut value = Self::new(numerator, denominator)?;
         value.negative_zero = negative && value.numerator.is_zero();
@@ -714,7 +763,7 @@ impl BigRational {
     }
 
     pub fn to_integer_exact(&self) -> Option<BigInt> {
-        (self.denominator == BigInt::from_u64(1)).then(|| self.numerator.clone())
+        self.denominator.is_one().then(|| self.numerator.clone())
     }
 
     pub fn truncate_to_integer(&self) -> BigInt {
@@ -729,7 +778,7 @@ impl BigRational {
         if result.numerator.is_zero() {
             result.negative_zero = !result.negative_zero;
         } else {
-            result.numerator = result.numerator.negate();
+            result.numerator.negative = !result.numerator.negative;
         }
         result
     }
@@ -755,15 +804,27 @@ impl BigRational {
             return None;
         }
         if denominator.is_negative() {
-            numerator = numerator.negate();
-            denominator = denominator.negate();
+            if !numerator.is_zero() {
+                numerator.negative = !numerator.negative;
+            }
+            denominator.negative = false;
         }
         if numerator.is_zero() {
             return Some(Self::zero());
         }
+        if denominator.is_one() {
+            return Some(Self {
+                numerator,
+                denominator,
+                negative_zero: false,
+            });
+        }
         let gcd = numerator.gcd(&denominator);
-        let numerator = numerator.div_rem(&gcd)?.0;
-        let denominator = denominator.div_rem(&gcd)?.0;
+        let (numerator, denominator) = if gcd.is_one() {
+            (numerator, denominator)
+        } else {
+            (numerator.div_rem(&gcd)?.0, denominator.div_rem(&gcd)?.0)
+        };
         Some(Self {
             numerator,
             denominator,
@@ -862,7 +923,7 @@ impl fmt::Display for BigRational {
             return formatter.write_str("0");
         }
         write!(formatter, "{}", self.numerator)?;
-        if self.denominator != BigInt::from_u64(1) {
+        if !self.denominator.is_one() {
             write!(formatter, "/{}", self.denominator)?;
         }
         Ok(())

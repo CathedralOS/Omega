@@ -1,3 +1,8 @@
-machine build(builder: @mutable BuildPlan) {
+use bignum_test.omg as bn_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "omega_bignum" };
+    _ = builder.tests.group::<|bn_test|::BignumTests::run, |bn_test|::with_bignum_bufs>();
 }
