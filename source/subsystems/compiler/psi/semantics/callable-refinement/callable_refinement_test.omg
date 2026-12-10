@@ -1,0 +1,333 @@
+use callable_refinement.omg as cr;
+
+public trait CallableRefinementTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_substitutions_normalization_and_goals()
+    satisfies CallableRefinementTests::run
+    crashes? Trap
+{
+    let req_order: [u64; 2] = [0u64, 1u64];
+    let sel_order: [u64; 2] = [0u64, 1u64];
+    let req_scalars: [|cr|::ScalarFormal; 2] = [
+        |cr|::ScalarFormal { id: 10u64, scalar_type: 1u64 },
+        |cr|::ScalarFormal { id: 20u64, scalar_type: 2u64 }
+    ];
+    let sel_scalars: [|cr|::ScalarFormal; 2] = [
+        |cr|::ScalarFormal { id: 30u64, scalar_type: 1u64 },
+        |cr|::ScalarFormal { id: 15u64, scalar_type: 2u64 }
+    ];
+    let req_erased: [|cr|::ScalarFormal; 1] = [|cr|::ScalarFormal { id: 40u64, scalar_type: 3u64 }];
+    let sel_erased: [|cr|::ScalarFormal; 1] = [|cr|::ScalarFormal { id: 25u64, scalar_type: 3u64 }];
+    let req_proofs: [u64; 1] = [7u64];
+    let sel_proofs: [u64; 1] = [7u64];
+    let req_structs: [|cr|::StructuralFormal; 1] = [|cr|::StructuralFormal { position: 1u64, place: 100u64, structural_type: 5u64, access: 1u64, multiplicity: 1u64 }];
+    let sel_structs: [|cr|::StructuralFormal; 1] = [|cr|::StructuralFormal { position: 1u64, place: 200u64, structural_type: 5u64, access: 1u64, multiplicity: 1u64 }];
+    let req_res: |cr|::ResultShape = |cr|::ResultShape {
+        kind: |cr|::RESULT_SCALAR,
+        id_or_place: 50u64,
+        type_id: 1u64,
+        multiplicity: 0u64
+    };
+    let sel_res: |cr|::ResultShape = |cr|::ResultShape {
+        kind: |cr|::RESULT_SCALAR,
+        id_or_place: 22u64,
+        type_id: 1u64,
+        multiplicity: 0u64
+    };
+    mutable out_values: [|cr|::IdPair; 4] = [
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 }
+    ];
+    mutable out_places: [|cr|::IdPair; 2] = [
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 }
+    ];
+    let sr: |cr|::SubstBuildResult = |cr|::build_refinement_substitutions(
+        |cr|::CRASH_POLICY_CLOSED,
+        |cr|::CRASH_POLICY_CLOSED,
+        @req_order[..],
+        @sel_order[..],
+        @req_scalars[..],
+        @sel_scalars[..],
+        @req_erased[..],
+        @sel_erased[..],
+        @req_proofs[..],
+        @sel_proofs[..],
+        @req_structs[..],
+        @sel_structs[..],
+        req_res,
+        sel_res,
+        @mutable out_values[..],
+        @mutable out_places[..]
+    );
+    require_true(sr.status == |cr|::ERR_OK);
+    require_true(sr.value_count == 4u64);
+    require_true(sr.place_count == 1u64);
+    require_true(|cr|::lookup_mapped_id(@out_values[..], sr.value_count, 15u64) == 20u64);
+    require_true(|cr|::lookup_mapped_id(@out_values[..], sr.value_count, 22u64) == 50u64);
+    require_true(|cr|::lookup_mapped_id(@out_values[..], sr.value_count, 30u64) == 10u64);
+    require_true(|cr|::lookup_mapped_id(@out_places[..], sr.place_count, 200u64) == 100u64);
+
+    // Reject scalar result aliasing an input scalar formal.
+    let bad_sel_res: |cr|::ResultShape = |cr|::ResultShape {
+        kind: |cr|::RESULT_SCALAR,
+        id_or_place: 15u64,
+        type_id: 1u64,
+        multiplicity: 0u64
+    };
+    let sr_alias: |cr|::SubstBuildResult = |cr|::build_refinement_substitutions(
+        |cr|::CRASH_POLICY_CLOSED,
+        |cr|::CRASH_POLICY_CLOSED,
+        @req_order[..],
+        @sel_order[..],
+        @req_scalars[..],
+        @sel_scalars[..],
+        @req_erased[..],
+        @sel_erased[..],
+        @req_proofs[..],
+        @sel_proofs[..],
+        @req_structs[..],
+        @sel_structs[..],
+        req_res,
+        bad_sel_res,
+        @mutable out_values[..],
+        @mutable out_places[..]
+    );
+    require_true(sr_alias.status == |cr|::ERR_RESULT_ALIAS_OR_TYPE);
+
+    // Reject open selected crash policy when required is closed.
+    let sr_open: |cr|::SubstBuildResult = |cr|::build_refinement_substitutions(
+        |cr|::CRASH_POLICY_CLOSED,
+        |cr|::CRASH_POLICY_OPEN,
+        @req_order[..],
+        @sel_order[..],
+        @req_scalars[..],
+        @sel_scalars[..],
+        @req_erased[..],
+        @sel_erased[..],
+        @req_proofs[..],
+        @sel_proofs[..],
+        @req_structs[..],
+        @sel_structs[..],
+        req_res,
+        sel_res,
+        @mutable out_values[..],
+        @mutable out_places[..]
+    );
+    require_true(sr_open.status == |cr|::ERR_OPEN_CRASH_CONTRACT);
+
+    // 2. Connective normalization: sort + dedup + 0/1/N collapse.
+    let raw: [u64; 4] = [9u64, 3u64, 9u64, 1u64];
+    mutable norm_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let nr: |cr|::NormResult = |cr|::normalize_connective(@raw[..], 4u64, true, @mutable norm_buf[..]);
+    require_true(nr.kind == |cr|::NORM_CONJUNCTION);
+    require_true(nr.count == 3u64);
+    require_true(norm_buf[0u64] == 1u64 && norm_buf[1u64] == 3u64 && norm_buf[2u64] == 9u64);
+
+    let dup_single: [u64; 2] = [7u64, 7u64];
+    let nr1: |cr|::NormResult = |cr|::normalize_connective(@dup_single[..], 2u64, false, @mutable norm_buf[..]);
+    require_true(nr1.kind == |cr|::NORM_SINGLE && nr1.count == 1u64 && norm_buf[0u64] == 7u64);
+
+    let nr0: |cr|::NormResult = |cr|::normalize_connective(@raw[..], 0u64, false, @mutable norm_buf[..]);
+    require_true(nr0.kind == |cr|::NORM_FALSEHOOD && nr0.count == 0u64);
+
+    // 3. Goal coordinate assembly, crash cause dedup, ordering, and duplicate rejection.
+    let guards: [u64; 2] = [5u64, 2u64];
+    let gpos: [u64; 2] = [1u64, 0u64];
+    let causes: [u64; 3] = [8u64, 4u64, 8u64];
+    mutable scratch_causes: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable goals: [|cr|::GoalKey; 8] = [
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 },
+        |cr|::GoalKey { kind: 0u64, guard_or_cause: 0u64, position: 0u64 }
+    ];
+    let gr: |cr|::PairBuildResult = |cr|::collect_refinement_goal_keys(
+        @guards[..],
+        @gpos[..],
+        @causes[..],
+        |cr|::CRASH_POLICY_CLOSED,
+        @mutable scratch_causes[..],
+        @mutable goals[..]
+    );
+    require_true(gr.status == |cr|::ERR_OK);
+    require_true(gr.count == 6u64);
+    require_true(goals[0u64].kind == |cr|::GOAL_INPUT);
+    require_true(goals[1u64].kind == |cr|::GOAL_NORMAL_OUTPUT);
+    require_true(goals[2u64].kind == |cr|::GOAL_GUARDED_OUTPUT && goals[2u64].guard_or_cause == 2u64);
+    require_true(goals[3u64].kind == |cr|::GOAL_GUARDED_OUTPUT && goals[3u64].guard_or_cause == 5u64);
+    require_true(goals[4u64].kind == |cr|::GOAL_CRASH && goals[4u64].guard_or_cause == 4u64);
+    require_true(goals[5u64].kind == |cr|::GOAL_CRASH && goals[5u64].guard_or_cause == 8u64);
+
+    // Duplicate guarded output coordinate rejected.
+    let dup_guards: [u64; 2] = [5u64, 5u64];
+    let dup_gpos: [u64; 2] = [1u64, 1u64];
+    let gr_dup: |cr|::PairBuildResult = |cr|::collect_refinement_goal_keys(
+        @dup_guards[..],
+        @dup_gpos[..],
+        @causes[..],
+        |cr|::CRASH_POLICY_OPEN,
+        @mutable scratch_causes[..],
+        @mutable goals[..]
+    );
+    require_true(gr_dup.status == |cr|::ERR_DUPLICATE_GOAL_COORDINATE);
+}
+
+public machine test_evidence_correspondence_and_roster()
+    satisfies CallableRefinementTests::run
+    crashes? Trap
+{
+    let decls: [|cr|::PropDeclaration; 1] = [|cr|::PropDeclaration { id: 1u64, body_hash: 999u64 }];
+    let terms: [|cr|::EvidenceTerm; 2] = [
+        |cr|::EvidenceTerm { id: 10u64, interface_hash: 55u64, proposition_id: 100u64 },
+        |cr|::EvidenceTerm { id: 20u64, interface_hash: 55u64, proposition_id: 200u64 }
+    ];
+    let apps: [|cr|::PropApplication; 2] = [
+        |cr|::PropApplication {
+            id: 100u64,
+            declaration_id: 1u64,
+            binder_hash: 77u64,
+            has_interface: true,
+            interface_hash: 55u64,
+            arg_start: 0u64,
+            arg_len: 2u64
+        },
+        |cr|::PropApplication {
+            id: 200u64,
+            declaration_id: 1u64,
+            binder_hash: 77u64,
+            has_interface: true,
+            interface_hash: 55u64,
+            arg_start: 2u64,
+            arg_len: 2u64
+        }
+    ];
+    let app_args: [u64; 4] = [42u64, 1001u64, 42u64, 2002u64];
+    let subjects: [|cr|::EvidenceSubject; 4] = [
+        |cr|::EvidenceSubject { kind: |cr|::SUBJECT_CLOSED, position: 0u64, tag_hash: 1u64 },
+        |cr|::EvidenceSubject {
+            kind: |cr|::SUBJECT_POSITIONAL,
+            position: 1u64,
+            tag_hash: 2u64
+        },
+        |cr|::EvidenceSubject { kind: |cr|::SUBJECT_CLOSED, position: 0u64, tag_hash: 1u64 },
+        |cr|::EvidenceSubject {
+            kind: |cr|::SUBJECT_POSITIONAL,
+            position: 1u64,
+            tag_hash: 2u64
+        }
+    ];
+    let lanes: [|cr|::EvidenceLane; 2] = [
+        |cr|::EvidenceLane {
+            owner_kind: 1u64,
+            owner_id: 7u64,
+            lane_kind: |cr|::LANE_ENSURES,
+            position: 0u64,
+            term_id: 10u64,
+            has_output_field: true,
+            output_field_position: 0u64,
+            subject_start: 0u64,
+            subject_len: 2u64
+        },
+        |cr|::EvidenceLane {
+            owner_kind: 2u64,
+            owner_id: 8u64,
+            lane_kind: |cr|::LANE_ENSURES,
+            position: 0u64,
+            term_id: 20u64,
+            has_output_field: true,
+            output_field_position: 0u64,
+            subject_start: 2u64,
+            subject_len: 2u64
+        }
+    ];
+
+    // Evidence correspondence maps selected prop 200 -> required prop 100.
+    mutable atoms: [|cr|::IdPair; 4] = [
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 },
+        |cr|::IdPair { source: 0u64, target: 0u64 }
+    ];
+    let corr: |cr|::PairBuildResult = |cr|::build_evidence_correspondence(
+        @terms[..],
+        @apps[..],
+        @subjects[..],
+        @app_args[..],
+        @lanes[..],
+        1u64,
+        7u64,
+        2u64,
+        8u64,
+        @mutable atoms[..]
+    );
+    require_true(corr.status == |cr|::ERR_OK);
+    require_true(corr.count == 1u64);
+    require_true(|cr|::lookup_mapped_id(@atoms[..], corr.count, 200u64) == 100u64);
+
+    // Closed argument mismatch breaks meaning equivalence.
+    let bad_args: [u64; 4] = [42u64, 1001u64, 99u64, 2002u64];
+    let sm_diff: |cr|::SameMeaningResult = |cr|::same_evidence_meaning(@terms[..], @apps[..], @subjects[..], @bad_args[..], lanes[0u64], lanes[1u64]);
+    require_true(sm_diff.status == |cr|::ERR_OK && !sm_diff.same);
+
+    // Runtime callable evidence roster validation (valid + bad ensures obligation order).
+    let ensures_ok: [u64; 2] = [10u64, 20u64];
+    let ensures_bad: [u64; 2] = [20u64, 20u64];
+    let expected: [|cr|::ExpectedEvidenceLane; 1] = [|cr|::ExpectedEvidenceLane { lane_kind: |cr|::LANE_ENSURES, position: 0u64, term_id: 10u64, term_interface_hash: 55u64, term_proposition_id: 100u64, app_id: 100u64, app_declaration_id: 1u64, app_binder_hash: 77u64, app_has_interface: true, app_interface_hash: 55u64, app_arg_len: 2u64, decl_id: 1u64, decl_body_hash: 999u64, subject_start: 0u64, subject_len: 2u64 }];
+    mutable scratch_lanes: [|cr|::EvidenceLane; 2] = [lanes[0u64], lanes[0u64]];
+    let r_ok: u64 = |cr|::validate_contract_evidence_roster(
+        7u64,
+        1u64,
+        @ensures_ok[..],
+        @expected[..],
+        @decls[..],
+        @apps[..],
+        @terms[..],
+        @subjects[..],
+        @lanes[..],
+        @mutable scratch_lanes[..]
+    );
+    require_true(r_ok == |cr|::ERR_OK);
+
+    let r_bad_ord: u64 = |cr|::validate_contract_evidence_roster(
+        7u64,
+        1u64,
+        @ensures_bad[..],
+        @expected[..],
+        @decls[..],
+        @apps[..],
+        @terms[..],
+        @subjects[..],
+        @lanes[..],
+        @mutable scratch_lanes[..]
+    );
+    require_true(r_bad_ord == |cr|::ERR_OBLIGATION_ORDER);
+}

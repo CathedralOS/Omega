@@ -31,8 +31,10 @@ pub struct CallableRefinementGoal {
 
 pub(crate) fn conjunction(values: impl IntoIterator<Item = Proposition>) -> Proposition {
     let mut values = values.into_iter().collect::<Vec<_>>();
-    values.sort();
-    values.dedup();
+    if values.len() > 1 && !values.windows(2).all(|pair| pair[0] < pair[1]) {
+        values.sort_unstable();
+        values.dedup();
+    }
     match values.len() {
         0 => Proposition::Truth,
         1 => values.pop().expect("one conjunct"),
@@ -42,8 +44,10 @@ pub(crate) fn conjunction(values: impl IntoIterator<Item = Proposition>) -> Prop
 
 fn disjunction(values: impl IntoIterator<Item = Proposition>) -> Proposition {
     let mut values = values.into_iter().collect::<Vec<_>>();
-    values.sort();
-    values.dedup();
+    if values.len() > 1 && !values.windows(2).all(|pair| pair[0] < pair[1]) {
+        values.sort_unstable();
+        values.dedup();
+    }
     match values.len() {
         0 => Proposition::Falsehood,
         1 => values.pop().expect("one disjunct"),
@@ -215,6 +219,7 @@ fn callable_result_refinements(
             .map_err(|detail| refuse(None, detail))?;
     }
     let mut roots = Vec::new();
+    let mut root_set = arena::IdSet::<MachineId>::new();
     for descriptor in &module.execution.callables.descriptors {
         let contract = module
             .execution
@@ -227,18 +232,18 @@ fn callable_result_refinements(
                 )
             })?;
         if contract.proof.result.structural().is_some_and(|result| {
-            terminal_psi::structural_type_has_borrowed_storage_by(
-                |id| module.structural_type(id),
-                result.structural_type,
-            )
-        }) {
+            rows.type_index()
+                .has_borrowed_storage(result.structural_type)
+        }) && root_set.insert(descriptor.machine)
+        {
             roots.push(descriptor.machine);
         }
     }
-    roots.sort_unstable();
-    roots.dedup();
     if roots.is_empty() {
         return Ok(());
+    }
+    if roots.len() > 1 {
+        roots.sort_unstable();
     }
     let graph = rows
         .closure(
@@ -254,7 +259,7 @@ fn callable_result_refinements(
         &graph,
     );
     for descriptor in &module.execution.callables.descriptors {
-        if roots.binary_search(&descriptor.machine).is_err() {
+        if !root_set.contains(descriptor.machine) {
             continue;
         }
         let body = module.machine(descriptor.machine).ok_or_else(|| {
@@ -382,6 +387,7 @@ pub fn contract_refinement_goals(
             + selected.proof.erased_scalar_formals.len()
             + usize::from(selected.result.scalar().is_some()),
     );
+    let mut values_strictly_increasing = true;
     for (source, target) in selected
         .scalar_parameters
         .iter()
@@ -397,6 +403,11 @@ pub fn contract_refinement_goals(
         if source.scalar_type != target.scalar_type {
             return Err("refinement scalar formal has another type or repeated identity");
         }
+        if let Some((previous, _)) = values.last()
+            && *previous >= source.id
+        {
+            values_strictly_increasing = false;
+        }
         values.push((
             source.id,
             ScalarTerm::Value {
@@ -405,13 +416,16 @@ pub fn contract_refinement_goals(
             },
         ));
     }
-    values.sort_unstable_by_key(|(id, _)| *id);
-    if values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("refinement scalar formal has another type or repeated identity");
+    if !values_strictly_increasing {
+        values.sort_unstable_by_key(|(id, _)| *id);
+        if values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("refinement scalar formal has another type or repeated identity");
+        }
     }
     let mut places = Vec::with_capacity(
         selected.structural_parameters.len() + usize::from(selected.result.structural().is_some()),
     );
+    let mut places_strictly_increasing = true;
     for (source, target) in selected
         .structural_parameters
         .iter()
@@ -424,6 +438,11 @@ pub fn contract_refinement_goals(
         {
             return Err("refinement structural formal has another carrier, access or identity");
         }
+        if let Some((previous, _)) = places.last()
+            && *previous >= source.place
+        {
+            places_strictly_increasing = false;
+        }
         places.push((
             source.place,
             (
@@ -432,9 +451,11 @@ pub fn contract_refinement_goals(
             ),
         ));
     }
-    places.sort_unstable_by_key(|(place, _)| *place);
-    if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("refinement structural formal has another carrier, access or identity");
+    if !places_strictly_increasing {
+        places.sort_unstable_by_key(|(place, _)| *place);
+        if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("refinement structural formal has another carrier, access or identity");
+        }
     }
     match (selected.result, required_result) {
         (TerminalMachineResult::Unit, TerminalMachineResult::Unit) => {}
@@ -469,18 +490,19 @@ pub fn contract_refinement_goals(
     crate::membership_facts::normal_membership_refinement(module, required, selected)?;
     let required_owner = required.evidence_owner;
     let selected_owner = selected.evidence_owner;
-    let required_lanes = module
-        .proofs
-        .evidence_contract_lanes
-        .iter()
-        .filter(|lane| Some(lane.owner) == required_owner)
-        .collect::<Vec<_>>();
-    let selected_lanes = module
-        .proofs
-        .evidence_contract_lanes
-        .iter()
-        .filter(|lane| Some(lane.owner) == selected_owner)
-        .collect::<Vec<_>>();
+    let mut required_lanes = Vec::new();
+    let mut selected_lanes = Vec::new();
+    if required_owner.is_some() || selected_owner.is_some() {
+        for lane in &module.proofs.evidence_contract_lanes {
+            let owner = Some(lane.owner);
+            if owner == required_owner {
+                required_lanes.push(lane);
+            }
+            if owner == selected_owner {
+                selected_lanes.push(lane);
+            }
+        }
+    }
     let mut atoms: Vec<(PropositionId, PropositionId)> = Vec::new();
     for source in &selected_lanes {
         for target in &required_lanes {
@@ -527,23 +549,25 @@ pub fn contract_refinement_goals(
         context.validate(proposition).map_err(
             |_| "selected refinement predicate escapes its exact formal/result namespace",
         )?;
-        Ok(remap_atoms(
-            &crate::substitution::substitute_proposition_structural_places_with(
-                &crate::substitution::substitute_proposition_values_with(proposition, &|id| {
-                    values
-                        .binary_search_by_key(&id, |(source, _)| *source)
-                        .ok()
-                        .map(|position| &values[position].1)
-                }),
-                &|place| {
-                    places
-                        .binary_search_by_key(&place, |(source, _)| *source)
-                        .ok()
-                        .map(|position| &places[position].1)
-                },
-            )?,
-            &atoms,
-        ))
+        let substituted = crate::substitution::substitute_proposition_structural_places_with(
+            &crate::substitution::substitute_proposition_values_with(proposition, &|id| {
+                values
+                    .binary_search_by_key(&id, |(source, _)| *source)
+                    .ok()
+                    .map(|position| &values[position].1)
+            }),
+            &|place| {
+                places
+                    .binary_search_by_key(&place, |(source, _)| *source)
+                    .ok()
+                    .map(|position| &places[position].1)
+            },
+        )?;
+        if atoms.is_empty() {
+            Ok(substituted)
+        } else {
+            Ok(remap_atoms(&substituted, &atoms))
+        }
     };
     let evidence =
         |lanes: &[&EvidenceContractLane], kind| -> Result<Vec<Proposition>, &'static str> {
@@ -636,8 +660,10 @@ pub fn contract_refinement_goals(
             .iter()
             .map(|bucket| bucket.cause)
             .collect::<Vec<_>>();
-        causes.sort();
-        causes.dedup();
+        if causes.len() > 1 {
+            causes.sort_unstable();
+            causes.dedup();
+        }
         for cause in causes {
             let guards = |routes: &[terminal_psi::CrashRouteBucket]| {
                 routes
@@ -756,11 +782,17 @@ pub fn descriptor_refinement_goals(
     if descriptor.refinement_obligations.len() != goals.len() {
         return Err("descriptor refinement IDs do not cover its complete contract");
     }
-    let mut ids = descriptor.refinement_obligations.clone();
-    ids.sort();
-    ids.dedup();
-    if ids.len() != goals.len() {
-        return Err("descriptor refinement repeats an obligation identity");
+    if !descriptor
+        .refinement_obligations
+        .windows(2)
+        .all(|pair| pair[0] < pair[1])
+    {
+        let mut ids = descriptor.refinement_obligations.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() != goals.len() {
+            return Err("descriptor refinement repeats an obligation identity");
+        }
     }
     Ok(descriptor
         .refinement_obligations
@@ -804,6 +836,19 @@ pub fn validate_descriptor_refinement_evidence(
     Ok(accepted)
 }
 
+fn matches_ensures_output_field(actual: Option<&str>, position: u32) -> bool {
+    let Some(text) = actual else {
+        return false;
+    };
+    let Some(digits) = text.strip_prefix('$') else {
+        return false;
+    };
+    if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) {
+        return false;
+    }
+    digits.parse::<u32>().ok() == Some(position)
+}
+
 /// The supplied lane table must rejoin the complete public contract exactly.
 /// All consumers, including retained native proof replay, use this operation.
 pub fn validate_callable_evidence_contracts_in(
@@ -813,6 +858,7 @@ pub fn validate_callable_evidence_contracts_in(
     terms: &[terminal_psi::EvidenceTermDeclaration],
     lanes: &[EvidenceContractLane],
 ) -> Result<(), &'static str> {
+    let mut actual = Vec::new();
     for contract in &catalog.contracts {
         // A normal guarantee's label is scoped to this header. The producer
         // assigns labels in declaration order, as it does for machine ensures.
@@ -824,16 +870,27 @@ pub fn validate_callable_evidence_contracts_in(
         {
             return Err("runtime callable guarantees are not in strict obligation order");
         }
-        let mut actual = lanes
-            .iter()
-            .filter(|lane| lane.owner == EvidenceCallableOwner::Runtime(contract.id))
-            .collect::<Vec<_>>();
-        actual.sort_by_key(|lane| (lane.kind, lane.position));
+        if lanes.is_empty() && contract.evidence_contract.is_empty() {
+            continue;
+        }
+        actual.clear();
+        actual.extend(
+            lanes
+                .iter()
+                .filter(|lane| lane.owner == EvidenceCallableOwner::Runtime(contract.id)),
+        );
         if actual.len() != contract.evidence_contract.len() {
             return Err("runtime callable evidence roster has missing or extra lanes");
         }
+        if actual.len() > 1 {
+            actual.sort_unstable_by_key(|lane| (lane.kind, lane.position));
+        }
         let mut previous: Option<(EvidenceContractLaneKind, u32)> = None;
-        for (expected, actual) in contract.evidence_contract.iter().zip(actual) {
+        for (expected, actual) in contract
+            .evidence_contract
+            .iter()
+            .zip(actual.iter().copied())
+        {
             let key = (expected.kind, expected.position);
             let next = match previous {
                 Some((kind, position)) if kind == expected.kind => position.checked_add(1),
@@ -845,11 +902,15 @@ pub fn validate_callable_evidence_contracts_in(
                 );
             }
             previous = Some(key);
-            let expected_field = (expected.kind == EvidenceContractLaneKind::Ensures)
-                .then(|| format!("${}", expected.position));
+            let output_field_matches = match expected.kind {
+                EvidenceContractLaneKind::Ensures => {
+                    matches_ensures_output_field(actual.output_field.as_deref(), expected.position)
+                }
+                EvidenceContractLaneKind::Requires => actual.output_field.is_none(),
+            };
             if (actual.kind, actual.position, actual.term)
                 != (expected.kind, expected.position, expected.term.id)
-                || actual.output_field != expected_field
+                || !output_field_matches
                 || actual.argument_subjects != expected.argument_subjects
                 || expected.term.proposition != expected.application.id
                 || expected.application.declaration != expected.declaration.id
