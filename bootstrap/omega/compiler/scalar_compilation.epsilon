@@ -9726,21 +9726,24 @@ machine OmegaScalarCompiler::pure_arguments(@mutable self, first: i32, count: i3
 }
 
 machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
-    transition self.call_effects.preserves(state_index, before, root, offset) {
-        1 -> binding(self.state_first_parameter(state_index), self.state_parameter_count(state_index))
-        _ -> return 0
+    let first: i32 = self.state_first_parameter(state_index);
+    let count: i32 = self.state_parameter_count(state_index);
+    transition (offset == 8) && (root >= first) && (root < first + count) &&
+        (((omega_slice_element(self.parameter_types[root]) > 0) &&
+          (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+         (self.parameter_types[root] / 100000 == 5)) {
+        true -> return 1
+        _ -> effects(first, count)
+    }
+    machine effects(first: i32, count: i32) {
+        transition self.call_effects.preserves(state_index, before, root, offset) {
+            1 -> binding(first, count)
+            _ -> return 0
+        }
     }
     machine binding(first: i32, count: i32) {
         transition (offset == 0) && (root >= first) && (root < first + count) &&
             (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1) {
-            true -> return 1
-            _ -> immutable_slice_length(first, count)
-        }
-    }
-    machine immutable_slice_length(first: i32, count: i32) {
-        transition (offset == 8) && (root >= first) && (root < first + count) &&
-            (omega_slice_element(self.parameter_types[root]) > 0) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> return 1
             _ -> next(0)
         }
