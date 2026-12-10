@@ -1,0 +1,879 @@
+// Bounded binary/named-text policy recovery framing and zero-allocation
+// `named-callable` / `boundary-operator-policy` coordinate matching.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/{encoding/recovery/policy/framing/{policy_recovery_accounting.rs,reader.rs,text.rs},record/contracts/expressions/operator_policy.rs}` 1:1.
+// Recovery status codes (`PackagePolicyRecoveryError`).
+public const REC_OK: u8 = 0u8;
+public const REC_ERR_INPUT_TOO_LARGE: u8 = 1u8;
+public const REC_ERR_FIELD_TOO_LARGE: u8 = 2u8;
+public const REC_ERR_ELEMENT_LIMIT: u8 = 3u8;
+public const REC_ERR_ALLOC_LIMIT: u8 = 4u8;
+public const REC_ERR_NESTING_LIMIT: u8 = 5u8;
+public const REC_ERR_UNEXPECTED_END: u8 = 6u8;
+public const REC_ERR_INVALID_TAG: u8 = 7u8;
+public const REC_ERR_INVALID_VALUE: u8 = 8u8;
+public const REC_ERR_LENGTH_OVERFLOW: u8 = 9u8;
+public const REC_ERR_TRAILING_BYTES: u8 = 10u8;
+
+// Nominal owner kinds (`PackageReviewNominalOwner`).
+public const OWNER_PACKAGE: u8 = 0u8;
+public const OWNER_TOOLCHAIN: u8 = 1u8;
+public const OWNER_UNRESOLVED: u8 = 2u8;
+
+public data PolicyRecoveryLimits [copy] {
+    maximum_bytes: u64;
+    maximum_field_bytes: u64;
+    maximum_sequence_elements: u64;
+    maximum_owned_bytes: u64;
+    maximum_depth: u64;
+}
+
+public data PolicyReader [copy] {
+    pos: u64;
+    len: u64;
+    remaining_elements: u64;
+    remaining_owned_bytes: u64;
+    depth: u64;
+    limits: PolicyRecoveryLimits;
+}
+
+public data ReaderInitResult [copy] {
+    status: u8;
+    reader: PolicyReader;
+}
+
+public data QuotedScanResult [copy] {
+    status: u8;
+    content_start: u64;
+    content_end: u64;
+    decoded_len: u64;
+    next_offset: u64;
+}
+
+public data ExtractDispatchResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+// Mirrors `framing/reader.rs::Reader::new`.
+public machine policy_reader_init(
+    input_len: u64,
+    limits: PolicyRecoveryLimits
+) -> ReaderInitResult
+    reaches none
+{
+    let empty: PolicyReader = PolicyReader {
+        pos: 0u64,
+        len: 0u64,
+        remaining_elements: 0u64,
+        remaining_owned_bytes: 0u64,
+        depth: 0u64,
+        limits: limits
+    };
+    match input_len > limits.maximum_bytes {
+        true -> ReaderInitResult { status: REC_ERR_INPUT_TOO_LARGE, reader: empty },
+        false ->
+            ReaderInitResult {
+                status: REC_OK,
+                reader: PolicyReader {
+                    pos: 0u64,
+                    len: input_len,
+                    remaining_elements: limits.maximum_sequence_elements,
+                    remaining_owned_bytes: limits.maximum_owned_bytes,
+                    depth: 0u64,
+                    limits: limits
+                }
+            }
+    }
+}
+
+public machine policy_reader_finish(
+    reader: PolicyReader
+) -> u8
+    reaches none
+{
+    match reader.pos == reader.len {
+        true -> REC_OK,
+        false -> REC_ERR_TRAILING_BYTES
+    }
+}
+
+data MulU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> MulU64
+    reaches none
+{
+    step(a, b, 0u64, 64u64)
+
+    machine step(
+        x: u64,
+        y: u64,
+        acc: u64,
+        rem_bits: u64
+    ) -> MulU64
+        terminates by rem_bits
+    {
+        transition y > 0u64 && rem_bits > 0u64 {
+            false -> MulU64 { ok: true, value: acc },
+            true -> {
+                let odd: bool = (y & 1u64) != 0u64;
+                let next_y: u64 = y >> 1u64;
+                match odd && x > 18446744073709551615u64 - acc {
+                    true -> MulU64 { ok: false, value: 0u64 },
+                    false -> {
+                        let next_acc: u64 = match odd {
+                            true -> acc + x,
+                            false -> acc
+                        };
+                        match next_y == 0u64 {
+                            true -> MulU64 { ok: true, value: next_acc },
+                            false ->
+                                match x > 18446744073709551615u64 - x {
+                                    true -> MulU64 { ok: false, value: 0u64 },
+                                    false -> step(x + x, next_y, next_acc, rem_bits - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `framing/reader.rs::Reader::sequence_buffer`: charges element count,
+// verifies `count * min_encoded_bytes <= remaining`, and charges owned storage.
+public machine policy_reader_charge_sequence(
+    reader: @mutable PolicyReader,
+    count: u64,
+    min_encoded_bytes: u64,
+    elem_owned_bytes: u64
+) -> u8
+    reaches none
+{
+    match count > reader.remaining_elements {
+        true -> REC_ERR_ELEMENT_LIMIT,
+        false -> {
+            let rem_bytes: u64 = match reader.pos <= reader.len {
+                true -> reader.len - reader.pos,
+                false -> 0u64
+            };
+            match min_encoded_bytes == 0u64 || count > rem_bytes / min_encoded_bytes {
+                true -> REC_ERR_UNEXPECTED_END,
+                false -> {
+                    let mul: MulU64 = checked_mul_u64(count, elem_owned_bytes);
+                    match !mul.ok {
+                        true -> REC_ERR_LENGTH_OVERFLOW,
+                        false ->
+                            match mul.value > reader.remaining_owned_bytes {
+                                true -> REC_ERR_ALLOC_LIMIT,
+                                false -> {
+                                    reader.remaining_elements = reader.remaining_elements - count;
+                                    reader.remaining_owned_bytes = reader.remaining_owned_bytes - mul.value;
+                                    REC_OK
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `framing/reader.rs::Reader::nested` entry guard.
+public machine policy_reader_enter_nested(
+    reader: @mutable PolicyReader
+) -> u8
+    reaches none
+{
+    match reader.depth >= reader.limits.maximum_depth {
+        true -> REC_ERR_NESTING_LIMIT,
+        false ->
+            match reader.remaining_elements == 0u64 {
+                true -> REC_ERR_ELEMENT_LIMIT,
+                false -> {
+                    reader.remaining_elements = reader.remaining_elements - 1u64;
+                    reader.depth = reader.depth + 1u64;
+                    REC_OK
+                }
+            }
+    }
+}
+
+public machine policy_reader_leave_nested(
+    reader: @mutable PolicyReader
+) -> u8
+    reaches none
+{
+    match reader.depth == 0u64 {
+        true -> REC_ERR_INVALID_VALUE,
+        false -> {
+            reader.depth = reader.depth - 1u64;
+            REC_OK
+        }
+    }
+}
+
+// Mirrors `framing/text.rs::nibble`: lowercase hex nibble `0-9`, `a-f`.
+// Returns `255` on invalid byte.
+public machine hex_nibble(
+    byte: u8
+) -> u8
+    reaches none
+{
+    match byte >= 48u8 && byte <= 57u8 {
+        true -> byte - 48u8,
+        false ->
+            match byte >= 97u8 && byte <= 102u8 {
+                true -> byte - 87u8,
+                false -> 255u8
+            }
+    }
+}
+
+// Mirrors `framing/text.rs::Tokens::quoted`: validates a quoted string with
+// `\"`, `\\`, and `\xHH` escapes and computes `decoded_len` in one single pass.
+public machine scan_quoted_field(
+    input: @[u8],
+    offset: u64
+) -> QuotedScanResult
+    reaches none
+{
+    let zero: QuotedScanResult = QuotedScanResult {
+        status: REC_ERR_INVALID_VALUE,
+        content_start: 0u64,
+        content_end: 0u64,
+        decoded_len: 0u64,
+        next_offset: offset
+    };
+    match offset <= input.length {
+        false -> zero,
+        true -> {
+            let start_ws: u64 = skip_ws(input, offset);
+            match start_ws < input.length && input[start_ws] == 34u8 {
+                false -> zero,
+                true -> scan_body(input, start_ws + 1u64, start_ws + 1u64, 0u64)
+            }
+        }
+    }
+
+    machine is_ws(
+        b: u8
+    ) -> bool {
+        b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+    }
+
+    machine skip_ws(
+        s: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length && is_ws(s[i]) {
+            false -> i,
+            true -> skip_ws(s, i + 1u64)
+        }
+    }
+
+    machine scan_body(
+        s: @[u8],
+        c_start: u64,
+        idx: u64,
+        dlen: u64
+    ) -> QuotedScanResult
+        requires idx <= s.length && dlen <= idx
+        terminates by s.length - idx
+    {
+        transition idx < s.length {
+            false -> QuotedScanResult {
+                    status: REC_ERR_UNEXPECTED_END,
+                    content_start: 0u64,
+                    content_end: 0u64,
+                    decoded_len: 0u64,
+                    next_offset: idx
+                },
+            true -> {
+                let b: u8 = s[idx];
+                match b == 34u8 {
+                    true -> QuotedScanResult {
+                            status: REC_OK,
+                            content_start: c_start,
+                            content_end: idx,
+                            decoded_len: dlen,
+                            next_offset: idx + 1u64
+                        },
+                    false ->
+                        match b == 92u8 {
+                            true ->
+                                match idx + 1u64 < s.length {
+                                    false ->
+                                        QuotedScanResult {
+                                            status: REC_ERR_UNEXPECTED_END,
+                                            content_start: 0u64,
+                                            content_end: 0u64,
+                                            decoded_len: 0u64,
+                                            next_offset: idx
+                                        },
+                                    true -> {
+                                        let i1: u64 = idx + 1u64;
+                                        let esc: u8 = s[i1];
+                                        match esc == 34u8 || esc == 92u8 {
+                                            true -> scan_body(s, c_start, i1 + 1u64, dlen + 1u64),
+                                            false ->
+                                                match esc == 120u8 {
+                                                    false ->
+                                                        QuotedScanResult {
+                                                            status: REC_ERR_INVALID_VALUE,
+                                                            content_start: 0u64,
+                                                            content_end: 0u64,
+                                                            decoded_len: 0u64,
+                                                            next_offset: idx
+                                                        },
+                                                    true -> {
+                                                        let i2: u64 = i1 + 1u64;
+                                                        match i2 < s.length {
+                                                            false ->
+                                                                QuotedScanResult {
+                                                                    status: REC_ERR_UNEXPECTED_END,
+                                                                    content_start: 0u64,
+                                                                    content_end: 0u64,
+                                                                    decoded_len: 0u64,
+                                                                    next_offset: idx
+                                                                },
+                                                            true -> {
+                                                                let i3: u64 = i2 + 1u64;
+                                                                match i3 < s.length {
+                                                                    false ->
+                                                                        QuotedScanResult {
+                                                                            status: REC_ERR_UNEXPECTED_END,
+                                                                            content_start: 0u64,
+                                                                            content_end: 0u64,
+                                                                            decoded_len: 0u64,
+                                                                            next_offset: idx
+                                                                        },
+                                                                    true ->
+                                                                        match hex_nibble(s[i2]) == 255u8 || hex_nibble(s[i3]) == 255u8 {
+                                                                            true ->
+                                                                                QuotedScanResult {
+                                                                                    status: REC_ERR_INVALID_VALUE,
+                                                                                    content_start: 0u64,
+                                                                                    content_end: 0u64,
+                                                                                    decoded_len: 0u64,
+                                                                                    next_offset: idx
+                                                                                },
+                                                                            false -> scan_body(s, c_start, i3 + 1u64, dlen + 1u64)
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                },
+                            false ->
+                                match b >= 32u8 && b <= 126u8 {
+                                    true -> scan_body(s, c_start, idx + 1u64, dlen + 1u64),
+                                    false ->
+                                        QuotedScanResult {
+                                            status: REC_ERR_INVALID_VALUE,
+                                            content_start: 0u64,
+                                            content_end: 0u64,
+                                            decoded_len: 0u64,
+                                            next_offset: idx
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `framing/text.rs::decoded`: unescapes a validated quoted payload into `out`.
+public machine decode_quoted_field(
+    encoded: @[u8],
+    out: @mutable [u8]
+) -> u64
+    reaches none
+{
+    decode_loop(encoded, out, 0u64, 0u64)
+
+    machine decode_loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        si: u64,
+        di: u64
+    ) -> u64
+        requires si <= src.length && di <= dst.length
+        terminates by src.length - si
+    {
+        transition si < src.length && di < dst.length {
+            false -> di,
+            true -> {
+                let b: u8 = src[si];
+                match b != 92u8 {
+                    true -> {
+                        dst[di] = b;
+                        decode_loop(src, dst, si + 1u64, di + 1u64)
+                    },
+                    false -> {
+                        let s1: u64 = si + 1u64;
+                        match s1 < src.length {
+                            false -> di,
+                            true -> {
+                                let esc: u8 = src[s1];
+                                match esc != 120u8 {
+                                    true -> {
+                                        dst[di] = esc;
+                                        decode_loop(src, dst, s1 + 1u64, di + 1u64)
+                                    },
+                                    false -> {
+                                        let s2: u64 = s1 + 1u64;
+                                        match s2 < src.length {
+                                            false -> di,
+                                            true -> {
+                                                let s3: u64 = s2 + 1u64;
+                                                match s3 < src.length {
+                                                    false -> di,
+                                                    true -> {
+                                                        let hi: u8 = hex_nibble(src[s2]);
+                                                        let lo: u8 = hex_nibble(src[s3]);
+                                                        match hi < 16u8 && lo < 16u8 {
+                                                            false -> di,
+                                                            true -> {
+                                                                dst[di] = (hi << 4u8) | lo;
+                                                                decode_loop(src, dst, s3 + 1u64, di + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const HEX_CHARS: [u8; 16] = "0123456789abcdef";
+const LIT_NAMED_CALLABLE: [u8; 15] = "named-callable(";
+const LIT_PATH_OPEN: [u8; 5] = "path(";
+const LIT_PARAMS_OPEN: [u8; 12] = ",parameters(";
+const LIT_RES_DISPATCH_OPEN: [u8; 17] = ",result-dispatch(";
+const LIT_NOMINAL_OPEN: [u8; 8] = "nominal(";
+const LIT_PKG_OWNER_OPEN: [u8; 17] = "package-owner(32:";
+const LIT_TOOLCHAIN_OWNER: [u8; 15] = "toolchain-owner";
+const LIT_UNRESOLVED_OWNER: [u8; 16] = "unresolved-owner";
+const LIT_CLOSE_PAREN: [u8; 1] = ")";
+const LIT_COMMA_PATH_OPEN: [u8; 6] = ",path(";
+const LIT_DOUBLE_CLOSE_PAREN: [u8; 2] = "))";
+
+data MatchPos [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+machine match_raw_bytes(
+    expected: @[u8],
+    pos: u64,
+    lit: @[u8]
+) -> MatchPos
+    reaches none
+{
+    step(expected, pos, lit, 0u64)
+
+    machine step(
+        exp: @[u8],
+        p: u64,
+        l: @[u8],
+        i: u64
+    ) -> MatchPos
+        requires i <= l.length
+        terminates by l.length - i
+    {
+        transition i < l.length {
+            false -> MatchPos { ok: true, pos: p },
+            true ->
+                match p < exp.length && exp[p] == l[i] {
+                    false -> MatchPos { ok: false, pos: p },
+                    true -> step(exp, p + 1u64, l, i + 1u64)
+                }
+        }
+    }
+}
+
+machine match_raw_byte(
+    expected: @[u8],
+    pos: u64,
+    b: u8
+) -> MatchPos
+    reaches none
+{
+    match pos < expected.length && expected[pos] == b {
+        true -> MatchPos { ok: true, pos: pos + 1u64 },
+        false -> MatchPos { ok: false, pos: pos }
+    }
+}
+
+// Matches `lit` against `expected[pos..]` with `\`, `(`, `)`, `,` backslash-escaped
+// (`EscapingWriter` over `MatchingWriter`).
+machine match_escaped_bytes(
+    expected: @[u8],
+    pos: u64,
+    lit: @[u8]
+) -> MatchPos
+    reaches none
+{
+    step(expected, pos, lit, 0u64)
+
+    machine is_special(
+        b: u8
+    ) -> bool {
+        b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8
+    }
+
+    machine step(
+        exp: @[u8],
+        p: u64,
+        l: @[u8],
+        i: u64
+    ) -> MatchPos
+        requires i <= l.length
+        terminates by l.length - i
+    {
+        transition i < l.length {
+            false -> MatchPos { ok: true, pos: p },
+            true -> {
+                let b: u8 = l[i];
+                match is_special(b) {
+                    true ->
+                        match p < exp.length && exp[p] == 92u8 {
+                            false -> MatchPos { ok: false, pos: p },
+                            true -> {
+                                let p1: u64 = p + 1u64;
+                                match p1 < exp.length && exp[p1] == b {
+                                    false -> MatchPos { ok: false, pos: p },
+                                    true -> step(exp, p1 + 1u64, l, i + 1u64)
+                                }
+                            }
+                        },
+                    false ->
+                        match p < exp.length && exp[p] == b {
+                            false -> MatchPos { ok: false, pos: p },
+                            true -> step(exp, p + 1u64, l, i + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Matches double-escaped bytes (an escaped `path(...)` nested inside an outer escaped atom).
+machine match_double_escaped_bytes(
+    expected: @[u8],
+    pos: u64,
+    lit: @[u8]
+) -> MatchPos
+    reaches none
+{
+    step(expected, pos, lit, 0u64)
+
+    machine is_special(
+        b: u8
+    ) -> bool {
+        b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8
+    }
+
+    machine step(
+        exp: @[u8],
+        p: u64,
+        l: @[u8],
+        i: u64
+    ) -> MatchPos
+        requires i <= l.length
+        terminates by l.length - i
+    {
+        transition i < l.length {
+            false -> MatchPos { ok: true, pos: p },
+            true -> {
+                let b: u8 = l[i];
+                match is_special(b) {
+                    true ->
+                        // Inner escaping emits `\` + `b`; outer escaping turns `\` -> `\\` and `b` -> `\b` => `\\\` + `b`.
+                        match p < exp.length && exp[p] == 92u8 {
+                            false -> MatchPos { ok: false, pos: p },
+                            true -> {
+                                let p1: u64 = p + 1u64;
+                                match p1 < exp.length && exp[p1] == 92u8 {
+                                    false -> MatchPos { ok: false, pos: p },
+                                    true -> {
+                                        let p2: u64 = p1 + 1u64;
+                                        match p2 < exp.length && exp[p2] == 92u8 {
+                                            false -> MatchPos { ok: false, pos: p },
+                                            true -> {
+                                                let p3: u64 = p2 + 1u64;
+                                                match p3 < exp.length && exp[p3] == b {
+                                                    false -> MatchPos { ok: false, pos: p },
+                                                    true -> step(exp, p3 + 1u64, l, i + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match p < exp.length && exp[p] == b {
+                            false -> MatchPos { ok: false, pos: p },
+                            true -> step(exp, p + 1u64, l, i + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine match_digest_hex(
+    expected: @[u8],
+    pos: u64,
+    digest: @[u8]
+) -> MatchPos
+    reaches none
+{
+    match digest.length != 32u64 {
+        true -> MatchPos { ok: false, pos: pos },
+        false -> step(expected, pos, digest, 0u64)
+    }
+
+    machine step(
+        exp: @[u8],
+        p: u64,
+        d: @[u8],
+        i: u64
+    ) -> MatchPos
+        requires i <= d.length
+        terminates by d.length - i
+    {
+        transition i < d.length {
+            false -> MatchPos { ok: true, pos: p },
+            true -> {
+                let b: u8 = d[i];
+                let hi: u64 = (b >> 4u8) as u64;
+                let lo: u64 = (b & 15u8) as u64;
+                match hi < 16u64 && lo < 16u64 && p < exp.length && exp[p] == HEX_CHARS[hi] {
+                    false -> MatchPos { ok: false, pos: p },
+                    true -> {
+                        let p1: u64 = p + 1u64;
+                        match p1 < exp.length && exp[p1] == HEX_CHARS[lo] {
+                            false -> MatchPos { ok: false, pos: p },
+                            true -> step(exp, p1 + 1u64, d, i + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Matches `named-callable(path(<escaped qualified nominal>),parameters(<escaped params>),result-dispatch(`.
+machine match_named_callable_prefix(
+    expected: @[u8],
+    owner_kind: u8,
+    owner_digest: @[u8],
+    path: @[u8],
+    params: @[u8]
+) -> MatchPos
+    reaches none
+{
+    let p0: MatchPos = match_raw_bytes(expected, 0u64, @LIT_NAMED_CALLABLE[..]);
+    match p0.ok {
+        false -> p0,
+        true -> {
+            let p1: MatchPos = match_raw_bytes(expected, p0.pos, @LIT_PATH_OPEN[..]);
+            match p1.ok {
+                false -> p1,
+                true -> {
+                    let p2: MatchPos = match_escaped_bytes(expected, p1.pos, @LIT_NOMINAL_OPEN[..]);
+                    match p2.ok {
+                        false -> p2,
+                        true -> {
+                            let p3: MatchPos = match owner_kind == OWNER_PACKAGE {
+                                true -> {
+                                    let q0: MatchPos = match_escaped_bytes(expected, p2.pos, @LIT_PKG_OWNER_OPEN[..]);
+                                    match q0.ok {
+                                        false -> q0,
+                                        true -> {
+                                            let q1: MatchPos = match_digest_hex(expected, q0.pos, owner_digest);
+                                            match q1.ok {
+                                                false -> q1,
+                                                true -> match_escaped_bytes(expected, q1.pos, @LIT_CLOSE_PAREN[..])
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match owner_kind == OWNER_TOOLCHAIN {
+                                        true -> match_escaped_bytes(expected, p2.pos, @LIT_TOOLCHAIN_OWNER[..]),
+                                        false -> match_escaped_bytes(expected, p2.pos, @LIT_UNRESOLVED_OWNER[..])
+                                    }
+                            };
+                            match p3.ok {
+                                false -> p3,
+                                true -> {
+                                    let p4: MatchPos = match_escaped_bytes(expected, p3.pos, @LIT_COMMA_PATH_OPEN[..]);
+                                    match p4.ok {
+                                        false -> p4,
+                                        true -> {
+                                            let p5: MatchPos = match_double_escaped_bytes(expected, p4.pos, path);
+                                            match p5.ok {
+                                                false -> p5,
+                                                true -> {
+                                                    let p6: MatchPos = match_escaped_bytes(expected, p5.pos, @LIT_DOUBLE_CLOSE_PAREN[..]);
+                                                    match p6.ok {
+                                                        false -> p6,
+                                                        true -> {
+                                                            let p7: MatchPos = match_raw_byte(expected, p6.pos, 41u8);
+                                                            match p7.ok {
+                                                                false -> p7,
+                                                                true -> {
+                                                                    let p8: MatchPos = match_raw_bytes(expected, p7.pos, @LIT_PARAMS_OPEN[..]);
+                                                                    match p8.ok {
+                                                                        false -> p8,
+                                                                        true -> {
+                                                                            let p9: MatchPos = match_escaped_bytes(expected, p8.pos, params);
+                                                                            match p9.ok {
+                                                                                false -> p9,
+                                                                                true -> {
+                                                                                    let p10: MatchPos = match_raw_byte(expected, p9.pos, 41u8);
+                                                                                    match p10.ok {
+                                                                                        false -> p10,
+                                                                                        true -> match_raw_bytes(expected, p10.pos, @LIT_RES_DISPATCH_OPEN[..])
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operator_policy.rs::PackageReviewNominalIdentity::matches_named_callable`:
+// zero-allocation exact coordinate comparison.
+public machine match_named_callable_coordinate(
+    expected: @[u8],
+    owner_kind: u8,
+    owner_digest: @[u8],
+    path: @[u8],
+    params: @[u8],
+    result_dispatch: @[u8]
+) -> bool
+    reaches none
+{
+    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
+    match pref.ok {
+        false -> false,
+        true -> {
+            let p1: MatchPos = match_escaped_bytes(expected, pref.pos, result_dispatch);
+            match p1.ok {
+                false -> false,
+                true -> {
+                    let p2: MatchPos = match_raw_bytes(expected, p1.pos, @LIT_DOUBLE_CLOSE_PAREN[..]);
+                    p2.ok && p2.pos == expected.length
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operator_policy.rs::extract_named_callable_result_dispatch`:
+// validates the prefix and unescapes the `result-dispatch(...)` atom body into `out`.
+public machine extract_named_callable_result_dispatch(
+    expected: @[u8],
+    owner_kind: u8,
+    owner_digest: @[u8],
+    path: @[u8],
+    params: @[u8],
+    out: @mutable [u8]
+) -> ExtractDispatchResult
+    reaches none
+{
+    let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
+    match pref.ok && pref.pos <= expected.length {
+        false -> ExtractDispatchResult { ok: false, len: 0u64 },
+        true -> read_atom(expected, pref.pos, out, 0u64)
+    }
+
+    machine read_atom(
+        exp: @[u8],
+        idx: u64,
+        dst: @mutable [u8],
+        wi: u64
+    ) -> ExtractDispatchResult
+        requires idx <= exp.length && wi <= dst.length
+        terminates by exp.length - idx
+    {
+        transition idx < exp.length {
+            false -> ExtractDispatchResult { ok: false, len: 0u64 },
+            true -> {
+                let b: u8 = exp[idx];
+                match b == 92u8 {
+                    true ->
+                        match idx + 1u64 < exp.length {
+                            false -> ExtractDispatchResult { ok: false, len: 0u64 },
+                            true -> {
+                                let esc: u8 = exp[idx + 1u64];
+                                match (esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8) && wi < dst.length {
+                                    false -> ExtractDispatchResult { ok: false, len: 0u64 },
+                                    true -> {
+                                        dst[wi] = esc;
+                                        read_atom(exp, idx + 2u64, dst, wi + 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match b == 41u8 {
+                            true ->
+                                match idx + 1u64 < exp.length && exp[idx + 1u64] == 41u8 && idx + 2u64 == exp.length {
+                                    true -> ExtractDispatchResult { ok: true, len: wi },
+                                    false -> ExtractDispatchResult { ok: false, len: 0u64 }
+                                },
+                            false ->
+                                match b == 40u8 || b == 44u8 || wi >= dst.length {
+                                    true -> ExtractDispatchResult { ok: false, len: 0u64 },
+                                    false -> {
+                                        dst[wi] = b;
+                                        read_atom(exp, idx + 1u64, dst, wi + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
