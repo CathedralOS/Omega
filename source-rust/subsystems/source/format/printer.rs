@@ -487,16 +487,18 @@ impl<'a> Printer<'a> {
         // Locate the body `{` or terminating `;`.
         let body_or_semicolon_index =
             self.find_declaration_body_or_semicolon(header_token_index, end_token_index);
-        let header_end_index = body_or_semicolon_index.unwrap_or(end_token_index);
+        let header_limit_token_index = body_or_semicolon_index.unwrap_or(end_token_index);
 
-        // Split `header_token_index..header_end_index` into optional immediate `-> RetType` + clauses.
-        let mut clauses_start = header_token_index;
-        if header_token_index < header_end_index
+        // Split `header_token_index..header_limit_token_index` into optional immediate `-> RetType` + clauses.
+        let mut first_clause_token_index = header_token_index;
+        if header_token_index < header_limit_token_index
             && self.tokens[header_token_index].kind
                 == TokenKind::Punctuation(PunctuationKind::Arrow)
         {
-            let return_type_end_index =
-                self.scan_to_machine_clause_or_header_end(header_token_index + 1, header_end_index);
+            let return_type_end_index = self.scan_to_machine_clause_or_header_end(
+                header_token_index + 1,
+                header_limit_token_index,
+            );
             self.emit_token_gap(last_header_token_index, header_token_index, indent, false);
             self.emit_token_text(header_token_index);
             if header_token_index + 1 < return_type_end_index {
@@ -515,40 +517,41 @@ impl<'a> Printer<'a> {
             } else {
                 last_header_token_index = Some(header_token_index);
             }
-            clauses_start = return_type_end_index;
+            first_clause_token_index = return_type_end_index;
         }
 
         // Split remaining header tokens into individual clauses.
-        let first_clause_index = self.scratch_clauses.len();
-        self.collect_machine_clause_ranges(clauses_start, header_end_index);
-        let end_clause_index = self.scratch_clauses.len();
-        let has_clauses = end_clause_index > first_clause_index;
+        let first_scratch_clause_index = self.scratch_clauses.len();
+        self.collect_machine_clause_ranges(first_clause_token_index, header_limit_token_index);
+        let scratch_clause_limit_index = self.scratch_clauses.len();
+        let has_clauses = scratch_clause_limit_index > first_scratch_clause_index;
         if has_clauses {
             if let Some(header_token_index) = last_header_token_index {
                 self.emit_trailing_comment(header_token_index);
             }
             last_header_token_index = None;
-            for clause_index in first_clause_index..end_clause_index {
-                let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
+            for scratch_clause_index in first_scratch_clause_index..scratch_clause_limit_index {
+                let (clause_start_token_index, clause_limit_token_index) =
+                    self.scratch_clauses[scratch_clause_index];
                 self.emit_leading_comments_and_blank_lines(
-                    clause_start_index,
+                    clause_start_token_index,
                     indent + self.rules.clause_indent_width,
                     false,
                 );
                 self.start_line(indent + self.rules.clause_indent_width);
                 self.format_clause(
-                    clause_start_index,
-                    clause_end_index,
+                    clause_start_token_index,
+                    clause_limit_token_index,
                     indent + self.rules.clause_indent_width,
                 );
-                if clause_end_index > clause_start_index {
-                    self.emit_trailing_comment(clause_end_index - 1);
+                if clause_limit_token_index > clause_start_token_index {
+                    self.emit_trailing_comment(clause_limit_token_index - 1);
                 }
             }
         }
-        self.scratch_clauses.truncate(first_clause_index);
+        self.scratch_clauses.truncate(first_scratch_clause_index);
 
-        let is_asm_machine = (declaration_start_index..machine_keyword_index)
+        let has_assembly_body_modifier = (declaration_start_index..machine_keyword_index)
             .any(|token_index| self.is_ident(token_index, "asm"));
 
         match body_or_semicolon_index {
@@ -556,18 +559,18 @@ impl<'a> Printer<'a> {
                 if self.tokens[semicolon_index].kind
                     == TokenKind::Punctuation(PunctuationKind::Semicolon) =>
             {
-                let mut needs_line_break = false;
+                let mut comments_require_delimiter_line_break = false;
                 if let Some(header_token_index) = last_header_token_index
                     && self.tokens[header_token_index].has_trailing_comment()
                 {
                     self.emit_trailing_comment(header_token_index);
-                    needs_line_break = true;
+                    comments_require_delimiter_line_break = true;
                 }
                 if self.tokens[semicolon_index].has_leading_comments() {
                     self.emit_leading_comments_and_blank_lines(semicolon_index, indent, false);
-                    needs_line_break = true;
+                    comments_require_delimiter_line_break = true;
                 }
-                if needs_line_break {
+                if comments_require_delimiter_line_break {
                     self.start_line(indent);
                 }
                 self.emit_token_text(semicolon_index);
@@ -582,18 +585,18 @@ impl<'a> Printer<'a> {
                 let close_brace_index = self
                     .find_matching_closing_delimiter(open_brace_index, end_token_index)
                     .unwrap_or(end_token_index - 1);
-                let mut needs_line_break = false;
+                let mut comments_require_delimiter_line_break = false;
                 if let Some(header_token_index) = last_header_token_index
                     && self.tokens[header_token_index].has_trailing_comment()
                 {
                     self.emit_trailing_comment(header_token_index);
-                    needs_line_break = true;
+                    comments_require_delimiter_line_break = true;
                 }
                 if self.tokens[open_brace_index].has_leading_comments() {
                     self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
-                    needs_line_break = true;
+                    comments_require_delimiter_line_break = true;
                 }
-                if needs_line_break {
+                if comments_require_delimiter_line_break {
                     self.start_line(indent);
                     self.emit_token_text(open_brace_index);
                 } else {
@@ -611,7 +614,7 @@ impl<'a> Printer<'a> {
                 self.emit_trailing_comment(open_brace_index);
                 self.push_newline();
 
-                let body_kind = if is_asm_machine {
+                let body_kind = if has_assembly_body_modifier {
                     BlockKind::AssemblyBody
                 } else {
                     BlockKind::MachineBody
@@ -640,7 +643,7 @@ impl<'a> Printer<'a> {
                     self.emit_trailing_comment(header_token_index);
                 }
                 self.push_newline();
-                header_end_index
+                header_limit_token_index
             }
         }
     }
