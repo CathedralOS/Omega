@@ -1,0 +1,202 @@
+// Spelled non-standard integer carrier scanner and deduplicator, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/spelled_integers.rs`.
+
+public const SI_MAX_CARRIERS: u64 = 32u64;
+public const SI_MAX_NAME_BYTES: u64 = 64u64;
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public data FixedIntCarrier [copy] {
+    sign: u8;
+    bits: u64;
+}
+
+public data SpelledIntegers {
+    carrier_len: u64;
+    carriers: [FixedIntCarrier; 32];
+    family_heads: bool;
+}
+
+public machine carrier_eq(
+    a: FixedIntCarrier,
+    b: FixedIntCarrier
+) -> bool {
+    a.sign == b.sign && a.bits == b.bits
+}
+
+public machine carrier_lt(
+    a: FixedIntCarrier,
+    b: FixedIntCarrier
+) -> bool {
+    a.sign < b.sign || (a.sign == b.sign && a.bits < b.bits)
+}
+
+// Standard fixed-slot builtin widths (u8/u16/u32/u64/u128, i8/i16/i32/i64/i128) already occupy
+// fixed root roster slots and do not need extra carrier installation.
+public machine carrier_has_fixed_roster_slot(
+    bits: u64
+) -> bool {
+    bits == 8u64 || bits == 16u64 || bits == 32u64 || bits == 64u64 || bits == 128u64
+}
+
+public machine si_init(
+    si: @mutable SpelledIntegers
+) {
+    si.carrier_len = 0u64;
+    si.family_heads = false;
+}
+
+machine parse_decimal_bits(
+    buf: @[u8; 64],
+    i: u64,
+    lim: u64,
+    acc: u64
+) -> u64
+    requires i <= lim && lim <= SI_MAX_NAME_BYTES
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let b: u8 = buf[i];
+            transition b >= 48u8 && b <= 57u8 {
+                false -> 0u64,
+                true -> {
+                    // Reject leading zeros (e.g. `u08`, `u0`).
+                    transition i == 1u64 && b == 48u8 {
+                        true -> 0u64,
+                        _ -> {
+                            let digit: u64 = (b - 48u8) as u64;
+                            transition acc <= 1000000u64 {
+                                true -> parse_decimal_bits(buf, i + 1u64, lim, acc * 10u64 + digit),
+                                _ -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine si_insert_sorted_unique(
+    si: @mutable SpelledIntegers,
+    c: FixedIntCarrier
+)
+    terminates?
+{
+    let len: u64 = match si.carrier_len <= SI_MAX_CARRIERS {
+        true -> si.carrier_len,
+        _ -> SI_MAX_CARRIERS
+    };
+    let pos: u64 = find_pos(si, 0u64, len, c);
+    let dup: bool = match pos < len {
+        true -> carrier_eq(si.carriers[pos], c),
+        _ -> false
+    };
+    transition dup {
+        true -> {
+        },
+        _ -> {
+            transition len < SI_MAX_CARRIERS && pos <= len {
+                true -> {
+                    shift(si, pos, len);
+                    si.carriers[pos] = c;
+                    si.carrier_len = len + 1u64;
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine find_pos(
+        s: @SpelledIntegers,
+        i: u64,
+        lim: u64,
+        target: FixedIntCarrier
+    ) -> u64
+        requires i <= lim && lim <= SI_MAX_CARRIERS
+        ensures result <= SI_MAX_CARRIERS
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                transition carrier_lt(s.carriers[i], target) {
+                    true -> find_pos(s, i + 1u64, lim, target),
+                    _ -> i
+                }
+            },
+            _ -> i
+        }
+    }
+
+    machine shift(
+        s: @mutable SpelledIntegers,
+        p: u64,
+        cur: u64
+    )
+        requires p <= cur && cur < SI_MAX_CARRIERS
+        terminates?
+    {
+        transition cur > p {
+            true -> {
+                s.carriers[cur] = s.carriers[cur - 1u64];
+                shift(s, p, cur - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Records one spelled identifier (`buf[0..len]`):
+// - fast-exits if first byte is neither `'u'` (117) nor `'i'` (105),
+// - marks `family_heads = true` for bare `"u"` or `"i"`,
+// - parses non-standard positive decimal widths (e.g. `u13`, `i257`) while ignoring fixed-slot widths.
+public machine si_record_name(
+    si: @mutable SpelledIntegers,
+    buf: @[u8; 64],
+    len: u64
+)
+    terminates?
+{
+    let lim: u64 = match len <= SI_MAX_NAME_BYTES {
+        true -> len,
+        _ -> SI_MAX_NAME_BYTES
+    };
+    transition lim == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let b0: u8 = buf[0u64];
+            // 'u' = 117, 'i' = 105
+            transition b0 == 117u8 || b0 == 105u8 {
+                false -> {
+                },
+                true -> {
+                    transition lim == 1u64 {
+                        true -> {
+                            si.family_heads = true;
+                        },
+                        _ -> {
+                            let bits: u64 = parse_decimal_bits(buf, 1u64, lim, 0u64);
+                            transition bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
+                                true -> {
+                                    let sign: u8 = match b0 == 117u8 {
+                                        true -> SIGN_UNSIGNED,
+                                        _ -> SIGN_SIGNED
+                                    };
+                                    si_insert_sorted_unique(si, FixedIntCarrier { sign: sign, bits: bits })
+                                },
+                                _ -> {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

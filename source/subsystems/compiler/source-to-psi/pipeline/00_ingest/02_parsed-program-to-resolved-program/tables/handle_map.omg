@@ -1,0 +1,313 @@
+// Flat sorted HandleMap keyed by `(arena_index, generation)` with O(1) monotonic tail fast path
+// and in-place compaction, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/tables.rs`.
+
+public const HM_MAX_ROWS: u64 = 64u64;
+
+public data HandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleMapEntry [copy] {
+    key: HandleKey;
+    value: u64;
+}
+
+public data HandleMapLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data HandleMapInsertResult [copy] {
+    ok: bool;
+    replaced: bool;
+    previous: u64;
+}
+
+public data HandleMap {
+    len: u64;
+    rows: [HandleMapEntry; 64];
+}
+
+public machine hkey_eq(
+    a: HandleKey,
+    b: HandleKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine hkey_lt(
+    a: HandleKey,
+    b: HandleKey
+) -> bool {
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public machine hkey_le(
+    a: HandleKey,
+    b: HandleKey
+) -> bool {
+    hkey_lt(a, b) || hkey_eq(a, b)
+}
+
+public machine hm_init(
+    map: @mutable HandleMap
+) {
+    map.len = 0u64;
+}
+
+machine hm_lower_bound(
+    map: @HandleMap,
+    lo: u64,
+    hi: u64,
+    target: HandleKey
+) -> u64
+    requires lo <= hi && hi <= HM_MAX_ROWS
+    ensures result <= HM_MAX_ROWS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition hkey_lt(map.rows[mid].key, target) {
+                true -> hm_lower_bound(map, mid + 1u64, hi, target),
+                _ -> hm_lower_bound(map, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine hm_shift_right(
+    map: @mutable HandleMap,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < HM_MAX_ROWS
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            map.rows[cur] = map.rows[cur - 1u64];
+            hm_shift_right(map, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine hm_get(
+    map: @HandleMap,
+    key: HandleKey
+) -> HandleMapLookup
+    terminates?
+{
+    let len: u64 = match map.len <= HM_MAX_ROWS {
+        true -> map.len,
+        _ -> HM_MAX_ROWS
+    };
+    let pos: u64 = hm_lower_bound(map, 0u64, len, key);
+    match pos < len {
+        true ->
+            match hkey_eq(map.rows[pos].key, key) {
+                true -> HandleMapLookup { found: true, value: map.rows[pos].value },
+                _ -> HandleMapLookup { found: false, value: 0u64 }
+            },
+        _ -> HandleMapLookup { found: false, value: 0u64 }
+    }
+}
+
+// Inserts or replaces `(key, value)` with an O(1) monotonic tail fast path.
+public machine hm_insert(
+    map: @mutable HandleMap,
+    key: HandleKey,
+    value: u64
+) -> HandleMapInsertResult
+    terminates?
+{
+    let len: u64 = map.len;
+    transition len <= HM_MAX_ROWS {
+        false -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 },
+        true -> {
+            transition len == 0u64 {
+                true -> {
+                    map.rows[0u64] = HandleMapEntry { key: key, value: value };
+                    map.len = 1u64;
+                    HandleMapInsertResult { ok: true, replaced: false, previous: 0u64 }
+                },
+                _ -> {
+                    let last_key: HandleKey = map.rows[len - 1u64].key;
+                    transition hkey_lt(last_key, key) {
+                        true -> {
+                            transition len < HM_MAX_ROWS {
+                                true -> {
+                                    map.rows[len] = HandleMapEntry { key: key, value: value };
+                                    map.len = len + 1u64;
+                                    HandleMapInsertResult { ok: true, replaced: false, previous: 0u64 }
+                                },
+                                _ -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 }
+                            }
+                        },
+                        _ -> {
+                            transition hkey_eq(last_key, key) {
+                                true -> {
+                                    let prev: u64 = map.rows[len - 1u64].value;
+                                    map.rows[len - 1u64].value = value;
+                                    HandleMapInsertResult { ok: true, replaced: true, previous: prev }
+                                },
+                                _ -> {
+                                    let pos: u64 = hm_lower_bound(map, 0u64, len, key);
+                                    let hit: bool = match pos < len {
+                                        true -> hkey_eq(map.rows[pos].key, key),
+                                        _ -> false
+                                    };
+                                    transition hit {
+                                        true -> {
+                                            let prev: u64 = map.rows[pos].value;
+                                            map.rows[pos].value = value;
+                                            HandleMapInsertResult { ok: true, replaced: true, previous: prev }
+                                        },
+                                        _ -> {
+                                            transition len < HM_MAX_ROWS && pos <= len {
+                                                true -> {
+                                                    hm_shift_right(map, pos, len);
+                                                    map.rows[pos] = HandleMapEntry { key: key, value: value };
+                                                    map.len = len + 1u64;
+                                                    HandleMapInsertResult { ok: true, replaced: false, previous: 0u64 }
+                                                },
+                                                _ -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hm_is_strictly_sorted(
+    map: @HandleMap,
+    i: u64,
+    lim: u64
+) -> bool
+    requires i >= 1u64 && i <= lim && lim <= HM_MAX_ROWS
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            transition hkey_lt(map.rows[i - 1u64].key, map.rows[i].key) {
+                true -> hm_is_strictly_sorted(map, i + 1u64, lim),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine hm_insert_sorted_one(
+    map: @mutable HandleMap,
+    j: u64,
+    item: HandleMapEntry
+)
+    requires j < HM_MAX_ROWS
+    terminates?
+{
+    transition j == 0u64 {
+        true -> {
+            map.rows[0u64] = item;
+        },
+        _ -> {
+            let prev: HandleMapEntry = map.rows[j - 1u64];
+            transition hkey_le(prev.key, item.key) {
+                true -> {
+                    map.rows[j] = item;
+                },
+                _ -> {
+                    map.rows[j] = prev;
+                    hm_insert_sorted_one(map, j - 1u64, item)
+                }
+            }
+        }
+    }
+}
+
+machine hm_stable_sort(
+    map: @mutable HandleMap,
+    i: u64,
+    lim: u64
+)
+    requires i <= lim && lim <= HM_MAX_ROWS
+    terminates?
+{
+    transition i < lim {
+        true -> {
+            let item: HandleMapEntry = map.rows[i];
+            hm_insert_sorted_one(map, i, item);
+            hm_stable_sort(map, i + 1u64, lim)
+        },
+        _ -> {
+        }
+    }
+}
+
+// In-place compaction keeping the LAST value for each duplicate key (matching `HandleMap::from_iter`).
+machine hm_compact_in_place(
+    map: @mutable HandleMap,
+    read_i: u64,
+    write_i: u64,
+    lim: u64
+) -> u64
+    requires write_i >= 1u64 && write_i <= read_i && read_i <= lim && lim <= HM_MAX_ROWS
+    ensures result <= HM_MAX_ROWS
+    terminates?
+{
+    transition read_i < lim {
+        true -> {
+            let cur: HandleMapEntry = map.rows[read_i];
+            transition hkey_eq(map.rows[write_i - 1u64].key, cur.key) {
+                true -> {
+                    map.rows[write_i - 1u64].value = cur.value;
+                    hm_compact_in_place(map, read_i + 1u64, write_i, lim)
+                },
+                _ -> {
+                    map.rows[write_i] = cur;
+                    hm_compact_in_place(map, read_i + 1u64, write_i + 1u64, lim)
+                }
+            }
+        },
+        _ -> write_i
+    }
+}
+
+// Normalizes an unsorted batch already loaded in `map.rows[0..map.len]` in place:
+// zero-work fast path if strictly sorted; otherwise stable sort + in-place last-wins compaction.
+public machine hm_finalize_in_place(
+    map: @mutable HandleMap
+)
+    terminates?
+{
+    let lim: u64 = match map.len <= HM_MAX_ROWS {
+        true -> map.len,
+        _ -> HM_MAX_ROWS
+    };
+    transition lim <= 1u64 {
+        true -> {
+        },
+        _ -> {
+            transition hm_is_strictly_sorted(map, 1u64, lim) {
+                true -> {
+                },
+                _ -> {
+                    hm_stable_sort(map, 1u64, lim);
+                    let new_len: u64 = hm_compact_in_place(map, 1u64, 1u64, lim);
+                    map.len = new_len;
+                }
+            }
+        }
+    }
+}

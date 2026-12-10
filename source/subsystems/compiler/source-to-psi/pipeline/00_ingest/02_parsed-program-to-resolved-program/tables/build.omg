@@ -1,0 +1,8 @@
+use tables_test.omg as ttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_tables" };
+    _ = builder.tests.group::<|ttest|::Stage02TablesTests::run, |ttest|::with_stage02_tables_bufs>();
+}
