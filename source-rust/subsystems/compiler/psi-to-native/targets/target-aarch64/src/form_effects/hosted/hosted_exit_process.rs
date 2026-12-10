@@ -16,27 +16,16 @@ use target::NativeTarget;
 pub fn effects(
     target: NativeTarget,
 ) -> Result<MachineEncodedEffects, crate::form_effects::MissingRegister> {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let view = |name: &str| {
-        physical
-            .view_named(name)
-            .ok_or(crate::form_effects::MissingRegister)
-    };
-    let mut clobbers = Vec::new();
-    let syscall_register = if target == NativeTarget::macos_arm64() {
-        "x16"
+    let units = crate::form_effects::cached_units();
+    let clobbers = if target == NativeTarget::macos_arm64() {
+        units.hosted_exit_macos_clobbers.to_vec()
     } else {
-        "x8"
+        units.hosted_exit_linux_clobbers.to_vec()
     };
-    for name in ["x0", syscall_register, "nzcv"] {
-        clobbers.extend(view(name)?.units.iter().copied());
-    }
-    clobbers.sort_unstable();
-    clobbers.dedup();
     Ok(MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
-        implicit_unit_uses: view("pc")?.units.clone(),
+        implicit_unit_uses: units.pc_units.to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: clobbers,
         memory: MachineEncodedMemoryEffect::NoneV1,

@@ -10,25 +10,12 @@ use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn effects(read: bool) -> MachineEncodedEffects {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let scratch = if read {
-        &["x9", "x15"][..]
+    let units = crate::form_effects::cached_units();
+    let clobbers = if read {
+        units.reg_access_read_clobbers.to_vec()
     } else {
-        &["x9", "x10", "x11", "x15"][..]
+        units.reg_access_write_clobbers.to_vec()
     };
-    let mut clobbers = scratch
-        .iter()
-        .flat_map(|name| {
-            physical
-                .view_named(name)
-                .expect("canonical AArch64 scratch register")
-                .units
-                .iter()
-                .copied()
-        })
-        .collect::<Vec<_>>();
-    clobbers.sort_unstable();
-    clobbers.dedup();
     MachineEncodedEffects {
         implicit_unit_clobbers: clobbers,
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,

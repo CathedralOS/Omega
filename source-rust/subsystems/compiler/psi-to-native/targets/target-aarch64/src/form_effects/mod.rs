@@ -1,7 +1,82 @@
 //! Target semantics, register effects and size declarations for selected forms.
 
+use register_model::{RegisterUnitId, RegisterViewId};
+use std::sync::OnceLock;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingRegister;
+
+pub(crate) struct FormEffectUnits {
+    pub sp_view: RegisterViewId,
+    pub pc_units: Box<[RegisterUnitId]>,
+    pub sp_pc_units: Box<[RegisterUnitId]>,
+    pub sp_fpcr_units: Box<[RegisterUnitId]>,
+    pub fpcr_units: Box<[RegisterUnitId]>,
+    pub nzcv_units: Box<[RegisterUnitId]>,
+    pub floating_control_clobbers: Box<[RegisterUnitId]>,
+    pub float_policy_trapping_clobbers: Box<[RegisterUnitId]>,
+    pub float_policy_saturating_clobbers: Box<[RegisterUnitId]>,
+    pub ieee_float_clobbers: Box<[RegisterUnitId]>,
+    pub reg_access_read_clobbers: Box<[RegisterUnitId]>,
+    pub reg_access_write_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_exit_linux_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_exit_macos_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_read_linux_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_read_macos_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_write_linux_clobbers: Box<[RegisterUnitId]>,
+    pub hosted_write_macos_clobbers: Box<[RegisterUnitId]>,
+    pub atomic_retry_clobbers: Box<[RegisterUnitId]>,
+    pub atomic_retry_compare_clobbers: Box<[RegisterUnitId]>,
+    pub atomic_compare_clobbers: Box<[RegisterUnitId]>,
+}
+
+fn sorted_units_for(names: &[&str]) -> Box<[RegisterUnitId]> {
+    let physical = crate::aarch64_physical_register_model_ref();
+    let mut units = Vec::new();
+    for &name in names {
+        let view = physical
+            .view_named(name)
+            .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"));
+        units.extend(view.units.iter().copied());
+    }
+    units.sort_unstable();
+    units.dedup();
+    units.into_boxed_slice()
+}
+
+pub(crate) fn cached_units() -> &'static FormEffectUnits {
+    static CACHE: OnceLock<FormEffectUnits> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let physical = crate::aarch64_physical_register_model_ref();
+        let sp_view = physical
+            .view_named("sp")
+            .expect("canonical AArch64 model declares sp")
+            .id;
+        FormEffectUnits {
+            sp_view,
+            pc_units: sorted_units_for(&["pc"]),
+            sp_pc_units: sorted_units_for(&["sp", "pc"]),
+            sp_fpcr_units: sorted_units_for(&["sp", "fpcr"]),
+            fpcr_units: sorted_units_for(&["fpcr"]),
+            nzcv_units: sorted_units_for(&["nzcv"]),
+            floating_control_clobbers: sorted_units_for(&["x9", "x16"]),
+            float_policy_trapping_clobbers: sorted_units_for(&["q16", "nzcv"]),
+            float_policy_saturating_clobbers: sorted_units_for(&["q16", "q17", "nzcv"]),
+            ieee_float_clobbers: sorted_units_for(&["q16", "q17", "q18"]),
+            reg_access_read_clobbers: sorted_units_for(&["x9", "x15"]),
+            reg_access_write_clobbers: sorted_units_for(&["x9", "x10", "x11", "x15"]),
+            hosted_exit_linux_clobbers: sorted_units_for(&["x0", "x8", "nzcv"]),
+            hosted_exit_macos_clobbers: sorted_units_for(&["x0", "x16", "nzcv"]),
+            hosted_read_linux_clobbers: sorted_units_for(&["x0", "x1", "x2", "x8", "x9", "nzcv"]),
+            hosted_read_macos_clobbers: sorted_units_for(&["x0", "x1", "x2", "x16", "x9", "nzcv"]),
+            hosted_write_linux_clobbers: sorted_units_for(&["x0", "x1", "x2", "x8", "nzcv"]),
+            hosted_write_macos_clobbers: sorted_units_for(&["x0", "x1", "x2", "x16", "nzcv"]),
+            atomic_retry_clobbers: sorted_units_for(&["x16", "x17"]),
+            atomic_retry_compare_clobbers: sorted_units_for(&["x16", "x17", "nzcv"]),
+            atomic_compare_clobbers: sorted_units_for(&["nzcv"]),
+        }
+    })
+}
 
 pub const fn address_word_count(amount: u64) -> u64 {
     let pages = (amount >> 12).div_ceil(4095);

@@ -24,8 +24,9 @@ pub fn table_address(record: &SelectedNormalizedForeignCall) -> Option<(u8, u32)
     {
         return None;
     }
+    let index = record.call.binding.table_operand_index()?;
     let operands = record.call.binding.operand_placements();
-    let parameter = operands.get(record.call.binding.table_operand_index()?)?;
+    let parameter = operands.get(index)?;
     let [
         ValueLocation::Register {
             register: MachineRegister::Aarch64X(register),

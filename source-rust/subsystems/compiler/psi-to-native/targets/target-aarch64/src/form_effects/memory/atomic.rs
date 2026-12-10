@@ -36,18 +36,13 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
         form.operation,
         AtomicOperation::CompareExchange | AtomicOperation::CompareExchangeOnce
     );
-    effects.implicit_unit_clobbers = ["x16", "x17"]
-        .into_iter()
-        .filter(|_| retry)
-        .chain(compares.then_some("nzcv"))
-        .flat_map(|name| {
-            crate::register_model::aarch64_physical_register_model_ref()
-                .view_named(name)
-                .into_iter()
-                .flat_map(|view| view.units.iter().copied())
-        })
-        .collect();
-    effects.implicit_unit_clobbers.sort_unstable();
+    let units = crate::form_effects::cached_units();
+    effects.implicit_unit_clobbers = match (retry, compares) {
+        (true, true) => units.atomic_retry_compare_clobbers.to_vec(),
+        (true, false) => units.atomic_retry_clobbers.to_vec(),
+        (false, true) => units.atomic_compare_clobbers.to_vec(),
+        (false, false) => Vec::new(),
+    };
     effects
 }
 

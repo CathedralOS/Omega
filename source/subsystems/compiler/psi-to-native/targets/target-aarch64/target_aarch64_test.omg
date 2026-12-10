@@ -21,6 +21,7 @@ use generated_entry.omg as ge;
 use inspection.omg as insp;
 use physical_model.omg as pm;
 use preservation_storage.omg as aps;
+use form_effects.omg as fe;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -382,4 +383,178 @@ machine test_physical_model_and_preservation_storage(
         @mutable bufs.pres_units[..]
     );
     assert_true(bad_m.error == |aps|::A64_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
+}
+
+machine test_form_effects(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Address word counts & pinned max constants (`form_effects/mod.rs`).
+    assert_true(|fe|::address_word_count(0u64) == 1u64);
+    assert_true(|fe|::address_word_count(4095u64) == 1u64);
+    assert_true(|fe|::address_word_count(4096u64) == 1u64);
+    assert_true(|fe|::address_word_count(4097u64) == 2u64);
+    assert_true(|fe|::address_word_count(4294967295u64) * 4u64 == |fe|::MAX_ADDRESS_BYTES as u64);
+    assert_true((|fe|::address_word_count(4294963200u64) + 5u64) * 4u64 == |fe|::MAX_FPCR_SEQUENCE_BYTES as u64);
+    assert_true((|fe|::address_word_count(4294963200u64) + 1u64) * 4u64 == |fe|::MAX_STORE64_BYTES as u64);
+
+    // Crash, system register read/write, atomic fence, and memory fence.
+    mutable pc_arr: [u16; 8];
+    pc_arr[0u64] = |fe|::UNIT_PC;
+    let pc_list: |fe|::UnitList = |fe|::UnitList { len: 1u8, units: pc_arr };
+    let cr: |fe|::FormEffectDeclaration = |fe|::crash_declaration(10u32, pc_list);
+    assert_true(cr.semantic_kind == |fe|::SEM_CRASH && cr.size.minimum_bytes == 4u16);
+    assert_true(cr.trap_behavior == |fe|::TRAP_EXPLICIT_CRASH && cr.effects.control == |fe|::CTRL_CRASH);
+    assert_true(cr.effects.uses.len == 1u8 && cr.effects.defs.len == 1u8 && cr.effects.uses.units[0u64] == |fe|::UNIT_PC);
+
+    let sr: |fe|::FormEffectDeclaration = |fe|::register_access_declaration(true, 11u32);
+    assert_true(sr.semantic_kind == |fe|::SEM_SYSREG_READ && sr.effects.read_count == 0u8 && sr.effects.write_count == 1u8);
+    assert_true(sr.effects.clobbers.len == 2u8 && sr.effects.clobbers.units[0u64] == |fe|::UNIT_X9 && sr.effects.clobbers.units[1u64] == |fe|::UNIT_X15);
+    let sw: |fe|::FormEffectDeclaration = |fe|::register_access_declaration(false, 12u32);
+    assert_true(sw.semantic_kind == |fe|::SEM_SYSREG_WRITE && sw.effects.read_count == 1u8 && sw.effects.write_count == 0u8);
+    assert_true(sw.effects.clobbers.len == 4u8 && sw.effects.clobbers.units[2u64] == |fe|::UNIT_X11);
+
+    let af: |fe|::FormEffectDeclaration = |fe|::atomic_fence_declaration(13u32);
+    let mf: |fe|::FormEffectDeclaration = |fe|::memory_fence_declaration(14u32);
+    assert_true(af.memory_effect == |fe|::MEM_ATOMIC_FENCE && af.size.minimum_bytes == 4u16);
+    assert_true(mf.memory_effect == |fe|::MEM_CATALOG_FENCE && mf.size.minimum_bytes == 4u16);
+
+    // Atomics: load/store (4B, no retry, no clobbers), fetch_add (24B, retry, x16/x17),
+    // cas (40B narrow / 36B wide, retry + nzcv), cas_once (44B narrow / 40B wide, no retry, nzcv, 2 outputs).
+    let al: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_LOAD, |fe|::ATOMIC_WIDTH_64, 20u32);
+    assert_true(al.size.minimum_bytes == 4u16 && al.effects.read_count == 1u8 && al.effects.write_count == 1u8);
+    assert_true(al.effects.clobbers.len == 0u8 && al.effects.control == |fe|::CTRL_FALL_THROUGH);
+
+    let aadd: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_ADD, |fe|::ATOMIC_WIDTH_32, 21u32);
+    assert_true(aadd.size.minimum_bytes == 24u16 && aadd.effects.control == |fe|::CTRL_ATOMIC_RETRY_UNTIL_COMMIT);
+    assert_true(aadd.effects.clobbers.len == 2u8 && aadd.effects.clobbers.units[0u64] == |fe|::UNIT_X16 && aadd.effects.clobbers.units[1u64] == |fe|::UNIT_X17);
+
+    let acas8: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE, |fe|::ATOMIC_WIDTH_8, 22u32);
+    let acas64: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE, |fe|::ATOMIC_WIDTH_64, 23u32);
+    assert_true(acas8.size.minimum_bytes == 40u16 && acas64.size.minimum_bytes == 36u16);
+    assert_true(acas8.effects.read_count == 3u8 && acas8.effects.write_count == 1u8 && acas8.effects.clobbers.len == 3u8);
+    assert_true(acas8.effects.clobbers.units[2u64] == |fe|::UNIT_NZCV);
+
+    let acaso16: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE, |fe|::ATOMIC_WIDTH_16, 24u32);
+    let acaso32: |fe|::FormEffectDeclaration = |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE, |fe|::ATOMIC_WIDTH_32, 25u32);
+    assert_true(acaso16.size.minimum_bytes == 44u16 && acaso32.size.minimum_bytes == 40u16);
+    assert_true(acaso16.effects.write_count == 2u8 && acaso16.effects.control == |fe|::CTRL_FALL_THROUGH);
+    assert_true(acaso16.effects.clobbers.len == 1u8 && acaso16.effects.clobbers.units[0u64] == |fe|::UNIT_NZCV);
+
+    // Floating control save/restore.
+    let fsave: |fe|::FormEffectDeclaration = |fe|::floating_control_declaration(false, 30u32);
+    let frest: |fe|::FormEffectDeclaration = |fe|::floating_control_declaration(true, 31u32);
+    assert_true(fsave.memory_effect == |fe|::MEM_WRITE_FRAME_STORAGE && fsave.effects.defs.len == 0u8);
+    assert_true(frest.memory_effect == |fe|::MEM_READ_FRAME_STORAGE && frest.effects.defs.len == 1u8 && frest.effects.defs.units[0u64] == |fe|::UNIT_FPCR);
+    assert_true(frest.effects.memory_sp_or_ptr == |fe|::VIEW_SP && frest.effects.memory_bytes == 8u16);
+    assert_true(frest.size.minimum_bytes == 8u16 && frest.size.maximum_bytes == |fe|::MAX_FPCR_SEQUENCE_BYTES);
+
+    // Float result policy and IEEE float arithmetic.
+    let fpt: |fe|::FormEffectDeclaration = |fe|::float_result_policy_declaration(|fs|::FLOAT_POLICY_TRAPPING, 1u8, 32u32);
+    let fps: |fe|::FormEffectDeclaration = |fe|::float_result_policy_declaration(|fs|::FLOAT_POLICY_SATURATING, 1u8, 33u32);
+    assert_true(fpt.size.minimum_bytes == 28u16 && fpt.trap_behavior == |fe|::TRAP_TRAPPING_INTEGER && fpt.effects.clobbers.len == 3u8);
+    assert_true(fps.size.minimum_bytes == 72u16 && fps.trap_behavior == |fe|::TRAP_NEVER && fps.effects.clobbers.len == 5u8);
+
+    let ie_add: |fe|::FormEffectDeclaration = |fe|::ieee_float_declaration(|fs|::FLOAT_OP_ADD, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8, 2u8, 34u32);
+    let ie_tr: |fe|::FormEffectDeclaration = |fe|::ieee_float_declaration(
+        |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |fs|::FLOAT_FMT_BINARY32,
+        |fs|::INT_CARRIER_I32,
+        |fs|::TRUNC_DOMAIN_TRAPPING,
+        0u8,
+        1u8,
+        35u32
+    );
+    assert_true(ie_add.size.minimum_bytes == 16u16 && ie_add.trap_behavior == |fe|::TRAP_NEVER && ie_add.effects.uses.units[0u64] == |fe|::UNIT_FPCR
+        && ie_add.effects.clobbers.len == 6u8);
+    assert_true(ie_tr.size.minimum_bytes == 68u16 && ie_tr.trap_behavior == |fe|::TRAP_TRAPPING_INTEGER && ie_tr.effects.control == |fe|::CTRL_FALL_THROUGH_OR_TRAP);
+
+    // Trapping integer high bits and byte sizes.
+    let hb_si64: |fe|::OptHighBit = |fe|::trapping_conversion_high_bit(true, |sat|::SAT_CARRIER_I64);
+    let hb_su64: |fe|::OptHighBit = |fe|::trapping_conversion_high_bit(true, |sat|::SAT_CARRIER_U64);
+    let hb_ui8: |fe|::OptHighBit = |fe|::trapping_conversion_high_bit(false, |sat|::SAT_CARRIER_I8);
+    let hb_uu16: |fe|::OptHighBit = |fe|::trapping_conversion_high_bit(false, |sat|::SAT_CARRIER_U16);
+    assert_true(!hb_si64.some && hb_su64.some && hb_su64.bit == 63u8);
+    assert_true(hb_ui8.some && hb_ui8.bit == 7u8 && hb_uu16.some && hb_uu16.bit == 16u8);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_I64) == 4u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_I32) == 16u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_ADD, true, |sat|::SAT_CARRIER_I64) == 12u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_ADD, true, |sat|::SAT_CARRIER_I32) == 16u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_MULTIPLY, false, |sat|::SAT_CARRIER_U64) == 20u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_DIVIDE, true, |sat|::SAT_CARRIER_I64) == 28u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_REMAINDER, true, |sat|::SAT_CARRIER_I64) == 32u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_SHIFT_LEFT, false, |sat|::SAT_CARRIER_U64) == 32u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_SHIFT_LEFT, false, |sat|::SAT_CARRIER_U16) == 28u16);
+    let tr_decl: |fe|::FormEffectDeclaration = |fe|::trapping_declaration(|fe|::TRAP_OP_DIVIDE, true, |sat|::SAT_CARRIER_I64, 36u32);
+    assert_true(tr_decl.size.minimum_bytes == 28u16 && tr_decl.effects.read_count == 2u8 && tr_decl.effects.write_count == 2u8);
+    assert_true(tr_decl.effects.clobbers.units[0u64] == |fe|::UNIT_NZCV);
+
+    // Hosted exit/read/write across Linux vs macOS arm64.
+    let ex_lin: |fe|::FormEffectDeclaration = |fe|::hosted_exit_process_declaration(|tp|::target_linux_arm64(), 40u32);
+    let ex_mac: |fe|::FormEffectDeclaration = |fe|::hosted_exit_process_declaration(|tp|::target_macos_arm64(), 41u32);
+    assert_true(ex_lin.size.minimum_bytes == 16u16 && ex_lin.effects.clobbers.units[1u64] == |fe|::UNIT_X8);
+    assert_true(ex_mac.effects.clobbers.units[1u64] == |fe|::UNIT_X16);
+
+    let rd_lin: |fe|::FormEffectDeclaration = |fe|::hosted_read_byte_declaration(|tp|::target_linux_arm64(), 42u32);
+    let rd_mac: |fe|::FormEffectDeclaration = |fe|::hosted_read_byte_declaration(|tp|::target_macos_arm64(), 43u32);
+    assert_true(rd_lin.size.minimum_bytes == 56u16 && rd_lin.size.maximum_bytes == 52u16 + |fe|::MAX_ADDRESS_BYTES);
+    assert_true(rd_mac.size.minimum_bytes == 64u16 && rd_mac.size.maximum_bytes == 56u16 + 2u16 * |fe|::MAX_ADDRESS_BYTES);
+    assert_true(rd_lin.effects.clobbers.units[3u64] == |fe|::UNIT_X8 && rd_mac.effects.clobbers.units[4u64] == |fe|::UNIT_X16);
+
+    let wr_lin: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_linux_arm64(), 44u32);
+    let wr_mac: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_macos_arm64(), 45u32);
+    assert_true(wr_lin.size.minimum_bytes == 36u16 && wr_mac.size.minimum_bytes == 40u16);
+    assert_true(wr_lin.effects.clobbers.units[3u64] == |fe|::UNIT_X8 && wr_mac.effects.clobbers.units[3u64] == |fe|::UNIT_X16);
+
+    // Table-call address eligibility (`form_effects/table_call.rs`).
+    let loc_x0: |fe|::TableLoc = |fe|::TableLoc {
+        is_register: true,
+        is_indirect: false,
+        reg: |na|::reg_aarch64_x(0u8),
+        byte_size: 8u16,
+        value_byte_offset: 0u16
+    };
+    let loc_x16: |fe|::TableLoc = |fe|::TableLoc {
+        is_register: true,
+        is_indirect: false,
+        reg: |na|::reg_aarch64_x(16u8),
+        byte_size: 8u16,
+        value_byte_offset: 0u16
+    };
+    let loc_x17: |fe|::TableLoc = |fe|::TableLoc {
+        is_register: true,
+        is_indirect: false,
+        reg: |na|::reg_aarch64_x(17u8),
+        byte_size: 8u16,
+        value_byte_offset: 0u16
+    };
+    let p_ok: [|fe|::TableLoc; 1] = [loc_x0];
+    let p_x16: [|fe|::TableLoc; 1] = [loc_x16];
+    let p_x17: [|fe|::TableLoc; 1] = [loc_x17];
+    let r_empty: [|fe|::TableLoc; 0] = [];
+    let spans: [|fe|::TableParamSpan; 1] = [|fe|::TableParamSpan { start: 0u64, len: 1u64 }];
+    let ta_ok: |fe|::OptTableAddress = |fe|::table_call_address(true, 64u32, false, false, @p_ok[..], @r_empty[..], @spans[..], @p_ok[..], true, 0u64);
+    assert_true(ta_ok.some && ta_ok.register == 0u8 && ta_ok.byte_offset == 64u32);
+    let ta_x16_non_disp: |fe|::OptTableAddress = |fe|::table_call_address(
+        true,
+        64u32,
+        false,
+        false,
+        @p_x16[..],
+        @r_empty[..],
+        @spans[..],
+        @p_x16[..],
+        true,
+        0u64
+    );
+    assert_true(ta_x16_non_disp.some && ta_x16_non_disp.register == 16u8);
+    let ta_x16_disp: |fe|::OptTableAddress = |fe|::table_call_address(true, 64u32, true, false, @p_x16[..], @r_empty[..], @spans[..], @p_x16[..], true, 0u64);
+    assert_true(!ta_x16_disp.some);
+    let ta_x17: |fe|::OptTableAddress = |fe|::table_call_address(true, 64u32, false, false, @p_x17[..], @r_empty[..], @spans[..], @p_x17[..], true, 0u64);
+    assert_true(!ta_x17.some);
+    let ta_cb: |fe|::OptTableAddress = |fe|::table_call_address(true, 64u32, false, true, @p_ok[..], @r_empty[..], @spans[..], @p_ok[..], true, 0u64);
+    assert_true(!ta_cb.some);
 }

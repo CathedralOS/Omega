@@ -15,35 +15,20 @@ use selected_instructions::MachineTrapBehavior;
 use target::NativeTarget;
 
 pub fn effects(target: NativeTarget) -> MachineEncodedEffects {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let view = |name: &str| {
-        physical
-            .view_named(name)
-            .expect("canonical hosted write register")
-    };
-    let mut uses = view("sp").units.clone();
-    uses.extend(view("pc").units.iter().copied());
-    uses.sort_unstable();
-    uses.dedup();
-    let mut clobbers = Vec::new();
-    let syscall_register = if target == NativeTarget::macos_arm64() {
-        "x16"
+    let units = crate::form_effects::cached_units();
+    let clobbers = if target == NativeTarget::macos_arm64() {
+        units.hosted_write_macos_clobbers.to_vec()
     } else {
-        "x8"
+        units.hosted_write_linux_clobbers.to_vec()
     };
-    for name in ["x0", "x1", "x2", syscall_register, "nzcv"] {
-        clobbers.extend(view(name).units.iter().copied());
-    }
-    clobbers.sort_unstable();
-    clobbers.dedup();
     MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
-        implicit_unit_uses: uses,
+        implicit_unit_uses: units.sp_pc_units.to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: clobbers,
         memory: MachineEncodedMemoryEffect::HostedWriteByteV1 {
-            stack_pointer: view("sp").id,
+            stack_pointer: units.sp_view,
         },
         stack: MachineEncodedStackEffect::UnchangedV1,
         trap: MachineEncodedTrapBehavior::HostedWriteFailureV1,

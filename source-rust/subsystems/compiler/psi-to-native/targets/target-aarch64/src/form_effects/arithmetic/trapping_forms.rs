@@ -15,13 +15,8 @@ use selected_instructions::TrappingOperation;
 use semantic_vocabulary::IntegerSign;
 
 pub fn effects(reads: Vec<u16>, writes: Vec<u16>) -> MachineEncodedEffects {
-    let physical = crate::aarch64_physical_register_model_ref();
     MachineEncodedEffects {
-        implicit_unit_clobbers: physical
-            .view_named("nzcv")
-            .expect("canonical AArch64 model declares nzcv")
-            .units
-            .clone(),
+        implicit_unit_clobbers: crate::form_effects::cached_units().nzcv_units.to_vec(),
         trap: MachineEncodedTrapBehavior::TrappingIntegerV1,
         control: MachineEncodedControlEffect::FallThroughOrTrapV1,
         ..MachineEncodedEffects::fallthrough_v1(reads, writes)
