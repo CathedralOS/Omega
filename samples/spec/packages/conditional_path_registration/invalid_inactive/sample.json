@@ -1,0 +1,12 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "no direct product dependency named `selected` supplies `value.omg`"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 2,
+    "column": 5
+  }
+}

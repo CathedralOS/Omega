@@ -1,0 +1,4 @@
+public machine read(
+) -> u64 {
+    23u64
+}
