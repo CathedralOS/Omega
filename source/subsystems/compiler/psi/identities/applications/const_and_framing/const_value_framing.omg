@@ -1,0 +1,229 @@
+// Pure Omega port of application-identity canonical constant value framing and scalar validation.
+// Mirrors: `source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs`
+
+public data HexParseResult [copy] {
+    ok: bool;
+    bits: u64;
+}
+
+// Single-pass lowercase hexadecimal parser for f32 (8 hex digits) and f64 (16 hex digits)
+// canonical float encodings without temporary string allocation.
+public machine parse_canonical_lowercase_hex(
+    spelling: @[u8],
+    expected_len: u64
+) -> HexParseResult {
+    match spelling.length != expected_len || expected_len > 16u64 {
+        true -> HexParseResult { ok: false, bits: 0u64 },
+        false -> walk(spelling, 0u64, spelling.length)
+    }
+
+    machine walk(
+        spelling: @[u8],
+        acc: u64,
+        remaining: u64
+    ) -> HexParseResult
+        requires remaining <= spelling.length
+        requires spelling.length <= 16u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> HexParseResult { ok: true, bits: acc },
+            true -> {
+                let pos: u64 = spelling.length - remaining;
+                let b: u8 = spelling[pos];
+                let nib: u8 = decode_lower_hex(b);
+                match nib >= 16u8 {
+                    true -> HexParseResult { ok: false, bits: 0u64 },
+                    false ->
+                        match acc > 1152921504606846975u64 {
+                            true -> HexParseResult { ok: false, bits: 0u64 },
+                            false -> {
+                                let shifted: u64 = acc * 16u64;
+                                walk(spelling, shifted + (nib as u64), remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine decode_lower_hex(
+        b: u8
+    ) -> u8 {
+        match b >= 48u8 && b <= 57u8 {
+            true -> b - 48u8,
+            false ->
+                match b >= 97u8 && b <= 102u8 {
+                    true -> (b - 97u8) + 10u8,
+                    false -> 255u8
+                }
+        }
+    }
+}
+
+// Zero-allocation canonical decimal check matching BigInt::to_string():
+// accepts "0", "[1-9][0-9]*", or "-[1-9][0-9]*". Rejects "+1", "-0", "00", "01", "".
+public machine is_canonical_decimal(
+    spelling: @[u8]
+) -> bool {
+    match spelling.length == 0u64 {
+        true -> false,
+        false ->
+            match spelling.length == 1u64 && spelling[0u64] == 48u8 {
+                true -> true,
+                false -> {
+                    let start: u64 = match spelling[0u64] == 45u8 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    match start >= spelling.length {
+                        true -> false,
+                        false -> {
+                            let first: u8 = spelling[start];
+                            match first < 49u8 || first > 57u8 {
+                                true -> false,
+                                false -> all_digits(spelling, start + 1u64, spelling.length - (start + 1u64))
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine all_digits(
+        bytes: @[u8],
+        cur: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true ->
+                match cur < bytes.length {
+                    false -> false,
+                    true -> {
+                        let b: u8 = bytes[cur];
+                        match b < 48u8 || b > 57u8 {
+                            true -> false,
+                            false -> all_digits(bytes, cur + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public data CanonicalPieceResult [copy] {
+    ok: bool;
+    payload_start: u64;
+    payload_len: u64;
+    next_offset: u64;
+}
+
+// Single-pass `<len>:<payload>` canonical piece parser with no-leading-zero validation.
+// Mirrors `const_value.rs::take_canonical_piece`.
+public machine take_canonical_piece(
+    bytes: @[u8],
+    start: u64
+) -> CanonicalPieceResult {
+    match start >= bytes.length {
+        true -> CanonicalPieceResult {
+                ok: false,
+                payload_start: 0u64,
+                payload_len: 0u64,
+                next_offset: 0u64
+            },
+        false -> scan_len(bytes, start, start, 0u64, bytes.length - start)
+    }
+
+    machine scan_len(
+        bytes: @[u8],
+        origin: u64,
+        cur: u64,
+        acc: u64,
+        remaining: u64
+    ) -> CanonicalPieceResult
+        requires origin <= bytes.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> CanonicalPieceResult {
+                    ok: false,
+                    payload_start: 0u64,
+                    payload_len: 0u64,
+                    next_offset: 0u64
+                },
+            true ->
+                match cur < bytes.length {
+                    false -> CanonicalPieceResult {
+                            ok: false,
+                            payload_start: 0u64,
+                            payload_len: 0u64,
+                            next_offset: 0u64
+                        },
+                    true -> {
+                        let b: u8 = bytes[cur];
+                        // 58 = ':'
+                        match b == 58u8 {
+                            true ->
+                                match cur == origin {
+                                    true -> CanonicalPieceResult {
+                                            ok: false,
+                                            payload_start: 0u64,
+                                            payload_len: 0u64,
+                                            next_offset: 0u64
+                                        },
+                                    false -> finish_piece(cur + 1u64, acc, bytes.length)
+                                },
+                            false ->
+                                match b < 48u8 || b > 57u8 {
+                                    true -> CanonicalPieceResult {
+                                            ok: false,
+                                            payload_start: 0u64,
+                                            payload_len: 0u64,
+                                            next_offset: 0u64
+                                        },
+                                    false -> {
+                                        let leading_zero: bool = (cur > origin) && (acc == 0u64);
+                                        match leading_zero || acc > 429496729u64 {
+                                            true -> CanonicalPieceResult {
+                                                    ok: false,
+                                                    payload_start: 0u64,
+                                                    payload_len: 0u64,
+                                                    next_offset: 0u64
+                                                },
+                                            false -> {
+                                                let digit: u64 = (b - 48u8) as u64;
+                                                scan_len(bytes, origin, cur + 1u64, acc * 10u64 + digit, remaining - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine finish_piece(
+        payload_start: u64,
+        len: u64,
+        total_len: u64
+    ) -> CanonicalPieceResult {
+        match payload_start > total_len || total_len - payload_start < len || payload_start > 4294967295u64 || len > 4294967295u64 {
+            true -> CanonicalPieceResult {
+                    ok: false,
+                    payload_start: 0u64,
+                    payload_len: 0u64,
+                    next_offset: 0u64
+                },
+            false -> CanonicalPieceResult {
+                    ok: true,
+                    payload_start: payload_start,
+                    payload_len: len,
+                    next_offset: payload_start + len
+                }
+        }
+    }
+}

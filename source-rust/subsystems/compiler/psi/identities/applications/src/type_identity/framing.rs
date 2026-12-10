@@ -37,7 +37,11 @@ impl<'a> Reader<'a> {
 
     pub(super) fn projected(self) -> Option<String> {
         let edits = self.projected_owners.filter(|edits| !edits.is_empty())?;
-        let mut projected = String::with_capacity(self.text.len());
+        let mut projected_len = self.text.len();
+        for (start, end, replacement) in &edits {
+            projected_len = projected_len - (end - start) + replacement.len();
+        }
+        let mut projected = String::with_capacity(projected_len);
         let mut offset = 0;
         for (start, end, replacement) in edits {
             projected.push_str(&self.text[offset..start]);
@@ -194,21 +198,29 @@ impl<'a> Reader<'a> {
             return Ok(Cow::Borrowed(raw));
         }
         visitor.reserve(decoded)?;
-        let mut bytes = Vec::new();
-        bytes
+        let mut output = String::new();
+        output
             .try_reserve_exact(decoded)
             .map_err(|_| Error::AllocationFailed)?;
-        let mut source = raw.bytes();
-        while let Some(byte) = source.next() {
-            bytes.push(if byte == b'\\' {
-                source.next().expect("prevalidated escape")
+        let bytes = raw.as_bytes();
+        let mut index = 0usize;
+        let mut chunk_start = 0usize;
+        while index < bytes.len() {
+            if bytes[index] == b'\\' {
+                if chunk_start < index {
+                    output.push_str(&raw[chunk_start..index]);
+                }
+                output.push(bytes[index + 1] as char);
+                index += 2;
+                chunk_start = index;
             } else {
-                byte
-            });
+                index += 1;
+            }
         }
-        Ok(Cow::Owned(
-            String::from_utf8(bytes).map_err(|_| Error::MalformedIdentity)?,
-        ))
+        if chunk_start < bytes.len() {
+            output.push_str(&raw[chunk_start..]);
+        }
+        Ok(Cow::Owned(output))
     }
 
     pub(super) fn leaf_byte_atom(

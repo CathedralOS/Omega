@@ -1,0 +1,143 @@
+use const_value_framing.omg as cvf;
+use type_framing_and_partitions.omg as tfp;
+
+public trait ConstAndFramingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonical_const_hex_decimal_and_piece_framing()
+    satisfies ConstAndFramingTests::run
+    crashes? Trap
+{
+    // 1. Canonical lowercase hex parsing for f32 (8 hex) and f64 (16 hex)
+    // "3f800000" -> 0x3f800000 (1.0f32)
+    let f32_ok: [u8; 8] = [51u8, 102u8, 56u8, 48u8, 48u8, 48u8, 48u8, 48u8];
+    let f32_upper: [u8; 8] = [51u8, 70u8, 56u8, 48u8, 48u8, 48u8, 48u8, 48u8];
+    let r1: |cvf|::HexParseResult = |cvf|::parse_canonical_lowercase_hex(@f32_ok[..], 8u64);
+    require_true(r1.ok);
+    require_true(r1.bits == 1065353216u64);
+    require_true(!|cvf|::parse_canonical_lowercase_hex(@f32_upper[..], 8u64).ok);
+    require_true(!|cvf|::parse_canonical_lowercase_hex(@f32_ok[..], 16u64).ok);
+
+    // "000000000000002a" -> 42
+    let f64_ok: [u8; 16] = [
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        50u8,
+        97u8
+    ];
+    let r2: |cvf|::HexParseResult = |cvf|::parse_canonical_lowercase_hex(@f64_ok[..], 16u64);
+    require_true(r2.ok);
+    require_true(r2.bits == 42u64);
+
+    // 2. Canonical decimal validation
+    let dec_zero: [u8; 1] = [48u8];
+    let dec_neg: [u8; 3] = [45u8, 52u8, 50u8];
+    let dec_neg_zero: [u8; 2] = [45u8, 48u8];
+    let dec_lead_zero: [u8; 2] = [48u8, 49u8];
+    let dec_plus: [u8; 2] = [43u8, 49u8];
+    require_true(|cvf|::is_canonical_decimal(@dec_zero[..]));
+    require_true(|cvf|::is_canonical_decimal(@dec_neg[..]));
+    require_true(!|cvf|::is_canonical_decimal(@dec_neg_zero[..]));
+    require_true(!|cvf|::is_canonical_decimal(@dec_lead_zero[..]));
+    require_true(!|cvf|::is_canonical_decimal(@dec_plus[..]));
+
+    // 3. Single-pass `<len>:<payload>` piece framing: "4:true0:"
+    let framed: [u8; 8] = [52u8, 58u8, 116u8, 114u8, 117u8, 101u8, 48u8, 58u8];
+    let p1: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], 0u64);
+    require_true(p1.ok);
+    require_true(p1.payload_start == 2u64);
+    require_true(p1.payload_len == 4u64);
+    require_true(p1.next_offset == 6u64);
+
+    let p2: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], p1.next_offset);
+    require_true(p2.ok);
+    require_true(p2.payload_len == 0u64);
+    require_true(p2.next_offset == 8u64);
+
+    // Leading zero length "01:a" must be rejected
+    let bad_lead: [u8; 4] = [48u8, 49u8, 58u8, 97u8];
+    require_true(!|cvf|::take_canonical_piece(@bad_lead[..], 0u64).ok);
+}
+
+public machine test_lifetime_partition_and_framed_atom_scanning()
+    satisfies ConstAndFramingTests::run
+    crashes? Trap
+{
+    // 1. Lifetime partition normalization into first-seen class ordinals
+    let raw: [u32; 5] = [9u32, 4u32, 9u32, 2u32, 4u32];
+    mutable out: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    require_true(|tfp|::normalize_lifetime_partition(@raw[..], @mutable out[..]));
+    require_true(out[0u64] == 0u32);
+    require_true(out[1u64] == 1u32);
+    require_true(out[2u64] == 0u32);
+    require_true(out[3u64] == 2u32);
+    require_true(out[4u64] == 1u32);
+
+    // 2. Raw framed atom scan: "(a\,b\(1\))" -> raw_start=1, raw_end=10, decoded_len=6, next_pos=11
+    let atom_esc: [u8; 11] = [
+        40u8,
+        97u8,
+        92u8,
+        44u8,
+        98u8,
+        92u8,
+        40u8,
+        49u8,
+        92u8,
+        41u8,
+        41u8
+    ];
+    let scan_ok: |tfp|::RawFramedScanResult = |tfp|::scan_raw_framed_value(@atom_esc[..], 0u64);
+    require_true(scan_ok.ok);
+    require_true(scan_ok.raw_start == 1u64);
+    require_true(scan_ok.raw_end == 10u64);
+    require_true(scan_ok.decoded_len == 6u64);
+    require_true(scan_ok.next_pos == 11u64);
+
+    // Unescaped comma "(a,b)" rejected
+    let atom_bad: [u8; 5] = [40u8, 97u8, 44u8, 98u8, 41u8];
+    require_true(!|tfp|::scan_raw_framed_value(@atom_bad[..], 0u64).ok);
+
+    // 3. Hex byte-atom validation: "(2:0aff)" ok; "(2:0aFF)" rejected; "(02:0aff)" rejected; "(3:0aff)" rejected
+    let hex_ok: [u8; 8] = [40u8, 50u8, 58u8, 48u8, 97u8, 102u8, 102u8, 41u8];
+    let hex_upper: [u8; 8] = [40u8, 50u8, 58u8, 48u8, 97u8, 70u8, 70u8, 41u8];
+    let hex_lead_zero: [u8; 9] = [40u8, 48u8, 50u8, 58u8, 48u8, 97u8, 102u8, 102u8, 41u8];
+    let hex_wrong_len: [u8; 8] = [40u8, 51u8, 58u8, 48u8, 97u8, 102u8, 102u8, 41u8];
+    let h1: |tfp|::HexAtomResult = |tfp|::validate_hex_byte_atom(@hex_ok[..], 0u64);
+    require_true(h1.ok);
+    require_true(h1.hex_start == 3u64);
+    require_true(h1.hex_len == 4u64);
+    require_true(h1.next_pos == 8u64);
+    require_true(!|tfp|::validate_hex_byte_atom(@hex_upper[..], 0u64).ok);
+    require_true(!|tfp|::validate_hex_byte_atom(@hex_lead_zero[..], 0u64).ok);
+    require_true(!|tfp|::validate_hex_byte_atom(@hex_wrong_len[..], 0u64).ok);
+}
