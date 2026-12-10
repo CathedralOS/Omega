@@ -66,6 +66,14 @@ def main(reader):
         core_without_default = encode([('core', 1)], [], [(0, lib)], 0, b'main', paths=('core.omg',),
                                       build_sources=[(0, 'build.omg', build)], build_entries=[(0, 0)])[0]
         reject(core_without_default, roots=('source/library/core',))
+        # A root Build that the pinned Git tree owns cannot disappear into the
+        # Product table even when all source bytes and names still match.
+        disguised = encode([('app', 0), ('core', 1)], [], [(0, main_source), (0, build), (1, lib)],
+                           0, b'main', paths=['main.omg', 'build.omg', 'core.omg'],
+                           build_sources=[(1, 'build.omg', build), (1, 'defaults/build.omg', build)],
+                           build_entries=[(0, 1), (1, 0)])[0]
+        reject(disguised, roots=('app', 'source/library/core'))
+
         # A nested independent package or build/ output directory is never owned by its parent.
         reject(request(paths=('main.omg', 'subpkg/main.omg', 'lib.omg'),
                        units=[(0, main_source), (0, lib), (1, lib)]))
@@ -108,6 +116,12 @@ def main(reader):
         git('commit', '-qm', 'symlink')
         reject(revision=git('rev-parse', 'HEAD').decode().strip())
 
+    # Preserve fallback to the unique core default only when a local root
+    # Build is absent. Exercise arc endpoints using the exact same wire bytes.
+    fallback = encode([('app', 0), ('core', 1)], [], [(0, b'x')], 0, b'main', paths=['main.omg'],
+                      build_sources=[(1, 'defaults/build.omg', build)], build_entries=[(0, 0), (1, 0)])[0]
+    assert subprocess.run([reader], input=fallback, capture_output=True).returncode == 0
+
     # The last Product row and the last Build row both survive publication.
     names = [f'unit{i}.omg' for i in range(512)]
     builds = [(0, 'build.omg', b'')] + [(0, f'helper{i}.omg', b'') for i in range(511)]
@@ -136,6 +150,26 @@ def main(reader):
     for start in (unit_table, build_table):
         for offset, value in [(0, 2), (4, size), (8, size + 1), (12, size), (16, size + 1)]:
             replacing(start + offset, value)
+    selections = unit_table + 2 * 20
+    for offset, value in [(selections, 1), (selections + 4, 2), (selections + 4, 1),
+                          (40 + 8, 3)]:
+        replacing(offset, value)
+    bad_packets.extend([wire.replace(b'build.omg', b'build.omx', 1),
+                        fallback.replace(b'defaults/build.omg', b'defaults/build.omx')])
+
+    def changed(packet, offset, value):
+        result = bytearray(packet)
+        struct.pack_into('<I', result, offset, value)
+        return result
+
+    # Alter only the supplier's role, introduce a second core, or select the
+    # core default in a package with its own root Build.
+    bad_packets.extend([changed(fallback, 40 + 12 + 8, 0), changed(fallback, 40 + 8, 1)])
+    local = encode([('app', 0), ('core', 1)], [], [(0, b'x')], 0, b'main', paths=['main.omg'],
+                   build_sources=[(0, 'build.omg', build), (1, 'defaults/build.omg', build)],
+                   build_entries=[(0, 0), (1, 1)])[0]
+    bad_packets.append(changed(local, 40 + 2 * 12 + 20 + 4, 1))
+
     for packet in bad_packets:
         result = subprocess.run([reader], input=packet, capture_output=True)
         assert result.returncode == 1 and result.stdout == b'' and result.stderr, result

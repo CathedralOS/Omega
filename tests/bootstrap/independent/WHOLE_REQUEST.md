@@ -53,6 +53,23 @@ every path and source byte. The explicit package edges describe the selected
 deployment. Running the authored Builds and checking their grants remains a
 constructor responsibility.
 
+At `a675929dc4bc`, the hosted deployment grew to 642 Product files and 13
+Build files across 12 packages (20,519,712 bytes, SHA-256
+`fbf5340e1afe1634011231951059b3c6e2a08e6ae218471fa70335f67f4f1159`).
+The Omega reader in the same origin check streamed the entire packet. It
+checked the supplier and path of every selected Build, including the rule
+that only a package lacking a local root Build can use the unique core
+default. It published the original source spans after EOF. Git verification
+then compared each complete file to its pinned blob.
+
+The ordinary Product bodies alone occupy 16,931,063 bytes. All Build bodies,
+names, aliases, paths and the entry name together occupy 162,639 bytes. The
+construction compiler's native executable and its stamped second generation
+each returned status 252 and no output on the full packet. Build selection
+can therefore be checked separately on the complete deployment while the
+compiler's 192 KiB retained-source limit still applies to code generation.
+Running the Build bodies and checking platform services remain later stages.
+
 On Linux x86-64, the offline launcher below rebuilt Beta, Gamma, the Delta
 compiler, and the Epsilon compiler from the audited seed and repository inputs:
 
