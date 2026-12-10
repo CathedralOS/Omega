@@ -31,10 +31,12 @@ impl AdmittedRuntimeForeignCall {
                 "foreign frame scalar transport has no complete semantic formal order".into(),
             );
         }
-        let scalar_formals = declaration
-            .parameter_positions(BoundaryParameterKind::Scalar)
-            .zip(declaration.scalar_parameters.iter().copied())
-            .collect();
+        let mut scalar_formals = Vec::with_capacity(declaration.scalar_parameters.len());
+        scalar_formals.extend(
+            declaration
+                .parameter_positions(BoundaryParameterKind::Scalar)
+                .zip(declaration.scalar_parameters.iter().copied()),
+        );
         Ok(Self {
             formal_count: declaration.parameter_order.len(),
             scalar_formals,
@@ -159,6 +161,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
         let boundaries = input.boundary_machines();
         let identities = &module.identities;
         let mut host_requirements = Vec::new();
+        let mut cached_profile: Option<target::TargetProfile> = None;
         for provision in &mut host {
             let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding) =
                 &provision.realization
@@ -219,11 +222,19 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 return Err("runtime host provision has competing native bindings".into());
             }
             let calling_application = if let Some(row) = native_row {
-                let profile = input
-                    .target_context()
-                    .ok_or("runtime native binding has no selected target")?;
-                let profile = target::TargetProfile::from_canonical_target_name(profile.target())
-                    .map_err(|error| error.to_string())?;
+                let profile = match cached_profile {
+                    Some(profile) => profile,
+                    None => {
+                        let context = input
+                            .target_context()
+                            .ok_or("runtime native binding has no selected target")?;
+                        let parsed =
+                            target::TargetProfile::from_canonical_target_name(context.target())
+                                .map_err(|error| error.to_string())?;
+                        cached_profile = Some(parsed);
+                        parsed
+                    }
+                };
                 let mut applications = native
                     .calling
                     .iter()
