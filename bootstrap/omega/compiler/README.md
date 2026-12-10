@@ -32,7 +32,7 @@ bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
 The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
-builds the production modules directly. `kernel-certificate` checks a closed
+builds the production modules directly. `kernel-proof-evidence` checks a closed
 term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
 the same distinction through the source-declaration verifier.
 `kernel-self-test` compiles and runs the kernel's own thirteen test groups.
