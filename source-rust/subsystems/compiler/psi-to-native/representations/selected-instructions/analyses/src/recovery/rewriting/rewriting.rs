@@ -249,6 +249,9 @@ pub fn register_occurs_once(
                 .iter()
                 .filter(|operand| operand.virtual_register == register)
                 .count();
+            if occurrences > 1 {
+                return false;
+            }
         }
         for successor in terminator_successors(&block.terminator) {
             occurrences += successor
@@ -264,6 +267,9 @@ pub fn register_occurs_once(
                     )
                 })
                 .count();
+            if occurrences > 1 {
+                return false;
+            }
             if let Some(case) = &successor.structural_case {
                 occurrences +=
                     case.payloads
@@ -278,6 +284,9 @@ pub fn register_occurs_once(
                             parameter} => *argument == register || *parameter == register}
                         })
                         .count();
+                if occurrences > 1 {
+                    return false;
+                }
             }
             occurrences += successor
                 .bindings
@@ -290,6 +299,9 @@ pub fn register_occurs_once(
                     } => *argument == register || *parameter == register,
                 })
                 .count();
+            if occurrences > 1 {
+                return false;
+            }
         }
     }
     occurrences == 1

@@ -462,12 +462,12 @@ impl UnsealedRecoveryFacts {
 
     fn belongs_to(&self, selected: &impl SelectedProgramView) -> bool {
         let count = selected.selected_plan().functions.len();
-        (Arc::ptr_eq(&self.selected, &selected.shared_selected_plan())
-            || *self.selected == *selected.selected_plan())
-            && self.liveness_functions.len() == count
+        self.liveness_functions.len() == count
             && self.liveness_materialized.len() == count
             && self.range_functions.len() == count
             && self.legality_functions.len() == count
+            && (Arc::ptr_eq(&self.selected, &selected.shared_selected_plan())
+                || *self.selected == *selected.selected_plan())
     }
 
     pub fn seal(
@@ -635,7 +635,7 @@ impl UnsealedRecoveryFacts {
                     .collect();
                 (carried, anchor_legality.function_counts.as_ref())
             }
-            None => (vec![false; next_plan.functions.len()], &[][..]),
+            None => (Vec::new(), &[][..]),
         };
         let validated_legality =
             allocation_legality::validate::admit(legality_plan, &legality_carried, anchor_counts)?;

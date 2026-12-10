@@ -1,0 +1,140 @@
+// Recovery eligibility classification for pressure victims (immediate u64 rematerialization).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/recovery/recovery_classification/` 1:1.
+
+public const ORIGIN_INSTRUCTION_RESULT: u8 = 0u8;
+public const ORIGIN_ENTRY_PARAMETER: u8 = 1u8;
+public const ORIGIN_OTHER_UNSUPPORTED: u8 = 2u8;
+
+public const DEF_KIND_MATERIALIZE_I64: u8 = 0u8;
+public const DEF_KIND_PROOF_BEARING: u8 = 1u8;
+public const DEF_KIND_OTHER: u8 = 2u8;
+
+public const CLASS_ADMITTED_IMMEDIATE_U64_REMAT: u8 = 0u8;
+public const CLASS_NO_UNSUPPORTED_SCALAR_TYPE: u8 = 1u8;
+public const CLASS_NO_UNSUPPORTED_RANGE_SHAPE: u8 = 2u8;
+public const CLASS_NO_ENTRY_PARAMETER: u8 = 3u8;
+public const CLASS_NO_FUTURE_FIXED_USE: u8 = 4u8;
+public const CLASS_NO_PROOF_BEARING_DEF: u8 = 5u8;
+public const CLASS_NO_NON_MATERIALIZE_DEF: u8 = 6u8;
+public const CLASS_NO_FUTURE_USE: u8 = 7u8;
+
+public const ROLE_ERR_MISMATCH: u8 = 0u8;
+public const ROLE_INCOMING: u8 = 1u8;
+public const ROLE_ACTIVE_RESIDENT: u8 = 2u8;
+
+public data ScalarTypeSpec [copy] {
+    is_integer: bool;
+    is_address: bool;
+    is_unsigned: bool;
+    has_bits: bool;
+    bits: u16;
+}
+
+public data VictimEligibilityInput [copy] {
+    scalar: ScalarTypeSpec;
+    origin: u8;
+    has_edge_use: bool;
+    fragment_count: u64;
+    fragment_block: u32;
+    choice_block: u32;
+    edge_connector_count: u64;
+    has_future_fixed_use: bool;
+    def_kind: u8;
+    future_use_count: u64;
+}
+
+public data VictimRoleResult [copy] {
+    role: u8;
+    current_view: u16;
+    reclaimed_view: u16;
+}
+
+public machine is_fixed_unsigned_u64(
+    scalar: ScalarTypeSpec
+) -> bool {
+    scalar.is_integer && !scalar.is_address && scalar.is_unsigned && scalar.has_bits && scalar.bits == 64u16
+}
+
+public machine classify_victim_role(
+    selected_victim: u32,
+    incoming: u32,
+    contender_has_reclaimed: bool,
+    contender_reclaimed_view: u16,
+    resident_found: bool,
+    resident_current_view: u16
+) -> VictimRoleResult {
+    transition (selected_victim == incoming) {
+        true -> {
+            transition (contender_has_reclaimed) {
+                true -> VictimRoleResult {
+                        role: ROLE_ERR_MISMATCH,
+                        current_view: 0u16,
+                        reclaimed_view: 0u16
+                    },
+                false -> VictimRoleResult {
+                        role: ROLE_INCOMING,
+                        current_view: 0u16,
+                        reclaimed_view: 0u16
+                    }
+            }
+        },
+        false -> {
+            transition (!resident_found || !contender_has_reclaimed) {
+                true -> VictimRoleResult {
+                        role: ROLE_ERR_MISMATCH,
+                        current_view: 0u16,
+                        reclaimed_view: 0u16
+                    },
+                false -> VictimRoleResult {
+                        role: ROLE_ACTIVE_RESIDENT,
+                        current_view: resident_current_view,
+                        reclaimed_view: contender_reclaimed_view
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_immediate_u64_eligibility(
+    input: VictimEligibilityInput
+) -> u8 {
+    transition (!is_fixed_unsigned_u64(input.scalar)) {
+        true -> CLASS_NO_UNSUPPORTED_SCALAR_TYPE,
+        false -> {
+            transition (input.origin == ORIGIN_OTHER_UNSUPPORTED) {
+                true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
+                false -> {
+                    transition (input.origin == ORIGIN_ENTRY_PARAMETER) {
+                        true -> CLASS_NO_ENTRY_PARAMETER,
+                        false -> {
+                            transition (input.has_edge_use || input.fragment_count != 1u64 || input.fragment_block != input.choice_block || input.edge_connector_count != 0u64) {
+                                true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
+                                false -> {
+                                    transition (input.has_future_fixed_use) {
+                                        true -> CLASS_NO_FUTURE_FIXED_USE,
+                                        false -> {
+                                            transition (input.def_kind == DEF_KIND_PROOF_BEARING) {
+                                                true -> CLASS_NO_PROOF_BEARING_DEF,
+                                                false -> {
+                                                    transition (input.def_kind != DEF_KIND_MATERIALIZE_I64) {
+                                                        true -> CLASS_NO_NON_MATERIALIZE_DEF,
+                                                        false -> {
+                                                            transition (input.future_use_count == 0u64) {
+                                                                true -> CLASS_NO_FUTURE_USE,
+                                                                false -> CLASS_ADMITTED_IMMEDIATE_U64_REMAT
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

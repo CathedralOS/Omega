@@ -1,0 +1,92 @@
+// Catalog of allocation-recovery rules and their register-availability policies.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/recovery/allocation_recovery_catalog.rs` 1:1.
+
+public const PHASE_ALLOCATION_RECOVERY: u8 = 2u8;
+
+public const OPT_SHARED_ENTRY_FIXED_VIEW_COPY: u16 = 1u16;
+public const OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT: u16 = 2u16;
+
+public const AVAIL_ALL_ENVIRONMENT_ALLOCATABLE: u8 = 0u8;
+public const AVAIL_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT: u8 = 2u8;
+
+public const RULE_NONE: u8 = 0u8;
+public const RULE_FIXED_VIEW_COPIES: u8 = 1u8;
+public const RULE_PRESSURE_REMATERIALIZATION: u8 = 2u8;
+
+public const CAT_OK_NONE: u8 = 0u8;
+public const CAT_OK_SELECTED: u8 = 1u8;
+public const CAT_ERR_WRONG_PHASE: u8 = 2u8;
+public const CAT_ERR_UNSUPPORTED_SELECTION: u8 = 3u8;
+public const CAT_ERR_UNSUPPORTED_COMPOSITION: u8 = 4u8;
+
+public data CatalogLookupResult [copy] {
+    status: u8;
+    optimization: u16;
+    availability: u8;
+    rule: u8;
+}
+
+public machine select_allocation_recovery_entry(
+    phase: u8,
+    selections: @[u16],
+    sel_len: u64
+) -> CatalogLookupResult {
+    transition (phase != PHASE_ALLOCATION_RECOVERY) {
+        true -> CatalogLookupResult {
+                status: CAT_ERR_WRONG_PHASE,
+                optimization: 0u16,
+                availability: 0u8,
+                rule: RULE_NONE
+            },
+        false -> {
+            transition (sel_len == 0u64) {
+                true -> CatalogLookupResult {
+                        status: CAT_OK_NONE,
+                        optimization: 0u16,
+                        availability: 0u8,
+                        rule: RULE_NONE
+                    },
+                false -> {
+                    transition (sel_len > 1u64 || selections.length == 0u64) {
+                        true -> CatalogLookupResult {
+                                status: CAT_ERR_UNSUPPORTED_COMPOSITION,
+                                optimization: 0u16,
+                                availability: 0u8,
+                                rule: RULE_NONE
+                            },
+                        false -> {
+                            let opt: u16 = selections[0u64];
+                            transition (opt == OPT_SHARED_ENTRY_FIXED_VIEW_COPY) {
+                                true ->
+                                    CatalogLookupResult {
+                                        status: CAT_OK_SELECTED,
+                                        optimization: opt,
+                                        availability: AVAIL_ALL_ENVIRONMENT_ALLOCATABLE,
+                                        rule: RULE_FIXED_VIEW_COPIES
+                                    },
+                                false -> {
+                                    transition (opt == OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT) {
+                                        true ->
+                                            CatalogLookupResult {
+                                                status: CAT_OK_SELECTED,
+                                                optimization: opt,
+                                                availability: AVAIL_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT,
+                                                rule: RULE_PRESSURE_REMATERIALIZATION
+                                            },
+                                        false ->
+                                            CatalogLookupResult {
+                                                status: CAT_ERR_UNSUPPORTED_SELECTION,
+                                                optimization: opt,
+                                                availability: 0u8,
+                                                rule: RULE_NONE
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
