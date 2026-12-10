@@ -159,7 +159,16 @@ pub(super) fn produce_current(
             }
         }
     }
-    rows.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+    // Sibling edges can share an ordinal. An anchor from one edge must
+    // not split a contiguous run of bytes owned by another edge.
+    rows.sort_unstable_by_key(|row| {
+        (
+            row.operation_ordinal,
+            row.site,
+            row.code_offset,
+            row.byte_count,
+        )
+    });
     rows.dedup();
     let mut joined: Vec<SemanticCodeAttribution> = Vec::new();
     for row in rows {
@@ -186,6 +195,7 @@ pub(super) fn produce_current(
             joined.push(row);
         }
     }
+    joined.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
     Ok(joined)
 }
 

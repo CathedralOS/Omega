@@ -43,16 +43,15 @@ data MatchCheck [copy] {
 
 machine attribution_row_lt(
     a: SemanticAttributionRow,
-    b: SemanticAttributionRow
+    b: SemanticAttributionRow,
+    group_sites: bool
 ) -> bool {
-    match a.operation_ordinal != b.operation_ordinal {
-        true -> a.operation_ordinal < b.operation_ordinal,
-        _ -> {
-            match a.code_offset != b.code_offset {
-                true -> a.code_offset < b.code_offset,
-                _ -> a.byte_count < b.byte_count
-            }
-        }
+    match {
+        a.operation_ordinal != b.operation_ordinal -> a.operation_ordinal < b.operation_ordinal,
+        group_sites && a.site_kind != b.site_kind -> a.site_kind < b.site_kind,
+        group_sites && a.site_id != b.site_id -> a.site_id < b.site_id,
+        a.code_offset != b.code_offset -> a.code_offset < b.code_offset,
+        _ -> a.byte_count < b.byte_count
     }
 }
 
@@ -73,7 +72,8 @@ machine same_site(
 machine insertion_shift_attr(
     rows: @mutable [SemanticAttributionRow],
     j: u64,
-    key: SemanticAttributionRow
+    key: SemanticAttributionRow,
+    group_sites: bool
 ) -> u64
     requires j < rows.length
     ensures result <= j
@@ -82,10 +82,10 @@ machine insertion_shift_attr(
     transition j > 0u64 {
         true -> {
             let prev: SemanticAttributionRow = rows[j - 1u64];
-            match attribution_row_lt(key, prev) {
+            match attribution_row_lt(key, prev, group_sites) {
                 true -> {
                     rows[j] = prev;
-                    insertion_shift_attr(rows, j - 1u64, key)
+                    insertion_shift_attr(rows, j - 1u64, key, group_sites)
                 },
                 _ -> j
             }
@@ -97,7 +97,8 @@ machine insertion_shift_attr(
 machine sort_attributions_loop(
     rows: @mutable [SemanticAttributionRow],
     len: u64,
-    idx: u64
+    idx: u64,
+    group_sites: bool
 ) -> u64
     requires len <= rows.length && idx <= len
     terminates by len - idx
@@ -105,9 +106,9 @@ machine sort_attributions_loop(
     transition idx < len {
         true -> {
             let key: SemanticAttributionRow = rows[idx];
-            let pos: u64 = insertion_shift_attr(rows, idx, key);
+            let pos: u64 = insertion_shift_attr(rows, idx, key, group_sites);
             rows[pos] = key;
-            sort_attributions_loop(rows, len, idx + 1u64)
+            sort_attributions_loop(rows, len, idx + 1u64, group_sites)
         },
         _ -> len
     }
@@ -195,8 +196,18 @@ public machine coalesce_semantic_attributions(
     match len <= 1u64 {
         true -> CoalesceResult { status: 0u32, count: len },
         _ -> {
-            _ = sort_attributions_loop(rows, len, 1u64);
-            coalesce_sorted_loop(rows, len, 0u64, 0u64)
+            // Multiple edges can share an operation ordinal. Coalesce each
+            // site's spans before restoring the published instruction order.
+            _ = sort_attributions_loop(rows, len, 1u64, true);
+            let result: CoalesceResult = coalesce_sorted_loop(rows, len, 0u64, 0u64);
+            match result.status == 0u32 && result.count > 1 && result.count <= len {
+                true -> {
+                    _ = sort_attributions_loop(rows, result.count, 1u64, false);
+                },
+                _ -> {
+                }
+            };
+            result
         }
     }
 }
