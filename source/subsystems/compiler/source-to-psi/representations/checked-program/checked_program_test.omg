@@ -1,0 +1,230 @@
+// Unit tests for checked_program mirroring Rust invariants.
+
+use checked_program.omg as cp;
+
+public data CheckedProgramTestBufs {
+    forms: [|cp|::CheckedFormMetrics; 4];
+    clause_values: [|cp|::ClauseValueView; 8];
+    props: [|cp|::PropositionNode; 8];
+    child_props: [u64; 8];
+    ensures_list: [u64; 8];
+    value_params: [|cp|::ValueParamEntry; 4];
+    rigid_vals: [|cp|::RigidValueEntry; 4];
+}
+
+public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap terminates?;
+
+public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CheckedProgramTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine clean_facts(
+) -> |cp|::ElaborationPublicationFacts
+    reaches none
+{
+    |cp|::ElaborationPublicationFacts {
+        has_installation_bound_refinement: false,
+        requirements_len: 0u64,
+        static_reach_parameters_len: 0u64,
+        static_reach_applications_len: 0u64,
+        static_reach_summaries_len: 0u64,
+        generic_callable_declarations_len: 0u64,
+        check_form_envelopes_len: 0u64,
+        generic_binders_len: 0u64,
+        generic_storage_len: 0u64,
+        nominal_calls_len: 0u64,
+        nominal_types_len: 0u64,
+        has_type_parameter_shape: false,
+        has_undeclared: false,
+        first_undeclared_machine: 0u32,
+        activation_storage_valid: true
+    }
+}
+
+public trait CheckedProgramTests {
+    machine run(
+        bufs: @mutable CheckedProgramTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_metrics_and_publish_invocation(
+    bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
+    bufs.forms[0] = |cp|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
+    bufs.forms[1] = |cp|::CheckedFormMetrics { lowered_instructions: 60u64, obligations: 15u64 };
+
+    assert_true(|cp|::checked_publication_instruction_count(primary, @bufs.forms[0..2]) == 200u64);
+    assert_true(|cp|::checked_publication_obligation_count(primary, @bufs.forms[0..2]) == 50u64);
+
+    // Saturating addition never overflows u64.
+    let near_max: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics {
+        lowered_instructions: 18446744073709551610u64,
+        obligations: 18446744073709551610u64
+    };
+    assert_true(|cp|::checked_publication_instruction_count(near_max, @bufs.forms[0..1]) == 18446744073709551615u64);
+
+    assert_true(|cp|::publish_invocation_status(false) == |cp|::PUB_OK);
+    assert_true(|cp|::publish_invocation_status(true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+}
+
+public machine test_withhold_unpublishable_guarantees(
+    bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // Clause values 0..2: portable (Structural+Input, Scalar+AppSelected).
+    bufs.clause_values[0] = |cp|::ClauseValueView {
+        carrier: |cp|::CARRIER_STRUCTURAL,
+        operand: |cp|::OPERAND_INPUT
+    };
+    bufs.clause_values[1] = |cp|::ClauseValueView {
+        carrier: |cp|::CARRIER_SCALAR,
+        operand: |cp|::OPERAND_APP_SELECTED
+    };
+    // Clause values 2..4: non-portable (Structural+Construction).
+    bufs.clause_values[2] = |cp|::ClauseValueView { carrier: |cp|::CARRIER_SCALAR, operand: |cp|::OPERAND_SCALAR };
+    bufs.clause_values[3] = |cp|::ClauseValueView {
+        carrier: |cp|::CARRIER_STRUCTURAL,
+        operand: |cp|::OPERAND_CONSTRUCTION
+    };
+
+    // prop 0: portable leaf
+    bufs.props[0] = |cp|::PropositionNode {
+        kind: |cp|::PROP_PORTABLE_LEAF,
+        range_start: 0u64,
+        range_len: 0u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // prop 1: portable DeclarationIdentity (values 0..2)
+    bufs.props[1] = |cp|::PropositionNode {
+        kind: |cp|::PROP_DECLARATION_IDENTITY,
+        range_start: 0u64,
+        range_len: 2u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // prop 2: unpublishable DeclarationIdentity (values 2..4)
+    bufs.props[2] = |cp|::PropositionNode {
+        kind: |cp|::PROP_DECLARATION_IDENTITY,
+        range_start: 2u64,
+        range_len: 2u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // prop 3: Conjunction(prop 1, prop 2) -> unpublishable
+    bufs.child_props[0] = 1u64;
+    bufs.child_props[1] = 2u64;
+    bufs.props[3] = |cp|::PropositionNode {
+        kind: |cp|::PROP_CONJUNCTION,
+        range_start: 0u64,
+        range_len: 2u64,
+        premise: 0u64,
+        conclusion: 0u64
+    };
+    // prop 4: Implication(prop 0 -> prop 1) -> publishable
+    bufs.props[4] = |cp|::PropositionNode {
+        kind: |cp|::PROP_IMPLICATION,
+        range_start: 0u64,
+        range_len: 0u64,
+        premise: 0u64,
+        conclusion: 1u64
+    };
+    // prop 5: Implication(prop 2 -> prop 0) -> unpublishable (unpublishable premise)
+    bufs.props[5] = |cp|::PropositionNode {
+        kind: |cp|::PROP_IMPLICATION,
+        range_start: 0u64,
+        range_len: 0u64,
+        premise: 2u64,
+        conclusion: 0u64
+    };
+
+    bufs.ensures_list[0] = 0u64;
+    bufs.ensures_list[1] = 2u64;
+    bufs.ensures_list[2] = 1u64;
+    bufs.ensures_list[3] = 3u64;
+    bufs.ensures_list[4] = 4u64;
+    bufs.ensures_list[5] = 5u64;
+
+    let kept: u64 = |cp|::withhold_unpublishable_guarantees(
+        @mutable bufs.ensures_list[0..6],
+        @bufs.props[0..6],
+        @bufs.child_props[0..2],
+        @bufs.clause_values[0..4]
+    );
+    assert_true(kept == 3u64);
+    assert_true(bufs.ensures_list[0] == 0u64);
+    assert_true(bufs.ensures_list[1] == 1u64);
+    assert_true(bufs.ensures_list[2] == 4u64);
+}
+
+public machine test_publication_validation_rules(
+    bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_f: |cp|::ElaborationPublicationFacts = clean_facts();
+    let r_ok: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
+    assert_true(r_ok.status == |cp|::PUB_OK);
+
+    // Installation reach refinement refused first.
+    mutable ref_f: |cp|::ElaborationPublicationFacts = ok_f;
+    ref_f.has_installation_bound_refinement = true;
+    ref_f.requirements_len = 2u64;
+    assert_true(|cp|::validate_elaboration_for_publication(ref_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |cp|::PUB_ERR_INSTALLATION_REACH_REFINEMENT);
+
+    // Static value parameters and rigid values summarized in a single pass.
+    bufs.value_params[0] = |cp|::ValueParamEntry { machine_id: 1u32, count: 0u64 };
+    bufs.value_params[1] = |cp|::ValueParamEntry { machine_id: 4u32, count: 2u64 };
+    bufs.value_params[2] = |cp|::ValueParamEntry { machine_id: 9u32, count: 1u64 };
+    bufs.rigid_vals[0] = |cp|::RigidValueEntry { machine_id: 2u32, value_id: 10u32, has_rigid: false };
+    bufs.rigid_vals[1] = |cp|::RigidValueEntry { machine_id: 7u32, value_id: 12u32, has_rigid: true };
+    bufs.rigid_vals[2] = |cp|::RigidValueEntry { machine_id: 8u32, value_id: 15u32, has_rigid: true };
+
+    let r_gen: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..3], @bufs.rigid_vals[0..3]);
+    assert_true(r_gen.status == |cp|::PUB_ERR_GENERIC_CHECK_FORM);
+    assert_true(r_gen.static_value_machine_count == 2u64 && r_gen.has_first_static && r_gen.first_static_machine == 4u32);
+    assert_true(r_gen.rigid_value_count == 2u64 && r_gen.has_first_rigid && r_gen.first_rigid_machine == 7u32 && r_gen.first_rigid_value == 12u32);
+
+    // Undeclared machine refused with witness machine id.
+    mutable und_f: |cp|::ElaborationPublicationFacts = ok_f;
+    und_f.has_undeclared = true;
+    und_f.first_undeclared_machine = 33u32;
+    let r_und: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(und_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
+    assert_true(r_und.status == |cp|::PUB_ERR_UNDECLARED && r_und.undeclared_machine == 33u32);
+
+    // Invalid activation storage -> semantic refusal.
+    mutable sem_f: |cp|::ElaborationPublicationFacts = ok_f;
+    sem_f.activation_storage_valid = false;
+    assert_true(|cp|::validate_elaboration_for_publication(sem_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |cp|::PUB_ERR_SEMANTIC);
+}

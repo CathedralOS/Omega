@@ -1627,6 +1627,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "provider_choice_inputs",
     ),
     (
+        "source/subsystems/compiler/source-to-psi/representations/checked-program",
+        "checked_program",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
     ),

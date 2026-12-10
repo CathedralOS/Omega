@@ -52,7 +52,11 @@ impl CheckedProgram {
     }
 
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
-        prepare(&self.elaboration, &self.seals, self.optimization.as_ref())
+        prepare(
+            &self.elaboration,
+            self.seals.clone(),
+            self.optimization.as_ref(),
+        )
     }
 
     pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
@@ -70,7 +74,7 @@ pub fn prepare_accepted_publication(
 ) -> Result<CheckedPublicationModule, PublicationError> {
     prepare(
         elaboration,
-        &EvidenceSealList::new(seals.to_vec()),
+        EvidenceSealList::new(seals.to_vec()),
         optimization,
     )
 }
@@ -212,7 +216,7 @@ impl CheckedPublicationModule {
 
 fn prepare(
     elaboration: &Elaboration,
-    seals: &EvidenceSealList,
+    seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
@@ -223,7 +227,7 @@ fn prepare(
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
         module: module.identity(),
-        seals: seals.clone(),
+        seals,
     };
     Ok(CheckedPublicationModule {
         module,
@@ -271,6 +275,28 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
     if elaboration.installation_bound_refinement.is_some() {
         return Err(PublicationError::InstallationReachRefinement);
     }
+    let mut first_static = None;
+    let mut static_count = 0usize;
+    for (machine, count) in elaboration.value_parameters.iter() {
+        if *count != 0 {
+            if first_static.is_none() {
+                first_static = Some((machine, count));
+            }
+            static_count += 1;
+        }
+    }
+    let mut first_rigid = None;
+    let mut rigid_count = 0usize;
+    for (machine, row) in elaboration.tables.machines.iter() {
+        for (value, value_row) in row.values.iter() {
+            if let Some(rigid) = value_row.rigid {
+                if first_rigid.is_none() {
+                    first_rigid = Some((machine, value, rigid));
+                }
+                rigid_count += 1;
+            }
+        }
+    }
     if !elaboration.requirements.is_empty()
         || !elaboration.static_reach_parameters.is_empty()
         || !elaboration.static_reach_applications.is_empty()
@@ -287,35 +313,9 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
             .structural_types
             .iter()
             .any(|row| matches!(row.shape, terminal_psi::StructuralTypeShape::TypeParameter))
-        || elaboration
-            .value_parameters
-            .iter()
-            .any(|(_, count)| *count != 0)
-        || elaboration.tables.machines.iter().any(|(_, machine)| {
-            machine
-                .values
-                .iter()
-                .any(|(_, value)| value.rigid.is_some())
-        })
+        || static_count != 0
+        || rigid_count != 0
     {
-        // Summarize every non-empty generic table so refusals are easy to trace.
-        let mut static_values = elaboration
-            .value_parameters
-            .iter()
-            .filter(|(_, count)| **count != 0);
-        let first_static = static_values.next();
-        let static_count = static_values.count() + usize::from(first_static.is_some());
-        let mut rigid_values = elaboration
-            .tables
-            .machines
-            .iter()
-            .flat_map(|(machine, row)| {
-                row.values
-                    .iter()
-                    .filter_map(move |(value, row)| row.rigid.map(|rigid| (machine, value, rigid)))
-            });
-        let first_rigid = rigid_values.next();
-        let rigid_count = rigid_values.count() + usize::from(first_rigid.is_some());
         return Err(PublicationError::GenericCheckForm(format!(
             "abstract requirements: {} (first {:?}); check-form envelopes: {} (first {:?}); open source binders: {} (first {:?}); static-value machines: {} (first {:?}); rigid values: {} (first {:?})",
             elaboration.requirements.len(),
@@ -339,4 +339,81 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
     terminal_semantics::activation_storage::validate_module(&elaboration.module)
         .map_err(|reason| PublicationError::Semantic(reason.to_owned()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, ContractId, ObligationId,
+        Proposition, ScalarTerm, ScalarType, StructuralTypeId,
+    };
+    use terminal_psi::ContractClause;
+
+    fn identity_clause(id: u64, values: Vec<ClauseValue>) -> ContractClause {
+        ContractClause {
+            obligation: ObligationId::new(id).unwrap(),
+            proposition: Proposition::DeclarationIdentity(ClauseIdentity {
+                values,
+                left: 0,
+                right: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn withhold_drops_unpublishable_ensures_but_never_drops_requires() {
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let portable_val = ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+        };
+        let non_portable_val = ClauseValue {
+            carrier: ClauseCarrier::Structural(StructuralTypeId::new(1).unwrap()),
+            operand: ClauseOperand::Construction {
+                case: None,
+                arguments: Vec::new(),
+            },
+        };
+        let portable = identity_clause(1, vec![portable_val]);
+        let unpublishable = identity_clause(2, vec![non_portable_val]);
+        let conj_unpublishable = ContractClause {
+            obligation: ObligationId::new(3).unwrap(),
+            proposition: Proposition::Conjunction(vec![
+                portable.proposition.clone(),
+                unpublishable.proposition.clone(),
+            ]),
+        };
+        let impl_publishable = ContractClause {
+            obligation: ObligationId::new(4).unwrap(),
+            proposition: Proposition::Implication {
+                premise: Box::new(Proposition::Truth),
+                conclusion: Box::new(portable.proposition.clone()),
+            },
+        };
+        let impl_unpublishable_premise = ContractClause {
+            obligation: ObligationId::new(5).unwrap(),
+            proposition: Proposition::Implication {
+                premise: Box::new(unpublishable.proposition.clone()),
+                conclusion: Box::new(Proposition::Truth),
+            },
+        };
+
+        let mut contract = terminal_psi::MachineContract::empty(ContractId::new(1).unwrap());
+        contract.requires.push(unpublishable.proposition.clone());
+        contract.ensures.push(portable.clone());
+        contract.ensures.push(unpublishable);
+        contract.ensures.push(conj_unpublishable);
+        contract.ensures.push(impl_publishable.clone());
+        contract.ensures.push(impl_unpublishable_premise);
+        module.execution.declaration_contracts.push(contract);
+
+        withhold_unpublishable_guarantees(&mut module);
+
+        let retained = &module.execution.declaration_contracts[0];
+        assert_eq!(retained.requires.len(), 1);
+        assert_eq!(retained.ensures.len(), 2);
+        assert_eq!(retained.ensures[0], portable);
+        assert_eq!(retained.ensures[1], impl_publishable);
+    }
 }

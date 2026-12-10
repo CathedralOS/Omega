@@ -1,0 +1,549 @@
+// Checker-accepted lowered programs, proof seal headers, publication validation,
+// and withholding of unpublishable guarantee clauses.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs` 1:1.
+
+const MAX_POOL_LEN: u64 = 1048576u64;
+
+// --- PublicationError tags --------------------------------------------------
+
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_INSTALLATION_REACH_REFINEMENT: u8 = 1u8;
+public const PUB_ERR_GENERIC_CHECK_FORM: u8 = 2u8;
+public const PUB_ERR_UNDECLARED: u8 = 3u8;
+public const PUB_ERR_SEMANTIC: u8 = 4u8;
+public const PUB_ERR_OPTIMIZATION_WITHOUT_RECORD: u8 = 5u8;
+
+// --- CheckedProgram & CheckedPublication metrics ----------------------------
+
+public data CheckedFormMetrics [copy] {
+    lowered_instructions: u64;
+    obligations: u64;
+}
+
+public data CheckedProgramHeader [copy] {
+    seal_count: u64;
+    has_optimization: bool;
+    metrics: CheckedFormMetrics;
+}
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64
+    reaches none
+{
+    let rem: u64 = 18446744073709551615u64 - a;
+    match b > rem {
+        true -> 18446744073709551615u64,
+        _ -> a + b
+    }
+}
+
+public machine checked_publication_instruction_count(
+    primary: CheckedFormMetrics,
+    further_forms: @[CheckedFormMetrics]
+) -> u64
+    reaches none
+    terminates?
+{
+    acc(further_forms, 0u64, primary.lowered_instructions)
+
+    machine acc(
+        forms: @[CheckedFormMetrics],
+        idx: u64,
+        total: u64
+    ) -> u64
+        requires idx <= forms.length
+        reaches none
+        terminates by forms.length - idx
+    {
+        transition idx < forms.length {
+            true -> acc(forms, idx + 1u64, saturating_add_u64(total, forms[idx].lowered_instructions)),
+            _ -> total
+        }
+    }
+}
+
+public machine checked_publication_obligation_count(
+    primary: CheckedFormMetrics,
+    further_forms: @[CheckedFormMetrics]
+) -> u64
+    reaches none
+    terminates?
+{
+    acc(further_forms, 0u64, primary.obligations)
+
+    machine acc(
+        forms: @[CheckedFormMetrics],
+        idx: u64,
+        total: u64
+    ) -> u64
+        requires idx <= forms.length
+        reaches none
+        terminates by forms.length - idx
+    {
+        transition idx < forms.length {
+            true -> acc(forms, idx + 1u64, saturating_add_u64(total, forms[idx].obligations)),
+            _ -> total
+        }
+    }
+}
+
+// Mirrors `CheckedPublicationModule::publish_invocation`:
+// executed Psi optimizations require their portable publication record.
+public machine publish_invocation_status(
+    has_optimization: bool
+) -> u8
+    reaches none
+{
+    match has_optimization {
+        true -> PUB_ERR_OPTIMIZATION_WITHOUT_RECORD,
+        false -> PUB_OK
+    }
+}
+
+// --- DeclarationIdentity portability & withhold_unpublishable_guarantees ----
+
+public const CARRIER_SCALAR: u8 = 0u8;
+public const CARRIER_STRUCTURAL: u8 = 1u8;
+public const CARRIER_FLOAT_MEANING: u8 = 2u8;
+public const CARRIER_OTHER: u8 = 3u8;
+
+public const OPERAND_INPUT: u8 = 0u8;
+public const OPERAND_SCALAR: u8 = 1u8;
+public const OPERAND_FLOAT_MEANING: u8 = 2u8;
+public const OPERAND_APP_SELECTED: u8 = 3u8;
+public const OPERAND_APP_SOURCE: u8 = 4u8;
+public const OPERAND_CONSTRUCTION: u8 = 5u8;
+
+public data ClauseValueView [copy] {
+    carrier: u8;
+    operand: u8;
+}
+
+public machine clause_value_is_portable(
+    v: ClauseValueView
+) -> bool
+    reaches none
+{
+    match v.carrier {
+        1u8 -> v.operand == OPERAND_INPUT || v.operand == OPERAND_APP_SELECTED,
+        0u8 -> v.operand == OPERAND_SCALAR || v.operand == OPERAND_APP_SELECTED,
+        2u8 -> v.operand == OPERAND_FLOAT_MEANING,
+        _ -> false
+    }
+}
+
+public machine declaration_identity_is_portable(
+    values: @[ClauseValueView]
+) -> bool
+    reaches none
+{
+    check(values, 0u64)
+
+    machine check(
+        values: @[ClauseValueView],
+        idx: u64
+    ) -> bool
+        requires idx <= values.length
+        reaches none
+        terminates by values.length - idx
+    {
+        transition idx < values.length {
+            true ->
+                match clause_value_is_portable(values[idx]) {
+                    true -> check(values, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public const PROP_PORTABLE_LEAF: u8 = 0u8;
+public const PROP_DECLARATION_IDENTITY: u8 = 1u8;
+public const PROP_CONJUNCTION: u8 = 2u8;
+public const PROP_DISJUNCTION: u8 = 3u8;
+public const PROP_IMPLICATION: u8 = 4u8;
+
+public data PropositionNode [copy] {
+    kind: u8;
+    // For PROP_DECLARATION_IDENTITY: slice into `clause_values`.
+    // For PROP_CONJUNCTION / PROP_DISJUNCTION: slice into `child_props`.
+    range_start: u64;
+    range_len: u64;
+    // For PROP_IMPLICATION: premise and conclusion indices into `props`.
+    premise: u64;
+    conclusion: u64;
+}
+
+// Mirrors `withhold_unpublishable_guarantees::publishable` over flat arenas
+// using an explicit bounded worklist stack (zero call-stack recursion).
+public machine proposition_is_publishable(
+    prop_idx: u64,
+    props: @[PropositionNode],
+    child_props: @[u64],
+    clause_values: @[ClauseValueView]
+) -> bool
+    reaches none
+{
+    mutable stack: [u64; 64];
+    stack[0] = prop_idx;
+    work(@mutable stack[..], 1u64, props, child_props, clause_values, 256u64)
+
+    machine push_children(
+        stack: @mutable [u64],
+        sp: u64,
+        child_props: @[u64],
+        start: u64,
+        len: u64,
+        pos: u64
+    ) -> u64
+        requires stack.length <= 64u64 && sp <= stack.length && start <= MAX_POOL_LEN && len <= MAX_POOL_LEN && start + len <= child_props.length && pos <= len
+        ensures result <= 65u64
+        reaches none
+        terminates by len - pos
+    {
+        transition pos < len {
+            true ->
+                match sp < stack.length {
+                    true -> {
+                        stack[sp] = child_props[start + pos];
+                        push_children(stack, sp + 1u64, child_props, start, len, pos + 1u64)
+                    },
+                    _ -> 65u64
+                },
+            _ -> sp
+        }
+    }
+
+    machine work(
+        stack: @mutable [u64],
+        sp: u64,
+        props: @[PropositionNode],
+        child_props: @[u64],
+        clause_values: @[ClauseValueView],
+        fuel: u64
+    ) -> bool
+        requires stack.length <= 64u64 && sp <= stack.length
+        reaches none
+        terminates by fuel
+    {
+        transition sp > 0u64 {
+            false -> true,
+            true -> {
+                transition fuel > 0u64 {
+                    false -> false,
+                    true -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let idx: u64 = stack[next_sp];
+                        match idx < props.length {
+                            false -> false,
+                            true -> {
+                                let node: PropositionNode = props[idx];
+                                match node.kind {
+                                    1u8 ->
+                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= clause_values.length {
+                                            true -> {
+                                                let end: u64 = node.range_start + node.range_len;
+                                                match declaration_identity_is_portable(@clause_values[node.range_start..end]) {
+                                                    true -> work(stack, next_sp, props, child_props, clause_values, fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        },
+                                    2u8 ->
+                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
+                                            true -> {
+                                                let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
+                                                match pushed <= stack.length {
+                                                    true -> work(stack, pushed, props, child_props, clause_values, fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        },
+                                    3u8 ->
+                                        match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
+                                            true -> {
+                                                let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
+                                                match pushed <= stack.length {
+                                                    true -> work(stack, pushed, props, child_props, clause_values, fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        },
+                                    4u8 -> {
+                                        let sp1: u64 = next_sp + 1u64;
+                                        match sp1 < stack.length {
+                                            true -> {
+                                                stack[next_sp] = node.premise;
+                                                stack[sp1] = node.conclusion;
+                                                work(stack, sp1 + 1u64, props, child_props, clause_values, fuel - 1u64)
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> work(stack, next_sp, props, child_props, clause_values, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Retains only publishable ensures clauses in-place, preserving relative order.
+// Returns the new retained length. Entry `requires` clauses are never filtered.
+public machine withhold_unpublishable_guarantees(
+    ensures_props: @mutable [u64],
+    props: @[PropositionNode],
+    child_props: @[u64],
+    clause_values: @[ClauseValueView]
+) -> u64
+    ensures result <= ensures_props.length
+    reaches none
+    terminates?
+{
+    compact(ensures_props, props, child_props, clause_values, 0u64, 0u64)
+
+    machine compact(
+        ensures_props: @mutable [u64],
+        props: @[PropositionNode],
+        child_props: @[u64],
+        clause_values: @[ClauseValueView],
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires read_idx <= ensures_props.length && write_idx <= read_idx
+        ensures result <= ensures_props.length
+        reaches none
+        terminates by ensures_props.length - read_idx
+    {
+        transition read_idx < ensures_props.length {
+            true -> {
+                let p: u64 = ensures_props[read_idx];
+                match proposition_is_publishable(p, props, child_props, clause_values) {
+                    true -> {
+                        ensures_props[write_idx] = p;
+                        compact(ensures_props, props, child_props, clause_values, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    _ -> compact(ensures_props, props, child_props, clause_values, read_idx + 1u64, write_idx)
+                }
+            },
+            _ -> write_idx
+        }
+    }
+}
+
+// --- Publication validation (`validate` in checked_program.rs) --------------
+
+public data ValueParamEntry [copy] {
+    machine_id: u32;
+    count: u64;
+}
+
+public data RigidValueEntry [copy] {
+    machine_id: u32;
+    value_id: u32;
+    has_rigid: bool;
+}
+
+public data ElaborationPublicationFacts [copy] {
+    has_installation_bound_refinement: bool;
+    requirements_len: u64;
+    static_reach_parameters_len: u64;
+    static_reach_applications_len: u64;
+    static_reach_summaries_len: u64;
+    generic_callable_declarations_len: u64;
+    check_form_envelopes_len: u64;
+    generic_binders_len: u64;
+    generic_storage_len: u64;
+    nominal_calls_len: u64;
+    nominal_types_len: u64;
+    has_type_parameter_shape: bool;
+    has_undeclared: bool;
+    first_undeclared_machine: u32;
+    activation_storage_valid: bool;
+}
+
+public data ValidationResult [copy] {
+    status: u8;
+    static_value_machine_count: u64;
+    has_first_static: bool;
+    first_static_machine: u32;
+    rigid_value_count: u64;
+    has_first_rigid: bool;
+    first_rigid_machine: u32;
+    first_rigid_value: u32;
+    undeclared_machine: u32;
+}
+
+data StaticScan [copy] {
+    count: u64;
+    has_first: bool;
+    first_machine: u32;
+}
+
+data RigidScan [copy] {
+    count: u64;
+    has_first: bool;
+    first_machine: u32;
+    first_value: u32;
+}
+
+// Single-pass publication validation matching `checked_program::validate`:
+// refuses installation reach refinements, any non-empty generic/abstract table
+// or static/rigid values (summarizing counts + first witnesses in one pass),
+// undeclared machines, and invalid activation storage.
+public machine validate_elaboration_for_publication(
+    facts: ElaborationPublicationFacts,
+    value_parameters: @[ValueParamEntry],
+    values: @[RigidValueEntry]
+) -> ValidationResult
+    reaches none
+    terminates?
+{
+    let empty_res: ValidationResult = ValidationResult {
+        status: PUB_OK,
+        static_value_machine_count: 0u64,
+        has_first_static: false,
+        first_static_machine: 0u32,
+        rigid_value_count: 0u64,
+        has_first_rigid: false,
+        first_rigid_machine: 0u32,
+        first_rigid_value: 0u32,
+        undeclared_machine: 0u32
+    };
+    match facts.has_installation_bound_refinement {
+        true ->
+            ValidationResult {
+                status: PUB_ERR_INSTALLATION_REACH_REFINEMENT,
+                static_value_machine_count: 0u64,
+                has_first_static: false,
+                first_static_machine: 0u32,
+                rigid_value_count: 0u64,
+                has_first_rigid: false,
+                first_rigid_machine: 0u32,
+                first_rigid_value: 0u32,
+                undeclared_machine: 0u32
+            },
+        false -> {
+            let static_summary: StaticScan = scan_static(value_parameters, 0u64, 0u64, false, 0u32);
+            let rigid_summary: RigidScan = scan_rigid(values, 0u64, 0u64, false, 0u32, 0u32);
+            let has_generic: bool = facts.requirements_len > 0u64 || facts.static_reach_parameters_len > 0u64 || facts.static_reach_applications_len > 0u64
+                || facts.static_reach_summaries_len > 0u64 || facts.generic_callable_declarations_len > 0u64 || facts.check_form_envelopes_len > 0u64
+                || facts.generic_binders_len > 0u64 || facts.generic_storage_len > 0u64 || facts.nominal_calls_len > 0u64 || facts.nominal_types_len > 0u64
+                || facts.has_type_parameter_shape || static_summary.count > 0u64 || rigid_summary.count > 0u64;
+            match has_generic {
+                true ->
+                    ValidationResult {
+                        status: PUB_ERR_GENERIC_CHECK_FORM,
+                        static_value_machine_count: static_summary.count,
+                        has_first_static: static_summary.has_first,
+                        first_static_machine: static_summary.first_machine,
+                        rigid_value_count: rigid_summary.count,
+                        has_first_rigid: rigid_summary.has_first,
+                        first_rigid_machine: rigid_summary.first_machine,
+                        first_rigid_value: rigid_summary.first_value,
+                        undeclared_machine: 0u32
+                    },
+                false ->
+                    match facts.has_undeclared {
+                        true ->
+                            ValidationResult {
+                                status: PUB_ERR_UNDECLARED,
+                                static_value_machine_count: 0u64,
+                                has_first_static: false,
+                                first_static_machine: 0u32,
+                                rigid_value_count: 0u64,
+                                has_first_rigid: false,
+                                first_rigid_machine: 0u32,
+                                first_rigid_value: 0u32,
+                                undeclared_machine: facts.first_undeclared_machine
+                            },
+                        false ->
+                            match facts.activation_storage_valid {
+                                true -> empty_res,
+                                false ->
+                                    ValidationResult {
+                                        status: PUB_ERR_SEMANTIC,
+                                        static_value_machine_count: 0u64,
+                                        has_first_static: false,
+                                        first_static_machine: 0u32,
+                                        rigid_value_count: 0u64,
+                                        has_first_rigid: false,
+                                        first_rigid_machine: 0u32,
+                                        first_rigid_value: 0u32,
+                                        undeclared_machine: 0u32
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine scan_static(
+        params: @[ValueParamEntry],
+        idx: u64,
+        count: u64,
+        has_first: bool,
+        first_m: u32
+    ) -> StaticScan
+        requires idx <= params.length && count <= idx
+        reaches none
+        terminates by params.length - idx
+    {
+        transition idx < params.length {
+            true -> {
+                let row: ValueParamEntry = params[idx];
+                match row.count != 0u64 {
+                    true ->
+                        match has_first {
+                            true -> scan_static(params, idx + 1u64, count + 1u64, true, first_m),
+                            false -> scan_static(params, idx + 1u64, count + 1u64, true, row.machine_id)
+                        },
+                    false -> scan_static(params, idx + 1u64, count, has_first, first_m)
+                }
+            },
+            _ -> StaticScan { count: count, has_first: has_first, first_machine: first_m }
+        }
+    }
+
+    machine scan_rigid(
+        vals: @[RigidValueEntry],
+        idx: u64,
+        count: u64,
+        has_first: bool,
+        first_m: u32,
+        first_v: u32
+    ) -> RigidScan
+        requires idx <= vals.length && count <= idx
+        reaches none
+        terminates by vals.length - idx
+    {
+        transition idx < vals.length {
+            true -> {
+                let row: RigidValueEntry = vals[idx];
+                match row.has_rigid {
+                    true ->
+                        match has_first {
+                            true -> scan_rigid(vals, idx + 1u64, count + 1u64, true, first_m, first_v),
+                            false -> scan_rigid(vals, idx + 1u64, count + 1u64, true, row.machine_id, row.value_id)
+                        },
+                    false -> scan_rigid(vals, idx + 1u64, count, has_first, first_m, first_v)
+                }
+            },
+            _ -> RigidScan {
+                    count: count,
+                    has_first: has_first,
+                    first_machine: first_m,
+                    first_value: first_v
+                }
+        }
+    }
+}
