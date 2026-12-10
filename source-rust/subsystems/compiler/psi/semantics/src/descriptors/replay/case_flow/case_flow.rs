@@ -1035,74 +1035,164 @@ fn survive_zeroed_entry(
             if !storage.owns_location(z_loc) {
                 return Some(None);
             }
-            let mut current: Option<ZeroedSubtree> = None;
+            if let [write] = *writes {
+                if write.root != z_loc.root {
+                    return None;
+                }
+                if z_loc.contains(write) && z_loc != write {
+                    let rel = &write.path[z_loc.path.len()..];
+                    return if z_sub.write_is_noop(rel) {
+                        None
+                    } else {
+                        Some(z_sub.exclude_write(rel))
+                    };
+                }
+                return write.overlaps(z_loc).then_some(None);
+            }
+            let mut rel_writes: Vec<&[DescriptorPathSegment]> = Vec::new();
             for write in *writes {
                 if write.root != z_loc.root {
                     continue;
                 }
                 if z_loc.contains(write) && z_loc != write {
-                    let rel = &write.path[z_loc.path.len()..];
-                    let active = current.as_ref().unwrap_or(z_sub);
-                    if !active.write_is_noop(rel) {
-                        match active.exclude_write(rel) {
-                            Some(next) => current = Some(next),
-                            None => return Some(None),
-                        }
-                    }
+                    rel_writes.push(&write.path[z_loc.path.len()..]);
                 } else if write.overlaps(z_loc) {
                     return Some(None);
                 }
             }
-            current.map(Some)
+            if rel_writes.is_empty() {
+                return None;
+            }
+            z_sub.exclude_writes_batch(rel_writes)
         }
     }
 }
 
-fn zeroed_needs_survival_update(
-    zeroed: &LocationMap<ZeroedSubtree>,
+enum ZeroedSurvivalPlan {
+    Unchanged,
+    ClearAll,
+    Updates(Vec<(DescriptorLocation, Option<ZeroedSubtree>)>),
+}
+
+impl ZeroedSurvivalPlan {
+    fn compute(
+        zeroed: &LocationMap<ZeroedSubtree>,
+        storage: &Storage,
+        survival: &Survival<'_>,
+    ) -> Self {
+        if zeroed.is_empty() || matches!(survival, Survival::All) {
+            return Self::Unchanged;
+        }
+        if matches!(survival, Survival::Nothing) {
+            return Self::ClearAll;
+        }
+        let updates: Vec<_> = zeroed
+            .iter()
+            .filter_map(|(z_loc, z_sub)| {
+                survive_zeroed_entry(storage, survival, z_loc, z_sub)
+                    .map(|change| (z_loc.clone(), change))
+            })
+            .collect();
+        if updates.is_empty() {
+            Self::Unchanged
+        } else {
+            Self::Updates(updates)
+        }
+    }
+
+    fn changes(&self) -> bool {
+        !matches!(self, Self::Unchanged)
+    }
+
+    fn apply(self, zeroed: &mut LocationMap<ZeroedSubtree>) {
+        match self {
+            Self::Unchanged => {}
+            Self::ClearAll => {
+                *zeroed = LocationMap::default();
+            }
+            Self::Updates(updates) => {
+                for (loc, change) in updates {
+                    match change {
+                        Some(next) => {
+                            zeroed.insert(loc, next);
+                        }
+                        None => {
+                            zeroed.remove(&loc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum WriteRoots {
+    One([PlaceId; 1]),
+    Many(Vec<PlaceId>),
+}
+
+impl WriteRoots {
+    fn from_writes(writes: &[DescriptorLocation]) -> Self {
+        if let [only] = writes {
+            return Self::One([only.root]);
+        }
+        let mut roots: Vec<PlaceId> = writes.iter().map(|write| write.root).collect();
+        if roots.len() > 1 {
+            roots.sort_unstable();
+            roots.dedup();
+        }
+        Self::Many(roots)
+    }
+
+    fn as_slice(&self) -> &[PlaceId] {
+        match self {
+            Self::One(one) => one.as_slice(),
+            Self::Many(many) => many.as_slice(),
+        }
+    }
+}
+
+fn disjoint_facts_drop(
+    facts: &LocationMap<CaseSet>,
+    may_have_unowned_facts: bool,
     storage: &Storage,
     survival: &Survival<'_>,
+    disjoint_writes: &[DescriptorLocation],
+    write_roots: &[PlaceId],
 ) -> bool {
-    if zeroed.is_empty() || matches!(survival, Survival::All) {
+    if facts.is_empty() {
         return false;
     }
-    if matches!(survival, Survival::Nothing) {
-        return true;
+    if !may_have_unowned_facts {
+        write_roots.iter().any(|&root| {
+            facts.rows_for_root(root).any(|(subject, _)| {
+                disjoint_writes
+                    .iter()
+                    .any(|write| write.root == root && values::overwrites_tag(write, subject))
+            })
+        })
+    } else {
+        facts
+            .iter()
+            .any(|(subject, _)| !survival.keeps(storage, subject, values::overwrites_tag))
     }
-    zeroed
-        .iter()
-        .any(|(z_loc, z_sub)| survive_zeroed_entry(storage, survival, z_loc, z_sub).is_some())
 }
 
-fn apply_survival_to_zeroed(
-    zeroed: &mut LocationMap<ZeroedSubtree>,
-    storage: &Storage,
-    survival: &Survival<'_>,
-) {
-    if zeroed.is_empty() || matches!(survival, Survival::All) {
-        return;
+fn disjoint_copies_drop(
+    copies: &values::Copies,
+    disjoint_writes: &[DescriptorLocation],
+    write_roots: &[PlaceId],
+) -> bool {
+    if copies.is_empty() {
+        return false;
     }
-    if matches!(survival, Survival::Nothing) {
-        *zeroed = LocationMap::default();
-        return;
-    }
-    let updates: Vec<_> = zeroed
-        .iter()
-        .filter_map(|(z_loc, z_sub)| {
-            survive_zeroed_entry(storage, survival, z_loc, z_sub)
-                .map(|change| (z_loc.clone(), change))
+    write_roots.iter().any(|&root| {
+        copies.members_for_root(root).iter().any(|(subject, _)| {
+            disjoint_writes
+                .iter()
+                .any(|write| write.root == root && write.overlaps(subject))
         })
-        .collect();
-    for (loc, change) in updates {
-        match change {
-            Some(next) => {
-                zeroed.insert(loc, next);
-            }
-            None => {
-                zeroed.remove(&loc);
-            }
-        }
-    }
+    })
 }
 
 /// Precomputed conflict flags for `derivations` answering, for each index `i`,
@@ -1309,41 +1399,34 @@ pub(crate) fn transport<'locations>(
                 Survival::All if private_writes.is_none() => None,
                 Survival::Nothing if private_writes.is_none() => Some(CurrentCases::default()),
                 Survival::Disjoint(disjoint_writes) if private_writes.is_none() => {
-                    let facts_drop = if base.cases.facts.is_empty() {
-                        false
-                    } else if !base.cases.may_have_unowned_facts {
-                        disjoint_writes.iter().any(|write| {
-                            base.cases
-                                .facts
-                                .rows_for_root(write.root)
-                                .any(|(subject, _)| values::overwrites_tag(write, subject))
-                        })
-                    } else {
-                        base.cases.facts.iter().any(|(subject, _)| {
-                            !survival.keeps(storage, subject, values::overwrites_tag)
-                        })
-                    };
-                    let zeroed_changes =
-                        zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
-                    let copies_drop = !base.cases.copies.is_empty()
-                        && disjoint_writes.iter().any(|write| {
-                            base.cases
-                                .copies
-                                .members_for_root(write.root)
-                                .iter()
-                                .any(|(subject, _)| write.overlaps(subject))
-                        });
-                    if facts_drop || zeroed_changes || copies_drop {
+                    let write_roots = WriteRoots::from_writes(disjoint_writes);
+                    let facts_drop = disjoint_facts_drop(
+                        &base.cases.facts,
+                        base.cases.may_have_unowned_facts,
+                        storage,
+                        &survival,
+                        disjoint_writes,
+                        write_roots.as_slice(),
+                    );
+                    let zeroed_plan =
+                        ZeroedSurvivalPlan::compute(&base.cases.zeroed, storage, &survival);
+                    let copies_drop = disjoint_copies_drop(
+                        &base.cases.copies,
+                        disjoint_writes,
+                        write_roots.as_slice(),
+                    );
+                    if facts_drop || zeroed_plan.changes() || copies_drop {
                         let mut next = (*base.cases).clone();
                         if facts_drop {
                             if !next.may_have_unowned_facts {
-                                let write_roots: Vec<PlaceId> =
-                                    disjoint_writes.iter().map(|write| write.root).collect();
-                                next.facts.retain_for_roots(&write_roots, |subject, _| {
-                                    disjoint_writes
-                                        .iter()
-                                        .all(|write| !values::overwrites_tag(write, subject))
-                                });
+                                next.facts.retain_for_roots(
+                                    write_roots.as_slice(),
+                                    |subject, _| {
+                                        disjoint_writes
+                                            .iter()
+                                            .all(|write| !values::overwrites_tag(write, subject))
+                                    },
+                                );
                             } else {
                                 next.facts.retain(|subject, _| {
                                     survival.keeps(storage, subject, values::overwrites_tag)
@@ -1351,8 +1434,8 @@ pub(crate) fn transport<'locations>(
                                 next.may_have_unowned_facts = false;
                             }
                         }
-                        if zeroed_changes {
-                            apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                        if zeroed_plan.changes() {
+                            zeroed_plan.apply(&mut next.zeroed);
                         }
                         if copies_drop {
                             next.copies.retain(|subject| {
@@ -1385,17 +1468,17 @@ pub(crate) fn transport<'locations>(
                             .facts
                             .iter()
                             .any(|(subject, _)| !keep_fact(subject));
-                    let zeroed_changes =
-                        zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
+                    let zeroed_plan =
+                        ZeroedSurvivalPlan::compute(&base.cases.zeroed, storage, &survival);
                     let copies_drop =
                         !base.cases.copies.is_empty() && !base.cases.copies.all_match(keep_copy);
-                    if facts_drop || zeroed_changes || copies_drop {
+                    if facts_drop || zeroed_plan.changes() || copies_drop {
                         let mut next = (*base.cases).clone();
                         if facts_drop {
                             next.facts.retain(|subject, _| keep_fact(subject));
                             next.may_have_unowned_facts = false;
                         }
-                        if zeroed_changes {
+                        if zeroed_plan.changes() {
                             if let Some(private_defs) = private_writes {
                                 for tag in &machine.private_storage.case_tags {
                                     if next.facts.get(tag).is_none()
@@ -1414,7 +1497,7 @@ pub(crate) fn transport<'locations>(
                                 }
                                 next.zeroed = LocationMap::default();
                             } else {
-                                apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                                zeroed_plan.apply(&mut next.zeroed);
                             }
                         }
                         if copies_drop {
@@ -1428,13 +1511,21 @@ pub(crate) fn transport<'locations>(
             }
         }
     };
-    if derivations.peek().is_some() && (before.cases.has_case_info() || has_copyable_case_types) {
+    let is_call_operation = position.is_some_and(|at| machine.calls.contains_key(&at));
+    if !is_call_operation
+        && derivations.peek().is_some()
+        && (before.cases.has_case_info() || has_copyable_case_types)
+    {
+        let before_has_case_info = before.cases.has_case_info();
         let derivations = derivations.collect::<Vec<_>>();
         let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
         let mut assigned_zeroed = BTreeMap::<DescriptorLocation, Option<ZeroedSubtree>>::new();
         let mut copies = Vec::new();
         let mut overlap_index: Option<DestinationOverlapIndex> = None;
         for (derivation_index, (source, destination)) in derivations.iter().enumerate() {
+            if !before_has_case_info && !transfer.copies_transported_value(source, destination) {
+                continue;
+            }
             if !transfer.transports_value(machine, storage, source, destination) {
                 continue;
             }
@@ -1442,6 +1533,25 @@ pub(crate) fn transport<'locations>(
             else {
                 continue;
             };
+            let source_whole_owned = has_copyable_case_types
+                && transfer.copies_transported_value(source, destination)
+                && before
+                    .slots
+                    .get_whole(actual_source.root)
+                    .is_some_and(|value| {
+                        value.as_ref().is_some_and(|origins| {
+                            !origins.is_empty() && origins.iter().all(|origin| {
+                                matches!(
+                                    origin,
+                                    super::engine::Origin::Storage(home)
+                                        if home.root == actual_source.root && home.path.is_empty()
+                                )
+                            })
+                        })
+                    });
+            if !before_has_case_info && !source_whole_owned {
+                continue;
+            }
             let actual_destination = match position {
                 Some(_) => replay.canonical_storage_cow(machine, before, destination, None),
                 None => Some(std::borrow::Cow::Borrowed(*destination)),
@@ -1515,28 +1625,13 @@ pub(crate) fn transport<'locations>(
                     }
                 }
             }
-            if has_copyable_case_types
-                && before
-                    .slots
-                    .get_whole(actual_source.root)
-                    .is_some_and(|value| {
-                        value.as_ref().is_some_and(|origins| {
-                            !origins.is_empty() && origins.iter().all(|origin| {
-                                matches!(
-                                    origin,
-                                    super::engine::Origin::Storage(home)
-                                        if home.root == actual_source.root && home.path.is_empty()
-                                )
-                            })
-                        })
-                    })
+            if source_whole_owned
                 && storage.copy_type(
                     replay,
                     machine,
                     actual_source.as_ref(),
                     actual_destination.as_ref(),
                 )
-                && transfer.copies_transported_value(source, destination)
                 && (derivations.len() == 1
                     || overlap_index
                         .get_or_insert_with(|| DestinationOverlapIndex::new(&derivations))
@@ -1686,26 +1781,38 @@ pub(crate) fn retire_query(
     if after.cases.is_empty() {
         return;
     }
-    let writes = replay
-        .contents_targets_with_depth(machine, before, query, reads)
-        .and_then(|targets| {
-            if targets.is_empty() {
-                return None;
-            }
-            targets
-                .into_iter()
-                .map(|target| match target {
-                    DescriptorPayloadTarget::Storage {
-                        location,
-                        completed: None,
-                    } => Some(location),
-                    DescriptorPayloadTarget::Storage {
-                        completed: Some(_), ..
-                    } => None,
-                    DescriptorPayloadTarget::Incoming(_) => None,
-                })
-                .collect::<Option<Vec<_>>>()
-        });
+    let Some(targets) = replay.contents_targets_with_depth(machine, before, query, reads) else {
+        after.cases = Arc::default();
+        return;
+    };
+    retire_targets(after, &targets, storage);
+}
+
+pub(crate) fn retire_targets(
+    after: &mut State,
+    targets: &BTreeSet<DescriptorPayloadTarget>,
+    storage: &Storage,
+) {
+    if after.cases.is_empty() {
+        return;
+    }
+    let writes = if targets.is_empty() {
+        None
+    } else {
+        targets
+            .iter()
+            .map(|target| match target {
+                DescriptorPayloadTarget::Storage {
+                    location,
+                    completed: None,
+                } => Some(location.clone()),
+                DescriptorPayloadTarget::Storage {
+                    completed: Some(_), ..
+                } => None,
+                DescriptorPayloadTarget::Incoming(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    };
     let survival = Survival::new(storage, writes.as_deref());
     match survival {
         Survival::All => {}
@@ -1713,46 +1820,31 @@ pub(crate) fn retire_query(
             after.cases = Arc::default();
         }
         Survival::Disjoint(disjoint_writes) => {
-            let facts_drop =
-                if after.cases.facts.is_empty() {
-                    false
-                } else if !after.cases.may_have_unowned_facts {
-                    disjoint_writes.iter().any(|write| {
-                        after
-                            .cases
-                            .facts
-                            .rows_for_root(write.root)
-                            .any(|(subject, _)| values::overwrites_tag(write, subject))
-                    })
-                } else {
-                    after.cases.facts.iter().any(|(subject, _)| {
-                        !survival.keeps(storage, subject, values::overwrites_tag)
-                    })
-                };
-            let zeroed_changes =
-                zeroed_needs_survival_update(&after.cases.zeroed, storage, &survival);
-            let copies_drop = !after.cases.copies.is_empty()
-                && disjoint_writes.iter().any(|write| {
-                    after
-                        .cases
-                        .copies
-                        .members_for_root(write.root)
-                        .iter()
-                        .any(|(subject, _)| write.overlaps(subject))
-                });
-            if !facts_drop && !zeroed_changes && !copies_drop {
+            let write_roots = WriteRoots::from_writes(disjoint_writes);
+            let facts_drop = disjoint_facts_drop(
+                &after.cases.facts,
+                after.cases.may_have_unowned_facts,
+                storage,
+                &survival,
+                disjoint_writes,
+                write_roots.as_slice(),
+            );
+            let zeroed_plan = ZeroedSurvivalPlan::compute(&after.cases.zeroed, storage, &survival);
+            let copies_drop =
+                disjoint_copies_drop(&after.cases.copies, disjoint_writes, write_roots.as_slice());
+            if !facts_drop && !zeroed_plan.changes() && !copies_drop {
                 return;
             }
             let cases = Arc::make_mut(&mut after.cases);
             if facts_drop {
                 if !cases.may_have_unowned_facts {
-                    let write_roots: Vec<PlaceId> =
-                        disjoint_writes.iter().map(|write| write.root).collect();
-                    cases.facts.retain_for_roots(&write_roots, |subject, _| {
-                        disjoint_writes
-                            .iter()
-                            .all(|write| !values::overwrites_tag(write, subject))
-                    });
+                    cases
+                        .facts
+                        .retain_for_roots(write_roots.as_slice(), |subject, _| {
+                            disjoint_writes
+                                .iter()
+                                .all(|write| !values::overwrites_tag(write, subject))
+                        });
                 } else {
                     cases.facts.retain(|subject, _| {
                         survival.keeps(storage, subject, values::overwrites_tag)
@@ -1760,8 +1852,8 @@ pub(crate) fn retire_query(
                     cases.may_have_unowned_facts = false;
                 }
             }
-            if zeroed_changes {
-                apply_survival_to_zeroed(&mut cases.zeroed, storage, &survival);
+            if zeroed_plan.changes() {
+                zeroed_plan.apply(&mut cases.zeroed);
             }
             if copies_drop {
                 cases

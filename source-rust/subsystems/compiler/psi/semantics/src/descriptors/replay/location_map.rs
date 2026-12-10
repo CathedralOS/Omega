@@ -1710,10 +1710,27 @@ fn intersect_page_data<Value: Clone>(
     }
 }
 
+fn chunk_incoming_count<Value>(
+    rest: &[(DescriptorLocation, Value)],
+    next_first: Option<&DescriptorLocation>,
+) -> usize {
+    if rest.is_empty() {
+        return 0;
+    }
+    match next_first {
+        Some(next_first) if &rest[0].0 >= next_first => 0,
+        Some(next_first) => rest.partition_point(|(loc, _)| loc < next_first),
+        None => rest.len(),
+    }
+}
+
 fn extend_sorted_page<Value: Clone + PartialEq>(
     page: &mut Arc<PageData<Value>>,
     incoming: ChunkRows<Value>,
 ) {
+    if incoming.is_empty() {
+        return;
+    }
     if matches!(page.as_ref(), PageData::Flat(_)) {
         if let PageData::Flat(existing) = page.as_ref()
             && Arc::strong_count(page) > 1
@@ -1722,73 +1739,86 @@ fn extend_sorted_page<Value: Clone + PartialEq>(
             return;
         }
         let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
-            let old = std::mem::take(rows);
-            merge_sorted_owned(old, incoming)
+            merge_sorted_owned(std::mem::take(rows), incoming.into_iter())
         } else {
             let PageData::Flat(existing) = page.as_ref() else {
                 unreachable!();
             };
-            merge_sorted_cloned(existing.as_slice(), incoming)
+            merge_sorted_cloned(existing.as_slice(), incoming.into_iter())
         };
         *page = Arc::new(PageData::from_sorted_rows(merged));
+        return;
+    }
+    let start_ci = {
+        let PageData::Chunked(chunks) = page.as_ref() else {
+            unreachable!();
+        };
+        chunk_index_for(chunks, &incoming[0].0)
+    };
+    let mut inc = incoming.into_iter();
+    if Arc::strong_count(page) == 1 {
+        let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
+            unreachable!();
+        };
+        let tail = chunks_mut.split_off(start_ci);
+        let mut tail_iter = tail.into_iter().peekable();
+        while let Some(mut chunk) = tail_iter.next() {
+            let rest = inc.as_slice();
+            if rest.is_empty() {
+                chunks_mut.push(chunk);
+                chunks_mut.extend(tail_iter);
+                break;
+            }
+            let count = chunk_incoming_count(rest, tail_iter.peek().map(|c| &c[0].0));
+            if count == 0 {
+                chunks_mut.push(chunk);
+                continue;
+            }
+            if Arc::strong_count(&chunk) > 1
+                && page_already_matches(chunk.as_slice(), &rest[..count])
+            {
+                let _ = inc.nth(count - 1);
+                chunks_mut.push(chunk);
+                continue;
+            }
+            let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
+                merge_sorted_owned(std::mem::take(existing), inc.by_ref().take(count))
+            } else {
+                merge_sorted_cloned(chunk.as_slice(), inc.by_ref().take(count))
+            };
+            push_split_chunks(chunks_mut, merged);
+        }
         return;
     }
     let PageData::Chunked(chunks) = page.as_ref() else {
         unreachable!();
     };
-    let mut inc = incoming.into_iter().peekable();
     let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
-    let page_unique = Arc::strong_count(page) == 1;
-    let chunk_count = chunks.len();
-    // Collect per-chunk incoming slices first when we need to inspect
-    // before mutating, keeping untouched chunks shared in O(1).
-    let mut per_chunk: Vec<ChunkRows<Value>> = Vec::with_capacity(chunk_count);
-    for ci in 0..chunk_count {
-        let mut slice = Vec::new();
-        if ci + 1 < chunk_count {
-            let next_first = &chunks[ci + 1][0].0;
-            while let Some((loc, _)) = inc.peek() {
-                if loc >= next_first {
-                    break;
-                }
-                slice.push(inc.next().expect("peeked"));
+    for ci in start_ci..chunks.len() {
+        let rest = inc.as_slice();
+        if rest.is_empty() {
+            if let Some(ref mut out) = new_chunks {
+                out.extend(chunks[ci..].iter().map(Arc::clone));
             }
-        } else {
-            slice.extend(inc.by_ref());
+            break;
         }
-        per_chunk.push(slice);
-    }
-    if page_unique {
-        let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
-            unreachable!();
-        };
-        let mut rebuilt = Vec::with_capacity(chunks_mut.len());
-        for (mut chunk, slice) in std::mem::take(chunks_mut).into_iter().zip(per_chunk) {
-            if slice.is_empty()
-                || (Arc::strong_count(&chunk) > 1 && page_already_matches(chunk.as_slice(), &slice))
-            {
-                rebuilt.push(chunk);
-                continue;
+        let chunk = &chunks[ci];
+        let count = chunk_incoming_count(rest, chunks.get(ci + 1).map(|c| &c[0].0));
+        if count == 0 {
+            if let Some(ref mut out) = new_chunks {
+                out.push(Arc::clone(chunk));
             }
-            let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
-                merge_sorted_owned(std::mem::take(existing), slice)
-            } else {
-                merge_sorted_cloned(chunk.as_slice(), slice)
-            };
-            push_split_chunks(&mut rebuilt, merged);
+            continue;
         }
-        *chunks_mut = rebuilt;
-        return;
-    }
-    for (ci, (chunk, slice)) in chunks.iter().zip(per_chunk).enumerate() {
-        if slice.is_empty() || page_already_matches(chunk.as_slice(), &slice) {
+        if page_already_matches(chunk.as_slice(), &rest[..count]) {
+            let _ = inc.nth(count - 1);
             if let Some(ref mut out) = new_chunks {
                 out.push(Arc::clone(chunk));
             }
             continue;
         }
         let out = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
-        let merged = merge_sorted_cloned(chunk.as_slice(), slice);
+        let merged = merge_sorted_cloned(chunk.as_slice(), inc.by_ref().take(count));
         push_split_chunks(out, merged);
     }
     if let Some(out) = new_chunks {
@@ -1800,6 +1830,9 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
     page: &mut Arc<PageData<Value>>,
     incoming: ChunkRows<Value>,
 ) {
+    if incoming.is_empty() {
+        return;
+    }
     if matches!(page.as_ref(), PageData::Flat(_)) {
         if let PageData::Flat(existing) = page.as_ref()
             && Arc::strong_count(page) > 1
@@ -1807,63 +1840,61 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
         {
             return;
         }
+        let mut active_prefixes = Vec::new();
         let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
-            let old = std::mem::take(rows);
-            let mut active_prefixes = Vec::new();
-            replace_subtrees_owned(old, incoming, &mut active_prefixes)
+            replace_subtrees_owned(
+                std::mem::take(rows),
+                incoming.into_iter(),
+                &mut active_prefixes,
+            )
         } else {
             let PageData::Flat(existing) = page.as_ref() else {
                 unreachable!();
             };
-            let mut active_prefixes = Vec::new();
-            replace_subtrees_cloned(existing.as_slice(), incoming, &mut active_prefixes)
+            replace_subtrees_cloned(
+                existing.as_slice(),
+                incoming.into_iter(),
+                &mut active_prefixes,
+            )
         };
         *page = Arc::new(PageData::from_sorted_rows(merged));
         return;
     }
-    let PageData::Chunked(chunks) = page.as_ref() else {
-        unreachable!();
+    let start_ci = {
+        let PageData::Chunked(chunks) = page.as_ref() else {
+            unreachable!();
+        };
+        chunk_index_for(chunks, &incoming[0].0)
     };
-    let chunk_count = chunks.len();
-    let mut inc = incoming.into_iter().peekable();
-    let mut per_chunk: Vec<ChunkRows<Value>> = Vec::with_capacity(chunk_count);
-    for ci in 0..chunk_count {
-        let mut slice = Vec::new();
-        if ci + 1 < chunk_count {
-            let next_first = &chunks[ci + 1][0].0;
-            while let Some((loc, _)) = inc.peek() {
-                if loc >= next_first {
-                    break;
-                }
-                slice.push(inc.next().expect("peeked"));
-            }
-        } else {
-            slice.extend(inc.by_ref());
-        }
-        per_chunk.push(slice);
-    }
+    let mut inc = incoming.into_iter();
     let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
     if Arc::strong_count(page) == 1 {
         let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
             unreachable!();
         };
-        let mut old_iter = std::mem::take(chunks_mut).into_iter().peekable();
-        let mut rebuilt = Vec::with_capacity(chunk_count);
-        for slice in per_chunk {
-            let mut chunk = old_iter.next().expect("exact chunk count");
-            let next_first = old_iter.peek().map(|c| &c[0].0);
+        let tail = chunks_mut.split_off(start_ci);
+        let mut tail_iter = tail.into_iter().peekable();
+        while let Some(mut chunk) = tail_iter.next() {
             while active_prefixes
                 .last()
                 .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
             {
                 active_prefixes.pop();
             }
-            if active_prefixes.is_empty() && slice.is_empty() {
-                rebuilt.push(chunk);
+            let rest = inc.as_slice();
+            if rest.is_empty() && active_prefixes.is_empty() {
+                chunks_mut.push(chunk);
+                chunks_mut.extend(tail_iter);
+                break;
+            }
+            let next_first = tail_iter.peek().map(|c| &c[0].0);
+            let count = chunk_incoming_count(rest, next_first);
+            if active_prefixes.is_empty() && count == 0 {
+                chunks_mut.push(chunk);
                 continue;
             }
             if !active_prefixes.is_empty()
-                && slice.is_empty()
+                && count == 0
                 && active_prefixes
                     .last()
                     .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
@@ -1872,40 +1903,60 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
             }
             if active_prefixes.is_empty()
                 && Arc::strong_count(&chunk) > 1
-                && replace_slice_already_matches(chunk.as_slice(), &slice, next_first)
+                && replace_slice_already_matches(chunk.as_slice(), &rest[..count], next_first)
             {
-                rebuilt.push(chunk);
+                if count > 0 {
+                    let _ = inc.nth(count - 1);
+                }
+                chunks_mut.push(chunk);
                 continue;
             }
             let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
-                replace_subtrees_owned(std::mem::take(existing), slice, &mut active_prefixes)
+                replace_subtrees_owned(
+                    std::mem::take(existing),
+                    inc.by_ref().take(count),
+                    &mut active_prefixes,
+                )
             } else {
-                replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes)
+                replace_subtrees_cloned(
+                    chunk.as_slice(),
+                    inc.by_ref().take(count),
+                    &mut active_prefixes,
+                )
             };
-            push_split_chunks(&mut rebuilt, merged);
+            push_split_chunks(chunks_mut, merged);
         }
-        *chunks_mut = rebuilt;
         return;
     }
+    let PageData::Chunked(chunks) = page.as_ref() else {
+        unreachable!();
+    };
     let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
-    for ci in 0..chunk_count {
-        let next_first = chunks.get(ci + 1).map(|c| &c[0].0);
+    for ci in start_ci..chunks.len() {
         let chunk = &chunks[ci];
-        let slice = std::mem::take(&mut per_chunk[ci]);
         while active_prefixes
             .last()
             .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
         {
             active_prefixes.pop();
         }
-        if active_prefixes.is_empty() && slice.is_empty() {
+        let rest = inc.as_slice();
+        if rest.is_empty() && active_prefixes.is_empty() {
+            if let Some(ref mut out) = new_chunks {
+                out.extend(chunks[ci..].iter().map(Arc::clone));
+            }
+            break;
+        }
+        let next_first = chunks.get(ci + 1).map(|c| &c[0].0);
+        let count = chunk_incoming_count(rest, next_first);
+        if active_prefixes.is_empty() && count == 0 {
             if let Some(ref mut out) = new_chunks {
                 out.push(Arc::clone(chunk));
             }
             continue;
         }
         if !active_prefixes.is_empty()
-            && slice.is_empty()
+            && count == 0
             && active_prefixes
                 .last()
                 .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
@@ -1914,15 +1965,22 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
             continue;
         }
         if active_prefixes.is_empty()
-            && replace_slice_already_matches(chunk.as_slice(), &slice, next_first)
+            && replace_slice_already_matches(chunk.as_slice(), &rest[..count], next_first)
         {
+            if count > 0 {
+                let _ = inc.nth(count - 1);
+            }
             if let Some(ref mut out) = new_chunks {
                 out.push(Arc::clone(chunk));
             }
             continue;
         }
         let out = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
-        let merged = replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes);
+        let merged = replace_subtrees_cloned(
+            chunk.as_slice(),
+            inc.by_ref().take(count),
+            &mut active_prefixes,
+        );
         push_split_chunks(out, merged);
     }
     if let Some(out) = new_chunks {
@@ -1960,12 +2018,12 @@ fn replace_slice_already_matches<Value: PartialEq>(
 
 fn replace_subtrees_owned<Value>(
     existing: Vec<(DescriptorLocation, Value)>,
-    incoming: Vec<(DescriptorLocation, Value)>,
+    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
     active_prefixes: &mut Vec<DescriptorLocation>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.into_iter().peekable();
-    let mut right = incoming.into_iter().peekable();
+    let mut right = incoming.peekable();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         while active_prefixes
             .last()
@@ -2030,12 +2088,12 @@ fn replace_subtrees_owned<Value>(
 
 fn replace_subtrees_cloned<Value: Clone>(
     existing: &[(DescriptorLocation, Value)],
-    incoming: Vec<(DescriptorLocation, Value)>,
+    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
     active_prefixes: &mut Vec<DescriptorLocation>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.iter().peekable();
-    let mut right = incoming.into_iter().peekable();
+    let mut right = incoming.peekable();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         while active_prefixes
             .last()
@@ -2120,11 +2178,11 @@ fn page_already_matches<Value: PartialEq>(
 
 fn merge_sorted_owned<Value>(
     existing: Vec<(DescriptorLocation, Value)>,
-    incoming: Vec<(DescriptorLocation, Value)>,
+    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.into_iter().peekable();
-    let mut right = incoming.into_iter().peekable();
+    let mut right = incoming.peekable();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         match lk.cmp(rk) {
             Ordering::Less => merged.push(left.next().expect("peeked")),
@@ -2142,11 +2200,11 @@ fn merge_sorted_owned<Value>(
 
 fn merge_sorted_cloned<Value: Clone>(
     existing: &[(DescriptorLocation, Value)],
-    incoming: Vec<(DescriptorLocation, Value)>,
+    incoming: impl ExactSizeIterator<Item = (DescriptorLocation, Value)>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.iter().peekable();
-    let mut right = incoming.into_iter().peekable();
+    let mut right = incoming.peekable();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         match lk.cmp(rk) {
             Ordering::Less => {
@@ -2856,5 +2914,72 @@ mod tests {
         ] {
             assert_eq!(saved.get_by_parts(miss.root, &miss.path), saved.get(&miss));
         }
+    }
+
+    #[test]
+    fn chunked_batch_extend_and_replace_match_oracle_for_unique_and_shared_pages() {
+        let indexed = |id: u64, f: u64, idx: u64| DescriptorLocation {
+            root: PlaceId::new(id).expect("non-zero place"),
+            path: vec![
+                DescriptorPathSegment::Field(
+                    semantic_vocabulary::StructuralFieldId::new(f).expect("non-zero field"),
+                ),
+                DescriptorPathSegment::FixedIndex(idx),
+            ],
+        };
+        let to_vec =
+            |m: &LocationMap<usize>| -> Vec<_> { m.iter().map(|(k, v)| (k.clone(), *v)).collect() };
+        let mut base = LocationMap::new();
+        let mut oracle = std::collections::BTreeMap::new();
+        for f in 1..=8u64 {
+            for idx in 0..24u64 {
+                let loc = indexed(1, f, idx);
+                let val = (f * 100 + idx) as usize;
+                base.insert(loc.clone(), val);
+                oracle.insert(loc, val);
+            }
+        }
+        assert!(matches!(base.pages[0].1.as_ref(), PageData::Chunked(_)));
+        for batch in [
+            vec![(indexed(1, 1, 0), 9001), (indexed(1, 1, 1), 9002)],
+            vec![(indexed(1, 4, 10), 9003), (indexed(1, 5, 2), 9004)],
+            vec![(indexed(1, 8, 20), 9005), (indexed(1, 8, 99), 9006)],
+        ] {
+            for (k, v) in &batch {
+                oracle.insert(k.clone(), *v);
+            }
+            let snap = base.clone();
+            let mut shared = snap.clone();
+            shared.extend_sorted(batch.clone());
+            let mut unique = LocationMap::from_iter(to_vec(&snap));
+            unique.extend_sorted(batch.clone());
+            base = shared.clone();
+            let expected: Vec<_> = oracle.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            assert_eq!(to_vec(&shared), expected);
+            assert_eq!(to_vec(&unique), expected);
+            let before_noop = base.clone();
+            base.extend_sorted(batch);
+            assert!(Arc::ptr_eq(&base.pages[0].1, &before_noop.pages[0].1));
+        }
+        let replace_batch = vec![
+            (field(1, 2), 5555),
+            (field(1, 5), 6666),
+            (indexed(1, 8, 20), 7777),
+        ];
+        for (k, v) in &replace_batch {
+            oracle.retain(|existing, _| !k.contains(existing));
+            oracle.insert(k.clone(), *v);
+        }
+        let snap = base.clone();
+        let mut shared = snap.clone();
+        shared.replace_subtrees_sorted(replace_batch.clone());
+        let mut unique = LocationMap::from_iter(to_vec(&snap));
+        unique.replace_subtrees_sorted(replace_batch.clone());
+        let expected: Vec<_> = oracle.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        assert_eq!(to_vec(&shared), expected);
+        assert_eq!(to_vec(&unique), expected);
+        let after_replace = shared.clone();
+        shared.replace_subtrees_sorted(replace_batch);
+        assert!(Arc::ptr_eq(&shared.pages[0].1, &after_replace.pages[0].1));
     }
 }
