@@ -1,0 +1,324 @@
+// Unit & parity tests for `source/subsystems/compiler/psi/artifact/publication/`.
+// Covers machine provenance root attribution (with cycles & boundary providers),
+// checked program-entry receipt roundtrip, published entry declaration/relocation
+// validation, and canonical record-storage empty/extension wire compatibility.
+
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+use {omega_source_text}/source_text.omg as st;
+use checked_program_entry.omg as cpe;
+use machine_provenance.omg as mp;
+use published_entry.omg as pe;
+
+public data PublicationTestBufs {
+    prov_a: |mp|::TerminalMachineProvenance;
+    prov_b: |mp|::TerminalMachineProvenance;
+    prov_c: |mp|::TerminalMachineProvenance;
+    bfs: |mp|::ProvBfsScratch;
+    receipt_a: |cpe|::CheckedProgramEntryTerminalReceipt;
+    receipt_b: |cpe|::CheckedProgramEntryTerminalReceipt;
+    pub_a: |pe|::PublishedEntryMetadata;
+    pub_b: |pe|::PublishedEntryMetadata;
+    writer: |rw|::RecordWriter;
+    reader: |rr|::RecordReader;
+    wire_a: [u8; 4096];
+    wire_b: [u8; 4096];
+}
+
+public trait PublicationTests {
+    machine run(
+        bufs: @mutable PublicationTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap terminates?;
+
+public machine with_publication_bufs<const Test: PublicationTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PublicationTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq_slice(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> scan(a, b, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_machine_provenance_root_attribution_and_wire(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
+    let root_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(10u64, 42u64));
+    |mp|::prov_init(@mutable bufs.prov_a);
+    let generic: [u8; 25] = "generic declaration label";
+    require_true(|mp|::prov_name(@mutable bufs.prov_a, 1u64, @generic[..], false, zero_span));
+
+    // Entry(1) -> Helper(2), Helper(2) -> Entry(1) (cycle!) & Cleanup(3), Helper(2) -> Boundary(99) -> Provider(5).
+    // Other(4) is unreachable from Entry(1).
+    let edges: [|mp|::BehaviorEdge; 4] = [
+        |mp|::BehaviorEdge { machine: 1u64, kind: |mp|::EDGE_DIRECT, target: 2u64 },
+        |mp|::BehaviorEdge { machine: 2u64, kind: |mp|::EDGE_DIRECT, target: 1u64 },
+        |mp|::BehaviorEdge { machine: 2u64, kind: |mp|::EDGE_DIRECT, target: 3u64 },
+        |mp|::BehaviorEdge { machine: 2u64, kind: |mp|::EDGE_BOUNDARY, target: 99u64 }
+    ];
+    let providers: [|mp|::ProviderCandidateEdge; 1] = [|mp|::ProviderCandidateEdge { boundary: 99u64, candidate: 5u64 }];
+
+    let sel: [u8; 20] = "selected application";
+    require_true(|mp|::prov_for_root(@bufs.prov_a, @edges[..], @providers[..], 1u64, true, @sel[..], true, root_span, @mutable bufs.bfs, @mutable bufs.prov_b));
+
+    // Cleanup(3) and Provider(5) both attribute to Entry(1) ("selected application") and inherit its SourceSpan.
+    let anc3: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 3u64);
+    require_true(anc3.found && anc3.machine == 1u64 && anc3.name.len == 20u32);
+    let anc5: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 5u64);
+    require_true(anc5.found && anc5.machine == 1u64);
+    let sp3: |mp|::SourceSpanLookup = |mp|::prov_source_span(@bufs.prov_b, 3u64);
+    require_true(sp3.found && sp3.span.source_id.index == 7u64 && sp3.span.span.start == 10u64 && sp3.span.span.end == 42u64);
+
+    // Other(4) has no named ancestor in Entry(1)'s rooted provenance.
+    let anc4: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 4u64);
+    require_true(!anc4.found);
+
+    // Shared source provenance must remain untouched.
+    let orig1: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 1u64);
+    require_true(orig1.found && orig1.name.len == 25u32);
+
+    // Record-storage wire roundtrip.
+    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rw|::rw_init(@mutable bufs.writer, lim);
+    let wst: |rlim|::RecordStatus = |mp|::prov_write(@bufs.prov_b, @mutable bufs.writer, @mutable bufs.wire_a[..]);
+    require_true(wst.code == |rlim|::REC_OK && bufs.writer.pos <= 4096u64);
+    let wlen: u64 = match bufs.writer.pos <= 4096u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    let ist: |rlim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, wlen, lim);
+    require_true(ist.code == |rlim|::REC_OK);
+    let rst: |rlim|::RecordStatus = |mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..wlen], @mutable bufs.prov_c);
+    require_true(rst.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
+    require_true(bufs.prov_c.machine_count == bufs.prov_b.machine_count && bufs.prov_c.caller_count == bufs.prov_b.caller_count);
+    let rt3: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_c, 3u64);
+    require_true(rt3.found && rt3.machine == 1u64 && rt3.has_span && rt3.span.span.end == 42u64);
+}
+
+public machine test_published_entry_wire_and_validation(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+
+    // Empty metadata roundtrips cleanly without trailing extension tag.
+    |rw|::rw_init(@mutable bufs.writer, lim);
+    let wst0: |rlim|::RecordStatus = |pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_a[..]);
+    require_true(wst0.code == |rlim|::REC_OK && bufs.writer.pos <= 4000u64);
+    let empty_len: u64 = match bufs.writer.pos <= 4000u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len, lim).code == |rlim|::REC_OK);
+    let rst0: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len], @mutable bufs.pub_b);
+    require_true(rst0.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..empty_len]).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.exported_data_count == 0u64);
+
+    // Non-canonical empty extension (tag 1 + u64 length 0) must be rejected.
+    bufs.wire_a[empty_len] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
+    bufs.wire_a[empty_len + 1u64] = 0u8;
+    bufs.wire_a[empty_len + 2u64] = 0u8;
+    bufs.wire_a[empty_len + 3u64] = 0u8;
+    bufs.wire_a[empty_len + 4u64] = 0u8;
+    bufs.wire_a[empty_len + 5u64] = 0u8;
+    bufs.wire_a[empty_len + 6u64] = 0u8;
+    bufs.wire_a[empty_len + 7u64] = 0u8;
+    bufs.wire_a[empty_len + 8u64] = 0u8;
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 9u64, lim).code == |rlim|::REC_OK);
+    let bad_ext: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 9u64], @mutable bufs.pub_b);
+    require_true(bad_ext.code != |rlim|::REC_OK);
+
+    // Unknown extension tag (tag 9) must be rejected.
+    bufs.wire_a[empty_len] = 9u8;
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 1u64, lim).code == |rlim|::REC_OK);
+    let bad_tag: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 1u64], @mutable bufs.pub_b);
+    require_true(bad_tag.code == |rlim|::REC_ERR_INVALID_TAG);
+
+    // Populated exported data starts with the exact empty prefix followed by EXPORTED_DATA_EXTENSION_TAG.
+    let tgt_s: [u8; 12] = "linux_x86_64";
+    let dp_s: [u8; 10] = "CLAP_ENTRY";
+    let payload: [u8; 16] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let tgt_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @tgt_s[..]);
+    let dp_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @dp_s[..]);
+    let pay_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @payload[..]);
+    require_true(|pe|::pub_push_reloc(@mutable bufs.pub_a, |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }));
+    require_true(|pe|::pub_push_export(
+        @mutable bufs.pub_a,
+        |pe|::ExportedDataObject {
+            target: tgt_ts,
+            declaration_path: dp_ts,
+            bytes: pay_ts,
+            align: 8u64,
+            reloc_start: 0u32,
+            reloc_len: 1u32
+        }
+    ));
+    |pe|::pub_canonicalize(@mutable bufs.pub_a);
+
+    |rw|::rw_init(@mutable bufs.writer, lim);
+    let wst1: |rlim|::RecordStatus = |pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]);
+    require_true(wst1.code == |rlim|::REC_OK && bufs.writer.pos > empty_len && bufs.writer.pos <= 4096u64);
+    let pop_len: u64 = match bufs.writer.pos <= 4096u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(bytes_eq_slice(@bufs.wire_b[0u64..empty_len], @bufs.wire_a[0u64..empty_len]));
+    require_true(bufs.wire_b[empty_len] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
+
+    require_true(|rr|::rr_init(@mutable bufs.reader, pop_len, lim).code == |rlim|::REC_OK);
+    let rst1: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..pop_len], @mutable bufs.pub_b);
+    require_true(rst1.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..pop_len]).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.exported_data_count == 1u64 && bufs.pub_b.reloc_count == 1u64 && bufs.pub_b.relocs[0].offset == 8u64);
+
+    // Declaration & relocation validation: passes with machine 1 known, fails with unknown machine or non-zero reloc slot.
+    let empty_u32: [u32; 0] = [];
+    let known: [u64; 1] = [1u64];
+    let unknown: [u64; 1] = [9u64];
+    require_true(|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @unknown[..]));
+
+    // Non-zero byte in relocation slot must fail validation.
+    let slot_off: u64 = (bufs.pub_b.exported_data[0].bytes.start as u64) + 8u64;
+    match slot_off < 4096u64 {
+        true -> {
+            bufs.pub_b.pool[slot_off] = 0x55u8;
+        },
+        _ -> require_true(false)
+    };
+    require_true(!|pe|::pub_validate_declarations(@bufs.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+}
+
+machine make_digest(
+    v: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable d: [u8; 32];
+    fill(@mutable d, v, 0u64);
+    d
+
+    machine fill(
+        d: @mutable [u8; 32],
+        v: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                d[i] = v;
+                fill(d, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_checked_program_entry_receipt_roundtrip(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let sig: [u8; 32] = make_digest(3u8);
+    let fp: [u8; 32] = make_digest(9u8);
+    let mname: [u8; 4] = "main";
+    // Zero terminal_entry must be rejected.
+    require_true(!|cpe|::receipt_new(sig, @mname[..], 42u32, fp, 0u64, @mutable bufs.receipt_a));
+    require_true(|cpe|::receipt_new(sig, @mname[..], 42u32, fp, 7u64, @mutable bufs.receipt_a));
+
+    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rw|::rw_init(@mutable bufs.writer, lim);
+    let wst: |rlim|::RecordStatus = |cpe|::receipt_write(@bufs.receipt_a, @mutable bufs.writer, @mutable bufs.wire_a[..]);
+    require_true(wst.code == |rlim|::REC_OK && bufs.writer.pos <= 4096u64);
+    let wlen: u64 = match bufs.writer.pos <= 4096u64 {
+        true -> bufs.writer.pos,
+        _ -> 0u64
+    };
+    require_true(|rr|::rr_init(@mutable bufs.reader, wlen, lim).code == |rlim|::REC_OK);
+    let rst: |rlim|::RecordStatus = |cpe|::receipt_read(@mutable bufs.reader, @bufs.wire_a[0u64..wlen], @mutable bufs.receipt_b);
+    require_true(rst.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
+    require_true(bufs.receipt_b.declaration == 42u32 && bufs.receipt_b.terminal_entry == 7u64 && bufs.receipt_b.source_machine_name_len == 4u64);
+    require_true(bufs.receipt_b.source_signature_identity[0] == 3u8 && bufs.receipt_b.program_fingerprint[31] == 9u8);
+}

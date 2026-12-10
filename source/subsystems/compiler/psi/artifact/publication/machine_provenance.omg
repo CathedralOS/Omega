@@ -1,0 +1,987 @@
+// Machine provenance, caller-chain attribution, and record-storage codec.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+use {omega_source_text}/source_text.omg as st;
+
+public const PROV_MAX_MACHINES: u64 = 64u64;
+public const PROV_MAX_CALLERS: u64 = 64u64;
+public const PROV_MAX_STRINGS: u64 = 4096u64;
+public const PROV_MAX_EDGES: u64 = 128u64;
+
+public data TextSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data MachineNameEntry [copy] {
+    machine: u64;
+    name: TextSpan;
+    has_span: bool;
+    span: |st|::SourceSpan;
+}
+
+public data CallerEdge [copy] {
+    machine: u64;
+    caller: u64;
+}
+
+// Retained unoptimized behavior edge for root attribution BFS without live bodies.
+// `kind`: 0 = direct Invocation / NominalCleanup (`target` is callee MachineId),
+//         1 = BoundaryInvocation (`target` is BoundaryMachineId resolved via providers).
+public const EDGE_DIRECT: u8 = 0u8;
+public const EDGE_BOUNDARY: u8 = 1u8;
+
+public data BehaviorEdge [copy] {
+    machine: u64;
+    kind: u8;
+    target: u64;
+}
+
+public data ProviderCandidateEdge [copy] {
+    boundary: u64;
+    candidate: u64;
+}
+
+public data TerminalMachineProvenance {
+    machine_count: u64;
+    machines: [MachineNameEntry; 64];
+    caller_count: u64;
+    callers: [CallerEdge; 64];
+    string_len: u64;
+    strings: [u8; 4096];
+}
+
+public data MachineNameLookup [copy] {
+    found: bool;
+    machine: u64;
+    name: TextSpan;
+    has_span: bool;
+    span: |st|::SourceSpan;
+}
+
+public data ExactNameLookup [copy] {
+    found: bool;
+    name: TextSpan;
+}
+
+public data SourceSpanLookup [copy] {
+    found: bool;
+    span: |st|::SourceSpan;
+}
+
+public data ProvBfsScratch {
+    queue: [u64; 64];
+    visited: [u64; 64];
+}
+
+public machine text_span_empty(
+) -> TextSpan {
+    TextSpan { start: 0u32, len: 0u32 }
+}
+
+public machine prov_init(
+    p: @mutable TerminalMachineProvenance
+) {
+    p.machine_count = 0u64;
+    p.caller_count = 0u64;
+    p.string_len = 0u64;
+}
+
+machine prov_push_str(
+    p: @mutable TerminalMachineProvenance,
+    bytes: @[u8]
+) -> TextSpan
+    terminates?
+{
+    let sl: u64 = p.string_len;
+    match sl <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - sl {
+        true -> {
+            copy_bytes(p, sl, bytes, 0u64);
+            p.string_len = sl + bytes.length;
+            TextSpan { start: sl as u32, len: bytes.length as u32 }
+        },
+        _ -> text_span_empty()
+    }
+
+    machine copy_bytes(
+        p: @mutable TerminalMachineProvenance,
+        base: u64,
+        bytes: @[u8],
+        i: u64
+    )
+        requires i <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                p.strings[base + i] = bytes[i];
+                copy_bytes(p, base, bytes, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine find_machine_lb(
+    p: @TerminalMachineProvenance,
+    machine: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= PROV_MAX_MACHINES
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match p.machines[mid].machine < machine {
+                true -> find_machine_lb(p, machine, mid + 1u64, hi),
+                _ -> find_machine_lb(p, machine, lo, mid)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine find_caller_lb(
+    p: @TerminalMachineProvenance,
+    machine: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= PROV_MAX_CALLERS
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match p.callers[mid].machine < machine {
+                true -> find_caller_lb(p, machine, mid + 1u64, hi),
+                _ -> find_caller_lb(p, machine, lo, mid)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine shift_machines_right(
+    p: @mutable TerminalMachineProvenance,
+    from: u64,
+    pos: u64
+)
+    requires from <= pos && pos < PROV_MAX_MACHINES
+    terminates?
+{
+    transition pos > from {
+        true -> {
+            p.machines[pos] = p.machines[pos - 1u64];
+            shift_machines_right(p, from, pos - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_callers_right(
+    p: @mutable TerminalMachineProvenance,
+    from: u64,
+    pos: u64
+)
+    requires from <= pos && pos < PROV_MAX_CALLERS
+    terminates?
+{
+    transition pos > from {
+        true -> {
+            p.callers[pos] = p.callers[pos - 1u64];
+            shift_callers_right(p, from, pos - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Insert a machine name if absent (matches Rust `TerminalMachineProvenance::name`).
+public machine prov_name(
+    p: @mutable TerminalMachineProvenance,
+    machine: u64,
+    name: @[u8],
+    has_span: bool,
+    span: |st|::SourceSpan
+) -> bool
+    terminates?
+{
+    let mc: u64 = p.machine_count;
+    match machine != 0u64 && mc <= PROV_MAX_MACHINES {
+        true -> {
+            let pos: u64 = find_machine_lb(p, machine, 0u64, mc);
+            match pos < mc && pos < PROV_MAX_MACHINES && p.machines[pos].machine == machine {
+                true -> true,
+                _ ->
+                    match mc < PROV_MAX_MACHINES && pos <= mc {
+                        true -> {
+                            let ts: TextSpan = prov_push_str(p, name);
+                            match ts.len as u64 == name.length {
+                                true -> {
+                                    shift_machines_right(p, pos, mc);
+                                    p.machines[pos] = MachineNameEntry { machine: machine, name: ts, has_span: has_span, span: span };
+                                    p.machine_count = mc + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Upsert a machine name (used by `for_root` to bind the selected root label).
+machine prov_set_name(
+    p: @mutable TerminalMachineProvenance,
+    machine: u64,
+    name: @[u8],
+    has_span: bool,
+    span: |st|::SourceSpan
+) -> bool
+    terminates?
+{
+    let mc: u64 = p.machine_count;
+    match machine != 0u64 && mc <= PROV_MAX_MACHINES {
+        true -> {
+            let pos: u64 = find_machine_lb(p, machine, 0u64, mc);
+            match pos < mc && pos < PROV_MAX_MACHINES && p.machines[pos].machine == machine {
+                true -> {
+                    let ts: TextSpan = prov_push_str(p, name);
+                    match ts.len as u64 == name.length {
+                        true -> {
+                            p.machines[pos].name = ts;
+                            p.machines[pos].has_span = has_span;
+                            p.machines[pos].span = span;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> prov_name(p, machine, name, has_span, span)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Record the first caller of `machine` if absent.
+public machine prov_record_caller(
+    p: @mutable TerminalMachineProvenance,
+    machine: u64,
+    caller: u64
+) -> bool
+    terminates?
+{
+    let cc: u64 = p.caller_count;
+    match machine != 0u64 && caller != 0u64 && cc <= PROV_MAX_CALLERS {
+        true -> {
+            let pos: u64 = find_caller_lb(p, machine, 0u64, cc);
+            match pos < cc && pos < PROV_MAX_CALLERS && p.callers[pos].machine == machine {
+                true -> true,
+                _ ->
+                    match cc < PROV_MAX_CALLERS && pos <= cc {
+                        true -> {
+                            shift_callers_right(p, pos, cc);
+                            p.callers[pos] = CallerEdge { machine: machine, caller: caller };
+                            p.caller_count = cc + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine prov_exact_name(
+    p: @TerminalMachineProvenance,
+    machine: u64
+) -> ExactNameLookup
+    terminates?
+{
+    let mc: u64 = p.machine_count;
+    match mc <= PROV_MAX_MACHINES {
+        true -> {
+            let pos: u64 = find_machine_lb(p, machine, 0u64, mc);
+            match pos < mc && pos < PROV_MAX_MACHINES && p.machines[pos].machine == machine {
+                true -> ExactNameLookup { found: true, name: p.machines[pos].name },
+                _ -> ExactNameLookup { found: false, name: text_span_empty() }
+            }
+        },
+        _ -> ExactNameLookup { found: false, name: text_span_empty() }
+    }
+}
+
+machine prov_caller_entry(
+    p: @TerminalMachineProvenance,
+    machine: u64
+) -> u64
+    terminates?
+{
+    let cc: u64 = p.caller_count;
+    match cc <= PROV_MAX_CALLERS {
+        true -> {
+            let pos: u64 = find_caller_lb(p, machine, 0u64, cc);
+            match pos < cc && pos < PROV_MAX_CALLERS && p.callers[pos].machine == machine {
+                true -> p.callers[pos].caller,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+public machine prov_named_ancestor(
+    p: @TerminalMachineProvenance,
+    machine: u64
+) -> MachineNameLookup
+    terminates?
+{
+    let cc: u64 = p.caller_count;
+    match cc <= PROV_MAX_CALLERS {
+        true -> walk(p, machine, 0u64, cc + 1u64),
+        _ -> not_found()
+    }
+
+    machine not_found(
+    ) -> MachineNameLookup {
+        MachineNameLookup {
+            found: false,
+            machine: 0u64,
+            name: text_span_empty(),
+            has_span: false,
+            span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
+        }
+    }
+
+    machine walk(
+        p: @TerminalMachineProvenance,
+        current: u64,
+        step: u64,
+        limit: u64
+    ) -> MachineNameLookup
+        requires step <= limit
+        terminates?
+    {
+        transition step < limit {
+            true -> {
+                let mc: u64 = p.machine_count;
+                match mc <= PROV_MAX_MACHINES {
+                    true -> {
+                        let pos: u64 = find_machine_lb(p, current, 0u64, mc);
+                        match pos < mc && pos < PROV_MAX_MACHINES && p.machines[pos].machine == current {
+                            true -> {
+                                let ent: MachineNameEntry = p.machines[pos];
+                                MachineNameLookup {
+                                    found: true,
+                                    machine: ent.machine,
+                                    name: ent.name,
+                                    has_span: ent.has_span,
+                                    span: ent.span
+                                }
+                            },
+                            _ -> {
+                                let caller: u64 = prov_caller_entry(p, current);
+                                match caller != 0u64 {
+                                    true -> walk(p, caller, step + 1u64, limit),
+                                    _ -> not_found()
+                                }
+                            }
+                        }
+                    },
+                    _ -> not_found()
+                }
+            },
+            _ -> not_found()
+        }
+    }
+}
+
+public machine prov_source_span(
+    p: @TerminalMachineProvenance,
+    machine: u64
+) -> SourceSpanLookup
+    terminates?
+{
+    let anc: MachineNameLookup = prov_named_ancestor(p, machine);
+    match anc.found && anc.has_span {
+        true -> SourceSpanLookup { found: true, span: anc.span },
+        _ -> SourceSpanLookup {
+                found: false,
+                span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
+            }
+    }
+}
+
+// Copy shared machine names into `out`, bind optional root name, and BFS retained edges.
+public machine prov_for_root(
+    src: @TerminalMachineProvenance,
+    edges: @[BehaviorEdge],
+    providers: @[ProviderCandidateEdge],
+    entry: u64,
+    has_root_name: bool,
+    root_name: @[u8],
+    has_root_span: bool,
+    root_span: |st|::SourceSpan,
+    scratch: @mutable ProvBfsScratch,
+    out: @mutable TerminalMachineProvenance
+) -> bool
+    terminates?
+{
+    prov_init(out);
+    let mc: u64 = src.machine_count;
+    let sl: u64 = src.string_len;
+    match entry != 0u64 && mc <= PROV_MAX_MACHINES && sl <= PROV_MAX_STRINGS {
+        true -> {
+            copy_machines(src, out, mc, 0u64);
+            copy_strings(src, out, sl, 0u64);
+            out.machine_count = mc;
+            out.string_len = sl;
+            let name_ok: bool = match has_root_name {
+                true -> prov_set_name(out, entry, root_name, has_root_span, root_span),
+                _ -> true
+            };
+            match name_ok {
+                true -> {
+                    scratch.queue[0] = entry;
+                    scratch.visited[0] = entry;
+                    bfs(edges, providers, scratch, out, 0u64, 1u64, 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine copy_machines(
+        src: @TerminalMachineProvenance,
+        out: @mutable TerminalMachineProvenance,
+        mc: u64,
+        i: u64
+    )
+        requires i <= mc && mc <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition i < mc {
+            true -> {
+                out.machines[i] = src.machines[i];
+                copy_machines(src, out, mc, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_strings(
+        src: @TerminalMachineProvenance,
+        out: @mutable TerminalMachineProvenance,
+        sl: u64,
+        i: u64
+    )
+        requires i <= sl && sl <= PROV_MAX_STRINGS
+        terminates?
+    {
+        transition i < sl {
+            true -> {
+                out.strings[i] = src.strings[i];
+                copy_strings(src, out, sl, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine visited_contains(
+        scratch: @ProvBfsScratch,
+        vlen: u64,
+        target: u64,
+        i: u64
+    ) -> bool
+        requires i <= vlen && vlen <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition i < vlen {
+            true ->
+                match scratch.visited[i] == target {
+                    true -> true,
+                    _ -> visited_contains(scratch, vlen, target, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine bfs(
+        edges: @[BehaviorEdge],
+        providers: @[ProviderCandidateEdge],
+        scratch: @mutable ProvBfsScratch,
+        out: @mutable TerminalMachineProvenance,
+        qhead: u64,
+        qtail: u64,
+        vlen: u64
+    ) -> bool
+        requires qhead <= qtail && qtail <= PROV_MAX_MACHINES && vlen <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition qhead < qtail {
+            true -> {
+                let current: u64 = scratch.queue[qhead];
+                scan_edges(edges, providers, scratch, out, current, 0u64, qhead + 1u64, qtail, vlen)
+            },
+            _ -> true
+        }
+    }
+
+    machine scan_edges(
+        edges: @[BehaviorEdge],
+        providers: @[ProviderCandidateEdge],
+        scratch: @mutable ProvBfsScratch,
+        out: @mutable TerminalMachineProvenance,
+        current: u64,
+        ei: u64,
+        next_head: u64,
+        qtail: u64,
+        vlen: u64
+    ) -> bool
+        requires ei <= edges.length && next_head <= qtail && qtail <= PROV_MAX_MACHINES && vlen <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition ei < edges.length {
+            true -> {
+                let e: BehaviorEdge = edges[ei];
+                match e.machine == current {
+                    true ->
+                        match e.kind == EDGE_DIRECT {
+                            true -> visit_one(edges, providers, scratch, out, current, e.target, ei + 1u64, next_head, qtail, vlen),
+                            _ -> scan_providers(edges, providers, scratch, out, current, e.target, 0u64, ei + 1u64, next_head, qtail, vlen)
+                        },
+                    _ -> scan_edges(edges, providers, scratch, out, current, ei + 1u64, next_head, qtail, vlen)
+                }
+            },
+            _ -> bfs(edges, providers, scratch, out, next_head, qtail, vlen)
+        }
+    }
+
+    machine visit_one(
+        edges: @[BehaviorEdge],
+        providers: @[ProviderCandidateEdge],
+        scratch: @mutable ProvBfsScratch,
+        out: @mutable TerminalMachineProvenance,
+        current: u64,
+        callee: u64,
+        next_ei: u64,
+        next_head: u64,
+        qtail: u64,
+        vlen: u64
+    ) -> bool
+        requires next_ei <= edges.length && next_head <= qtail && qtail <= PROV_MAX_MACHINES && vlen <= PROV_MAX_MACHINES
+        terminates?
+    {
+        match callee != 0u64 && !visited_contains(scratch, vlen, callee, 0u64) {
+            true ->
+                match qtail < PROV_MAX_MACHINES && vlen < PROV_MAX_MACHINES {
+                    true -> {
+                        scratch.visited[vlen] = callee;
+                        scratch.queue[qtail] = callee;
+                        _ = prov_record_caller(out, callee, current);
+                        scan_edges(edges, providers, scratch, out, current, next_ei, next_head, qtail + 1u64, vlen + 1u64)
+                    },
+                    _ -> false
+                },
+            _ -> scan_edges(edges, providers, scratch, out, current, next_ei, next_head, qtail, vlen)
+        }
+    }
+
+    machine scan_providers(
+        edges: @[BehaviorEdge],
+        providers: @[ProviderCandidateEdge],
+        scratch: @mutable ProvBfsScratch,
+        out: @mutable TerminalMachineProvenance,
+        current: u64,
+        boundary: u64,
+        pi: u64,
+        next_ei: u64,
+        next_head: u64,
+        qtail: u64,
+        vlen: u64
+    ) -> bool
+        requires pi <= providers.length && next_ei <= edges.length && next_head <= qtail && qtail <= PROV_MAX_MACHINES && vlen <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition pi < providers.length {
+            true -> {
+                let pc: ProviderCandidateEdge = providers[pi];
+                match pc.boundary == boundary && pc.candidate != 0u64 && !visited_contains(scratch, vlen, pc.candidate, 0u64) {
+                    true ->
+                        match qtail < PROV_MAX_MACHINES && vlen < PROV_MAX_MACHINES {
+                            true -> {
+                                scratch.visited[vlen] = pc.candidate;
+                                scratch.queue[qtail] = pc.candidate;
+                                _ = prov_record_caller(out, pc.candidate, current);
+                                scan_providers(edges, providers, scratch, out, current, boundary, pi + 1u64, next_ei, next_head, qtail + 1u64, vlen + 1u64)
+                            },
+                            _ -> false
+                        },
+                    _ -> scan_providers(edges, providers, scratch, out, current, boundary, pi + 1u64, next_ei, next_head, qtail, vlen)
+                }
+            },
+            _ -> scan_edges(edges, providers, scratch, out, current, next_ei, next_head, qtail, vlen)
+        }
+    }
+}
+
+// Write `TerminalMachineProvenance` in canonical `record_storage` wire format.
+public machine prov_write(
+    p: @TerminalMachineProvenance,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    let st0: |rlim|::RecordStatus = |rw|::rw_enter_record(w);
+    match st0.code != |rlim|::REC_OK {
+        true -> st0,
+        _ -> {
+            let mc: u64 = p.machine_count;
+            let cc: u64 = p.caller_count;
+            match mc <= PROV_MAX_MACHINES && cc <= PROV_MAX_CALLERS {
+                true -> {
+                    let st1: |rlim|::RecordStatus = |rw|::rw_sequence(w, out, mc);
+                    match st1.code != |rlim|::REC_OK {
+                        true -> {
+                            |rw|::rw_leave_record(w);
+                            st1
+                        },
+                        _ -> {
+                            let st2: |rlim|::RecordStatus = write_machines(p, w, out, mc, 0u64);
+                            match st2.code != |rlim|::REC_OK {
+                                true -> {
+                                    |rw|::rw_leave_record(w);
+                                    st2
+                                },
+                                _ -> {
+                                    let st3: |rlim|::RecordStatus = |rw|::rw_sequence(w, out, cc);
+                                    match st3.code != |rlim|::REC_OK {
+                                        true -> {
+                                            |rw|::rw_leave_record(w);
+                                            st3
+                                        },
+                                        _ -> {
+                                            let st4: |rlim|::RecordStatus = write_callers(p, w, out, cc, 0u64);
+                                            |rw|::rw_leave_record(w);
+                                            st4
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |rw|::rw_leave_record(w);
+                    |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, w.pos)
+                }
+            }
+        }
+    }
+
+    machine write_machines(
+        p: @TerminalMachineProvenance,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        mc: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires i <= mc && mc <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition i < mc {
+            true -> {
+                let ent: MachineNameEntry = p.machines[i];
+                let st_id: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, ent.machine);
+                match st_id.code != |rlim|::REC_OK {
+                    true -> st_id,
+                    _ -> {
+                        let s0: u64 = ent.name.start as u64;
+                        let sl: u64 = ent.name.len as u64;
+                        match s0 <= PROV_MAX_STRINGS && sl <= PROV_MAX_STRINGS - s0 {
+                            true -> {
+                                let st_name: |rlim|::RecordStatus = |rw|::rw_write_str(w, out, @p.strings[s0..s0 + sl]);
+                                match st_name.code != |rlim|::REC_OK {
+                                    true -> st_name,
+                                    _ -> {
+                                        let st_sp: |rlim|::RecordStatus = write_opt_span(ent.has_span, ent.span, w, out);
+                                        match st_sp.code != |rlim|::REC_OK {
+                                            true -> st_sp,
+                                            _ -> write_machines(p, w, out, mc, i + 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, w.pos)
+                        }
+                    }
+                }
+            },
+            _ -> |rlim|::status_ok(w.pos)
+        }
+    }
+
+    machine write_opt_span(
+        has_span: bool,
+        span: |st|::SourceSpan,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> |rlim|::RecordStatus
+        terminates?
+    {
+        match has_span {
+            true -> {
+                let st0: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
+                match st0.code != |rlim|::REC_OK {
+                    true -> st0,
+                    _ -> {
+                        let st1: |rlim|::RecordStatus = |rw|::rw_write_u64(w, out, span.source_id.index);
+                        match st1.code != |rlim|::REC_OK {
+                            true -> st1,
+                            _ -> {
+                                let st2: |rlim|::RecordStatus = |rw|::rw_write_u64(w, out, span.span.start);
+                                match st2.code != |rlim|::REC_OK {
+                                    true -> st2,
+                                    _ -> |rw|::rw_write_u64(w, out, span.span.end)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |rw|::rw_write_u8(w, out, 0u8)
+        }
+    }
+
+    machine write_callers(
+        p: @TerminalMachineProvenance,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        cc: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires i <= cc && cc <= PROV_MAX_CALLERS
+        terminates?
+    {
+        transition i < cc {
+            true -> {
+                let ce: CallerEdge = p.callers[i];
+                let st0: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, ce.machine);
+                match st0.code != |rlim|::REC_OK {
+                    true -> st0,
+                    _ -> {
+                        let st1: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, ce.caller);
+                        match st1.code != |rlim|::REC_OK {
+                            true -> st1,
+                            _ -> write_callers(p, w, out, cc, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> |rlim|::status_ok(w.pos)
+        }
+    }
+}
+
+// Read `TerminalMachineProvenance` from canonical `record_storage` wire format.
+public machine prov_read(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    out: @mutable TerminalMachineProvenance
+) -> |rlim|::RecordStatus
+    terminates?
+{
+    prov_init(out);
+    let st0: |rlim|::RecordStatus = |rr|::rr_enter_record(r);
+    match st0.code != |rlim|::REC_OK {
+        true -> st0,
+        _ -> {
+            let mseq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 24u64);
+            match mseq.status.code != |rlim|::REC_OK {
+                true -> {
+                    |rr|::rr_leave_record(r);
+                    mseq.status
+                },
+                _ ->
+                    match mseq.value <= PROV_MAX_MACHINES {
+                        true -> {
+                            let st1: |rlim|::RecordStatus = read_machines(r, bytes, out, mseq.value, 0u64);
+                            match st1.code != |rlim|::REC_OK {
+                                true -> {
+                                    |rr|::rr_leave_record(r);
+                                    st1
+                                },
+                                _ -> {
+                                    let cseq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 16u64);
+                                    match cseq.status.code != |rlim|::REC_OK {
+                                        true -> {
+                                            |rr|::rr_leave_record(r);
+                                            cseq.status
+                                        },
+                                        _ ->
+                                            match cseq.value <= PROV_MAX_CALLERS {
+                                                true -> {
+                                                    let st2: |rlim|::RecordStatus = read_callers(r, bytes, out, cseq.value, 0u64);
+                                                    |rr|::rr_leave_record(r);
+                                                    st2
+                                                },
+                                                _ -> {
+                                                    |rr|::rr_leave_record(r);
+                                                    |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, r.position)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            |rr|::rr_leave_record(r);
+                            |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, r.position)
+                        }
+                    }
+            }
+        }
+    }
+
+    machine read_machines(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out: @mutable TerminalMachineProvenance,
+        mc: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires i <= mc && mc <= PROV_MAX_MACHINES
+        terminates?
+    {
+        transition i < mc {
+            true -> {
+                let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
+                match mid.status.code != |rlim|::REC_OK {
+                    true -> mid.status,
+                    _ -> {
+                        let name_tk: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                        match name_tk.status.code != |rlim|::REC_OK {
+                            true -> name_tk.status,
+                            _ ->
+                                match name_tk.start <= name_tk.end && name_tk.end <= bytes.length {
+                                    true -> {
+                                        let ts: TextSpan = prov_push_str(out, @bytes[name_tk.start..name_tk.end]);
+                                        match ts.len as u64 == name_tk.end - name_tk.start {
+                                            true -> {
+                                                let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+                                                match tag.status.code != |rlim|::REC_OK {
+                                                    true -> tag.status,
+                                                    _ ->
+                                                        match tag.value == 0u8 {
+                                                            true -> {
+                                                                out.machines[i] = MachineNameEntry {
+                                                                    machine: mid.value,
+                                                                    name: ts,
+                                                                    has_span: false,
+                                                                    span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
+                                                                };
+                                                                out.machine_count = i + 1u64;
+                                                                read_machines(r, bytes, out, mc, i + 1u64)
+                                                            },
+                                                            _ ->
+                                                                match tag.value == 1u8 {
+                                                                    true -> {
+                                                                        let sid: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                        match sid.status.code != |rlim|::REC_OK {
+                                                                            true -> sid.status,
+                                                                            _ -> {
+                                                                                let s0: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                                match s0.status.code != |rlim|::REC_OK {
+                                                                                    true -> s0.status,
+                                                                                    _ -> {
+                                                                                        let s1: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                                        match s1.status.code != |rlim|::REC_OK {
+                                                                                            true -> s1.status,
+                                                                                            _ -> {
+                                                                                                out.machines[i] = MachineNameEntry {
+                                                                                                    machine: mid.value,
+                                                                                                    name: ts,
+                                                                                                    has_span: true,
+                                                                                                    span: |st|::source_span_new(
+                                                                                                        |st|::source_id_new(sid.value),
+                                                                                                        |st|::span_new(s0.value, s1.value)
+                                                                                                    )
+                                                                                                };
+                                                                                                out.machine_count = i + 1u64;
+                                                                                                read_machines(r, bytes, out, mc, i + 1u64)
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    _ -> |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position)
+                                                                }
+                                                        }
+                                                }
+                                            },
+                                            _ -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, r.position)
+                                        }
+                                    },
+                                    _ -> |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, r.position)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> |rlim|::status_ok(r.position)
+        }
+    }
+
+    machine read_callers(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out: @mutable TerminalMachineProvenance,
+        cc: u64,
+        i: u64
+    ) -> |rlim|::RecordStatus
+        requires i <= cc && cc <= PROV_MAX_CALLERS
+        terminates?
+    {
+        transition i < cc {
+            true -> {
+                let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
+                match mid.status.code != |rlim|::REC_OK {
+                    true -> mid.status,
+                    _ -> {
+                        let cid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
+                        match cid.status.code != |rlim|::REC_OK {
+                            true -> cid.status,
+                            _ -> {
+                                out.callers[i] = CallerEdge { machine: mid.value, caller: cid.value };
+                                out.caller_count = i + 1u64;
+                                read_callers(r, bytes, out, cc, i + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |rlim|::status_ok(r.position)
+        }
+    }
+}
