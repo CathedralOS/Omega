@@ -161,16 +161,12 @@ source bodies; primitive realization rules still apply.
 ## What this rule does not do
 
 Consumers check every dependency declaration they need; full-package checks are
-a claim about the library, not a substitute for consumer checking. One reuse is
-permitted: a dependency slice's checked result may be cached on local disk and
-reloaded when its key matches exactly. The key binds the exact dependency
-sources and declarations in and required by the slice, the producing compiler's
-identity, and the target. Any key mismatch, unreadable entry, or invalid entry
-forces a fresh check—partial matches never reuse results, and the consumer's own
-package is never reused. Editing a dependency file invalidates only slices that
-contain or depend on it; changing compiler identity invalidates every entry.
-Obligations tied to Build provider or target selections stay outside cached
-slices and are re-checked on every compile. `--verify` withholds trust
-acceptance and re-verifies under pinned sources without widening subjects.
+a claim about the library, not a substitute for consumer checking. Within a
+single build invocation, identical compilation requests may share checked
+dependency slices in memory under [compiler storage](compiler_storage.md#the-rule)
+and the [reuse rules](scoped_execution.md#execution-contexts-and-reuse);
+implicit disk-backed caching across invocations is prohibited. `--verify`
+withholds trust acceptance and re-verifies under pinned sources without
+widening subjects.
 Optimizations alter realization, never which declarations a check covers. No
 option narrows a subject below its full declaration set.
