@@ -1,0 +1,348 @@
+// Functional tests for AEGraph block-to-region partitioning, register-pressure accounting,
+// external-liveness overlap guard, and virtual-register origin syncing.
+
+use region_partition.omg as rp;
+use pressure_and_accept.omg as pa;
+
+public data TestBufs {
+    insts: [|rp|::BridgeInst; 16];
+    live_after: [u64; 16];
+    known_consts: [u64; 16];
+    known_const_valid: [u8; 16];
+    def_count: [u32; 16];
+    regions: [|rp|::RegionSpan; 16];
+    defined_in_region: [u8; 16];
+    live_out_vregs: [u32; 8];
+    rem_uses: [u64; 16];
+    live: [u8; 16];
+    sched: [u32; 16];
+    nodes: [|pa|::SchedNode; 16];
+    roots: [u32; 8];
+    used_ext: [u32; 8];
+    orig_last_ext_use: [u64; 16];
+    new_last_ext_use: [u64; 16];
+    vregs: [|pa|::VregMeta; 8];
+    defining_inst: [u32; 16];
+    surviving_insts: [u8; 32];
+}
+
+public trait AegraphBridgeTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_bridge_inst(
+    id: u32,
+    kind: u8,
+    op0: u32,
+    op1: u32,
+    dst: u32,
+    use_count: u8,
+    has_dst: bool,
+    cmp_imm: u64,
+    imp_use: u64,
+    imp_def: u64,
+    clob: u64,
+    pure_ok: bool
+) -> |rp|::BridgeInst {
+    |rp|::BridgeInst {
+        id: id,
+        kind: kind,
+        op0: op0,
+        op1: op1,
+        op2: |rp|::NONE_U32,
+        dst: dst,
+        use_count: use_count,
+        has_dst: has_dst,
+        cmp_imm: cmp_imm,
+        implicit_use_mask: imp_use,
+        implicit_def_mask: imp_def,
+        clobber_mask: clob,
+        is_eligible_pure: pure_ok
+    }
+}
+
+machine zero_u8_buf(
+    buf: @mutable [u8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u8;
+            zero_u8_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+machine zero_u32_buf(
+    buf: @mutable [u32],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u32;
+            zero_u32_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u32_buf(
+    buf: @mutable [u32],
+    val: u32,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = val;
+            fill_u32_buf(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u64_buf(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = val;
+            fill_u64_buf(buf, val, idx + 1u64)
+        }
+    }
+}
+
+// Test 1: Backward implicit-unit liveness, pure-region splitting on select/clobber boundaries,
+// and compare flag outcome extraction (self-compare & constant compare).
+machine test_live_implicit_units_and_region_partitioning(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u8_buf(@mutable bufs.known_const_valid[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.def_count[..], 0u64);
+    bufs.def_count[1u64] = 1u32;
+    bufs.known_const_valid[2u64] = 1u8;
+    bufs.known_consts[2u64] = 42u64;
+
+    // Bit 1 = NZCV flags, Bit 2 = ABI preserved unit
+    // [0] CmpReg(v1, v1)  (self-compare, defines NZCV bit 1)
+    // [1] SelectI64       (reads NZCV bit 1, eligible pure)
+    // [2] PureAdd         (clobbers NZCV bit 1 -> MUST start a new region!)
+    // [3] CmpImm(v2, 10)  (const compare 42 vs 10, defines NZCV bit 1)
+    // [4] SelectI64       (reads NZCV bit 1, eligible pure)
+    // Terminator reads ABI unit bit 2.
+    bufs.insts[0u64] = mk_bridge_inst(10u32, |rp|::BK_CMP_REG, 1u32, 1u32, 0u32, 2u8, false, 0u64, 0u64, 1u64, 0u64, false);
+    bufs.insts[1u64] = mk_bridge_inst(11u32, |rp|::BK_SELECT, 2u32, 3u32, 4u32, 2u8, true, 0u64, 1u64, 0u64, 0u64, true);
+    bufs.insts[2u64] = mk_bridge_inst(12u32, |rp|::BK_PURE, 4u32, 2u32, 5u32, 2u8, true, 0u64, 0u64, 0u64, 1u64, true);
+    bufs.insts[3u64] = mk_bridge_inst(13u32, |rp|::BK_CMP_IMM, 2u32, 0u32, 0u32, 1u8, false, 10u64, 0u64, 1u64, 0u64, false);
+    bufs.insts[4u64] = mk_bridge_inst(14u32, |rp|::BK_SELECT, 4u32, 5u32, 6u32, 2u8, true, 0u64, 1u64, 0u64, 0u64, true);
+
+    let rcount: u64 = |rp|::partition_block_pure_regions(
+        @bufs.insts[..],
+        5u64,
+        2u64,
+        @bufs.known_consts[..],
+        @bufs.known_const_valid[..],
+        @bufs.def_count[..],
+        @mutable bufs.live_after[..],
+        @mutable bufs.regions[..]
+    );
+
+    // Expect 3 regions: [1..2), [2..3), [4..5)
+    require_true(rcount == 3u64);
+
+    // Region 0: [1..2), has_select=true, known self-compare flags (0, 0), live_unit_mask includes NZCV(1) + ABI(2) = 3
+    require_true(bufs.regions[0u64].start == 1u64 && bufs.regions[0u64].end == 2u64);
+    require_true(bufs.regions[0u64].has_select);
+    require_true(bufs.regions[0u64].flags.known && bufs.regions[0u64].flags.lhs == 0u64 && bufs.regions[0u64].flags.rhs == 0u64);
+    require_true(bufs.regions[0u64].live_unit_mask == 3u64);
+    require_true(!|rp|::row_safe_for_live_units(1u64, bufs.regions[0u64].live_unit_mask));
+
+    // Region 1: [2..3), has_select=false, NZCV is dead after [2] because [3] defines NZCV -> live_unit_mask == 2 (ABI only)
+    require_true(bufs.regions[1u64].start == 2u64 && bufs.regions[1u64].end == 3u64);
+    require_true(!bufs.regions[1u64].has_select);
+    require_true(bufs.regions[1u64].live_unit_mask == 2u64);
+    require_true(|rp|::row_safe_for_live_units(1u64, bufs.regions[1u64].live_unit_mask));
+
+    // Region 2: [4..5), has_select=true, known CompareI64Immediate(42, 10)
+    require_true(bufs.regions[2u64].start == 4u64 && bufs.regions[2u64].end == 5u64);
+    require_true(bufs.regions[2u64].flags.known && bufs.regions[2u64].flags.lhs == 42u64 && bufs.regions[2u64].flags.rhs == 10u64);
+}
+
+// Test 2: Peak live register accounting (including Sethi-Ullman tie-break acceptance & dup-child dedup)
+// and external-liveness overlap guard.
+machine test_peak_live_regs_and_acceptance_and_ext_overlap(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u8_buf(@mutable bufs.defined_in_region[..], 0u64);
+    // Original region computes asymmetric tree in high-pressure order (peak = 3):
+    // [0] v4 = f(ext0)
+    // [1] v5 = f(ext1)
+    // [2] v6 = f(ext2)
+    // [3] v7 = g(v5, v6)
+    // [4] v8 = h(v4, v7)   (live-out)
+    bufs.insts[0u64] = mk_bridge_inst(1u32, |rp|::BK_PURE, 0u32, 0u32, 4u32, 1u8, true, 0u64, 0u64, 0u64, 0u64, true);
+    bufs.insts[1u64] = mk_bridge_inst(2u32, |rp|::BK_PURE, 1u32, 0u32, 5u32, 1u8, true, 0u64, 0u64, 0u64, 0u64, true);
+    bufs.insts[2u64] = mk_bridge_inst(3u32, |rp|::BK_PURE, 2u32, 0u32, 6u32, 1u8, true, 0u64, 0u64, 0u64, 0u64, true);
+    bufs.insts[3u64] = mk_bridge_inst(4u32, |rp|::BK_PURE, 5u32, 6u32, 7u32, 2u8, true, 0u64, 0u64, 0u64, 0u64, true);
+    bufs.insts[4u64] = mk_bridge_inst(5u32, |rp|::BK_PURE, 4u32, 7u32, 8u32, 2u8, true, 0u64, 0u64, 0u64, 0u64, true);
+    bufs.defined_in_region[4u64] = 1u8;
+    bufs.defined_in_region[5u64] = 1u8;
+    bufs.defined_in_region[6u64] = 1u8;
+    bufs.defined_in_region[7u64] = 1u8;
+    bufs.defined_in_region[8u64] = 1u8;
+    bufs.live_out_vregs[0u64] = 8u32;
+
+    let old_peak: u64 = |pa|::region_peak_live_regs(
+        @bufs.insts[..],
+        0u64,
+        5u64,
+        @bufs.defined_in_region[..],
+        @bufs.live_out_vregs[..],
+        1u64,
+        @mutable bufs.rem_uses[..],
+        @mutable bufs.live[..]
+    );
+    require_true(old_peak == 3u64);
+
+    // Reordered Sethi-Ullman schedule computes heavy subtree first: [5, 6, 7, 4, 8] -> peak = 2!
+    // Also check dup-child dedup on node 8 if it used (7, 7), here use (4, 7):
+    bufs.nodes[0u64] = |pa|::SchedNode { is_computed: false, arity: 0u8, c0: 0u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[1u64] = |pa|::SchedNode { is_computed: false, arity: 0u8, c0: 0u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[2u64] = |pa|::SchedNode { is_computed: false, arity: 0u8, c0: 0u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[4u64] = |pa|::SchedNode { is_computed: true, arity: 1u8, c0: 0u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[5u64] = |pa|::SchedNode { is_computed: true, arity: 1u8, c0: 1u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[6u64] = |pa|::SchedNode { is_computed: true, arity: 1u8, c0: 2u32, c1: 0u32, c2: 0u32 };
+    bufs.nodes[7u64] = |pa|::SchedNode { is_computed: true, arity: 2u8, c0: 5u32, c1: 6u32, c2: 0u32 };
+    bufs.nodes[8u64] = |pa|::SchedNode { is_computed: true, arity: 2u8, c0: 7u32, c1: 4u32, c2: 0u32 };
+    bufs.sched[0u64] = 5u32;
+    bufs.sched[1u64] = 6u32;
+    bufs.sched[2u64] = 7u32;
+    bufs.sched[3u64] = 4u32;
+    bufs.sched[4u64] = 8u32;
+    bufs.roots[0u64] = 8u32;
+
+    let new_peak: u64 = |pa|::schedule_peak_live_regs(
+        @bufs.sched[..],
+        5u64,
+        @bufs.nodes[..],
+        @bufs.roots[..],
+        1u64,
+        @mutable bufs.rem_uses[..],
+        @mutable bufs.live[..]
+    );
+    require_true(new_peak == 2u64);
+    require_true(|pa|::is_schedule_strictly_better(5u32, 5u64, old_peak, 5u32, 5u64, new_peak));
+    require_true(!|pa|::is_schedule_strictly_better(5u32, 5u64, 2u64, 5u32, 5u64, 2u64));
+
+    // External overlap guard: ext vreg 0 originally died at orig_pos=1, now used at sched_idx=3.
+    _ = fill_u64_buf(@mutable bufs.orig_last_ext_use[..], |pa|::NONE_POS, 0u64);
+    _ = fill_u64_buf(@mutable bufs.new_last_ext_use[..], |pa|::NONE_POS, 0u64);
+    bufs.used_ext[0u64] = 0u32;
+    bufs.orig_last_ext_use[0u64] = 1u64;
+    bufs.new_last_ext_use[0u64] = 3u64;
+
+    // Defining root (orig_pos=2) at sched_idx=1 overlaps ext 0 (1 <= 2 && 3 > 1) -> rejected!
+    require_true(!|pa|::can_assign_primary_root(2u64, 1u64, @bufs.used_ext[..], 1u64, @bufs.orig_last_ext_use[..], @bufs.new_last_ext_use[..]));
+    // Defining root at sched_idx=3 has no overlap (3 > 3 is false) -> accepted!
+    require_true(|pa|::can_assign_primary_root(2u64, 3u64, @bufs.used_ext[..], 1u64, @bufs.orig_last_ext_use[..], @bufs.new_last_ext_use[..]));
+}
+
+// Test 3: Post-rewrite virtual-register origin syncing and entry_fixed_view anchor re-anchoring.
+machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = fill_u32_buf(@mutable bufs.defining_inst[..], |rp|::NONE_U32, 0u64);
+    _ = zero_u8_buf(@mutable bufs.surviving_insts[..], 0u64);
+
+    // v0: EntryParameter (unchanged)
+    // v1: InstructionResult originally anchored at inst 5, now defined by inst 20 -> updated to 20
+    // v2: AbiTransport entry_fixed_view originally anchored at folded inst 7 -> re-anchored to entry inst 1
+    // v3: AbiTransport entry_fixed_view anchored at surviving inst 9 -> stays 9
+    bufs.vregs[0u64] = |pa|::VregMeta {
+        id: 0u32,
+        origin_kind: |pa|::VO_PARAM,
+        origin_inst: 0u32,
+        entry_fixed_view: false
+    };
+    bufs.vregs[1u64] = |pa|::VregMeta {
+        id: 1u32,
+        origin_kind: |pa|::VO_INST_RESULT,
+        origin_inst: 5u32,
+        entry_fixed_view: false
+    };
+    bufs.vregs[2u64] = |pa|::VregMeta {
+        id: 2u32,
+        origin_kind: |pa|::VO_ABI_TRANSPORT,
+        origin_inst: 7u32,
+        entry_fixed_view: true
+    };
+    bufs.vregs[3u64] = |pa|::VregMeta {
+        id: 3u32,
+        origin_kind: |pa|::VO_ABI_TRANSPORT,
+        origin_inst: 9u32,
+        entry_fixed_view: true
+    };
+
+    bufs.defining_inst[1u64] = 20u32;
+    bufs.surviving_insts[1u64] = 1u8;
+    bufs.surviving_insts[9u64] = 1u8;
+    bufs.surviving_insts[20u64] = 1u8;
+
+    _ = |pa|::sync_vreg_origins(@mutable bufs.vregs[..], 4u64, @bufs.defining_inst[..], @bufs.surviving_insts[..], 1u32);
+
+    require_true(bufs.vregs[0u64].origin_inst == 0u32);
+    require_true(bufs.vregs[1u64].origin_inst == 20u32);
+    require_true(bufs.vregs[2u64].origin_inst == 1u32);
+    require_true(bufs.vregs[3u64].origin_inst == 9u32);
+}

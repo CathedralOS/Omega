@@ -1,0 +1,332 @@
+// AEGraph block-to-region bridge: backward implicit-unit liveness, compare flag outcome
+// extraction, and maximal pure-region partitioning.
+// 1:1 port of `compute_live_implicit_units`, `row_safe_for_live_units`,
+// `known_flag_outcome_from_compare`, and region partitioning from `aegraph/mod.rs`.
+
+public const NONE_U32: u32 = 4294967295u32;
+
+// Instruction kinds relevant to bridge partitioning & compare extraction
+public const BK_PURE: u8 = 1u8;
+public const BK_SELECT: u8 = 2u8;
+public const BK_BARRIER: u8 = 3u8;
+public const BK_CMP_REG: u8 = 4u8;
+public const BK_CMP_ZERO: u8 = 5u8;
+public const BK_CMP_IMM: u8 = 6u8;
+
+public data BridgeInst [copy] {
+    id: u32;
+    kind: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    dst: u32;
+    use_count: u8;
+    has_dst: bool;
+    cmp_imm: u64;
+    implicit_use_mask: u64;
+    implicit_def_mask: u64;
+    clobber_mask: u64;
+    is_eligible_pure: bool;
+}
+
+public data FlagOutcome [copy] {
+    known: bool;
+    lhs: u64;
+    rhs: u64;
+}
+
+public data RegionSpan [copy] {
+    start: u64;
+    end: u64;
+    live_unit_mask: u64;
+    has_select: bool;
+    flags: FlagOutcome;
+}
+
+public machine row_safe_for_live_units(
+    row_clobber_mask: u64,
+    live_unit_mask: u64
+) -> bool {
+    (row_clobber_mask & live_unit_mask) == 0u64
+}
+
+machine mask_remove(
+    live: u64,
+    kill: u64
+) -> u64 {
+    live & (live ^ (live & kill))
+}
+
+machine live_implicit_rev_loop(
+    insts: @[BridgeInst],
+    idx_plus1: u64,
+    live_units: u64,
+    live_after: @mutable [u64]
+) -> u64
+    requires idx_plus1 <= insts.length
+    requires idx_plus1 <= live_after.length
+    terminates?
+{
+    transition idx_plus1 == 0u64 {
+        true -> live_units,
+        false -> {
+            let i: u64 = idx_plus1 - 1u64;
+            live_after[i] = live_units;
+            let inst: BridgeInst = insts[i];
+            let killed: u64 = inst.implicit_def_mask | inst.clobber_mask;
+            let after_kill: u64 = mask_remove(live_units, killed);
+            let next_live: u64 = after_kill | inst.implicit_use_mask;
+            live_implicit_rev_loop(insts, i, next_live, live_after)
+        }
+    }
+}
+
+public machine compute_live_implicit_units_masks(
+    insts: @[BridgeInst],
+    len: u64,
+    term_implicit_use_mask: u64,
+    live_after: @mutable [u64]
+) -> u64
+    requires len <= insts.length
+    requires len <= live_after.length
+    terminates?
+{
+    live_implicit_rev_loop(insts, len, term_implicit_use_mask, live_after)
+}
+
+machine has_known_const(
+    valid: @[u8],
+    v: u32
+) -> bool {
+    let i: u64 = v as u64;
+    transition i < valid.length {
+        true -> {
+            valid[i] != 0u8
+        },
+        false -> false
+    }
+}
+
+machine get_known_const(
+    vals: @[u64],
+    v: u32
+) -> u64 {
+    let i: u64 = v as u64;
+    transition i < vals.length {
+        true -> vals[i],
+        false -> 0u64
+    }
+}
+
+machine get_def_count(
+    defs: @[u32],
+    v: u32
+) -> u32 {
+    let i: u64 = v as u64;
+    transition i < defs.length {
+        true -> defs[i],
+        false -> 0u32
+    }
+}
+
+public machine known_flag_outcome_from_compare(
+    inst: BridgeInst,
+    known_consts: @[u64],
+    known_const_valid: @[u8],
+    def_count: @[u32]
+) -> FlagOutcome {
+    let unknown: FlagOutcome = FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 };
+    transition inst.kind == BK_CMP_REG && inst.use_count == 2u8 {
+        true -> {
+            let l: u32 = inst.op0;
+            let r: u32 = inst.op1;
+            transition has_known_const(known_const_valid, l) && has_known_const(known_const_valid, r) {
+                true -> FlagOutcome {
+                        known: true,
+                        lhs: get_known_const(known_consts, l),
+                        rhs: get_known_const(known_consts, r)
+                    },
+                false -> {
+                    transition l == r && get_def_count(def_count, l) == 1u32 {
+                        true -> FlagOutcome { known: true, lhs: 0u64, rhs: 0u64 },
+                        false -> unknown
+                    }
+                }
+            }
+        },
+        false -> {
+            transition inst.kind == BK_CMP_ZERO && inst.use_count == 1u8 {
+                true -> {
+                    transition has_known_const(known_const_valid, inst.op0) {
+                        true -> FlagOutcome {
+                                known: true,
+                                lhs: get_known_const(known_consts, inst.op0),
+                                rhs: 0u64
+                            },
+                        false -> unknown
+                    }
+                },
+                false -> {
+                    transition inst.kind == BK_CMP_IMM && inst.use_count == 1u8 {
+                        true -> {
+                            transition has_known_const(known_const_valid, inst.op0) {
+                                true -> FlagOutcome {
+                                        known: true,
+                                        lhs: get_known_const(known_consts, inst.op0),
+                                        rhs: inst.cmp_imm
+                                    },
+                                false -> unknown
+                            }
+                        },
+                        false -> unknown
+                    }
+                }
+            }
+        }
+    }
+}
+
+data RegionGrow [copy] {
+    end: u64;
+    has_select: bool;
+    live_mask: u64;
+}
+
+machine grow_pure_region_loop(
+    insts: @[BridgeInst],
+    live_after: @[u64],
+    i: u64,
+    len: u64,
+    has_select: bool,
+    has_clobber: bool,
+    live_mask: u64
+) -> RegionGrow
+    requires len <= insts.length
+    requires len <= live_after.length
+    requires i <= len
+    terminates?
+{
+    transition i >= len {
+        true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
+        false -> {
+            let inst: BridgeInst = insts[i];
+            transition !inst.is_eligible_pure {
+                true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
+                false -> {
+                    let next_is_sel: bool = inst.kind == BK_SELECT;
+                    let next_clob: bool = inst.clobber_mask != 0u64;
+                    transition (has_select && next_clob) || (has_clobber && next_is_sel) {
+                        true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
+                        false ->
+                            grow_pure_region_loop(
+                                insts,
+                                live_after,
+                                i + 1u64,
+                                len,
+                                has_select || next_is_sel,
+                                has_clobber || next_clob,
+                                live_mask | live_after[i] | inst.implicit_use_mask
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_region_if(
+    out: @mutable [RegionSpan],
+    count: u64,
+    span: RegionSpan
+) -> u64 {
+    let olen: u64 = out.length;
+    transition count < olen {
+        true -> {
+            out[count] = span;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine partition_loop(
+    insts: @[BridgeInst],
+    live_after: @[u64],
+    known_consts: @[u64],
+    known_const_valid: @[u8],
+    def_count: @[u32],
+    i: u64,
+    len: u64,
+    out_regions: @mutable [RegionSpan],
+    out_count: u64
+) -> u64
+    requires len <= insts.length
+    requires len <= live_after.length
+    requires i <= len
+    terminates?
+{
+    transition i >= len {
+        true -> out_count,
+        false -> {
+            let inst: BridgeInst = insts[i];
+            transition !inst.is_eligible_pure {
+                true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, i + 1u64, len, out_regions, out_count),
+                false -> {
+                    let start: u64 = i;
+                    let init_sel: bool = inst.kind == BK_SELECT;
+                    let init_clob: bool = inst.clobber_mask != 0u64;
+                    let init_mask: u64 = live_after[i] | inst.implicit_use_mask;
+                    let grown: RegionGrow = grow_pure_region_loop(insts, live_after, i + 1u64, len, init_sel, init_clob, init_mask);
+                    let flags: FlagOutcome = resolve_region_flags(insts, start, grown.has_select, known_consts, known_const_valid, def_count);
+                    let span: RegionSpan = RegionSpan {
+                        start: start,
+                        end: grown.end,
+                        live_unit_mask: grown.live_mask,
+                        has_select: grown.has_select,
+                        flags: flags
+                    };
+                    let next_count: u64 = push_region_if(out_regions, out_count, span);
+                    let next_i: u64 = grown.end;
+                    transition next_i <= len {
+                        true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
+                        false -> next_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_region_flags(
+    insts: @[BridgeInst],
+    start: u64,
+    has_select: bool,
+    known_consts: @[u64],
+    known_const_valid: @[u8],
+    def_count: @[u32]
+) -> FlagOutcome
+    requires start <= insts.length
+{
+    transition has_select && start > 0u64 {
+        true -> known_flag_outcome_from_compare(insts[start - 1u64], known_consts, known_const_valid, def_count),
+        false -> FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 }
+    }
+}
+
+public machine partition_block_pure_regions(
+    insts: @[BridgeInst],
+    len: u64,
+    term_implicit_use_mask: u64,
+    known_consts: @[u64],
+    known_const_valid: @[u8],
+    def_count: @[u32],
+    live_after: @mutable [u64],
+    out_regions: @mutable [RegionSpan]
+) -> u64
+    requires len <= insts.length
+    requires len <= live_after.length
+    terminates?
+{
+    _ = compute_live_implicit_units_masks(insts, len, term_implicit_use_mask, live_after);
+    partition_loop(insts, live_after, known_consts, known_const_valid, def_count, 0u64, len, out_regions, 0u64)
+}
