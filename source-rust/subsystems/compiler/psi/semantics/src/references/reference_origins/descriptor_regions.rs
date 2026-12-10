@@ -5,9 +5,7 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicReferenceRegion,
 };
 
-use crate::descriptors::descriptor_lifetimes::{
-    descriptor_location, descriptor_location_type, descriptor_path,
-};
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use crate::descriptors::descriptor_results::{
     DescriptorContentsQuery, DescriptorContentsStep, DescriptorResultSlot, DescriptorStoredOrigin,
 };
@@ -20,24 +18,21 @@ pub fn validate_descriptor_result_regions(
     regions: &[TerminalDynamicReferenceRegion],
     slots: &[DescriptorResultSlot],
 ) -> Result<(), &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
     let leaves = super::borrowed_result_leaves(
-        types.iter(),
+        &type_index,
         result.structural_type,
         result.multiplicity,
         regions.len(),
     )?;
+    let mut allowed = Vec::new();
     for leaf in leaves
         .into_iter()
         .filter(|leaf| matches!(leaf.kind, super::BorrowedResultLeafKind::View))
     {
-        let location = descriptor_location(
-            types,
-            result.place,
-            result.structural_type,
-            &leaf.path,
-            None,
-        )
-        .ok_or("dynamic returned view has no typed descriptor location")?;
+        let location = type_index
+            .descriptor_location(result.place, result.structural_type, &leaf.path, None)
+            .ok_or("dynamic returned view has no typed descriptor location")?;
         let mut matching = slots.iter().filter(|slot| slot.path == location.path);
         let slot = matching
             .next()
@@ -68,7 +63,7 @@ pub fn validate_descriptor_result_regions(
                         .and_then(|position| parameters.get(position))
                         .ok_or("dynamic literal view names no formal input")?;
                     super::result_regions::validate_input_region(
-                        types.iter(),
+                        &type_index,
                         parameter.structural_type,
                         parameter.access,
                         &region.source_path,
@@ -81,7 +76,8 @@ pub fn validate_descriptor_result_regions(
                 }
                 continue;
             }
-            let (position, path) = descriptor_input_origin_path(types, parameters, origin)?;
+            let (position, path) =
+                descriptor_input_origin_path_indexed(&type_index, parameters, origin)?;
             let parameter = parameters
                 .get(position)
                 .ok_or("dynamic returned view names no formal input")?;
@@ -91,31 +87,37 @@ pub fn validate_descriptor_result_regions(
                 extent: ReferenceOriginExtent::WithinRegion,
                 access: leaf.access,
             };
-            let allowed = regions
-                .iter()
-                .filter(|region| {
-                    region.path == leaf.path
-                        && matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } if usize::try_from(argument_index).ok() == Some(position))
-                })
-                .map(|region| ReferenceOriginSource {
-                    place: parameter.place,
-                    path: region
-                        .source_path
-                        .iter()
-                        .cloned()
-                        .map(ReferenceOriginProjection::Exact)
-                        .collect(),
-                    extent: ReferenceOriginExtent::WithinRegion,
-                    access: region.access,
-                })
-                .collect::<Vec<_>>();
+            allowed.clear();
+            allowed.extend(
+                regions
+                    .iter()
+                    .filter(|region| {
+                        region.path == leaf.path
+                            && matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } if usize::try_from(argument_index).ok() == Some(position))
+                    })
+                    .map(|region| ReferenceOriginSource {
+                        place: parameter.place,
+                        path: region
+                            .source_path
+                            .iter()
+                            .cloned()
+                            .map(ReferenceOriginProjection::Exact)
+                            .collect(),
+                        extent: ReferenceOriginExtent::WithinRegion,
+                        access: region.access,
+                    }),
+            );
             if !super::reference_origin_is_covered(
-                types.iter(),
+                &type_index,
                 parameter.structural_type,
                 &actual,
                 &allowed,
-            ) && !inline_view_is_covered(types, parameter.structural_type, &actual, &allowed)
-            {
+            ) && !inline_view_is_covered(
+                &type_index,
+                parameter.structural_type,
+                &actual,
+                &allowed,
+            ) {
                 return Err("dynamic row returned view exceeds its public input regions");
             }
         }
@@ -129,8 +131,9 @@ pub fn reference_result_contents(
     result: &StructuralResultDeclaration,
     contents: &crate::descriptor_results::DescriptorResultContents,
 ) -> Result<Vec<terminal_psi::StructuralReferenceResultSource>, &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
     let inventory = super::reference_inventory(
-        types.iter(),
+        &type_index,
         result.structural_type,
         contents
             .slots
@@ -146,9 +149,16 @@ pub fn reference_result_contents(
         // A view can retain every possible input loan without choosing
         // one address. References still need a complete spatial origin
         // on every return path; unknown contents do not supply one.
-        views
-            .slots
-            .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if views.slots.len() > 1
+            && !views
+                .slots
+                .windows(2)
+                .all(|pair| pair[0].path <= pair[1].path)
+        {
+            views
+                .slots
+                .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        }
         if contents.unresolved_slots.iter().any(|path| {
             views
                 .slots
@@ -162,20 +172,17 @@ pub fn reference_result_contents(
         return Err("reference result omits an unknown contents packet");
     }
     let mut packets = contents.unknown_contents.iter().collect::<Vec<_>>();
-    packets.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    if packets.windows(2).any(|pair| pair[0].path == pair[1].path) {
-        return Err("unknown result contents repeat or omit their origins");
+    if packets.len() > 1 && !packets.windows(2).all(|pair| pair[0].path < pair[1].path) {
+        packets.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if packets.windows(2).any(|pair| pair[0].path == pair[1].path) {
+            return Err("unknown result contents repeat or omit their origins");
+        }
     }
     for expected in inventory.unknown_contents {
-        let mut path = crate::descriptor_lifetimes::descriptor_location(
-            types,
-            result.place,
-            result.structural_type,
-            &expected.path,
-            None,
-        )
-        .ok_or("unknown result contents lost their exact carrier")?
-        .path;
+        let mut path = type_index
+            .descriptor_location(result.place, result.structural_type, &expected.path, None)
+            .ok_or("unknown result contents lost their exact carrier")?
+            .path;
         path.push(crate::descriptor_lifetimes::DescriptorPathSegment::UnknownContents);
         let packet = packets
             .binary_search_by(|packet| packet.path.cmp(&path))
@@ -184,7 +191,7 @@ pub fn reference_result_contents(
             .ok_or("unknown result contents lost their custody packet")?;
         if packet.origins.is_empty() {
             if contents.case_facts.excludes_payload(
-                types.iter(),
+                &type_index,
                 result.structural_type,
                 &packet.path,
             ) {
@@ -229,13 +236,14 @@ pub fn reference_result_contents(
                 steps,
             };
             let carrier = query
-                .selected_type(types, parameter.structural_type)
+                .selected_type_indexed(&type_index, parameter.structural_type)
                 .flatten()
                 .ok_or("unknown contents input has no exact carrier")?;
             if carrier != expected.structural_type {
                 return Err("unknown contents changed their declared type parameter");
             }
-            let declaration = terminal_psi::find_structural_type(types, carrier)
+            let declaration = type_index
+                .find(carrier)
                 .ok_or("unknown contents carrier is absent")?;
             // A typed element step selects an array or a view. The access check
             // below follows the view's backing permission; unrelated indirect
@@ -243,7 +251,7 @@ pub fn reference_result_contents(
             if query.exact_location().is_none()
                 && (!declaration.is_copyable()
                     || !query
-                        .inline_steps(types, parameter.structural_type)
+                        .inline_steps_indexed(&type_index, parameter.structural_type)
                         .is_some_and(|inline| {
                             inline.iter().zip(&query.steps).all(|(inside, step)| {
                                 *inside || matches!(step, DescriptorContentsStep::Element { .. })
@@ -254,42 +262,57 @@ pub fn reference_result_contents(
                     "indexed generic contents require a copyable element with a known backing",
                 );
             }
-            let path = contents_path(types, parameter.structural_type, &query.steps)?;
+            let path = contents_path(&type_index, parameter.structural_type, &query.steps)?;
             let requested = if declaration.is_copyable() {
                 StructuralAccess::SharedBorrow
             } else {
                 StructuralAccess::MutableBorrow
             };
             if !declaration.shape.carries_hidden_contents()
-                || !input_path_accessible(types, parameter, &path, requested)
+                || !input_path_accessible(&type_index, parameter, &path, requested)
             {
                 return Err("unknown contents were transferred without owned access");
             }
         }
     }
-    reference_sources_for_leaves(types, parameters, result, contents, inventory.references)
+    reference_sources_for_leaves(
+        &type_index,
+        parameters,
+        result,
+        contents,
+        inventory.references,
+    )
 }
 
 fn reference_sources_for_leaves(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
     result: &StructuralResultDeclaration,
     contents: &crate::descriptor_results::DescriptorResultContents,
     leaves: Vec<super::ReferenceLeaf>,
 ) -> Result<Vec<terminal_psi::StructuralReferenceResultSource>, &'static str> {
+    if leaves.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slot_paths = contents
+        .slots
+        .iter()
+        .map(|slot| type_index.descriptor_path(result.structural_type, &slot.path))
+        .collect::<Vec<_>>();
     let mut mappings = Vec::with_capacity(leaves.len());
     for leaf in leaves {
-        let StructuralTypeShape::Reference { referent, access } = types
-            .iter()
-            .find(|row| row.id == leaf.structural_type)
+        let StructuralTypeShape::Reference { referent, access } = type_index
+            .find(leaf.structural_type)
             .ok_or("reference result leaf has no type")?
             .shape
         else {
             return Err("reference result leaf changed constructor");
         };
-        let mut matching = contents.slots.iter().filter(|slot| {
-            descriptor_path(types, result.structural_type, &slot.path).as_ref() == Some(&leaf.path)
-        });
+        let mut matching = contents
+            .slots
+            .iter()
+            .zip(&slot_paths)
+            .filter_map(|(slot, path)| (path.as_ref() == Some(&leaf.path)).then_some(slot));
         let slot = matching
             .next()
             .ok_or("reference result leaf has no actual return origins")?;
@@ -313,7 +336,7 @@ fn reference_sources_for_leaves(
                 let Some(StructuralTypeShape::Reference {
                     referent: root,
                     access: offered,
-                }) = terminal_psi::find_structural_type(types, *carrier).map(|row| &row.shape)
+                }) = type_index.find(*carrier).map(|row| &row.shape)
                 else {
                     return Err("native borrow lost its typed reference");
                 };
@@ -326,8 +349,7 @@ fn reference_sources_for_leaves(
                 } else {
                     *offered
                 };
-                if super::reference_origin_type(types.iter(), *root, &pointee_path)
-                    != Some(referent)
+                if super::reference_origin_type(type_index, *root, &pointee_path) != Some(referent)
                     || !access.admits_referent(effective)
                 {
                     return Err("native reference result changes its admitted pointee or access");
@@ -353,7 +375,7 @@ fn reference_sources_for_leaves(
                     .declared_reference_path()
                     .ok_or("returned invocation reference lost its declared region")?;
                 super::result_regions::validate_input_region(
-                    types.iter(),
+                    type_index,
                     *carrier_type,
                     StructuralAccess::Owned,
                     declared,
@@ -364,8 +386,7 @@ fn reference_sources_for_leaves(
                     .cloned()
                     .map(ReferenceOriginProjection::Exact)
                     .collect::<Vec<_>>();
-                if super::reference_origin_type(types.iter(), *carrier_type, &path)
-                    != Some(referent)
+                if super::reference_origin_type(type_index, *carrier_type, &path) != Some(referent)
                     || projection.window.is_some()
                     || projection.is_native_enclosing_storage()
                 {
@@ -437,7 +458,8 @@ fn reference_sources_for_leaves(
             } else {
                 access
             };
-            let (position, mut path) = descriptor_input_origin_path(types, parameters, origin)?;
+            let (position, mut path) =
+                descriptor_input_origin_path_indexed(type_index, parameters, origin)?;
             if path.iter().any(|step| {
                 !matches!(
                     step,
@@ -456,11 +478,8 @@ fn reference_sources_for_leaves(
             let parameter = parameters
                 .get(position)
                 .ok_or("reference result input is unavailable")?;
-            let endpoint = super::resolve_reference_origin_type(
-                types.iter(),
-                parameter.structural_type,
-                &path,
-            )?;
+            let endpoint =
+                super::resolve_reference_origin_type(type_index, parameter.structural_type, &path)?;
             // A complete returned package hides the concrete referent. Its
             // checked initializer identifies the type, while the ordinary
             // replay below still verifies the exact input path and access.
@@ -480,10 +499,7 @@ fn reference_sources_for_leaves(
                 let Some(StructuralTypeShape::Reference {
                     referent: stored,
                     access: ceiling,
-                }) = types
-                    .iter()
-                    .find(|row| row.id == endpoint)
-                    .map(|row| &row.shape)
+                }) = type_index.find(endpoint).map(|row| &row.shape)
                 else {
                     return Err("reference result changes its original referent");
                 };
@@ -514,7 +530,7 @@ fn reference_sources_for_leaves(
             // element of one array has the same access, so the first
             // element stands for an unknown one; an empty array has
             // no element and fails closed.
-            if !input_path_accessible(types, parameter, &path, input_access) {
+            if !input_path_accessible(type_index, parameter, &path, input_access) {
                 return Err("reference result exceeds an input path's access");
             }
             let source = ReferenceOriginSource {
@@ -529,19 +545,32 @@ fn reference_sources_for_leaves(
                 terminal_psi::StructuralReferenceOrigin::Parameter(source)
             });
         }
-        sources.sort();
-        sources.dedup();
+        if sources.len() > 1 && !sources.windows(2).all(|pair| pair[0] < pair[1]) {
+            sources.sort_unstable();
+            sources.dedup();
+        }
         mappings.push(terminal_psi::StructuralReferenceResultSource {
             path: leaf.path,
             sources,
         });
     }
-    mappings.sort();
+    if mappings.len() > 1 && !mappings.windows(2).all(|pair| pair[0] <= pair[1]) {
+        mappings.sort_unstable();
+    }
     Ok(mappings)
 }
 
 pub(crate) fn descriptor_input_origin_path(
     types: &[StructuralTypeDeclaration],
+    parameters: &[StructuralParameterDeclaration],
+    origin: &DescriptorStoredOrigin,
+) -> Result<(usize, Vec<ReferenceOriginProjection>), &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
+    descriptor_input_origin_path_indexed(&type_index, parameters, origin)
+}
+
+fn descriptor_input_origin_path_indexed(
+    type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
     origin: &DescriptorStoredOrigin,
 ) -> Result<(usize, Vec<ReferenceOriginProjection>), &'static str> {
@@ -554,7 +583,8 @@ pub(crate) fn descriptor_input_origin_path(
             let parameter = parameters
                 .get(*position)
                 .ok_or("returned view slot names no formal input")?;
-            let path = descriptor_path(types, parameter.structural_type, path)
+            let path = type_index
+                .descriptor_path(parameter.structural_type, path)
                 .ok_or("returned view slot has no complete typed input path")?;
             (
                 *position,
@@ -574,7 +604,7 @@ pub(crate) fn descriptor_input_origin_path(
                 .ok_or("returned view contents name no formal input")?;
             (
                 *position,
-                contents_path(types, parameter.structural_type, steps)?,
+                contents_path(type_index, parameter.structural_type, steps)?,
                 Some(projection),
             )
         }
@@ -617,7 +647,7 @@ fn append_projection(
 }
 
 fn input_path_accessible(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     parameter: &StructuralParameterDeclaration,
     path: &[ReferenceOriginProjection],
     requested: StructuralAccess,
@@ -631,7 +661,7 @@ fn input_path_accessible(
         })
         .collect::<Vec<_>>();
     crate::reference_source_projection_accessible(
-        types.iter(),
+        type_index,
         parameter.structural_type,
         parameter.multiplicity,
         parameter.access,
@@ -641,7 +671,7 @@ fn input_path_accessible(
 }
 
 fn contents_path(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     mut root: semantic_vocabulary::StructuralTypeId,
     steps: &[DescriptorContentsStep],
 ) -> Result<Vec<ReferenceOriginProjection>, &'static str> {
@@ -651,13 +681,15 @@ fn contents_path(
         match step {
             DescriptorContentsStep::Address(segment) => exact.push(*segment),
             DescriptorContentsStep::Element { element, .. } => {
-                let collection = descriptor_location_type(types, root, &exact)
+                let collection = type_index
+                    .descriptor_location_type(root, &exact)
                     .ok_or("returned view contents have no typed collection")?;
-                if super::collection_element_type(types.iter(), collection) != Some(*element) {
+                if super::collection_element_type(type_index, collection) != Some(*element) {
                     return Err("returned view contents disagree with the input element type");
                 }
                 path.extend(
-                    descriptor_path(types, root, &exact)
+                    type_index
+                        .descriptor_path(root, &exact)
                         .ok_or("returned view contents have no typed prefix")?
                         .into_iter()
                         .map(ReferenceOriginProjection::Exact),
@@ -669,7 +701,8 @@ fn contents_path(
         }
     }
     path.extend(
-        descriptor_path(types, root, &exact)
+        type_index
+            .descriptor_path(root, &exact)
             .ok_or("returned view contents have no typed endpoint")?
             .into_iter()
             .map(ReferenceOriginProjection::Exact),
@@ -678,11 +711,18 @@ fn contents_path(
 }
 
 fn inline_view_is_covered(
-    types: &[StructuralTypeDeclaration],
+    type_index: &StructuralTypeIndex<'_>,
     root: semantic_vocabulary::StructuralTypeId,
     actual: &ReferenceOriginSource,
     allowed: &[ReferenceOriginSource],
 ) -> bool {
+    if !allowed.iter().any(|allowed| {
+        allowed.place == actual.place
+            && allowed.access == actual.access
+            && allowed.path == actual.path
+    }) {
+        return false;
+    }
     let Some(path) = actual
         .path
         .iter()
@@ -694,7 +734,7 @@ fn inline_view_is_covered(
     else {
         return false;
     };
-    let inline_view = crate::runtime_structural_field(types.iter(), root, &path)
+    crate::runtime_structural_field(type_index, root, &path)
         .and_then(|field| field.field_type.byte_sequence_carrier())
         .is_some_and(|carrier| {
             matches!(
@@ -702,11 +742,5 @@ fn inline_view_is_covered(
                 terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                     | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
             )
-        });
-    inline_view
-        && allowed.iter().any(|allowed| {
-            allowed.place == actual.place
-                && allowed.access == actual.access
-                && allowed.path == actual.path
         })
 }

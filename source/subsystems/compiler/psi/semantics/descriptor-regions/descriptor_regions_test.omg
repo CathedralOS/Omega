@@ -1,0 +1,198 @@
+use descriptor_regions.omg as dr;
+
+public trait DescriptorRegionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_projection_literals_and_unresolved_slots()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    // 1. append_projection: Field + RuntimeIndex -> Element, stops at FixedRange.
+    let stripped_empty: [|dr|::OriginProjStep; 1] = [|dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 }];
+    let raw: [|dr|::PathSegmentRow; 4] = [
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7u64 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 0u64 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_RANGE, payload: 10u64 },
+        |dr|::PathSegmentRow { kind: |dr|::SEG_UNSUPPORTED, payload: 99u64 }
+    ];
+    mutable out_path: [|dr|::OriginProjStep; 4] = [
+        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
+        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
+        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 },
+        |dr|::OriginProjStep { proj_kind: 0u64, seg_kind: 0u64, payload: 0u64 }
+    ];
+    let ap: |dr|::AppendProjResult = |dr|::append_projection(false, false, @stripped_empty[..], @raw[..], @mutable out_path[..], 0u64);
+    require_true(ap.status == |dr|::ERR_OK);
+    require_true(ap.count == 2u64);
+    require_true(out_path[0u64].proj_kind == |dr|::PROJ_EXACT && out_path[0u64].seg_kind == |dr|::SEG_FIELD && out_path[0u64].payload == 7u64);
+    require_true(out_path[1u64].proj_kind == |dr|::PROJ_ELEMENT);
+
+    // Indirect backing rejected.
+    let ap_ind: |dr|::AppendProjResult = |dr|::append_projection(true, false, @stripped_empty[..], @raw[..], @mutable out_path[..], 0u64);
+    require_true(ap_ind.status == |dr|::ERR_INDIRECT_BACKING);
+
+    // 2. Literal view contract validation.
+    let regions: [|dr|::DynamicRegionRow; 2] = [
+        |dr|::DynamicRegionRow {
+            leaf_path_hash: 100u64,
+            is_parameter_origin: true,
+            argument_index: 0u64,
+            access: |dr|::ACCESS_SHARED_BORROW,
+            input_region_valid: true
+        },
+        |dr|::DynamicRegionRow {
+            leaf_path_hash: 200u64,
+            is_parameter_origin: true,
+            argument_index: 1u64,
+            access: |dr|::ACCESS_MUTABLE_BORROW,
+            input_region_valid: true
+        }
+    ];
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 100u64, @regions[..], 2u64) == |dr|::ERR_OK);
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_MUTABLE_BORROW, 100u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_ACCESS);
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 200u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_REGION_ACCESS);
+    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, 300u64, @regions[..], 2u64) == |dr|::ERR_LITERAL_NOT_ADVERTISED);
+
+    // 3. Unresolved view-slot subset check.
+    let view_slots: [u64; 3] = [10u64, 20u64, 30u64];
+    let ok_unres: [u64; 2] = [10u64, 30u64];
+    let bad_unres: [u64; 2] = [10u64, 99u64];
+    require_true(|dr|::check_unresolved_slots_are_views(@ok_unres[..], @view_slots[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_unresolved_slots_are_views(@bad_unres[..], @view_slots[..]) == |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN);
+}
+
+public machine test_unknown_contents_extent_and_escape_checks()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    // 1. Unknown contents packet validation.
+    let origins: [|dr|::PacketOriginRow; 2] = [
+        |dr|::PacketOriginRow {
+            kind: |dr|::PACKET_PRODUCED,
+            produced_type: 50u64,
+            has_empty_projection: true,
+            ends_with_unknown_contents: false,
+            param_index: 0u64,
+            carrier_type: 0u64,
+            is_copyable: false,
+            is_exact_location: true,
+            all_steps_inline_or_element: true,
+            carries_hidden_contents: true,
+            shared_accessible: true,
+            mutable_accessible: true
+        },
+        |dr|::PacketOriginRow {
+            kind: |dr|::PACKET_INCOMING_CONTENTS,
+            produced_type: 0u64,
+            has_empty_projection: true,
+            ends_with_unknown_contents: true,
+            param_index: 0u64,
+            carrier_type: 50u64,
+            is_copyable: true,
+            is_exact_location: false,
+            all_steps_inline_or_element: true,
+            carries_hidden_contents: true,
+            shared_accessible: true,
+            mutable_accessible: false
+        }
+    ];
+    let pkt_ok: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_hash: 1u64,
+        excluded_by_case_facts: false,
+        origin_start: 0u64,
+        origin_len: 2u64
+    };
+    require_true(|dr|::validate_unknown_packet(pkt_ok, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+
+    let pkt_excluded: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_hash: 2u64,
+        excluded_by_case_facts: true,
+        origin_start: 0u64,
+        origin_len: 0u64
+    };
+    require_true(|dr|::validate_unknown_packet(pkt_excluded, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+
+    let pkt_missing: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+        path_hash: 3u64,
+        excluded_by_case_facts: false,
+        origin_start: 0u64,
+        origin_len: 0u64
+    };
+    require_true(|dr|::validate_unknown_packet(pkt_missing, 50u64, @origins[..], 1u64) == |dr|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
+
+    // 2. Reference origin extent & mutability upgrade classification.
+    let ext_within: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
+        |dr|::ORIGIN_PARAMETER,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        |dr|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(ext_within.status == |dr|::ERR_OK);
+    require_true(ext_within.extent == |dr|::EXTENT_WITHIN_REGION);
+    require_true(ext_within.upgraded && ext_within.input_access == |dr|::ACCESS_SHARED_BORROW);
+
+    let ext_win: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
+        |dr|::ORIGIN_INCOMING_CONTENTS,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        |dr|::ACCESS_SHARED_BORROW
+    );
+    require_true(ext_win.status == |dr|::ERR_ORIGIN_NON_STATIC);
+
+    // 3. Owned input escape check: direct owned parameter without Referent step is refused;
+    // dereferencing a stored reference inside an owned parameter appends Referent and passes.
+    let owned_escape: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
+        extent: |dr|::EXTENT_PROJECTED,
+        param_access: |dr|::ACCESS_OWNED,
+        input_access: |dr|::ACCESS_SHARED_BORROW,
+        endpoint_admits: true,
+        endpoint_is_ref: false,
+        stored_admits: false,
+        stored_ceiling_access: 0u64,
+        path_has_referent: false,
+        path_accessible: true
+    };
+    require_true(|dr|::validate_reference_origin_access_and_escape(owned_escape) == |dr|::ERR_ORIGIN_ESCAPES_OWNED);
+
+    let owned_via_ref: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
+        extent: |dr|::EXTENT_PROJECTED,
+        param_access: |dr|::ACCESS_OWNED,
+        input_access: |dr|::ACCESS_SHARED_BORROW,
+        endpoint_admits: false,
+        endpoint_is_ref: true,
+        stored_admits: true,
+        stored_ceiling_access: |dr|::ACCESS_MUTABLE_BORROW,
+        path_has_referent: false,
+        path_accessible: true
+    };
+    require_true(|dr|::validate_reference_origin_access_and_escape(owned_via_ref) == |dr|::ERR_OK);
+}

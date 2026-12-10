@@ -1,0 +1,8 @@
+use descriptor_regions_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "descriptor_regions" };
+    _ = builder.tests.group::<|test|::DescriptorRegionsTests::run>();
+}
