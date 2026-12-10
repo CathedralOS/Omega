@@ -1,0 +1,864 @@
+// ProviderPlan canonical BLAKE3 identity digest, full 8-variant ProviderBinding
+// encoding, order-independent FNV-1a report fingerprint, selected-provider equality,
+// and deterministic selection ordering.
+// Mirrors `source-rust/subsystems/compiler/build/providers/plans.rs` and
+// `source-rust/subsystems/compiler/build/providers/plans/digest_encoder.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {wire}/fnv1a.omg as fnv;
+use service_schemas.omg as ss;
+
+// Ordering comparison results (mirrors `std::cmp::Ordering`).
+public const CMP_LESS: i8 = -1i8;
+public const CMP_EQUAL: i8 = 0i8;
+public const CMP_GREATER: i8 = 1i8;
+
+// ForeignLocatorCandidate tags (mirrors `digest_encoder.rs::provider_binding`).
+public const LOCATOR_PE_BY_NAME: u8 = 0u8;
+public const LOCATOR_PE_BY_ORDINAL: u8 = 1u8;
+public const LOCATOR_ELF_VERSIONED: u8 = 2u8;
+public const LOCATOR_MACHO_DYLIB: u8 = 3u8;
+public const LOCATOR_WASM_IMPORT: u8 = 4u8;
+
+public const MAX_PLAN_ROWS: u64 = 16u64;
+public const MAX_LIFETIME_PARTS: u64 = 8u64;
+public const MAX_SHORT_TEXT: u64 = 64u64;
+
+const HEX_DIGITS: [u8; 16] = "0123456789abcdef";
+const UNBOUND_LABEL: [u8; 9] = "<unbound>";
+
+public data ShortText [copy] {
+    bytes: [u8; 64];
+    len: u64;
+}
+
+public data OptionalDigest32 [copy] {
+    present: bool;
+    digest: [u8; 32];
+}
+
+// Complete 8-variant `ProviderBinding` payload mirroring `plans.rs::ProviderBinding`
+// and `digest_encoder.rs::provider_binding`.
+public data ProviderBindingRecord [copy] {
+    kind: u8;
+    // Import: target_name in `text_a`, locator_kind in `locator_kind`,
+    // locator fields in `text_b`/`text_c`/`text_d` or `ordinal`, receipt in `receipt_digest`.
+    // FunctionField: target_name in `text_a`, selector in `selector_digest`, receipt in `receipt_digest`.
+    // Syscall / VtableSlot: signed value in `number_or_slot`.
+    // CompilerIntrinsic: machine in `text_a`.
+    // VtableField / TableFunction: table in `text_a`, field in `text_b`,
+    //   storage_ok ? (table_app in `text_c`, field_decl in `text_d`) : (err in `text_c`).
+    // CheckedAdapter: machine_identity in `text_a`, package in `package_identity`.
+    locator_kind: u8;
+    ordinal: u16;
+    number_or_slot: i64;
+    storage_ok: bool;
+    text_a: ShortText;
+    text_b: ShortText;
+    text_c: ShortText;
+    text_d: ShortText;
+    package_identity: OptionalDigest32;
+    selector_digest: [u8; 32];
+    receipt_digest: [u8; 32];
+    compat_fingerprint: u64;
+}
+
+public data ProviderPlanRowRecord [copy] {
+    method: ShortText;
+    requirement_identity: ShortText;
+    declared_requirement_identity: ShortText;
+    has_calling_signature: bool;
+    calling_signature: u64;
+    lifetime_partition: [u32; 8];
+    lifetime_partition_len: u64;
+    admitted_same_stack_bytes: u64;
+    binding: ProviderBindingRecord;
+}
+
+public data ProviderPlanRecord {
+    name: ShortText;
+    provider_type: ShortText;
+    provider_application: ShortText;
+    provider_type_package_identity: OptionalDigest32;
+    has_provider_declaration: bool;
+    provider_declaration: ShortText;
+    target: ShortText;
+    trait_name: ShortText;
+    trait_package_identity: OptionalDigest32;
+    schema_digest: [u8; 32];
+    origin_package_identity: OptionalDigest32;
+    rows: [ProviderPlanRowRecord; 16];
+    row_count: u64;
+}
+
+public machine empty_short_text(
+) -> ShortText {
+    mutable bytes: [u8; 64];
+    ShortText { bytes: bytes, len: 0u64 }
+}
+
+public machine make_short_text(
+    src: @[u8]
+) -> ShortText
+    terminates?
+{
+    mutable bytes: [u8; 64];
+    let n: u64 = match src.length <= MAX_SHORT_TEXT {
+        true -> src.length,
+        _ -> MAX_SHORT_TEXT
+    };
+    copy_prefix(@mutable bytes[..], src, n, 0u64);
+    ShortText { bytes: bytes, len: n }
+
+    machine copy_prefix(
+        dst: @mutable [u8],
+        src: @[u8],
+        n: u64,
+        i: u64
+    )
+        requires n <= dst.length && n <= src.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_prefix(dst, src, n, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine none_digest32(
+) -> OptionalDigest32 {
+    mutable z: [u8; 32];
+    OptionalDigest32 { present: false, digest: z }
+}
+
+public machine some_digest32(
+    d: [u8; 32]
+) -> OptionalDigest32 {
+    OptionalDigest32 { present: true, digest: d }
+}
+
+public machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    terminates?
+{
+    let min_len: u64 = match a.length <= b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    scan(a, b, min_len, 0u64)
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> i8
+        requires n <= a.length && n <= b.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> CMP_LESS,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> CMP_GREATER,
+                            _ -> scan(a, b, n, i + 1u64)
+                        }
+                },
+            _ ->
+                match a.length < b.length {
+                    true -> CMP_LESS,
+                    _ ->
+                        match a.length > b.length {
+                            true -> CMP_GREATER,
+                            _ -> CMP_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+public machine cmp_short_text(
+    a: @ShortText,
+    b: @ShortText
+) -> i8
+    terminates?
+{
+    let al: u64 = match a.len <= MAX_SHORT_TEXT {
+        true -> a.len,
+        _ -> MAX_SHORT_TEXT
+    };
+    let bl: u64 = match b.len <= MAX_SHORT_TEXT {
+        true -> b.len,
+        _ -> MAX_SHORT_TEXT
+    };
+    cmp_bytes(@a.bytes[0u64..al], @b.bytes[0u64..bl])
+}
+
+public machine cmp_optional_digest32(
+    a: @OptionalDigest32,
+    b: @OptionalDigest32
+) -> i8
+    terminates?
+{
+    match a.present {
+        false ->
+            match b.present {
+                false -> CMP_EQUAL,
+                true -> CMP_LESS
+            },
+        true ->
+            match b.present {
+                false -> CMP_GREATER,
+                true -> cmp_bytes(@a.digest[..], @b.digest[..])
+            }
+    }
+}
+
+machine cmp_lifetime_parts(
+    a: @[u32],
+    a_len: u64,
+    b: @[u32],
+    b_len: u64
+) -> i8
+    requires a_len <= a.length && b_len <= b.length
+    terminates?
+{
+    let min_len: u64 = match a_len <= b_len {
+        true -> a_len,
+        _ -> b_len
+    };
+    scan(a, b, a_len, b_len, min_len, 0u64)
+
+    machine scan(
+        a: @[u32],
+        b: @[u32],
+        a_len: u64,
+        b_len: u64,
+        n: u64,
+        i: u64
+    ) -> i8
+        requires a_len <= a.length && b_len <= b.length && n <= a_len && n <= b_len && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> CMP_LESS,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> CMP_GREATER,
+                            _ -> scan(a, b, a_len, b_len, n, i + 1u64)
+                        }
+                },
+            _ ->
+                match a_len < b_len {
+                    true -> CMP_LESS,
+                    _ ->
+                        match a_len > b_len {
+                            true -> CMP_GREATER,
+                            _ -> CMP_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `plans.rs::encode_identity` row sort key: `(method, requirement_identity, requirement_lifetime_partition)`.
+public machine cmp_plan_row_canonical(
+    a: @ProviderPlanRowRecord,
+    b: @ProviderPlanRowRecord
+) -> i8
+    terminates?
+{
+    let c0: i8 = cmp_short_text(@a.method, @b.method);
+    match c0 != CMP_EQUAL {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_short_text(@a.requirement_identity, @b.requirement_identity);
+            match c1 != CMP_EQUAL {
+                true -> c1,
+                _ -> {
+                    let al: u64 = match a.lifetime_partition_len <= MAX_LIFETIME_PARTS {
+                        true -> a.lifetime_partition_len,
+                        _ -> MAX_LIFETIME_PARTS
+                    };
+                    let bl: u64 = match b.lifetime_partition_len <= MAX_LIFETIME_PARTS {
+                        true -> b.lifetime_partition_len,
+                        _ -> MAX_LIFETIME_PARTS
+                    };
+                    cmp_lifetime_parts(@a.lifetime_partition[..], al, @b.lifetime_partition[..], bl)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProviderPlan::same_selected_provider`.
+public machine same_selected_provider(
+    a: @ProviderPlanRecord,
+    b: @ProviderPlanRecord
+) -> bool
+    terminates?
+{
+    let decl_eq: bool = a.has_provider_declaration == b.has_provider_declaration && (!a.has_provider_declaration || cmp_short_text(
+        @a.provider_declaration,
+        @b.provider_declaration
+    ) == CMP_EQUAL);
+    cmp_short_text(@a.provider_type, @b.provider_type) == CMP_EQUAL && cmp_optional_digest32(
+        @a.provider_type_package_identity,
+        @b.provider_type_package_identity
+    ) == CMP_EQUAL && decl_eq && cmp_short_text(@a.provider_application, @b.provider_application) == CMP_EQUAL
+}
+
+// Mirrors `ProviderPlan::selection_order_with_fingerprints`.
+public machine selection_order_with_fingerprints(
+    a: @ProviderPlanRecord,
+    left_fingerprint: u64,
+    b: @ProviderPlanRecord,
+    right_fingerprint: u64
+) -> i8
+    terminates?
+{
+    let c0: i8 = cmp_short_text(@a.name, @b.name);
+    match c0 != CMP_EQUAL {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_optional_digest32(@a.origin_package_identity, @b.origin_package_identity);
+            match c1 != CMP_EQUAL {
+                true -> c1,
+                _ -> {
+                    let c2: i8 = cmp_optional_digest32(@a.provider_type_package_identity, @b.provider_type_package_identity);
+                    match c2 != CMP_EQUAL {
+                        true -> c2,
+                        _ -> {
+                            let c3: i8 = cmp_optional_digest32(@a.trait_package_identity, @b.trait_package_identity);
+                            match c3 != CMP_EQUAL {
+                                true -> c3,
+                                _ ->
+                                    match left_fingerprint < right_fingerprint {
+                                        true -> CMP_LESS,
+                                        _ ->
+                                            match left_fingerprint > right_fingerprint {
+                                                true -> CMP_GREATER,
+                                                _ -> CMP_EQUAL
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_short_text(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    t: @ShortText
+)
+    terminates?
+{
+    let n: u64 = match t.len <= MAX_SHORT_TEXT {
+        true -> t.len,
+        _ -> MAX_SHORT_TEXT
+    };
+    |dde|::dde_bytes(enc, @t.bytes[0u64..n]);
+}
+
+machine encode_optional_package_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    id: @OptionalDigest32
+)
+    terminates?
+{
+    match id.present {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_raw(enc, @id.digest[..]);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+}
+
+machine encode_table_field_storage(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    b: @ProviderBindingRecord
+)
+    terminates?
+{
+    match b.storage_ok {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            encode_short_text(enc, @b.text_c);
+            encode_short_text(enc, @b.text_d);
+        },
+        _ -> {
+            |dde|::dde_byte(enc, 0u8);
+            encode_short_text(enc, @b.text_c);
+        }
+    };
+}
+
+// Complete 8-variant `ProviderBinding` canonical BLAKE3 encoding mirroring `digest_encoder.rs::provider_binding`.
+public machine encode_provider_binding_full(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    b: @ProviderBindingRecord
+)
+    terminates?
+{
+    match b.kind {
+        0u8 -> {
+            |dde|::dde_byte(enc, 0u8);
+            encode_short_text(enc, @b.text_a);
+            match b.locator_kind {
+                0u8 -> {
+                    |dde|::dde_byte(enc, 0u8);
+                    encode_short_text(enc, @b.text_b);
+                    encode_short_text(enc, @b.text_c);
+                },
+                1u8 -> {
+                    |dde|::dde_byte(enc, 1u8);
+                    encode_short_text(enc, @b.text_b);
+                    |dde|::dde_u16(enc, b.ordinal);
+                },
+                2u8 -> {
+                    |dde|::dde_byte(enc, 2u8);
+                    encode_short_text(enc, @b.text_b);
+                    encode_short_text(enc, @b.text_c);
+                    encode_short_text(enc, @b.text_d);
+                },
+                3u8 -> {
+                    |dde|::dde_byte(enc, 3u8);
+                    encode_short_text(enc, @b.text_b);
+                    encode_short_text(enc, @b.text_c);
+                },
+                _ -> {
+                    |dde|::dde_byte(enc, 4u8);
+                    encode_short_text(enc, @b.text_b);
+                    encode_short_text(enc, @b.text_c);
+                }
+            };
+            |dde|::dde_bytes(enc, @b.receipt_digest[..]);
+        },
+        8u8 -> {
+            |dde|::dde_byte(enc, 8u8);
+            encode_short_text(enc, @b.text_a);
+            |dde|::dde_bytes(enc, @b.selector_digest[..]);
+            |dde|::dde_bytes(enc, @b.receipt_digest[..]);
+        },
+        2u8 -> {
+            |dde|::dde_byte(enc, 2u8);
+            |dde|::dde_i64(enc, b.number_or_slot);
+        },
+        3u8 -> {
+            |dde|::dde_byte(enc, 3u8);
+            encode_short_text(enc, @b.text_a);
+        },
+        4u8 -> {
+            |dde|::dde_byte(enc, 4u8);
+            |dde|::dde_i64(enc, b.number_or_slot);
+        },
+        5u8 -> {
+            |dde|::dde_byte(enc, 5u8);
+            encode_short_text(enc, @b.text_a);
+            encode_short_text(enc, @b.text_b);
+            encode_table_field_storage(enc, b);
+        },
+        6u8 -> {
+            |dde|::dde_byte(enc, 6u8);
+            encode_short_text(enc, @b.text_a);
+            encode_short_text(enc, @b.text_b);
+            encode_table_field_storage(enc, b);
+        },
+        _ -> {
+            |dde|::dde_byte(enc, 7u8);
+            encode_short_text(enc, @b.text_a);
+            encode_optional_package_identity(enc, @b.package_identity);
+        }
+    };
+}
+
+// Populates `order[0..n]` with canonical row indices; uses an O(N) fast check when already sorted.
+machine sort_row_indices(
+    rows: @[ProviderPlanRowRecord],
+    n: u64,
+    order: @mutable [u64]
+)
+    requires n <= rows.length && n <= order.length
+    terminates?
+{
+    init_identity(order, n, 0u64);
+    match n <= 1u64 || is_already_sorted(rows, n, 1u64) {
+        true -> done(),
+        _ -> insertion_sort(rows, order, n, 1u64)
+    }
+
+    machine done() {
+    }
+
+    machine init_identity(
+        ord: @mutable [u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= ord.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                ord[i] = i;
+                init_identity(ord, n, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine is_already_sorted(
+        rs: @[ProviderPlanRowRecord],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= rs.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match i > 0u64 && cmp_plan_row_canonical(@rs[i - 1u64], @rs[i]) == CMP_GREATER {
+                    true -> false,
+                    _ -> is_already_sorted(rs, n, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine insertion_sort(
+        rs: @[ProviderPlanRowRecord],
+        ord: @mutable [u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= rs.length && n <= ord.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key_idx: u64 = ord[i];
+                shift_down(rs, ord, key_idx, i);
+                insertion_sort(rs, ord, n, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift_down(
+        rs: @[ProviderPlanRowRecord],
+        ord: @mutable [u64],
+        key_idx: u64,
+        j: u64
+    )
+        requires j < ord.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev_idx: u64 = ord[j - 1u64];
+                match prev_idx < rs.length && key_idx < rs.length && cmp_plan_row_canonical(@rs[prev_idx], @rs[key_idx]) == CMP_GREATER {
+                    true -> {
+                        ord[j] = prev_idx;
+                        shift_down(rs, ord, key_idx, j - 1u64)
+                    },
+                    _ -> {
+                        ord[j] = key_idx;
+                    }
+                }
+            },
+            _ -> {
+                ord[0u64] = key_idx;
+            }
+        }
+    }
+}
+
+// Mirrors `ProviderPlan::identity_digest` (`omega.provider-plan.blake3.v8\0` + canonical row order).
+public machine provider_plan_identity_digest(
+    plan: @ProviderPlanRecord,
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32]
+    terminates?
+{
+    |ss|::provider_plan_encoder_init(enc);
+    encode_short_text(enc, @plan.name);
+    encode_short_text(enc, @plan.provider_type);
+    encode_short_text(enc, @plan.provider_application);
+    encode_optional_package_identity(enc, @plan.provider_type_package_identity);
+    encode_short_text(enc, @plan.target);
+    |dde|::dde_raw(enc, @plan.schema_digest[..]);
+
+    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
+        true -> plan.row_count,
+        _ -> MAX_PLAN_ROWS
+    };
+    mutable order: [u64; 16];
+    sort_row_indices(@plan.rows[..], n, @mutable order[..]);
+    |dde|::dde_len(enc, n);
+    encode_rows(@plan.rows[..], @order[..], n, 0u64, enc);
+    encode_optional_package_identity(enc, @plan.origin_package_identity);
+    |dde|::dde_finish(enc)
+
+    machine encode_lifetimes(
+        parts: @[u32],
+        len: u64,
+        i: u64,
+        enc: @mutable |dde|::DomainDigestEncoder
+    )
+        requires len <= parts.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                |dde|::dde_u64(enc, parts[i] as u64);
+                encode_lifetimes(parts, len, i + 1u64, enc)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine encode_rows(
+        rows: @[ProviderPlanRowRecord],
+        ord: @[u64],
+        n: u64,
+        i: u64,
+        enc: @mutable |dde|::DomainDigestEncoder
+    )
+        requires n <= rows.length && n <= ord.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let idx: u64 = ord[i];
+                match idx < rows.length {
+                    true -> {
+                        let r: ProviderPlanRowRecord = rows[idx];
+                        encode_short_text(enc, @r.method);
+                        encode_short_text(enc, @r.requirement_identity);
+                        encode_short_text(enc, @r.declared_requirement_identity);
+                        match r.has_calling_signature {
+                            true -> {
+                                |dde|::dde_byte(enc, 1u8);
+                                |dde|::dde_u64(enc, r.calling_signature);
+                            },
+                            _ -> |dde|::dde_byte(enc, 0u8)
+                        };
+                        let lp: u64 = match r.lifetime_partition_len <= MAX_LIFETIME_PARTS {
+                            true -> r.lifetime_partition_len,
+                            _ -> MAX_LIFETIME_PARTS
+                        };
+                        |dde|::dde_len(enc, lp);
+                        encode_lifetimes(@r.lifetime_partition[..], lp, 0u64, enc);
+                        |dde|::dde_u64(enc, r.admitted_same_stack_bytes);
+                        encode_provider_binding_full(enc, @r.binding);
+                        encode_rows(rows, ord, n, i + 1u64, enc)
+                    },
+                    _ -> encode_rows(rows, ord, n, i + 1u64, enc)
+                }
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine fnv_short_text(
+    hash: @mutable |fnv|::Fnv1a,
+    t: @ShortText
+)
+    terminates?
+{
+    let n: u64 = match t.len <= MAX_SHORT_TEXT {
+        true -> t.len,
+        _ -> MAX_SHORT_TEXT
+    };
+    |fnv|::fnv1a_bytes(hash, @t.bytes[0u64..n]);
+}
+
+// Streams 32 bytes as 64 lowercase hex ASCII bytes into FNV-1a using a stack buffer.
+machine fnv_hex_digest32(
+    hash: @mutable |fnv|::Fnv1a,
+    digest: @[u8]
+)
+    requires digest.length == 32u64
+    terminates?
+{
+    mutable hex: [u8; 64];
+    fill_hex(digest, @mutable hex[..], 0u64);
+    |fnv|::fnv1a_bytes(hash, @hex[..]);
+
+    machine fill_hex(
+        src: @[u8],
+        dst: @mutable [u8],
+        i: u64
+    )
+        requires src.length == 32u64 && dst.length == 64u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                let b: u8 = src[i];
+                let hi: u64 = ((b >> 4u8) & 15u8) as u64;
+                let lo: u64 = (b & 15u8) as u64;
+                dst[i * 2u64] = HEX_DIGITS[hi];
+                dst[i * 2u64 + 1u64] = HEX_DIGITS[lo];
+                fill_hex(src, dst, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+machine fnv_package_identity(
+    hash: @mutable |fnv|::Fnv1a,
+    label: @[u8],
+    id: @OptionalDigest32
+)
+    terminates?
+{
+    |fnv|::fnv1a_byte(hash, 10u8); // '\n'
+    |fnv|::fnv1a_bytes(hash, label);
+    |fnv|::fnv1a_byte(hash, 58u8); // ':'
+    match id.present {
+        true -> fnv_hex_digest32(hash, @id.digest[..]),
+        _ -> |fnv|::fnv1a_bytes(hash, @UNBOUND_LABEL[..])
+    };
+}
+
+// Mirrors `ProviderPlan::compute_report_fingerprint`: streaming FNV-1a over
+// plan header, package identities, order-independent sorted rows, and schema digest.
+public machine provider_plan_report_fingerprint(
+    plan: @ProviderPlanRecord
+) -> u64
+    terminates?
+{
+    let lbl_ptp: [u8; 21] = "provider-type-package";
+    let lbl_sp: [u8; 14] = "schema-package";
+    let lbl_pkg: [u8; 7] = "package";
+    let lbl_cap: [u8; 23] = "checked-adapter-package";
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    fnv_short_text(@mutable hash, @plan.name);
+    |fnv|::fnv1a_byte(@mutable hash, 10u8);
+    fnv_short_text(@mutable hash, @plan.provider_type);
+    |fnv|::fnv1a_byte(@mutable hash, 10u8);
+    fnv_short_text(@mutable hash, @plan.target);
+    |fnv|::fnv1a_byte(@mutable hash, 10u8);
+    fnv_short_text(@mutable hash, @plan.trait_name);
+    fnv_package_identity(@mutable hash, @lbl_ptp[..], @plan.provider_type_package_identity);
+    fnv_package_identity(@mutable hash, @lbl_sp[..], @plan.trait_package_identity);
+    fnv_package_identity(@mutable hash, @lbl_pkg[..], @plan.origin_package_identity);
+
+    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
+        true -> plan.row_count,
+        _ -> MAX_PLAN_ROWS
+    };
+    mutable order: [u64; 16];
+    sort_row_indices(@plan.rows[..], n, @mutable order[..]);
+    hash_rows(@plan.rows[..], @order[..], n, 0u64, @lbl_cap[..], @mutable hash);
+    |fnv|::fnv1a_bytes(@mutable hash, @plan.schema_digest[..]);
+    |fnv|::fnv1a_finish(hash)
+
+    machine hash_lifetimes(
+        parts: @[u32],
+        len: u64,
+        i: u64,
+        hash: @mutable |fnv|::Fnv1a
+    )
+        requires len <= parts.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                |fnv|::fnv1a_u32(hash, parts[i]);
+                hash_lifetimes(parts, len, i + 1u64, hash)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+
+    machine hash_rows(
+        rows: @[ProviderPlanRowRecord],
+        ord: @[u64],
+        n: u64,
+        i: u64,
+        lbl_cap: @[u8],
+        hash: @mutable |fnv|::Fnv1a
+    )
+        requires n <= rows.length && n <= ord.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let idx: u64 = ord[i];
+                match idx < rows.length {
+                    true -> {
+                        let r: ProviderPlanRowRecord = rows[idx];
+                        |fnv|::fnv1a_byte(hash, 10u8);
+                        |fnv|::fnv1a_byte(hash, 114u8); // 'r'
+                        |fnv|::fnv1a_byte(hash, 58u8); // ':'
+                        fnv_short_text(hash, @r.method);
+                        |fnv|::fnv1a_byte(hash, 47u8); // '/'
+                        fnv_short_text(hash, @r.requirement_identity);
+                        |fnv|::fnv1a_byte(hash, 47u8);
+                        fnv_short_text(hash, @r.declared_requirement_identity);
+                        |fnv|::fnv1a_flag(hash, r.has_calling_signature);
+                        |fnv|::fnv1a_u64(hash, r.calling_signature);
+                        let lp: u64 = match r.lifetime_partition_len <= MAX_LIFETIME_PARTS {
+                            true -> r.lifetime_partition_len,
+                            _ -> MAX_LIFETIME_PARTS
+                        };
+                        |fnv|::fnv1a_u64(hash, lp);
+                        hash_lifetimes(@r.lifetime_partition[..], lp, 0u64, hash);
+                        |fnv|::fnv1a_u64(hash, r.admitted_same_stack_bytes);
+                        |fnv|::fnv1a_byte(hash, r.binding.kind);
+                        match r.binding.kind {
+                            0u8 -> {
+                                |fnv|::fnv1a_u64(hash, r.binding.compat_fingerprint);
+                                fnv_hex_digest32(hash, @r.binding.receipt_digest[..]);
+                            },
+                            7u8 -> {
+                                fnv_short_text(hash, @r.binding.text_a);
+                                fnv_package_identity(hash, lbl_cap, @r.binding.package_identity);
+                            },
+                            _ -> {
+                                fnv_short_text(hash, @r.binding.text_a);
+                                fnv_short_text(hash, @r.binding.text_b);
+                                let slot_bytes: [u8; 8] = |cb|::i64_to_le_bytes(r.binding.number_or_slot);
+                                |fnv|::fnv1a_bytes(hash, @slot_bytes[..]);
+                            }
+                        };
+                        hash_rows(rows, ord, n, i + 1u64, lbl_cap, hash)
+                    },
+                    _ -> hash_rows(rows, ord, n, i + 1u64, lbl_cap, hash)
+                }
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}

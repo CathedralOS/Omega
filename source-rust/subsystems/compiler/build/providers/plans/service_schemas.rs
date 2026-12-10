@@ -124,15 +124,28 @@ impl ServiceSchema {
         &self,
         requirement: ProviderIdentityId,
     ) -> Vec<&ServiceCallingApplication> {
-        let mut applications = self
-            .calling_applications
-            .iter()
-            .filter(|application| application.requirement == requirement)
-            .collect::<Vec<_>>();
-        if applications.len() > 1 {
-            applications.sort_unstable_by(|left, right| left.abi.cmp(&right.abi));
-        }
+        let mut applications = Vec::new();
+        self.calling_for_requirement_into(requirement, &mut applications);
         applications
+    }
+
+    pub(crate) fn calling_for_requirement_into<'a>(
+        &'a self,
+        requirement: ProviderIdentityId,
+        out: &mut Vec<&'a ServiceCallingApplication>,
+    ) {
+        out.clear();
+        if self.calling_applications.is_empty() {
+            return;
+        }
+        out.extend(
+            self.calling_applications
+                .iter()
+                .filter(|application| application.requirement == requirement),
+        );
+        if out.len() > 1 {
+            out.sort_unstable_by(|left, right| left.abi.cmp(&right.abi));
+        }
     }
 
     fn calling_matches(
@@ -210,11 +223,11 @@ impl ServiceSchema {
 
     pub fn identity_digest(&self) -> ServiceSchemaDigest {
         let mut encoder = ProviderPlanDigestEncoder::for_service_schema();
+        let mut calling_buf = Vec::new();
         self.declaration
             .encode_contract(&mut encoder, |method, encoder| {
-                encoder.calling_applications(
-                    self.calling_for_requirement(method.requirement_identity),
-                );
+                self.calling_for_requirement_into(method.requirement_identity, &mut calling_buf);
+                encoder.calling_applications(&calling_buf);
             });
         ServiceSchemaDigest::from_digest(encoder.finish())
     }
@@ -437,7 +450,7 @@ mod tests {
             .declaration
             .encode_contract(&mut encoded, |method, output| {
                 output.calling_applications(
-                    schema.calling_for_requirement(method.requirement_identity),
+                    &schema.calling_for_requirement(method.requirement_identity),
                 );
             });
         let preimage = encoded.finish_preimage();

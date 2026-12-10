@@ -120,8 +120,37 @@ impl std::fmt::Write for Fnv1aWriter<'_> {
 
 fn write_hex_bytes(hash: &mut wire::fnv1a::Fnv1a, bytes: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    for &byte in bytes {
-        hash.bytes(&[HEX[(byte >> 4) as usize], HEX[(byte & 0x0f) as usize]]);
+    let mut chunk_buf = [0u8; 64];
+    for chunk in bytes.chunks(32) {
+        for (index, &byte) in chunk.iter().enumerate() {
+            chunk_buf[index * 2] = HEX[(byte >> 4) as usize];
+            chunk_buf[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        }
+        hash.bytes(&chunk_buf[..chunk.len() * 2]);
+    }
+}
+
+fn visit_sorted<'a, T>(
+    items: &'a [T],
+    scratch: &mut Vec<&'a T>,
+    mut cmp: impl FnMut(&T, &T) -> std::cmp::Ordering,
+    mut visit: impl FnMut(&'a T),
+) {
+    if items.len() <= 1
+        || items
+            .windows(2)
+            .all(|pair| cmp(&pair[0], &pair[1]) != std::cmp::Ordering::Greater)
+    {
+        for item in items {
+            visit(item);
+        }
+        return;
+    }
+    scratch.clear();
+    scratch.extend(items.iter());
+    scratch.sort_by(|left, right| cmp(left, right));
+    for &item in scratch.iter() {
+        visit(item);
     }
 }
 
@@ -243,48 +272,52 @@ impl ProviderPlan {
         encoder.string(self.identity_text(self.provider_application));
         encoder.package_identity(self.provider_type_package_identity);
         encoder.string(&self.target);
+        let mut calling_buf = Vec::new();
         self.schema
             .declaration
             .encode_contract(&mut encoder, |method, encoder| {
-                encoder.calling_applications(
-                    self.schema
-                        .calling_for_requirement(method.requirement_identity),
-                );
+                self.schema
+                    .calling_for_requirement_into(method.requirement_identity, &mut calling_buf);
+                encoder.calling_applications(&calling_buf);
             });
 
-        let mut rows = self.rows.iter().collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            left.method
-                .cmp(&right.method)
-                .then_with(|| {
-                    self.identities
-                        .text(left.requirement_identity)
-                        .cmp(self.identities.text(right.requirement_identity))
-                })
-                .then_with(|| {
-                    left.requirement_lifetime_partition
-                        .cmp(&right.requirement_lifetime_partition)
-                })
-        });
-        encoder.len(rows.len());
-        for row in rows {
-            encoder.string(&row.method);
-            encoder.string(self.identities.text(row.requirement_identity));
-            encoder.string(self.identities.text(row.declared_requirement_identity));
-            match row.calling_signature {
-                Some(signature) => {
-                    encoder.byte(1);
-                    encoder.u64(signature.get());
+        let mut rows_buf = Vec::new();
+        encoder.len(self.rows.len());
+        visit_sorted(
+            &self.rows,
+            &mut rows_buf,
+            |left, right| {
+                left.method
+                    .cmp(&right.method)
+                    .then_with(|| {
+                        self.identities
+                            .text(left.requirement_identity)
+                            .cmp(self.identities.text(right.requirement_identity))
+                    })
+                    .then_with(|| {
+                        left.requirement_lifetime_partition
+                            .cmp(&right.requirement_lifetime_partition)
+                    })
+            },
+            |row| {
+                encoder.string(&row.method);
+                encoder.string(self.identities.text(row.requirement_identity));
+                encoder.string(self.identities.text(row.declared_requirement_identity));
+                match row.calling_signature {
+                    Some(signature) => {
+                        encoder.byte(1);
+                        encoder.u64(signature.get());
+                    }
+                    None => encoder.byte(0),
                 }
-                None => encoder.byte(0),
-            }
-            encoder.len(row.requirement_lifetime_partition.len());
-            for ordinal in &row.requirement_lifetime_partition {
-                encoder.u64(u64::from(*ordinal));
-            }
-            encoder.u64(row.admitted_same_stack_bytes);
-            encoder.provider_binding(&row.binding, &self.identities);
-        }
+                encoder.len(row.requirement_lifetime_partition.len());
+                for ordinal in &row.requirement_lifetime_partition {
+                    encoder.u64(u64::from(*ordinal));
+                }
+                encoder.u64(row.admitted_same_stack_bytes);
+                encoder.provider_binding(&row.binding, &self.identities);
+            },
+        );
         encoder.package_identity(self.origin_package_identity);
         encoder
     }
@@ -322,248 +355,271 @@ impl ProviderPlan {
             self.schema.declaration.trait_package_identity,
         );
         write_package_identity(&mut hash, "package", self.origin_package_identity);
-        let mut methods: Vec<&ServiceMethod> = self.schema.declaration.methods.iter().collect();
-        methods.sort_by(|left, right| {
-            left.name
-                .cmp(&right.name)
-                .then_with(|| left.requirement_identity.cmp(&right.requirement_identity))
-        });
-        for method in methods {
-            write_package_identity(
-                &mut hash,
-                "requirement-owner-package",
-                method.requirement_owner_package_identity,
-            );
-            let _ = write!(
-                Fnv1aWriter(&mut hash),
-                "\ncompletion:{:?}",
-                method.completion
-            );
-            let _ = write!(
-                Fnv1aWriter(&mut hash),
-                "\nm:{}/{}/{}/{}/services:",
-                method.name,
-                self.schema.identity_text(method.requirement_identity),
-                method.parameter_count,
-                method.has_result,
-            );
-            for (index, service) in method.service_reach.iter().enumerate() {
-                if index > 0 {
-                    hash.byte(b'+');
-                }
-                hash.bytes(service.as_bytes());
-            }
-            hash.bytes(b"/invokes:");
-            for (index, entry) in method.synchronous_invocations.iter().enumerate() {
-                if index > 0 {
-                    hash.byte(b'+');
-                }
-                match entry {
-                    ServiceSynchronousInvocation::Parameter(position) => {
-                        let _ = write!(Fnv1aWriter(&mut hash), "parameter {position}");
-                    }
-                    ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => {
-                        let _ = write!(
-                            Fnv1aWriter(&mut hash),
-                            "parameter {parameter}{}",
-                            semantic_vocabulary::display_invocation_path(path),
-                        );
-                    }
-                    ServiceSynchronousInvocation::Service(name) => hash.bytes(name.as_bytes()),
-                }
-            }
-            let _ = write!(
-                Fnv1aWriter(&mut hash),
-                "/suspend:{}/block:{}/same_stack_bytes:{}/terminates:{}",
-                method.may_suspend,
-                method.may_block,
-                method.admitted_same_stack_bytes,
-                method.terminates_guarantee,
-            );
-            let mut premises = method.termination_premises.iter().collect::<Vec<_>>();
-            premises.sort_by(|left, right| {
-                left.profile
-                    .cmp(&right.profile)
-                    .then_with(|| left.subject.cmp(&right.subject))
-                    .then_with(|| left.subject_projections.cmp(&right.subject_projections))
-            });
-            for premise in premises {
-                hash.bytes(b"\nmt:");
-                hash.bytes(premise.profile.as_bytes());
-                hash.byte(b'/');
-                match premise.subject {
-                    ServiceProgressSubject::Parameter(index) => {
-                        let _ = write!(Fnv1aWriter(&mut hash), "parameter:{index}");
-                    }
-                }
-                hash.byte(b'/');
-                for (index, projection) in premise.subject_projections.iter().enumerate() {
+        let mut methods_buf = Vec::new();
+        let mut premises_buf = Vec::new();
+        let mut routes_buf = Vec::new();
+        let mut entry_claims_buf = Vec::new();
+        let mut result_claims_buf = Vec::new();
+        let mut calling_buf = Vec::new();
+        visit_sorted(
+            &self.schema.declaration.methods,
+            &mut methods_buf,
+            |left, right| {
+                left.name
+                    .cmp(&right.name)
+                    .then_with(|| left.requirement_identity.cmp(&right.requirement_identity))
+            },
+            |method| {
+                write_package_identity(
+                    &mut hash,
+                    "requirement-owner-package",
+                    method.requirement_owner_package_identity,
+                );
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "\ncompletion:{:?}",
+                    method.completion
+                );
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "\nm:{}/{}/{}/{}/services:",
+                    method.name,
+                    self.schema.identity_text(method.requirement_identity),
+                    method.parameter_count,
+                    method.has_result,
+                );
+                for (index, service) in method.service_reach.iter().enumerate() {
                     if index > 0 {
-                        hash.bytes(b"::");
+                        hash.byte(b'+');
                     }
-                    hash.bytes(projection.as_bytes());
+                    hash.bytes(service.as_bytes());
                 }
-                let mut establishment_routes =
-                    premise.establishment_routes.iter().collect::<Vec<_>>();
-                establishment_routes.sort_by(|left, right| {
-                    left.kind.cmp(&right.kind).then_with(|| {
-                        self.schema
-                            .identity_text(left.requirement_identity)
-                            .cmp(self.schema.identity_text(right.requirement_identity))
-                    })
-                });
-                for route in establishment_routes {
-                    hash.bytes(b"\nmtr:");
-                    hash.bytes(route.kind.as_str().as_bytes());
-                    hash.byte(b'/');
+                hash.bytes(b"/invokes:");
+                for (index, entry) in method.synchronous_invocations.iter().enumerate() {
+                    if index > 0 {
+                        hash.byte(b'+');
+                    }
+                    match entry {
+                        ServiceSynchronousInvocation::Parameter(position) => {
+                            let _ = write!(Fnv1aWriter(&mut hash), "parameter {position}");
+                        }
+                        ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => {
+                            let _ = write!(
+                                Fnv1aWriter(&mut hash),
+                                "parameter {parameter}{}",
+                                semantic_vocabulary::display_invocation_path(path),
+                            );
+                        }
+                        ServiceSynchronousInvocation::Service(name) => hash.bytes(name.as_bytes()),
+                    }
+                }
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "/suspend:{}/block:{}/same_stack_bytes:{}/terminates:{}",
+                    method.may_suspend,
+                    method.may_block,
+                    method.admitted_same_stack_bytes,
+                    method.terminates_guarantee,
+                );
+                visit_sorted(
+                    &method.termination_premises,
+                    &mut premises_buf,
+                    |left, right| {
+                        left.profile
+                            .cmp(&right.profile)
+                            .then_with(|| left.subject.cmp(&right.subject))
+                            .then_with(|| left.subject_projections.cmp(&right.subject_projections))
+                    },
+                    |premise| {
+                        hash.bytes(b"\nmt:");
+                        hash.bytes(premise.profile.as_bytes());
+                        hash.byte(b'/');
+                        match premise.subject {
+                            ServiceProgressSubject::Parameter(index) => {
+                                let _ = write!(Fnv1aWriter(&mut hash), "parameter:{index}");
+                            }
+                        }
+                        hash.byte(b'/');
+                        for (index, projection) in premise.subject_projections.iter().enumerate() {
+                            if index > 0 {
+                                hash.bytes(b"::");
+                            }
+                            hash.bytes(projection.as_bytes());
+                        }
+                        visit_sorted(
+                            &premise.establishment_routes,
+                            &mut routes_buf,
+                            |left, right| {
+                                left.kind.cmp(&right.kind).then_with(|| {
+                                    self.schema
+                                        .identity_text(left.requirement_identity)
+                                        .cmp(self.schema.identity_text(right.requirement_identity))
+                                })
+                            },
+                            |route| {
+                                hash.bytes(b"\nmtr:");
+                                hash.bytes(route.kind.as_str().as_bytes());
+                                hash.byte(b'/');
+                                hash.bytes(
+                                    self.schema
+                                        .identity_text(route.requirement_identity)
+                                        .as_bytes(),
+                                );
+                            },
+                        );
+                    },
+                );
+                for parameter in &method.parameter_type_identities {
+                    hash.bytes(b"\nmp:");
                     hash.bytes(
                         self.schema
-                            .identity_text(route.requirement_identity)
+                            .declaration
+                            .identities
+                            .text(*parameter)
                             .as_bytes(),
                     );
                 }
-            }
-            for parameter in &method.parameter_type_identities {
-                hash.bytes(b"\nmp:");
-                hash.bytes(
-                    self.schema
-                        .declaration
-                        .identities
-                        .text(*parameter)
-                        .as_bytes(),
-                );
-            }
-            let mut entry_claims = method.entry_claims.iter().collect::<Vec<_>>();
-            entry_claims.sort_by(|left, right| {
-                left.parameter_index
-                    .cmp(&right.parameter_index)
-                    .then_with(|| left.carrier_identity.cmp(&right.carrier_identity))
-                    .then_with(|| left.domain.cmp(&right.domain))
-            });
-            for claim in entry_claims {
-                let _ = write!(
-                    Fnv1aWriter(&mut hash),
-                    "\nmc:{}/{}/{}/{}/{}/{}",
-                    claim.parameter_index,
-                    self.schema
-                        .declaration
-                        .identities
-                        .text(claim.carrier_identity),
-                    claim.domain,
-                    claim.predicate_presence.as_str(),
-                    claim.authority_flow.as_str(),
-                    claim.effective_carry,
-                );
-            }
-            if method.result_type_identity.is_valid() {
-                hash.bytes(b"\nmr:");
-                hash.bytes(
-                    self.schema
-                        .declaration
-                        .identities
-                        .text(method.result_type_identity)
-                        .as_bytes(),
-                );
-            }
-            for membership in &method.domain_memberships {
-                let path = &membership.path;
-                let domain = &membership.domain;
-                match membership.subject {
-                    service_surface::ServiceMembershipSubject::Input(index) => {
+                visit_sorted(
+                    &method.entry_claims,
+                    &mut entry_claims_buf,
+                    |left, right| {
+                        left.parameter_index
+                            .cmp(&right.parameter_index)
+                            .then_with(|| left.carrier_identity.cmp(&right.carrier_identity))
+                            .then_with(|| left.domain.cmp(&right.domain))
+                    },
+                    |claim| {
                         let _ = write!(
                             Fnv1aWriter(&mut hash),
-                            "\ninput-membership:{index}:{path:?}:{domain:?}"
+                            "\nmc:{}/{}/{}/{}/{}/{}",
+                            claim.parameter_index,
+                            self.schema
+                                .declaration
+                                .identities
+                                .text(claim.carrier_identity),
+                            claim.domain,
+                            claim.predicate_presence.as_str(),
+                            claim.authority_flow.as_str(),
+                            claim.effective_carry,
                         );
-                    }
-                    service_surface::ServiceMembershipSubject::NormalInput(index) => {
-                        let _ = write!(
-                            Fnv1aWriter(&mut hash),
-                            "\nnormal-input-membership:{index}:{path:?}:{domain:?}"
-                        );
-                    }
-                    service_surface::ServiceMembershipSubject::NormalResult => {
-                        // Existing provider reports committed the original record's Debug spelling.
-                        let _ = write!(
-                            Fnv1aWriter(&mut hash),
-                            "\nnormal-membership:ServiceNormalResultMembership {{ path: {path:?}, domain: {domain:?} }}"
-                        );
+                    },
+                );
+                if method.result_type_identity.is_valid() {
+                    hash.bytes(b"\nmr:");
+                    hash.bytes(
+                        self.schema
+                            .declaration
+                            .identities
+                            .text(method.result_type_identity)
+                            .as_bytes(),
+                    );
+                }
+                for membership in &method.domain_memberships {
+                    let path = &membership.path;
+                    let domain = &membership.domain;
+                    match membership.subject {
+                        service_surface::ServiceMembershipSubject::Input(index) => {
+                            let _ = write!(
+                                Fnv1aWriter(&mut hash),
+                                "\ninput-membership:{index}:{path:?}:{domain:?}"
+                            );
+                        }
+                        service_surface::ServiceMembershipSubject::NormalInput(index) => {
+                            let _ = write!(
+                                Fnv1aWriter(&mut hash),
+                                "\nnormal-input-membership:{index}:{path:?}:{domain:?}"
+                            );
+                        }
+                        service_surface::ServiceMembershipSubject::NormalResult => {
+                            // Existing provider reports committed the original record's Debug spelling.
+                            let _ = write!(
+                                Fnv1aWriter(&mut hash),
+                                "\nnormal-membership:ServiceNormalResultMembership {{ path: {path:?}, domain: {domain:?} }}"
+                            );
+                        }
                     }
                 }
-            }
-            let mut result_claims = method.result_claims.iter().collect::<Vec<_>>();
-            result_claims.sort_by(|left, right| left.domain.cmp(&right.domain));
-            for claim in result_claims {
-                let _ = write!(
-                    Fnv1aWriter(&mut hash),
-                    "\nmrc:{}/{}",
-                    claim.domain,
-                    claim.effective_carry
+                visit_sorted(
+                    &method.result_claims,
+                    &mut result_claims_buf,
+                    |left, right| left.domain.cmp(&right.domain),
+                    |claim| {
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
+                            "\nmrc:{}/{}",
+                            claim.domain,
+                            claim.effective_carry
+                        );
+                    },
                 );
-            }
-            for calling in self
-                .schema
-                .calling_for_requirement(method.requirement_identity)
-            {
-                let fingerprint = calling.plan.report_fingerprint;
-                let _ = write!(
-                    Fnv1aWriter(&mut hash),
-                    "/calling:{:?}:{fingerprint:016x}",
-                    calling.abi
-                );
-            }
-        }
-        let mut rows: Vec<&ProviderPlanRow> = self.rows.iter().collect();
-        rows.sort_by(|left, right| {
-            left.method.cmp(&right.method).then_with(|| {
-                self.identities
-                    .text(left.requirement_identity)
-                    .cmp(self.identities.text(right.requirement_identity))
-            })
-        });
-        for row in rows {
-            let _ = write!(
-                Fnv1aWriter(&mut hash),
-                "\nr:{}/{}/declared:{}/calling:{:?}/lifetimes:{:?}/stack:{}/",
-                row.method,
-                self.identities.text(row.requirement_identity),
-                self.identities.text(row.declared_requirement_identity),
-                row.calling_signature,
-                row.requirement_lifetime_partition,
-                row.admitted_same_stack_bytes,
-            );
-            match &row.binding {
-                ProviderBinding::Import { evaluated } => {
-                    let locator = evaluated.locator();
+                self.schema
+                    .calling_for_requirement_into(method.requirement_identity, &mut calling_buf);
+                for calling in &calling_buf {
+                    let fingerprint = calling.plan.report_fingerprint;
                     let _ = write!(
                         Fnv1aWriter(&mut hash),
-                        "EvaluatedImport:{:016x}/",
-                        locator.non_authoritative_compatibility_fingerprint(),
-                    );
-                    write_hex_bytes(&mut hash, &evaluated.receipt().identity_digest());
-                }
-                ProviderBinding::CompilerIntrinsic { machine, .. } => {
-                    let _ = write!(
-                        Fnv1aWriter(&mut hash),
-                        "CompilerIntrinsic {{ machine: {machine:?} }}"
+                        "/calling:{:?}:{fingerprint:016x}",
+                        calling.abi
                     );
                 }
-                ProviderBinding::CheckedAdapter {
-                    machine_identity,
-                    machine_package_identity,
-                } => {
-                    hash.bytes(b"CheckedAdapter:");
-                    hash.bytes(self.identity_text(*machine_identity).as_bytes());
-                    write_package_identity(
-                        &mut hash,
-                        "checked-adapter-package",
-                        *machine_package_identity,
-                    );
+            },
+        );
+        let mut rows_buf = Vec::new();
+        visit_sorted(
+            &self.rows,
+            &mut rows_buf,
+            |left, right| {
+                left.method.cmp(&right.method).then_with(|| {
+                    self.identities
+                        .text(left.requirement_identity)
+                        .cmp(self.identities.text(right.requirement_identity))
+                })
+            },
+            |row| {
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "\nr:{}/{}/declared:{}/calling:{:?}/lifetimes:{:?}/stack:{}/",
+                    row.method,
+                    self.identities.text(row.requirement_identity),
+                    self.identities.text(row.declared_requirement_identity),
+                    row.calling_signature,
+                    row.requirement_lifetime_partition,
+                    row.admitted_same_stack_bytes,
+                );
+                match &row.binding {
+                    ProviderBinding::Import { evaluated } => {
+                        let locator = evaluated.locator();
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
+                            "EvaluatedImport:{:016x}/",
+                            locator.non_authoritative_compatibility_fingerprint(),
+                        );
+                        write_hex_bytes(&mut hash, &evaluated.receipt().identity_digest());
+                    }
+                    ProviderBinding::CompilerIntrinsic { machine, .. } => {
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
+                            "CompilerIntrinsic {{ machine: {machine:?} }}"
+                        );
+                    }
+                    ProviderBinding::CheckedAdapter {
+                        machine_identity,
+                        machine_package_identity,
+                    } => {
+                        hash.bytes(b"CheckedAdapter:");
+                        hash.bytes(self.identity_text(*machine_identity).as_bytes());
+                        write_package_identity(
+                            &mut hash,
+                            "checked-adapter-package",
+                            *machine_package_identity,
+                        );
+                    }
+                    binding => {
+                        let _ = write!(Fnv1aWriter(&mut hash), "{binding:?}");
+                    }
                 }
-                binding => {
-                    let _ = write!(Fnv1aWriter(&mut hash), "{binding:?}");
-                }
-            }
-        }
+            },
+        );
         hash.bytes(self.schema_identity_digest().as_bytes());
         hash.finish()
     }

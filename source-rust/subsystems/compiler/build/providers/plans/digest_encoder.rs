@@ -58,7 +58,10 @@ impl ProviderPlanDigestEncoder {
     }
 
     pub(crate) fn for_provider_plan_preimage() -> Self {
-        let mut encoder = Self(wire::crypto::blake3::Hasher::new(), Some(Vec::new()));
+        let mut encoder = Self(
+            wire::crypto::blake3::Hasher::new(),
+            Some(Vec::with_capacity(256)),
+        );
         encoder.raw(PROVIDER_PLAN_DOMAIN);
         encoder
     }
@@ -97,7 +100,7 @@ impl ProviderPlanDigestEncoder {
         }
     }
 
-    pub(crate) fn calling_applications(&mut self, calling: Vec<&super::ServiceCallingApplication>) {
+    pub(crate) fn calling_applications(&mut self, calling: &[&super::ServiceCallingApplication]) {
         self.len(calling.len());
         for application in calling {
             self.string(&application.abi.requirement_identity);
