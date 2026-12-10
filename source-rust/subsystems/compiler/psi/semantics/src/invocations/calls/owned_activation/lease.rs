@@ -21,9 +21,8 @@ use semantic_vocabulary::{
 use terminal_psi::{
     BoundaryCompletion, BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind,
     BoundaryRequirementKind, CheckedBoundaryExecution, ClosedReachArgument as Arg,
-    StructuralAccess, StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
-    TerminalModule, TerminalPreparedActivationEntry,
+    StructuralAccess, StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+    StructuralTypeShape, TerminalIdentityIndex, TerminalModule, TerminalPreparedActivationEntry,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,11 +47,14 @@ impl LeaseMode {
     }
 
     pub fn from_type_identity(identity: &str) -> Option<Self> {
-        let shared = named(&toolchain_name("SharedLease"));
-        let mutable = named(&toolchain_name("MutableLease"));
+        static SHARED_LEASE_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        static MUTABLE_LEASE_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let shared = SHARED_LEASE_IDENTITY.get_or_init(|| named(&toolchain_name("SharedLease")));
         if identity == shared {
-            Some(Self::Shared)
-        } else if identity == mutable {
+            return Some(Self::Shared);
+        }
+        let mutable = MUTABLE_LEASE_IDENTITY.get_or_init(|| named(&toolchain_name("MutableLease")));
+        if identity == mutable {
             Some(Self::Mutable)
         } else {
             None
@@ -107,20 +109,6 @@ pub struct ResumeLeaseShape {
     pub ready_owner: StructuralTypeId,
     pub payload: TerminalIdentityIndex,
     pub reply: TerminalIdentityIndex,
-}
-
-fn field<'a>(
-    module: &TerminalModule,
-    case: &'a StructuralCaseDeclaration,
-    declaration: &str,
-) -> Result<&'a StructuralFieldDeclaration, &'static str> {
-    case.fields
-        .iter()
-        .find(|field| {
-            module.identities.text(field.declaration_identity) == Some(declaration)
-                && field.storage.is_none()
-        })
-        .ok_or("suspension lease lost a declared result field")
 }
 
 fn operands<'a>(
@@ -215,41 +203,12 @@ fn check_reply_issuance_policy(
     qualified: &terminal_psi::StructuralDomainDeclaration,
     carrier_id: StructuralTypeId,
 ) -> Result<(), &'static str> {
-    let text = |id| module.identities.text(id);
-    let plan = qualified
-        .access_policy
-        .as_ref()
-        .ok_or("publication lost its issuance policy")?;
-    let Some(routes) = plan.issuance.as_deref() else {
-        return Err("only the checked reply issuer may mint a publication");
-    };
-    let reply_issuer = core_owner(
-        &language_core::bundled_files::core_revision::REPLY,
-        "new_reply_pair",
-    );
-    let lease_issuer = core_owner(
-        &language_core::bundled_files::core_revision::REPLY,
-        "new_lease_pair",
-    );
-    let valid_routes = !routes.is_empty()
-        && routes.len() <= 2
-        && routes.iter().all(|(_, route)| match route {
-            terminal_psi::StructuralEstablishmentRoute::ExactMachine { declaration, .. } => {
-                matches!(
-                    text(declaration.identity()),
-                    Some(name) if name == reply_issuer || name == lease_issuer
-                )
-            }
-            _ => false,
-        });
-    if !valid_routes
-        || qualified.carrier != carrier_id
-        || !matches!(plan.writers.as_slice(), [((root, Some(path)), writers)]
-            if *root == plan.schema.root() && path.is_empty() && writers.is_empty())
-    {
-        return Err("publication must retain its exact issuer and deny re-targeting the slot");
-    }
-    Ok(())
+    super::check_reply_issuance_policy(
+        module,
+        qualified,
+        carrier_id,
+        "publication must retain its exact issuer and deny re-targeting the slot",
+    )
 }
 
 fn lease_publication_anchor(
@@ -361,17 +320,19 @@ pub fn lease_park_shape(
         .declaration
         .as_ref()
         .ok_or("lease park has no checked declaration")?;
-    let (operation, mode, name, expected_access) = match checked.execution {
+    let (operation, mode, name, entry_name, expected_access) = match checked.execution {
         CheckedBoundaryExecution::OwnedActivation(ActivationOperation::ParkShared) => (
             ActivationOperation::ParkShared,
             LeaseMode::Shared,
             "park_shared",
+            "park_shared::entry",
             StructuralAccess::SharedBorrow,
         ),
         CheckedBoundaryExecution::OwnedActivation(ActivationOperation::ParkMutable) => (
             ActivationOperation::ParkMutable,
             LeaseMode::Mutable,
             "park_mutable",
+            "park_mutable::entry",
             StructuralAccess::MutableBorrow,
         ),
         _ => return Err("not a lease park operation"),
@@ -383,9 +344,6 @@ pub fn lease_park_shape(
         .as_ref()
         .ok_or("lease park has no closed specialization")?;
     if checked.execution != CheckedBoundaryExecution::OwnedActivation(operation)
-        || text(specialized.template.identity()) != Some(source_owner(name).as_str())
-        || text(specialized.template_entry.identity())
-            != Some(source_owner(&format!("{name}::entry")).as_str())
         || specialized.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
@@ -404,8 +362,10 @@ pub fn lease_park_shape(
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || source.contract == [0; 32]
-        || !only_declared_inputs(boundary)
         || !boundary.result_reference_regions.is_empty()
+        || !only_declared_inputs(boundary)
+        || text(specialized.template.identity()) != Some(source_owner(name).as_str())
+        || text(specialized.template_entry.identity()) != Some(source_owner(entry_name).as_str())
     {
         return Err("lease park differs from its sealed source or suspension contract");
     }
@@ -490,6 +450,7 @@ fn check_common_lease_boundary(
     boundary: &BoundaryMachineDeclaration,
     operation: ActivationOperation,
     name: &str,
+    entry_name: &str,
 ) -> Result<(), &'static str> {
     let checked = boundary
         .declaration
@@ -501,9 +462,6 @@ fn check_common_lease_boundary(
         .as_ref()
         .ok_or("lease operation has no specialization")?;
     if checked.execution != CheckedBoundaryExecution::OwnedActivation(operation)
-        || module.identities.text(closed.template.identity()) != Some(source_owner(name).as_str())
-        || module.identities.text(closed.template_entry.identity())
-            != Some(source_owner(&format!("{name}::entry")).as_str())
         || closed.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
@@ -520,8 +478,11 @@ fn check_common_lease_boundary(
         || boundary.service_reach_is_installation_bound
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
-        || !only_declared_inputs(boundary)
         || !boundary.unconditional_termination
+        || !only_declared_inputs(boundary)
+        || module.identities.text(closed.template.identity()) != Some(source_owner(name).as_str())
+        || module.identities.text(closed.template_entry.identity())
+            != Some(source_owner(entry_name).as_str())
     {
         return Err("lease operation differs from its sealed core declaration");
     }
@@ -581,6 +542,7 @@ pub fn open_lease_shape(
         boundary,
         ActivationOperation::OpenLease,
         "open_lease",
+        "open_lease::entry",
     )?;
     let declaration = module
         .boundary_machine(preparation)
@@ -676,24 +638,47 @@ pub fn open_lease_shape(
     {
         return Err("open_lease has a foreign or incomplete result");
     }
-    let case = |declaration| {
-        cases
-            .iter()
-            .find(|row| module.identities.text(row.declaration_identity) == Some(declaration))
-            .ok_or("open_lease is missing a declared case")
+    let mut leased = None;
+    let mut mismatch = None;
+    for row in cases {
+        match module.identities.text(row.declaration_identity) {
+            Some("toolchain::LeaseAttempt::Leased") if leased.is_none() => leased = Some(row),
+            Some("toolchain::LeaseAttempt::Mismatch") if mismatch.is_none() => mismatch = Some(row),
+            _ => {}
+        }
+    }
+    let (Some(leased), Some(mismatch)) = (leased, mismatch) else {
+        return Err("open_lease is missing a declared case");
     };
-    let leased = case("toolchain::LeaseAttempt::Leased")?;
-    let mismatch = case("toolchain::LeaseAttempt::Mismatch")?;
     if leased.fields.len() != 1 || mismatch.fields.len() != 2 {
         return Err("open_lease changed a case's field count");
     }
-    let leased_field = field(module, leased, "toolchain::LeaseAttempt::Leased::lease")?;
-    let owner_field = field(module, mismatch, "toolchain::LeaseAttempt::Mismatch::owner")?;
-    let permit_field = field(
-        module,
-        mismatch,
-        "toolchain::LeaseAttempt::Mismatch::permit",
-    )?;
+    let leased_field = &leased.fields[0];
+    if module.identities.text(leased_field.declaration_identity)
+        != Some("toolchain::LeaseAttempt::Leased::lease")
+        || leased_field.storage.is_some()
+    {
+        return Err("suspension lease lost a declared result field");
+    }
+    let mut owner_field = None;
+    let mut permit_field = None;
+    for row in &mismatch.fields {
+        if row.storage.is_some() {
+            continue;
+        }
+        match module.identities.text(row.declaration_identity) {
+            Some("toolchain::LeaseAttempt::Mismatch::owner") if owner_field.is_none() => {
+                owner_field = Some(row);
+            }
+            Some("toolchain::LeaseAttempt::Mismatch::permit") if permit_field.is_none() => {
+                permit_field = Some(row);
+            }
+            _ => {}
+        }
+    }
+    let (Some(owner_field), Some(permit_field)) = (owner_field, permit_field) else {
+        return Err("suspension lease lost a declared result field");
+    };
     let StructuralFieldType::Structural(lease_owner_id) = leased_field.field_type else {
         return Err("open_lease Leased::lease must be structural");
     };
@@ -788,18 +773,22 @@ pub fn lease_get_shape(
         .declaration
         .as_ref()
         .ok_or("lease get has no declaration")?;
-    let (operation, name, mutable_access) = match checked.execution {
-        CheckedBoundaryExecution::OwnedActivation(ActivationOperation::LeaseGet) => {
-            (ActivationOperation::LeaseGet, "lease_get", false)
-        }
+    let (operation, name, entry_name, mutable_access) = match checked.execution {
+        CheckedBoundaryExecution::OwnedActivation(ActivationOperation::LeaseGet) => (
+            ActivationOperation::LeaseGet,
+            "lease_get",
+            "lease_get::entry",
+            false,
+        ),
         CheckedBoundaryExecution::OwnedActivation(ActivationOperation::LeaseGetMutable) => (
             ActivationOperation::LeaseGetMutable,
             "lease_get_mutable",
+            "lease_get_mutable::entry",
             true,
         ),
         _ => return Err("not a lease get operation"),
     };
-    check_common_lease_boundary(module, boundary, operation, name)?;
+    check_common_lease_boundary(module, boundary, operation, name, entry_name)?;
     let declaration = module
         .boundary_machine(preparation)
         .ok_or("lease get has no originating preparation")?;
@@ -918,15 +907,20 @@ pub fn lease_get_shape(
         }
         _ => return Err("lease get carrier lost its reply operand"),
     };
-    let mut type_args = vec![text(args)?, text(out)?];
-    if let Some(m) = mode_text {
-        type_args.push(m);
-    }
-    type_args.push(declared_payload);
-    type_args.push(declared_reply);
+    let mut type_args = [""; 5];
+    let arg_count = if let Some(m) = mode_text {
+        type_args = [text(args)?, text(out)?, m, declared_payload, declared_reply];
+        5
+    } else {
+        type_args[0] = text(args)?;
+        type_args[1] = text(out)?;
+        type_args[2] = declared_payload;
+        type_args[3] = declared_reply;
+        4
+    };
     let application = worker_application_commitment(
         text(closed.template_callable)?,
-        &type_args,
+        &type_args[..arg_count],
         text(identity)?,
         text(plan)?,
     )?;
@@ -1002,6 +996,7 @@ pub fn resume_lease_shape(
         boundary,
         ActivationOperation::ResumeLease,
         "resume_lease",
+        "resume_lease::entry",
     )?;
     let declaration = module
         .boundary_machine(preparation)
