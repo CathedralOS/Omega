@@ -1,0 +1,351 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// runtime spill slot partitioning and sharing (`runtime_spill/slot/{reaching.rs, slot.rs}`):
+// 1. `reaching.rs`: bitset worklist reaching-definition entry masks across CSR CFG edges.
+// 2. `slot.rs`: union-find definition-window partitioning, flat sorted `BlockLoads`
+//    instruction-to-slot lookup (replacing BTreeMap), and intra-block existing-vs-new
+//    slot liveness interference checking.
+
+public const NO_DEF: u32 = 4294967295u32;
+
+public const STATE_NONE: u8 = 0u8;
+public const STATE_EXISTING: u8 = 1u8;
+public const STATE_NEW: u8 = 2u8;
+public const STATE_CONFLICT: u8 = 3u8;
+
+public const EVENT_EXISTING_STORE: u8 = 0u8;
+public const EVENT_EXISTING_LOAD: u8 = 1u8;
+public const EVENT_NEW_STORE: u8 = 2u8;
+public const EVENT_NEW_LOAD: u8 = 3u8;
+
+public data InstSlotEntry [copy] {
+    inst_idx: u64;
+    slot_id: u32;
+}
+
+public data SlotTimelineEvent [copy] {
+    inst_idx: u64;
+    kind: u8;
+}
+
+public data BlockSlotStepResult [copy] {
+    ok: bool;
+    exit_state: u8;
+}
+
+machine propagate_succs_loop(
+    succ_targets: @[u64],
+    edge_idx: u64,
+    edge_end: u64,
+    out_mask: u64,
+    last_def: @[u32],
+    entry_masks: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires edge_idx <= edge_end
+        && edge_end <= succ_targets.length
+        && last_def.length == entry_masks.length
+        && queued.length == entry_masks.length
+        && q_tail <= queue.length
+    ensures result <= queue.length
+    terminates by edge_end - edge_idx
+{
+    match edge_idx < edge_end {
+        false -> q_tail,
+        true -> {
+            let dst: u64 = succ_targets[edge_idx];
+            match dst < entry_masks.length {
+                false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail),
+                true -> {
+                    let prev: u64 = entry_masks[dst];
+                    let merged: u64 = prev | out_mask;
+                    entry_masks[dst] = merged;
+                    let changed: bool = merged != prev;
+                    match changed && last_def[dst] == NO_DEF && !queued[dst] && q_tail < queue.length {
+                        true -> {
+                            queued[dst] = true;
+                            queue[q_tail] = dst;
+                            propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail + 1u64)
+                        },
+                        false -> propagate_succs_loop(succ_targets, edge_idx + 1u64, edge_end, out_mask, last_def, entry_masks, queued, queue, q_tail)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reaching_worklist_loop(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    entry_masks: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    budget: u64
+)
+    requires last_def.length == entry_masks.length
+        && queued.length == entry_masks.length
+        && succ_offsets.length > entry_masks.length
+        && q_head <= q_tail
+        && q_tail <= queue.length
+    terminates by budget
+{
+    match q_head < q_tail && budget > 0u64 {
+        false -> {
+        },
+        true -> {
+            let blk: u64 = queue[q_head];
+            match blk < entry_masks.length {
+                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, q_head + 1u64, q_tail, budget - 1u64),
+                true -> {
+                    queued[blk] = false;
+                    let def_id: u32 = last_def[blk];
+                    let out_mask: u64 = match def_id != NO_DEF && def_id < 64u32 {
+                        true -> 1u64 << (def_id as u64),
+                        false -> entry_masks[blk]
+                    };
+                    let start: u64 = succ_offsets[blk];
+                    let end: u64 = succ_offsets[blk + 1u64];
+                    let next_tail: u64 = match start <= end && end <= succ_targets.length {
+                        true -> propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, q_tail),
+                        false -> q_tail
+                    };
+                    let next_head: u64 = q_head + 1u64;
+                    match next_head <= next_tail {
+                        true -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, next_tail, budget - 1u64),
+                        false -> {
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_reaching_queue_loop(
+    last_def: @[u32],
+    entry_masks: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    blk: u64,
+    q_tail: u64
+) -> u64
+    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && blk <= last_def.length && q_tail <= queue.length
+    ensures result <= queue.length
+    terminates by last_def.length - blk
+{
+    match blk < last_def.length {
+        false -> q_tail,
+        true -> {
+            entry_masks[blk] = 0u64;
+            match last_def[blk] != NO_DEF && q_tail < queue.length {
+                true -> {
+                    queued[blk] = true;
+                    queue[q_tail] = blk;
+                    seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_tail + 1u64)
+                },
+                false -> {
+                    queued[blk] = false;
+                    seed_reaching_queue_loop(last_def, entry_masks, queued, queue, blk + 1u64, q_tail)
+                }
+            }
+        }
+    }
+}
+
+// Computes 64-bit reaching-definition entry masks via BFS worklist (`slot/reaching.rs`).
+public machine compute_reaching_entries(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    entry_masks: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    budget: u64
+)
+    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length
+{
+    let q_tail: u64 = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
+    reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, 0u64, q_tail, budget);
+}
+
+// Union-find root lookup with explicit step budget (`slot/slot.rs::find`).
+machine uf_find_loop(
+    parent: @[u64],
+    cur: u64,
+    budget: u64
+) -> u64
+    requires cur < parent.length
+    ensures result < parent.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> cur,
+        false -> {
+            let up: u64 = parent[cur];
+            match up == cur || up >= parent.length {
+                true -> cur,
+                false -> uf_find_loop(parent, up, budget - 1u64)
+            }
+        }
+    }
+}
+
+public machine uf_find(
+    parent: @[u64],
+    member: u64
+) -> u64
+    requires member < parent.length
+    ensures result < parent.length
+{
+    uf_find_loop(parent, member, parent.length)
+}
+
+// Unions all definition bits set in `mask` into a single equivalence class.
+machine merge_mask_loop(
+    parent: @mutable [u64],
+    mask: u64,
+    bit: u64,
+    has_rep: bool,
+    rep: u64
+) -> u64
+    requires bit <= 64u64 && rep <= parent.length
+    ensures result <= parent.length
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 {
+        false -> {
+            match has_rep {
+                true -> rep,
+                false -> parent.length
+            }
+        },
+        true -> {
+            let is_set: bool = ((mask >> bit) & 1u64) != 0u64;
+            match is_set && bit < parent.length {
+                false -> merge_mask_loop(parent, mask, bit + 1u64, has_rep, rep),
+                true -> {
+                    let r: u64 = uf_find(parent, bit);
+                    match has_rep && rep < parent.length {
+                        false -> merge_mask_loop(parent, mask, bit + 1u64, true, r),
+                        true -> {
+                            let rep_root: u64 = uf_find(parent, rep);
+                            match r != rep_root {
+                                true -> {
+                                    parent[r] = rep_root;
+                                    merge_mask_loop(parent, mask, bit + 1u64, true, rep_root)
+                                },
+                                false -> merge_mask_loop(parent, mask, bit + 1u64, true, rep_root)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine merge_reaching_mask(
+    parent: @mutable [u64],
+    mask: u64
+) -> u64
+    ensures result <= parent.length
+{
+    let n: u64 = parent.length;
+    merge_mask_loop(parent, mask, 0u64, false, n)
+}
+
+// Flat sorted binary search matching `Assignment::load_slot` over `BlockLoads.instructions`.
+machine lookup_slot_loop(
+    entries: @[InstSlotEntry],
+    target_inst: u64,
+    fallback_slot: u32,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u32
+    requires lo <= hi && hi <= entries.length
+    terminates by budget
+{
+    match lo < hi && budget > 0u64 {
+        false -> fallback_slot,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> fallback_slot,
+                true -> {
+                    let e: InstSlotEntry = entries[mid];
+                    match e.inst_idx == target_inst {
+                        true -> e.slot_id,
+                        false -> {
+                            match e.inst_idx < target_inst {
+                                true -> lookup_slot_loop(entries, target_inst, fallback_slot, mid + 1u64, hi, budget - 1u64),
+                                false -> lookup_slot_loop(entries, target_inst, fallback_slot, lo, mid, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_load_slot(
+    entries: @[InstSlotEntry],
+    target_inst: u64,
+    fallback_slot: u32
+) -> u32 {
+    lookup_slot_loop(entries, target_inst, fallback_slot, 0u64, entries.length, entries.length)
+}
+
+// Simulates intra-block EXISTING vs NEW slot occupancy to verify safe slot sharing.
+machine step_block_slot_events_loop(
+    events: @[SlotTimelineEvent],
+    idx: u64,
+    cur_state: u8
+) -> BlockSlotStepResult
+    requires idx <= events.length
+    terminates by events.length - idx
+{
+    match idx < events.length {
+        false -> BlockSlotStepResult { ok: true, exit_state: cur_state },
+        true -> {
+            let ev: SlotTimelineEvent = events[idx];
+            match ev.kind == EVENT_EXISTING_STORE {
+                true -> step_block_slot_events_loop(events, idx + 1u64, STATE_EXISTING),
+                false -> {
+                    match ev.kind == EVENT_NEW_STORE {
+                        true -> step_block_slot_events_loop(events, idx + 1u64, STATE_NEW),
+                        false -> {
+                            match ev.kind == EVENT_EXISTING_LOAD {
+                                true -> {
+                                    match cur_state == STATE_NEW || cur_state == STATE_CONFLICT {
+                                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
+                                    }
+                                },
+                                false -> {
+                                    match cur_state == STATE_EXISTING || cur_state == STATE_CONFLICT {
+                                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_block_slot_interference(
+    entry_state: u8,
+    events: @[SlotTimelineEvent]
+) -> BlockSlotStepResult {
+    step_block_slot_events_loop(events, 0u64, entry_state)
+}
