@@ -1,0 +1,354 @@
+// Durable selected-instruction analysis plans (`SelectedSelectionConstraints`,
+// `LivenessPlan`, `LiveRangePlan`), ported 1:1 from
+// `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/analysis/{constraints.rs,liveness.rs,live_ranges.rs}`.
+
+public const PLAN_MAX_FUNCS: u64 = 16u64;
+public const PLAN_MAX_BLOCKS: u64 = 16u64;
+public const PLAN_MAX_FRAGMENTS: u64 = 16u64;
+public const PLAN_MAX_FIXED_INPUTS: u64 = 16u64;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const ARCH_ACTION_USE: u8 = 0u8;
+public const ARCH_ACTION_DEF: u8 = 1u8;
+public const ARCH_ACTION_CLOBBER: u8 = 2u8;
+
+// --- constraints.rs ---
+
+public data SelectedFixedInputConstraint [copy] {
+    machine_id: u64;
+    source_value: u64;
+    parameter_index: u64;
+    machine_register: u32;
+    fixed_view: u32;
+}
+
+public data SelectedSelectionConstraints {
+    invoke_no_normal_count: u64;
+    fixed_input_len: u64;
+    fixed_inputs: [SelectedFixedInputConstraint; 16];
+}
+
+public machine constraints_init(
+    c: @mutable SelectedSelectionConstraints
+) {
+    c.invoke_no_normal_count = 0u64;
+    c.fixed_input_len = 0u64;
+}
+
+public machine constraints_push_fixed_input(
+    c: @mutable SelectedSelectionConstraints,
+    row: SelectedFixedInputConstraint
+) -> bool {
+    let n: u64 = c.fixed_input_len;
+    match n < PLAN_MAX_FIXED_INPUTS {
+        true -> {
+            c.fixed_inputs[n] = row;
+            c.fixed_input_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+// --- liveness.rs ---
+
+public data EntryDefinition [copy] {
+    virtual_register: u32;
+    class_id: u32;
+    has_fixed_view: bool;
+    fixed_view: u32;
+}
+
+public data BlockLivenessSummary [copy] {
+    block_id: u32;
+    source_block: u64;
+    instruction_count: u64;
+    virtual_live_in_count: u64;
+    virtual_live_out_count: u64;
+}
+
+public data FunctionLivenessSummary [copy] {
+    storage_id: u64;
+    machine_id: u64;
+    entry_def_count: u64;
+    block_len: u64;
+    blocks: [BlockLivenessSummary; 16];
+}
+
+public data LivenessPlanSummary [copy] {
+    selected_storage_id: u64;
+    optimization_unit: u64;
+    work_schedule: u64;
+    target_id: u8;
+    func_len: u64;
+    functions: [FunctionLivenessSummary; 16];
+}
+
+public machine liveness_plan_init(
+    p: @mutable LivenessPlanSummary,
+    selected_storage_id: u64,
+    optimization_unit: u64,
+    work_schedule: u64,
+    target_id: u8
+) {
+    p.selected_storage_id = selected_storage_id;
+    p.optimization_unit = optimization_unit;
+    p.work_schedule = work_schedule;
+    p.target_id = target_id;
+    p.func_len = 0u64;
+}
+
+public machine liveness_plan_push_function(
+    p: @mutable LivenessPlanSummary,
+    f: FunctionLivenessSummary
+) -> bool {
+    let n: u64 = p.func_len;
+    match n < PLAN_MAX_FUNCS {
+        true -> {
+            p.functions[n] = f;
+            p.func_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine liveness_plan_total_blocks(
+    p: @LivenessPlanSummary
+) -> u64
+    terminates?
+{
+    let limit: u64 = match p.func_len <= PLAN_MAX_FUNCS {
+        true -> p.func_len,
+        _ -> PLAN_MAX_FUNCS
+    };
+    sum_blocks(p, 0u64, limit, 0u64)
+
+    machine sum_blocks(
+        p: @LivenessPlanSummary,
+        i: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= PLAN_MAX_FUNCS && acc <= 1024u64
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let blen: u64 = match p.functions[i].block_len <= PLAN_MAX_BLOCKS {
+                    true -> p.functions[i].block_len,
+                    _ -> PLAN_MAX_BLOCKS
+                };
+                let next_acc: u64 = match blen <= 1024u64 - acc {
+                    true -> acc + blen,
+                    _ -> 1024u64
+                };
+                sum_blocks(p, i + 1u64, limit, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine block_liveness_eq(
+    a: BlockLivenessSummary,
+    b: BlockLivenessSummary
+) -> bool {
+    a.block_id == b.block_id && a.source_block == b.source_block && a.instruction_count == b.instruction_count && a.virtual_live_in_count == b.virtual_live_in_count
+        && a.virtual_live_out_count == b.virtual_live_out_count
+}
+
+machine function_liveness_eq(
+    a: @FunctionLivenessSummary,
+    b: @FunctionLivenessSummary
+) -> bool
+    terminates?
+{
+    transition a.storage_id == b.storage_id && a.storage_id != 0u64 {
+        true -> true,
+        _ -> {
+            let ok_head: bool = a.machine_id == b.machine_id && a.entry_def_count == b.entry_def_count && a.block_len == b.block_len;
+            let limit: u64 = match a.block_len <= PLAN_MAX_BLOCKS {
+                true -> a.block_len,
+                _ -> PLAN_MAX_BLOCKS
+            };
+            transition ok_head {
+                false -> false,
+                _ -> cmp_blocks(a, b, 0u64, limit)
+            }
+        }
+    }
+
+    machine cmp_blocks(
+        a: @FunctionLivenessSummary,
+        b: @FunctionLivenessSummary,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= PLAN_MAX_BLOCKS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition block_liveness_eq(a.blocks[i], b.blocks[i]) {
+                    true -> cmp_blocks(a, b, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Short-circuits on cheap metadata and shared storage identities before comparing
+// detached `FunctionLivenessSummary` entries.
+public machine liveness_plan_eq(
+    a: @LivenessPlanSummary,
+    b: @LivenessPlanSummary
+) -> bool
+    terminates?
+{
+    let meta_ok: bool = a.target_id == b.target_id && a.optimization_unit == b.optimization_unit && a.work_schedule == b.work_schedule && a.selected_storage_id == b.selected_storage_id
+        && a.func_len == b.func_len;
+    let limit: u64 = match a.func_len <= PLAN_MAX_FUNCS {
+        true -> a.func_len,
+        _ -> PLAN_MAX_FUNCS
+    };
+    transition meta_ok {
+        false -> false,
+        _ -> cmp_funcs(a, b, 0u64, limit)
+    }
+
+    machine cmp_funcs(
+        a: @LivenessPlanSummary,
+        b: @LivenessPlanSummary,
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= PLAN_MAX_FUNCS
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                transition function_liveness_eq(@a.functions[i], @b.functions[i]) {
+                    true -> cmp_funcs(a, b, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// --- live_ranges.rs ---
+
+public data LiveRangeFragment [copy] {
+    block_id: u32;
+    start_point: u32;
+    end_point: u32;
+}
+
+public data ConsecutiveRegisterTuple [copy] {
+    count: u8;
+    registers: [u32; 4];
+}
+
+public data VirtualLiveRangeSummary {
+    virtual_register: u32;
+    class_id: u32;
+    fragment_len: u64;
+    fragments: [LiveRangeFragment; 16];
+}
+
+public machine live_range_init(
+    lr: @mutable VirtualLiveRangeSummary,
+    vreg: u32,
+    class_id: u32
+) {
+    lr.virtual_register = vreg;
+    lr.class_id = class_id;
+    lr.fragment_len = 0u64;
+}
+
+public machine live_range_push_fragment(
+    lr: @mutable VirtualLiveRangeSummary,
+    frag: LiveRangeFragment
+) -> bool {
+    let n: u64 = lr.fragment_len;
+    match n < PLAN_MAX_FRAGMENTS && frag.start_point <= frag.end_point {
+        true -> {
+            lr.fragments[n] = frag;
+            lr.fragment_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine fragments_overlap(
+    a: LiveRangeFragment,
+    b: LiveRangeFragment
+) -> bool {
+    a.block_id == b.block_id && a.start_point < b.end_point && b.start_point < a.end_point
+}
+
+public machine live_ranges_overlap(
+    a: @VirtualLiveRangeSummary,
+    b: @VirtualLiveRangeSummary
+) -> bool
+    terminates?
+{
+    let alen: u64 = match a.fragment_len <= PLAN_MAX_FRAGMENTS {
+        true -> a.fragment_len,
+        _ -> PLAN_MAX_FRAGMENTS
+    };
+    let blen: u64 = match b.fragment_len <= PLAN_MAX_FRAGMENTS {
+        true -> b.fragment_len,
+        _ -> PLAN_MAX_FRAGMENTS
+    };
+    outer(a, b, 0u64, alen, blen)
+
+    machine outer(
+        a: @VirtualLiveRangeSummary,
+        b: @VirtualLiveRangeSummary,
+        i: u64,
+        alen: u64,
+        blen: u64
+    ) -> bool
+        requires alen <= PLAN_MAX_FRAGMENTS && blen <= PLAN_MAX_FRAGMENTS
+        terminates?
+    {
+        transition i < alen {
+            true -> {
+                transition inner(a.fragments[i], b, 0u64, blen) {
+                    true -> true,
+                    _ -> outer(a, b, i + 1u64, alen, blen)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine inner(
+        af: LiveRangeFragment,
+        b: @VirtualLiveRangeSummary,
+        j: u64,
+        blen: u64
+    ) -> bool
+        requires blen <= PLAN_MAX_FRAGMENTS
+        terminates?
+    {
+        transition j < blen {
+            true -> {
+                transition fragments_overlap(af, b.fragments[j]) {
+                    true -> true,
+                    _ -> inner(af, b, j + 1u64, blen)
+                }
+            },
+            _ -> false
+        }
+    }
+}
