@@ -1,0 +1,317 @@
+// Proof-bearing scalar leaf cohort table, integer policy bridge mapping, and
+// trapping-integer-to-exact primitive dispatch.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/proof_bearing_scalar.rs`.
+
+use canonical_goal.omg as cg;
+
+public const TAG_NONE: u8 = 0u8;
+public const TAG_INTEGER_EXACT_CAST: u8 = 1u8;
+public const TAG_EXACT_SHL: u8 = 2u8;
+public const TAG_EXACT_SHR: u8 = 3u8;
+public const TAG_EXACT_ADD: u8 = 4u8;
+public const TAG_EXACT_SUB: u8 = 5u8;
+public const TAG_EXACT_MUL: u8 = 6u8;
+public const TAG_EXACT_DIV: u8 = 7u8;
+public const TAG_EXACT_REM: u8 = 8u8;
+public const TAG_WRAP_DIV: u8 = 9u8;
+public const TAG_WRAP_REM: u8 = 10u8;
+public const TAG_SAT_DIV: u8 = 11u8;
+public const TAG_SAT_REM: u8 = 12u8;
+
+public const PRIM_NONE: u8 = 0u8;
+public const PRIM_ADD: u8 = 1u8;
+public const PRIM_SUB: u8 = 2u8;
+public const PRIM_MUL: u8 = 3u8;
+public const PRIM_DIV: u8 = 4u8;
+public const PRIM_REM: u8 = 5u8;
+public const PRIM_SHL: u8 = 6u8;
+public const PRIM_SHR: u8 = 7u8;
+
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+
+public const OPERANDS_EXACT_CAST: u8 = 0u8;
+public const OPERANDS_SHIFT: u8 = 1u8;
+public const OPERANDS_BINARY_INT: u8 = 2u8;
+
+public const TRAP_ADD: u8 = 0u8;
+public const TRAP_SUB: u8 = 1u8;
+public const TRAP_MUL: u8 = 2u8;
+public const TRAP_DIV: u8 = 3u8;
+public const TRAP_REM: u8 = 4u8;
+public const TRAP_SHL: u8 = 5u8;
+public const TRAP_SHR: u8 = 6u8;
+public const TRAP_CONVERT: u8 = 7u8;
+
+public data PolicyBinding [copy] {
+    has_binding: bool;
+    primitive: u8;
+    policy: u8;
+}
+
+public data ProofBearingRow [copy] {
+    valid: bool;
+    tag: u8;
+    operands: u8;
+    goal_shape: u8;
+}
+
+// Mirrors `proof_bearing_integer_policy_binding`.
+public machine policy_binding_for_tag(
+    tag: u8
+) -> PolicyBinding {
+    transition (tag == TAG_EXACT_ADD) {
+        true -> PolicyBinding { has_binding: true, primitive: PRIM_ADD, policy: POLICY_EXACT },
+        false -> {
+            transition (tag == TAG_EXACT_SUB) {
+                true -> PolicyBinding { has_binding: true, primitive: PRIM_SUB, policy: POLICY_EXACT },
+                false -> {
+                    transition (tag == TAG_EXACT_MUL) {
+                        true -> PolicyBinding { has_binding: true, primitive: PRIM_MUL, policy: POLICY_EXACT },
+                        false -> {
+                            transition (tag == TAG_EXACT_DIV) {
+                                true -> PolicyBinding { has_binding: true, primitive: PRIM_DIV, policy: POLICY_EXACT },
+                                false -> {
+                                    transition (tag == TAG_WRAP_DIV) {
+                                        true -> PolicyBinding {
+                                                has_binding: true,
+                                                primitive: PRIM_DIV,
+                                                policy: POLICY_WRAPPING
+                                            },
+                                        false -> {
+                                            transition (tag == TAG_SAT_DIV) {
+                                                true -> PolicyBinding {
+                                                        has_binding: true,
+                                                        primitive: PRIM_DIV,
+                                                        policy: POLICY_SATURATING
+                                                    },
+                                                false -> {
+                                                    transition (tag == TAG_EXACT_REM) {
+                                                        true -> PolicyBinding { has_binding: true, primitive: PRIM_REM, policy: POLICY_EXACT },
+                                                        false -> {
+                                                            transition (tag == TAG_WRAP_REM) {
+                                                                true -> PolicyBinding {
+                                                                        has_binding: true,
+                                                                        primitive: PRIM_REM,
+                                                                        policy: POLICY_WRAPPING
+                                                                    },
+                                                                false -> {
+                                                                    transition (tag == TAG_SAT_REM) {
+                                                                        true ->
+                                                                            PolicyBinding {
+                                                                                has_binding: true,
+                                                                                primitive: PRIM_REM,
+                                                                                policy: POLICY_SATURATING
+                                                                            },
+                                                                        false -> {
+                                                                            transition (tag == TAG_EXACT_SHL) {
+                                                                                true ->
+                                                                                    PolicyBinding {
+                                                                                        has_binding: true,
+                                                                                        primitive: PRIM_SHL,
+                                                                                        policy: POLICY_EXACT
+                                                                                    },
+                                                                                false -> {
+                                                                                    transition (tag == TAG_EXACT_SHR) {
+                                                                                        true ->
+                                                                                            PolicyBinding {
+                                                                                                has_binding: true,
+                                                                                                primitive: PRIM_SHR,
+                                                                                                policy: POLICY_EXACT
+                                                                                            },
+                                                                                        false ->
+                                                                                            PolicyBinding {
+                                                                                                has_binding: false,
+                                                                                                primitive: PRIM_NONE,
+                                                                                                policy: POLICY_EXACT
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `catalog_goal_shape`.
+public machine catalog_goal_shape(
+    binding: PolicyBinding
+) -> u8 {
+    transition (!binding.has_binding) {
+        true -> 255u8,
+        false -> {
+            transition ((binding.primitive == PRIM_ADD || binding.primitive == PRIM_SUB || binding.primitive == PRIM_MUL) && binding.policy == POLICY_EXACT) {
+                true -> |cg|::GOAL_EXACT_ARITH,
+                false -> {
+                    transition (binding.primitive == PRIM_DIV || binding.primitive == PRIM_REM) {
+                        true -> {
+                            transition (binding.policy == POLICY_EXACT) {
+                                true -> |cg|::GOAL_EXACT_DIVISION,
+                                false -> |cg|::GOAL_NONZERO_DIVISOR
+                            }
+                        },
+                        false -> {
+                            transition (binding.primitive == PRIM_SHL && binding.policy == POLICY_EXACT) {
+                                true -> |cg|::GOAL_EXACT_SHIFT_LEFT,
+                                false -> {
+                                    transition (binding.primitive == PRIM_SHR && binding.policy == POLICY_EXACT) {
+                                        true -> |cg|::GOAL_EXACT_SHIFT_COUNT,
+                                        false -> 255u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProofBearingScalarSemanticRow::for_tag`.
+public machine row_for_tag(
+    tag: u8
+) -> ProofBearingRow {
+    transition (tag == TAG_INTEGER_EXACT_CAST) {
+        true -> ProofBearingRow {
+                valid: true,
+                tag: tag,
+                operands: OPERANDS_EXACT_CAST,
+                goal_shape: |cg|::GOAL_EXACT_CAST
+            },
+        false -> {
+            transition (tag == TAG_EXACT_SHL) {
+                true -> ProofBearingRow {
+                        valid: true,
+                        tag: tag,
+                        operands: OPERANDS_SHIFT,
+                        goal_shape: |cg|::GOAL_EXACT_SHIFT_LEFT
+                    },
+                false -> {
+                    transition (tag == TAG_EXACT_SHR) {
+                        true -> ProofBearingRow {
+                                valid: true,
+                                tag: tag,
+                                operands: OPERANDS_SHIFT,
+                                goal_shape: |cg|::GOAL_EXACT_SHIFT_COUNT
+                            },
+                        false -> {
+                            transition (tag == TAG_EXACT_ADD || tag == TAG_EXACT_SUB || tag == TAG_EXACT_MUL) {
+                                true -> ProofBearingRow {
+                                        valid: true,
+                                        tag: tag,
+                                        operands: OPERANDS_BINARY_INT,
+                                        goal_shape: |cg|::GOAL_EXACT_ARITH
+                                    },
+                                false -> {
+                                    transition (tag == TAG_EXACT_DIV || tag == TAG_EXACT_REM) {
+                                        true -> ProofBearingRow {
+                                                valid: true,
+                                                tag: tag,
+                                                operands: OPERANDS_BINARY_INT,
+                                                goal_shape: |cg|::GOAL_EXACT_DIVISION
+                                            },
+                                        false -> {
+                                            transition (tag == TAG_WRAP_DIV || tag == TAG_WRAP_REM || tag == TAG_SAT_DIV || tag == TAG_SAT_REM) {
+                                                true ->
+                                                    ProofBearingRow {
+                                                        valid: true,
+                                                        tag: tag,
+                                                        operands: OPERANDS_BINARY_INT,
+                                                        goal_shape: |cg|::GOAL_NONZERO_DIVISOR
+                                                    },
+                                                false -> ProofBearingRow { valid: false, tag: TAG_NONE, operands: 0u8, goal_shape: 0u8 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass cohort validation checking both canonical schema and policy bridge.
+public machine validate_cohort_tag(
+    tag: u8
+) -> bool {
+    let row: ProofBearingRow = row_for_tag(tag);
+    transition (!row.valid) {
+        true -> false,
+        false -> {
+            let binding: PolicyBinding = policy_binding_for_tag(tag);
+            transition (!binding.has_binding) {
+                true -> {
+                    tag == TAG_INTEGER_EXACT_CAST
+                },
+                false -> {
+                    catalog_goal_shape(binding) == row.goal_shape
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `trapping_integer_semantics` exact-counterpart mapping.
+public machine trapping_to_exact_tag(
+    trapping_kind: u8
+) -> u8 {
+    transition (trapping_kind == TRAP_ADD) {
+        true -> TAG_EXACT_ADD,
+        false -> {
+            transition (trapping_kind == TRAP_SUB) {
+                true -> TAG_EXACT_SUB,
+                false -> {
+                    transition (trapping_kind == TRAP_MUL) {
+                        true -> TAG_EXACT_MUL,
+                        false -> {
+                            transition (trapping_kind == TRAP_DIV) {
+                                true -> TAG_EXACT_DIV,
+                                false -> {
+                                    transition (trapping_kind == TRAP_REM) {
+                                        true -> TAG_EXACT_REM,
+                                        false -> {
+                                            transition (trapping_kind == TRAP_SHL) {
+                                                true -> TAG_EXACT_SHL,
+                                                false -> {
+                                                    transition (trapping_kind == TRAP_SHR) {
+                                                        true -> TAG_EXACT_SHR,
+                                                        false -> {
+                                                            transition (trapping_kind == TRAP_CONVERT) {
+                                                                true -> TAG_INTEGER_EXACT_CAST,
+                                                                false -> TAG_NONE
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

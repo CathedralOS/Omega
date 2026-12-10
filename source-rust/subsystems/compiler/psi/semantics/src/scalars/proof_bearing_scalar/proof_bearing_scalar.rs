@@ -222,14 +222,9 @@ pub(crate) fn validate_proof_bearing_scalar_semantic_rows(
                 tag,
             ));
         }
-    }
-    for tag in PROOF_BEARING_SCALAR_TAGS {
-        let Some(binding) = proof_bearing_integer_policy_binding(tag) else {
-            continue;
-        };
-        let row = exact_proof_bearing_scalar_semantic_row_in(tag, rows)?
-            .expect("the catalog-bound tag belongs to the proof-bearing scalar cohort");
-        if catalog_goal_shape(binding) != Some(row.schema.goal) {
+        if let Some(binding) = proof_bearing_integer_policy_binding(tag)
+            && catalog_goal_shape(binding) != Some(row.schema.goal)
+        {
             return Err(OperationSemanticError::ProofBearingScalarSchemaMismatch(
                 tag,
             ));
@@ -251,10 +246,13 @@ fn ensure_canonical_proof_bearing_scalar_rows_valid() -> Result<(), OperationSem
 pub(crate) fn proof_bearing_scalar_semantic_row(
     operation: &OperationKind,
 ) -> Result<Option<ProofBearingScalarSemanticRow>, OperationSemanticError> {
+    let Some(row) =
+        ProofBearingScalarSemanticRow::for_tag(OperationSemanticTag::for_operation(operation))
+    else {
+        return Ok(None);
+    };
     ensure_canonical_proof_bearing_scalar_rows_valid()?;
-    Ok(ProofBearingScalarSemanticRow::for_tag(
-        OperationSemanticTag::for_operation(operation),
-    ))
+    Ok(Some(row))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
