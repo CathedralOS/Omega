@@ -34,7 +34,7 @@ pub(crate) fn check(
     {
         return Err(ProofError::RulePremiseMismatch("integer subtraction order"));
     }
-    (conclusion == &Proposition::LessThan(result.clone(), left.as_ref().clone()))
+    matches!(conclusion, Proposition::LessThan(a, b) if a == result && b == left.as_ref())
         .then_some(())
         .ok_or(ProofError::IntegerOrderConclusionMismatch)
 }

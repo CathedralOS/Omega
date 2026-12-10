@@ -1,5 +1,6 @@
 use admission_and_classicality.omg as bd;
 use open_terms_and_order.omg as ot;
+use equality_and_order_rules.omg as eo;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -238,4 +239,172 @@ public machine test_subtract_antitone_rules()
     };
     require_true(|ot|::check_subtract_antitone_exact(ex_small, ex_large, sub_lt, conc_lt) == |ot|::ANTITONE_OK);
     require_true(|ot|::check_subtract_antitone_exact(ex_small, ex_large, sub_lt, conc_le) == |ot|::ANTITONE_ERR_CONCLUSION_MISMATCH);
+}
+
+public machine test_equality_and_order_proof_rules()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let eq_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 20u32
+    };
+    let eq_ba: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 10u32
+    };
+    let eq_bc: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 30u32
+    };
+    let eq_ac: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 30u32
+    };
+    require_true(|eo|::check_equality_symmetry(eq_ab, eq_ba) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_equality_symmetry(eq_ab, eq_ab) == |eo|::RULE_ERR_CONCLUSION_MISMATCH);
+    require_true(|eo|::check_equality_transitivity(eq_ab, eq_bc, eq_ac) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_equality_transitivity(eq_ab, eq_ab, eq_ac) == |eo|::RULE_ERR_MIDDLE_MISMATCH);
+
+    // Math equality transitivity canonicalizes endpoint order (lo <= hi).
+    let meq_30_20: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_MATH_EQUAL,
+        carrier_id: 0u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 30u32,
+        right: 20u32
+    };
+    let meq_20_10: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_MATH_EQUAL,
+        carrier_id: 0u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 10u32
+    };
+    let meq_10_30: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_MATH_EQUAL,
+        carrier_id: 0u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 30u32
+    };
+    require_true(|eo|::check_equality_transitivity(meq_30_20, meq_20_10, meq_10_30) == |eo|::RULE_CHECK_OK);
+
+    // Weakening, <= transitivity, strict transitivity, endpoint substitution, and antisymmetry.
+    let lt_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LT,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 20u32
+    };
+    let le_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 20u32
+    };
+    let le_bc: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 30u32
+    };
+    let le_ac: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 30u32
+    };
+    let lt_ac: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LT,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 30u32
+    };
+    let le_ba: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 10u32
+    };
+
+    require_true(|eo|::check_order_weakening(lt_ab, le_ab) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_le_transitivity(le_ab, le_bc, le_ac) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_strict_order_transitivity(lt_ab, le_bc, lt_ac) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_strict_order_transitivity(le_ab, le_bc, lt_ac) == |eo|::RULE_ERR_PREMISE_MISMATCH);
+    require_true(|eo|::check_endpoint_substitution(lt_ab, eq_bc, 1u8, lt_ac) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_endpoint_substitution(lt_ab, eq_bc, 0u8, lt_ac) == |eo|::RULE_ERR_UNCHANGED_ENDPOINT_MISMATCH);
+    require_true(|eo|::check_order_antisymmetry(le_ab, le_ba, eq_ab) == |eo|::RULE_CHECK_OK);
+
+    // Address carriers are rejected by scalar antisymmetry.
+    let addr_le_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 2u32,
+        is_integer_carrier: true,
+        is_address_carrier: true,
+        left: 10u32,
+        right: 20u32
+    };
+    let addr_le_ba: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LE,
+        carrier_id: 2u32,
+        is_integer_carrier: true,
+        is_address_carrier: true,
+        left: 20u32,
+        right: 10u32
+    };
+    require_true(|eo|::check_order_antisymmetry(addr_le_ab, addr_le_ba, eq_ab) == |eo|::RULE_ERR_PREMISE_MISMATCH);
+
+    // Exact add & subtract order rules.
+    let lt_10_20: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LT,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 10u32,
+        right: 20u32
+    };
+    let lt_20_10: |eo|::BinaryRelation = |eo|::BinaryRelation {
+        kind: |eo|::PROP_LT,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 20u32,
+        right: 10u32
+    };
+    require_true(|eo|::check_exact_add_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_10_20) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_exact_subtract_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_20_10) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_exact_subtract_order(true, 1u32, 20u32, 10u32, 5u32, true, 1u32, 5u32, lt_10_20) == |eo|::RULE_ERR_CONCLUSION_MISMATCH);
 }

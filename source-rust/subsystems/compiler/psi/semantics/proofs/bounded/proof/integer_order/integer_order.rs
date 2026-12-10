@@ -57,9 +57,16 @@ pub(crate) fn order_weakening(
             if matches!(left.scalar_type(), ScalarType::Integer(_))
                 && left.scalar_type() == right.scalar_type() =>
         {
+            if matches!(conclusion, Proposition::LessOrEqual(a, b) if a == left && b == right) {
+                return Ok(());
+            }
             Proposition::LessOrEqual(left.clone(), right.clone())
         }
         Proposition::IntegerMathLessThan(left, right) => {
+            if matches!(conclusion, Proposition::IntegerMathLessOrEqual(a, b) if a == left && b == right)
+            {
+                return Ok(());
+            }
             Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
         }
         _ => return Err(ProofError::RulePremiseMismatch("integer order weakening")),
@@ -90,6 +97,9 @@ pub(crate) fn less_or_equal_transitivity(
             if first_middle != second_middle {
                 return Err(ProofError::IntegerOrderMiddleMismatch);
             }
+            if matches!(conclusion, Proposition::LessOrEqual(a, b) if a == left && b == right) {
+                return Ok(());
+            }
             let composed = Proposition::LessOrEqual(left.clone(), right.clone());
             if !propositions_match_under_integer_math_normalization(&composed, conclusion) {
                 return Err(ProofError::IntegerOrderConclusionMismatch);
@@ -103,7 +113,7 @@ pub(crate) fn less_or_equal_transitivity(
             if first_middle != second_middle {
                 return Err(ProofError::IntegerOrderMiddleMismatch);
             }
-            (conclusion == &Proposition::IntegerMathLessOrEqual(left.clone(), right.clone()))
+            matches!(conclusion, Proposition::IntegerMathLessOrEqual(a, b) if a == left && b == right)
                 .then_some(())
                 .ok_or(ProofError::IntegerOrderConclusionMismatch)
         }

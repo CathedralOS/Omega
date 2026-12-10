@@ -12,7 +12,7 @@ pub(super) fn check_equality_symmetry(
     let Proposition::Equal(left, right) = &equality.conclusion else {
         return Err(ProofError::RulePremiseMismatch("equality symmetry"));
     };
-    (proof.conclusion == Proposition::Equal(right.clone(), left.clone()))
+    matches!(&proof.conclusion, Proposition::Equal(a, b) if a == right && b == left)
         .then_some(())
         .ok_or(ProofError::EqualityConclusionMismatch)
 }
@@ -224,6 +224,9 @@ pub(crate) fn equality_transitivity_relation(
             if first_middle != second_middle {
                 return Err(ProofError::EqualityMiddleMismatch);
             }
+            if matches!(conclusion, Proposition::Equal(a, b) if a == left && b == right) {
+                return Ok(());
+            }
             let composed = Proposition::Equal(left.clone(), right.clone());
             if !propositions_match_under_integer_math_normalization(&composed, conclusion) {
                 return Err(ProofError::EqualityConclusionMismatch);
@@ -237,12 +240,12 @@ pub(crate) fn equality_transitivity_relation(
             if first_middle != second_middle {
                 return Err(ProofError::EqualityMiddleMismatch);
             }
-            let mut left = left.clone();
-            let mut right = right.clone();
-            if left > right {
-                std::mem::swap(&mut left, &mut right);
-            }
-            (conclusion == &Proposition::IntegerMathEqual(left, right))
+            let (lo, hi) = if left > right {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            matches!(conclusion, Proposition::IntegerMathEqual(a, b) if a == lo && b == hi)
                 .then_some(())
                 .ok_or(ProofError::EqualityConclusionMismatch)
         }

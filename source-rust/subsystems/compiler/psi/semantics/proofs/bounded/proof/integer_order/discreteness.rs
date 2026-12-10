@@ -9,10 +9,13 @@ pub(crate) fn check(relation: &Proposition, conclusion: &Proposition) -> Result<
     // `value < limit` keeps `value + 1` at most `limit`.
     if let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, one), right) = conclusion
     {
-        let lifted = super::integer_math_normalization::lift_fixed_integer_relation(relation);
+        let lifted;
         let Some(Proposition::IntegerMathLessThan(strict_left, strict_right)) = (match relation {
             Proposition::IntegerMathLessThan(..) => Some(relation),
-            _ => lifted.as_ref(),
+            _ => {
+                lifted = super::integer_math_normalization::lift_fixed_integer_relation(relation);
+                lifted.as_ref()
+            }
         }) else {
             return Err(ProofError::RulePremiseMismatch(
                 "integer order discreteness",
