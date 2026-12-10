@@ -56,6 +56,10 @@ impl AliasIndex {
     }
 
     fn insert_indirect(&mut self, location: &DescriptorLocation) {
+        if self.indirect.last().is_none_or(|last| last < location) {
+            Arc::make_mut(&mut self.indirect).push(location.clone());
+            return;
+        }
         if let Err(pos) = self.indirect.binary_search(location) {
             Arc::make_mut(&mut self.indirect).insert(pos, location.clone());
         }
@@ -523,6 +527,14 @@ impl Slots {
     }
 
     fn record_unknown_projected(&mut self, root: PlaceId) {
+        if self
+            .unknown_projected_roots
+            .last()
+            .is_none_or(|last| *last < root)
+        {
+            Arc::make_mut(&mut self.unknown_projected_roots).push(root);
+            return;
+        }
         if let Err(pos) = self.unknown_projected_roots.binary_search(&root) {
             Arc::make_mut(&mut self.unknown_projected_roots).insert(pos, root);
         }
@@ -664,8 +676,10 @@ impl Slots {
         } else {
             self.keys().collect()
         };
-        candidates.sort_unstable();
-        candidates.dedup();
+        if candidates.len() > 1 {
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
         candidates
             .into_iter()
             .filter_map(|key| {
@@ -682,14 +696,16 @@ impl Slots {
     }
 
     pub(super) fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
-        let mut prefix = location.clone();
-        while !prefix.path.is_empty() {
-            if self.get(&prefix) == Some(&None) {
-                return true;
-            }
-            prefix.path.pop();
+        if location.path.is_empty() || !self.may_have_unknown_projected(location.root) {
+            return false;
         }
-        false
+        let Some(page) = self.values.page_data_for_root(location.root) else {
+            return false;
+        };
+        (1..=location.path.len()).any(|len| {
+            page.get_by_parts(location.root, &location.path[..len])
+                .is_some_and(|value| value.is_none())
+        })
     }
 
     pub(in crate::descriptors::replay) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
@@ -915,10 +931,22 @@ pub(crate) struct StorageFrame {
 }
 
 impl StorageFrame {
+    pub(super) fn unknown_writes() -> Arc<Option<Vec<StorageWriteTarget>>> {
+        static UNKNOWN: std::sync::OnceLock<Arc<Option<Vec<StorageWriteTarget>>>> =
+            std::sync::OnceLock::new();
+        Arc::clone(UNKNOWN.get_or_init(|| Arc::new(None)))
+    }
+
+    pub(super) fn unknown_accesses() -> Arc<Option<Vec<(DescriptorPosition, usize)>>> {
+        static UNKNOWN: std::sync::OnceLock<Arc<Option<Vec<(DescriptorPosition, usize)>>>> =
+            std::sync::OnceLock::new();
+        Arc::clone(UNKNOWN.get_or_init(|| Arc::new(None)))
+    }
+
     pub(crate) fn unknown() -> Self {
         Self {
-            writes: Some(Arc::new(None)),
-            accesses: Some(Arc::new(None)),
+            writes: Some(Self::unknown_writes()),
+            accesses: Some(Self::unknown_accesses()),
         }
     }
 }

@@ -1,0 +1,114 @@
+// 1:1 Omega port of write-frame origin classification, provider write-effect
+// checks, fixed/argument write classification, and SCC cycle-safe publication
+// from `descriptors/replay/engine/write_frames.rs`.
+// Origin kind: 0 = Provider, 1 = Argument/Invocation/AccessFormation/IncomingContents, 2 = Other.
+public machine is_extent_access_view_origin(
+    origin_kind: u64,
+    provider_is_access_view: bool,
+    projection_is_resident_extent_view: bool
+) -> bool {
+    transition (origin_kind == 0u64) {
+        true -> provider_is_access_view,
+        false -> {
+            transition (origin_kind == 1u64) {
+                true -> projection_is_resident_extent_view,
+                false -> false
+            }
+        }
+    }
+}
+
+// ProviderWriteEffect: 0 = None, 1 = AccessViewWrite, 2 = CheckedProvider, 3 = Opaque.
+public machine provider_call_has_no_descriptor_writes(
+    write_effect: u64,
+    arg0_is_access_view_provider: bool
+) -> bool {
+    transition (write_effect == 0u64) {
+        true -> true,
+        false -> {
+            transition (write_effect == 1u64) {
+                true -> arg0_is_access_view_provider,
+                false -> false
+            }
+        }
+    }
+}
+
+// Place definition kind:
+// 0 = Local, 1 = OwnedParam, 2 = BorrowParam, 3 = OwnedArrival, 4 = BorrowArrival, 5 = Literal.
+// Fixed write classification result: 0 = Opaque(bail), 1 = Drop(private), 2 = Keep.
+public machine classify_fixed_write(
+    is_unlocated: bool,
+    is_native_address: bool,
+    place_def: u64,
+    all_steps_inline: bool
+) -> u64 {
+    transition (is_unlocated) {
+        true -> 0u64,
+        false -> {
+            transition (is_native_address) {
+                true -> 2u64,
+                false -> {
+                    transition (place_def == 0u64) {
+                        true -> 1u64,
+                        false -> {
+                            transition ((place_def == 1u64 || place_def == 3u64) && all_steps_inline) {
+                                true -> 1u64,
+                                false -> {
+                                    transition (place_def == 1u64 || place_def == 2u64) {
+                                        true -> 2u64,
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Argument location classification mirroring `classify_arg_location`:
+// Result: 0 = None(private), 1 = ExactStorage, 2 = WholeStorage, 3 = Opaque.
+public machine classify_arg_location(
+    place_def: u64,
+    all_steps_inline: bool,
+    tip_contains_reference: bool,
+    force_whole: bool,
+    all_segments_are_fields: bool
+) -> u64 {
+    transition (place_def == 0u64) {
+        true -> 0u64,
+        false -> {
+            transition (place_def == 1u64) {
+                true -> {
+                    transition (all_steps_inline && !tip_contains_reference) {
+                        true -> 0u64,
+                        false -> 3u64
+                    }
+                },
+                false -> {
+                    transition (place_def == 2u64) {
+                        false -> 3u64,
+                        true -> {
+                            transition (!force_whole && all_segments_are_fields) {
+                                true -> 1u64,
+                                false -> 2u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_precise_write_frame_inner` SCC publication safety rule:
+// publish to shared `ModuleSummaries` only when every cycle stayed at or below `my_depth`.
+public machine precise_write_frame_publishable(
+    min_cycle_depth: u64,
+    my_depth: u64
+) -> bool {
+    min_cycle_depth >= my_depth
+}
