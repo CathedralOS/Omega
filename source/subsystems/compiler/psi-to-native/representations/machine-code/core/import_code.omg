@@ -1,0 +1,276 @@
+// Encoded import bodies and atomic target/resolver/identity composition.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/encoding/import_code.rs` 1:1.
+
+use layout.omg as lay;
+
+// ImportOperandKind tags.
+public const IMP_OP_X86_REL32: u8 = 0u8;
+public const IMP_OP_X86_SIGNED_ORDINAL32: u8 = 1u8;
+public const IMP_OP_AARCH64_PAGE21: u8 = 2u8;
+public const IMP_OP_AARCH64_PAGE_OFFSET12: u8 = 3u8;
+
+// ImportOperandTarget tags.
+public const IMP_TGT_BINDING_SLOT: u8 = 0u8;
+public const IMP_TGT_LOADER_CONTEXT: u8 = 1u8;
+public const IMP_TGT_LOADER_RESOLVER: u8 = 2u8;
+public const IMP_TGT_RESOLVER_ENTRY: u8 = 3u8;
+public const IMP_TGT_BINDING_ORDINAL: u8 = 4u8;
+
+// EncodedImportProgram::join status codes.
+public const JOIN_OK: u8 = 0u8;
+public const JOIN_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const JOIN_ERR_RESOLVER_MISMATCH: u8 = 2u8;
+public const JOIN_ERR_BODY_CONFLICT: u8 = 3u8;
+public const JOIN_ERR_CAPACITY: u8 = 4u8;
+
+public data ImportOperand [copy] {
+    offset: u64;
+    kind: u8;
+    scale: u8;
+    target: u8;
+}
+
+public data EncodedImportRow [copy] {
+    identity_digest: [u8; 32];
+    body_digest: [u8; 32];
+    local_stack_bytes: u64;
+}
+
+public data ImportJoinResult [copy] {
+    status: u8;
+    new_len: u64;
+    has_resolver: bool;
+    resolver_digest: [u8; 32];
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine import_row_eq(
+    a: @EncodedImportRow,
+    b: @EncodedImportRow
+) -> bool
+    terminates?
+{
+    a.local_stack_bytes == b.local_stack_bytes && digest32_eq(@a.identity_digest, @b.identity_digest) && digest32_eq(@a.body_digest, @b.body_digest)
+}
+
+// Mirrors `EncodedImportProgram::body`: returns the unique matching import body,
+// failing closed if zero or more than one row matches `identity_digest`.
+public machine import_program_find_unique_body(
+    imports: @[EncodedImportRow],
+    identity_digest: @[u8; 32]
+) -> |lay|::OptIndex
+    terminates?
+{
+    scan(imports, identity_digest, 0u64, false, 0u64)
+
+    machine scan(
+        imports: @[EncodedImportRow],
+        identity_digest: @[u8; 32],
+        i: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> |lay|::OptIndex
+        requires i <= imports.length
+        terminates?
+    {
+        transition i < imports.length {
+            true ->
+                match digest32_eq(@imports[i].identity_digest, identity_digest) {
+                    true ->
+                        match found_one {
+                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            _ -> scan(imports, identity_digest, i + 1u64, true, i)
+                        },
+                    _ -> scan(imports, identity_digest, i + 1u64, found_one, found_idx)
+                },
+            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+        }
+    }
+}
+
+machine find_first_identity(
+    imports: @[EncodedImportRow],
+    identity_digest: @[u8; 32]
+) -> |lay|::OptIndex
+    terminates?
+{
+    walk(imports, identity_digest, 0u64)
+
+    machine walk(
+        imports: @[EncodedImportRow],
+        identity_digest: @[u8; 32],
+        i: u64
+    ) -> |lay|::OptIndex
+        requires i <= imports.length
+        terminates?
+    {
+        transition i < imports.length {
+            true ->
+                match digest32_eq(@imports[i].identity_digest, identity_digest) {
+                    true -> |lay|::OptIndex { found: true, index: i },
+                    _ -> walk(imports, identity_digest, i + 1u64)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `EncodedImportProgram::join`: validates target, resolver, and body
+// agreement across all incoming entries before appending unique rows atomically.
+public machine import_program_join(
+    target_a: u32,
+    has_res_a: bool,
+    res_a: [u8; 32],
+    imports_a: @mutable [EncodedImportRow],
+    len_a: u64,
+    target_b: u32,
+    has_res_b: bool,
+    res_b: [u8; 32],
+    imports_b: @[EncodedImportRow]
+) -> ImportJoinResult
+    requires len_a <= imports_a.length
+    terminates?
+{
+    match target_a != target_b {
+        true -> ImportJoinResult {
+                status: JOIN_ERR_TARGET_MISMATCH,
+                new_len: len_a,
+                has_resolver: has_res_a,
+                resolver_digest: res_a
+            },
+        _ ->
+            match has_res_a && has_res_b && !digest32_eq(@res_a, @res_b) {
+                true -> ImportJoinResult {
+                        status: JOIN_ERR_RESOLVER_MISMATCH,
+                        new_len: len_a,
+                        has_resolver: has_res_a,
+                        resolver_digest: res_a
+                    },
+                _ -> {
+                    let final_has_res: bool = has_res_a || has_res_b;
+                    let final_res: [u8; 32] = match has_res_a {
+                        true -> res_a,
+                        _ -> res_b
+                    };
+                    match validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64) {
+                        conflict_or_count -> {
+                            match conflict_or_count.found {
+                                false -> ImportJoinResult {
+                                        status: JOIN_ERR_BODY_CONFLICT,
+                                        new_len: len_a,
+                                        has_resolver: has_res_a,
+                                        resolver_digest: res_a
+                                    },
+                                true ->
+                                    match conflict_or_count.index > imports_a.length - len_a {
+                                        true -> ImportJoinResult {
+                                                status: JOIN_ERR_CAPACITY,
+                                                new_len: len_a,
+                                                has_resolver: has_res_a,
+                                                resolver_digest: res_a
+                                            },
+                                        _ -> {
+                                            let final_len: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
+                                            ImportJoinResult {
+                                                status: JOIN_OK,
+                                                new_len: final_len,
+                                                has_resolver: final_has_res,
+                                                resolver_digest: final_res
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    // Returns found=false on body conflict, or found=true with index=count of new unique rows.
+    machine validate_and_count(
+        existing: @[EncodedImportRow],
+        incoming: @[EncodedImportRow],
+        i: u64,
+        new_count: u64
+    ) -> |lay|::OptIndex
+        requires i <= incoming.length
+        requires new_count <= i
+        terminates?
+    {
+        transition i < incoming.length {
+            true -> {
+                let hit: |lay|::OptIndex = find_first_identity(existing, @incoming[i].identity_digest);
+                match hit.found && hit.index < existing.length {
+                    true ->
+                        match import_row_eq(@existing[hit.index], @incoming[i]) {
+                            true -> validate_and_count(existing, incoming, i + 1u64, new_count),
+                            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                        },
+                    _ -> {
+                        let dup_in_prefix: |lay|::OptIndex = find_first_identity(@incoming[0u64..i], @incoming[i].identity_digest);
+                        match dup_in_prefix.found {
+                            true -> validate_and_count(existing, incoming, i + 1u64, new_count),
+                            _ -> validate_and_count(existing, incoming, i + 1u64, new_count + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> |lay|::OptIndex { found: true, index: new_count }
+        }
+    }
+
+    machine append_unique(
+        dst: @mutable [EncodedImportRow],
+        cur_len: u64,
+        incoming: @[EncodedImportRow],
+        i: u64
+    ) -> u64
+        requires cur_len <= dst.length
+        requires i <= incoming.length
+        terminates?
+    {
+        transition i < incoming.length {
+            true -> {
+                let hit: |lay|::OptIndex = find_first_identity(@dst[0u64..cur_len], @incoming[i].identity_digest);
+                match hit.found {
+                    true -> append_unique(dst, cur_len, incoming, i + 1u64),
+                    _ ->
+                        match cur_len < dst.length {
+                            true -> {
+                                dst[cur_len] = incoming[i];
+                                append_unique(dst, cur_len + 1u64, incoming, i + 1u64)
+                            },
+                            _ -> cur_len
+                        }
+                }
+            },
+            _ -> cur_len
+        }
+    }
+}

@@ -87,27 +87,35 @@ impl EncodedImportProgram {
         {
             return Err("encoded import resolver bodies disagree");
         }
-        for entry in &other.imports {
+        if other.imports.is_empty() {
+            if self.resolver.is_none() {
+                self.resolver = other.resolver.clone();
+            }
+            return Ok(());
+        }
+        let mut to_append = Vec::new();
+        for (index, entry) in other.imports.iter().enumerate() {
             if let Some(existing) = self
                 .imports
                 .iter()
                 .find(|existing| existing.identity == entry.identity)
-                && existing != entry
             {
-                return Err("one import identity has different encoded bodies");
+                if existing != entry {
+                    return Err("one import identity has different encoded bodies");
+                }
+            } else if !to_append
+                .iter()
+                .any(|&seen: &usize| other.imports[seen].identity == entry.identity)
+            {
+                to_append.push(index);
             }
         }
         if self.resolver.is_none() {
             self.resolver = other.resolver.clone();
         }
-        for entry in &other.imports {
-            if !self
-                .imports
-                .iter()
-                .any(|existing| existing.identity == entry.identity)
-            {
-                self.imports.push(entry.clone());
-            }
+        self.imports.reserve(to_append.len());
+        for index in to_append {
+            self.imports.push(other.imports[index].clone());
         }
         Ok(())
     }
@@ -120,4 +128,61 @@ pub struct EncodedBodyBindings {
     pub private_references: Arc<[function_identity::MachineFunctionIdentity]>,
     pub imports: Arc<EncodedImportProgram>,
     pub windows_internet: Option<Arc<crate::WindowsInternetProviderCode>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::StateEffectsEvidence;
+    use target::{ForeignLocatorCandidate, TargetProfile, normalize_foreign_locator};
+
+    fn sample_import(export: &[u8], byte: u8) -> EncodedImport {
+        let locator = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"kernel32.dll".to_vec(),
+                export: export.to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .unwrap();
+        EncodedImport {
+            identity: locator.into(),
+            body: EncodedImportBody {
+                resources: ImportBodyResources {
+                    effects: StateEffectsEvidence::empty(),
+                    local_stack_bytes: 0,
+                },
+                bytes: vec![byte],
+                operands: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn import_program_join_merges_unique_and_is_atomic_on_conflict() {
+        let a = sample_import(b"CreateFileA", 1);
+        let b = sample_import(b"WriteFile", 2);
+        let b_conflict = sample_import(b"WriteFile", 9);
+
+        let mut left = EncodedImportProgram::empty(NativeTarget::windows_x64());
+        left.imports.push(a.clone());
+
+        let mut right = EncodedImportProgram::empty(NativeTarget::windows_x64());
+        right.imports.push(a.clone());
+        right.imports.push(b.clone());
+        right.imports.push(b.clone());
+
+        assert!(left.join(&right).is_ok());
+        assert_eq!(left.imports.len(), 2);
+        assert_eq!(left.body(&a.identity), Some(&a.body));
+        assert_eq!(left.body(&b.identity), Some(&b.body));
+
+        let c = sample_import(b"CloseHandle", 3);
+        let mut conflicting = EncodedImportProgram::empty(NativeTarget::windows_x64());
+        conflicting.imports.push(c);
+        conflicting.imports.push(b_conflict);
+        assert!(left.join(&conflicting).is_err());
+        // Must remain unchanged on error.
+        assert_eq!(left.imports.len(), 2);
+    }
 }

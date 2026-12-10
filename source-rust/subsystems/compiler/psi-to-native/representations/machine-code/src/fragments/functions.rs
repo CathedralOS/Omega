@@ -19,6 +19,12 @@ impl FunctionFragment {
         &self,
         instruction: SelectedInstructionId,
     ) -> Option<&FunctionFragmentInstructionSpan> {
+        if self.blocks.len() == 1
+            && let Some(span) = self.blocks[0].instructions.get(instruction.0 as usize)
+            && span.instruction == instruction
+        {
+            return Some(span);
+        }
         self.instructions()
             .find(|span| span.instruction == instruction)
     }

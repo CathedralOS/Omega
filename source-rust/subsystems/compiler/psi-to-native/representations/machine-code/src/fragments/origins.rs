@@ -43,6 +43,11 @@ pub struct FragmentFunctionOrigin {
 }
 impl FragmentFunctionOrigin {
     pub fn block(&self, id: SelectedBlockId) -> Option<&FragmentBlockOrigin> {
+        if let Some(block) = self.blocks.get(id.0 as usize)
+            && block.id == id
+        {
+            return Some(block);
+        }
         self.blocks.iter().find(|b| b.id == id)
     }
 }
