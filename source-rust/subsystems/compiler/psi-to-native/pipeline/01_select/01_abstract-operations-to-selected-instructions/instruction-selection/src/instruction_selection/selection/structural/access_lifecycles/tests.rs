@@ -27,6 +27,7 @@ pub(crate) fn with_builder(
         execution: None,
         publication: Default::default(),
         borrowed_storage_layouts: Default::default(),
+        proved_value_ranges: Default::default(),
         psi: TerminalPsiIdentity {
             vocabulary_marker: VocabularyMarker::CURRENT,
             program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),

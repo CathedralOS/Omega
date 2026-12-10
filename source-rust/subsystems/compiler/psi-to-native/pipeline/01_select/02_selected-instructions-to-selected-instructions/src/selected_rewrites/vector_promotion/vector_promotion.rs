@@ -103,6 +103,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
+                    None,
                 )?;
             }
             Ok(())
@@ -117,6 +118,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
+                    None,
                 )?;
             }
         }
@@ -124,9 +126,19 @@ pub(crate) fn promote_packed_functions(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn promote_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), StructuralRewriteError> {
+    let empty = operation_evidence::value_ranges::ProvedValueRanges::empty();
+    promote_and_simplify_with_ranges(functions, environment, &empty)
+}
+
+pub(crate) fn promote_and_simplify_with_ranges(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+    proved_value_ranges: &operation_evidence::value_ranges::ProvedValueRanges,
 ) -> Result<(), StructuralRewriteError> {
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
@@ -140,32 +152,16 @@ pub(crate) fn promote_and_simplify(
     }
     let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
     let gpr64_class = copy_row.operands[0].class;
-
+    let run = |function: &mut SelectedFunction| {
+        let ranges = proved_value_ranges.machine(function.machine);
+        promote_function(function, environment, &keys, &packed_keys, vec128_class, gpr64_class, ranges)
+    };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
-        functions.par_iter_mut().try_for_each(|function| {
-            promote_function(
-                function,
-                environment,
-                &keys,
-                &packed_keys,
-                vec128_class,
-                gpr64_class,
-            )
-        })?;
+        functions.par_iter_mut().try_for_each(run)
     } else {
-        for function in functions.iter_mut() {
-            promote_function(
-                function,
-                environment,
-                &keys,
-                &packed_keys,
-                vec128_class,
-                gpr64_class,
-            )?;
-        }
+        functions.iter_mut().try_for_each(run)
     }
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1316,6 +1312,7 @@ fn promote_function(
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
+    proved_value_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
 ) -> Result<(), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok(());
@@ -2385,14 +2382,21 @@ fn promote_function(
         post_addr_mem_remap.entry(old_id).or_default().push(entry);
         post_fold = true;
     }
+    let pre_ext_multi_def = collect_multi_def_vregs(function);
+    let elided_ext = cleanup::eliminate_redundant_extensions(
+        function,
+        environment,
+        keys,
+        &pre_ext_multi_def,
+        proved_value_ranges,
+    );
+    post_fold |= elided_ext;
     if post_fold {
-        let post_fold_multi_def = collect_multi_def_vregs(function);
-        cleanup::eliminate_redundant_sign_extends(
-            function,
-            environment,
-            keys,
-            &post_fold_multi_def,
-        );
+        let post_fold_multi_def = if elided_ext {
+            collect_multi_def_vregs(function)
+        } else {
+            pre_ext_multi_def
+        };
         let empty_non_escaping = HashSet::new();
         let empty_edge_reads = HashMap::new();
         dce_and_copy_prop(
@@ -2520,6 +2524,7 @@ pub(crate) fn normalize_baseline_addressing(
     };
     let allow_address_offset_fold =
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
+    let proved_value_ranges = program.plan.contracts.proved_value_ranges().clone();
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let mut any_changed = false;
     for function in &mut functions {
@@ -2607,6 +2612,14 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
             if address_cse::cse_same_block_address_offsets_and_immediates(function) {
+                prune_dead_metadata(function);
+                renumber_function(function);
+                any_changed = true;
+            }
+            let ext_multi_def = collect_multi_def_vregs(function);
+            if cleanup::eliminate_redundant_extensions(function, environment, &keys, &ext_multi_def, proved_value_ranges.machine(function.machine)) {
+                run_baseline_dce(function);
+                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
                 prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;

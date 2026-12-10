@@ -216,6 +216,7 @@ pub fn prepare_execution_plan(
         function_abis: function_abis(target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
+        proved_value_ranges: target.proved_value_ranges.clone(),
     };
     legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
         .map_err(|reason| LegalizationError::CallableValueProvenance { reason })

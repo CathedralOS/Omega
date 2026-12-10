@@ -1333,6 +1333,7 @@ mod tests {
             native_callback_arguments: Vec::new(),
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
+            proved_value_ranges: Default::default(),
         };
         let geometry =
             crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();

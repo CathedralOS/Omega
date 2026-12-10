@@ -47,6 +47,7 @@ pub fn plan(
         provider_candidates: Vec::new(),
         callables: Default::default(),
         identities: names.build(),
+        proved_value_ranges: Default::default(),
         functions: vec![function],
     }
 }
@@ -168,6 +169,7 @@ pub fn target_plan(
         .collect();
     TargetOperationPlan {
         publication: crate::preparation::capture_source_publication(plan).unwrap(),
+        proved_value_ranges: plan.proved_value_ranges.clone(),
         psi: plan.psi,
         target: HOST(),
         profile: None,

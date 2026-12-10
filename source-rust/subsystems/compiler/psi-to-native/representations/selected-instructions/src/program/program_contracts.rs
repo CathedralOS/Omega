@@ -19,6 +19,7 @@ pub struct SelectedProgramContracts {
     publication: target_vocabulary::NativePublicationFacts,
     execution: Option<target_vocabulary::NativeExecutionFacts>,
     allow_opportunistic_vector_registers: bool,
+    proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     metadata_identity: [u8; 32],
 }
 
@@ -106,8 +107,21 @@ impl SelectedProgramContracts {
             publication,
             execution,
             allow_opportunistic_vector_registers: true,
+            proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             metadata_identity: digest.finish(),
         })
+    }
+
+    pub fn with_proved_value_ranges(
+        mut self,
+        proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    ) -> Self {
+        self.proved_value_ranges = proved_value_ranges;
+        self
+    }
+
+    pub const fn proved_value_ranges(&self) -> &operation_evidence::value_ranges::ProvedValueRanges {
+        &self.proved_value_ranges
     }
 
     pub const fn with_opportunistic_vector_registers(mut self, allowed: bool) -> Self {
