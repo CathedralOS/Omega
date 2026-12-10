@@ -1394,7 +1394,7 @@ impl TermArena {
     }
 
     #[inline]
-    pub(super) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
+    pub(crate) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
         self.binding_summary(term).map(|(required, _)| required)
     }
 
@@ -1422,7 +1422,11 @@ impl TermArena {
                 continue;
             }
             for (child, binders) in node.subterms().iter().rev() {
-                if let Some(nested) = index.checked_add(binders) {
+                if let Some(nested) = index.checked_add(binders)
+                    && !self
+                        .required_bindings(child)
+                        .is_some_and(|required| required <= nested)
+                {
                     pending.push((child, nested));
                 }
             }

@@ -1,0 +1,109 @@
+// Pure Omega port of mathematical-kernel IEEE-754 meaning carrier, order-key
+// projection, and comparison operators.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs`
+
+public data IeeeMeaning [copy] {
+    // 0 = NaN, 1 = NegInf, 2 = PosInf, 3 = NegZero, 4 = Finite(payload)
+    tag: u8;
+    payload: i64;
+}
+
+public data IeeeOrderVal [copy] {
+    // 0 = ONaN, 1 = ONegInf, 2 = OPosInf, 3 = OFinite(payload)
+    tag: u8;
+    payload: i64;
+}
+
+// Project IeeeMeaning onto its comparison order key (mapping NegZero -> OFinite(0)).
+public machine ieee_to_ord(
+    x: IeeeMeaning
+) -> IeeeOrderVal {
+    match x.tag {
+        0u8 -> IeeeOrderVal { tag: 0u8, payload: 0i64 },
+        1u8 -> IeeeOrderVal { tag: 1u8, payload: 0i64 },
+        2u8 -> IeeeOrderVal { tag: 2u8, payload: 0i64 },
+        3u8 -> IeeeOrderVal { tag: 3u8, payload: 0i64 },
+        4u8 -> IeeeOrderVal { tag: 3u8, payload: x.payload },
+        _ -> IeeeOrderVal { tag: 0u8, payload: 0i64 }
+    }
+}
+
+public machine ord_eq(
+    a: IeeeOrderVal,
+    b: IeeeOrderVal
+) -> bool {
+    match a.tag == 0u8 || b.tag == 0u8 {
+        true -> false,
+        false ->
+            match a.tag == b.tag {
+                false -> false,
+                true ->
+                    match a.tag == 3u8 {
+                        true -> a.payload == b.payload,
+                        false -> true
+                    }
+            }
+    }
+}
+
+public machine ord_lt(
+    a: IeeeOrderVal,
+    b: IeeeOrderVal
+) -> bool {
+    match a.tag == 0u8 || b.tag == 0u8 {
+        true -> false,
+        false ->
+            match a.tag {
+                1u8 -> b.tag == 3u8 || b.tag == 2u8,
+                3u8 ->
+                    match b.tag {
+                        2u8 -> true,
+                        3u8 -> a.payload < b.payload,
+                        _ -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+public machine ord_le(
+    a: IeeeOrderVal,
+    b: IeeeOrderVal
+) -> bool {
+    match a.tag == 0u8 || b.tag == 0u8 {
+        true -> false,
+        false ->
+            match a.tag {
+                1u8 -> true,
+                2u8 -> b.tag == 2u8,
+                3u8 ->
+                    match b.tag {
+                        2u8 -> true,
+                        3u8 -> a.payload <= b.payload,
+                        _ -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+public machine ieee_eq(
+    x: IeeeMeaning,
+    y: IeeeMeaning
+) -> bool {
+    ord_eq(ieee_to_ord(x), ieee_to_ord(y))
+}
+
+public machine ieee_lt(
+    x: IeeeMeaning,
+    y: IeeeMeaning
+) -> bool {
+    ord_lt(ieee_to_ord(x), ieee_to_ord(y))
+}
+
+public machine ieee_le(
+    x: IeeeMeaning,
+    y: IeeeMeaning
+) -> bool {
+    ord_le(ieee_to_ord(x), ieee_to_ord(y))
+}

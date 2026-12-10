@@ -1,0 +1,99 @@
+use ieee_meaning_order.omg as imo;
+use bitwise_and_clamp.omg as bac;
+
+public trait IeeeAndBitwiseArithmeticTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ieee_meaning_projection_and_order_laws()
+    satisfies IeeeAndBitwiseArithmeticTests::run
+    crashes? Trap
+{
+    let nan: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 };
+    let ninf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 };
+    let pinf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 };
+    let nzero: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 3u8, payload: 0i64 };
+    let pzero: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: 0i64 };
+    let neg5: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: -5i64 };
+    let pos7: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 4u8, payload: 7i64 };
+
+    // NaN is never eq, lt, or le with anything (including itself)
+    require_true(!|imo|::ieee_eq(nan, nan));
+    require_true(!|imo|::ieee_lt(nan, pos7));
+    require_true(!|imo|::ieee_le(ninf, nan));
+
+    // -0.0 == +0.0 and -0.0 <= +0.0, not <
+    require_true(|imo|::ieee_eq(nzero, pzero));
+    require_true(|imo|::ieee_le(nzero, pzero));
+    require_true(!|imo|::ieee_lt(nzero, pzero));
+
+    // Total order chain: -Inf < -5 < 0 < 7 < +Inf
+    require_true(|imo|::ieee_lt(ninf, neg5));
+    require_true(|imo|::ieee_lt(neg5, pzero));
+    require_true(|imo|::ieee_lt(pzero, pos7));
+    require_true(|imo|::ieee_lt(pos7, pinf));
+    require_true(|imo|::ieee_lt(ninf, pinf));
+    require_true(|imo|::ieee_eq(pinf, pinf));
+    require_true(|imo|::ieee_le(pinf, pinf));
+    require_true(!|imo|::ieee_lt(pinf, pinf));
+}
+
+public machine test_twos_complement_bitwise_clamp_and_pow2()
+    satisfies IeeeAndBitwiseArithmeticTests::run
+    crashes? Trap
+{
+    // NonNeg(12) = +12 (0b1100), NonNeg(10) = +10 (0b1010)
+    let p12: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: false, mag: 12u64 };
+    let p10: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: false, mag: 10u64 };
+    // NegSucc(3) = -4 (two's complement ...11111100), NegSucc(5) = -6 (...11111010)
+    let m4: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: true, mag: 3u64 };
+    let m6: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: true, mag: 5u64 };
+
+    // 12 & 10 = 8, 12 | 10 = 14
+    let r_and_pp: |bac|::KernelInt = |bac|::int_and(p12, p10);
+    let r_or_pp: |bac|::KernelInt = |bac|::int_or(p12, p10);
+    require_true(!r_and_pp.is_neg_succ && r_and_pp.mag == 8u64);
+    require_true(!r_or_pp.is_neg_succ && r_or_pp.mag == 14u64);
+
+    // Mixed sign: 12 & (-6) = 12 & ~5 = 0b1100 & ~0b0101 = 0b1000 = 8
+    let r_and_pm: |bac|::KernelInt = |bac|::int_and(p12, m6);
+    require_true(!r_and_pm.is_neg_succ && r_and_pm.mag == 8u64);
+    // Commutativity: (-6) & 12 == 12 & (-6)
+    let r_and_mp: |bac|::KernelInt = |bac|::int_and(m6, p12);
+    require_true(!r_and_mp.is_neg_succ && r_and_mp.mag == 8u64);
+
+    // Both negative: (-4) & (-6) = NegSucc(3 | 5) = NegSucc(7) = -8
+    let r_and_mm: |bac|::KernelInt = |bac|::int_and(m4, m6);
+    require_true(r_and_mm.is_neg_succ && r_and_mm.mag == 7u64);
+    // (-4) | (-6) = NegSucc(3 & 5) = NegSucc(1) = -2
+    let r_or_mm: |bac|::KernelInt = |bac|::int_or(m4, m6);
+    require_true(r_or_mm.is_neg_succ && r_or_mm.mag == 1u64);
+
+    // Clamping & pow2
+    let clamped_neg: |bac|::KernelInt = |bac|::int_clamp_nonneg(m4);
+    let clamped_pos: |bac|::KernelInt = |bac|::int_clamp_nonneg(p12);
+    require_true(!clamped_neg.is_neg_succ && clamped_neg.mag == 0u64);
+    require_true(!clamped_pos.is_neg_succ && clamped_pos.mag == 12u64);
+    require_true(|bac|::int_clamp_range_i64(-10i64, 10i64, -25i64) == -10i64);
+    require_true(|bac|::int_clamp_range_i64(-10i64, 10i64, 4i64) == 4i64);
+    require_true(|bac|::int_clamp_range_i64(-10i64, 10i64, 99i64) == 10i64);
+    require_true(|bac|::pow2_u64(0u32) == 1u64);
+    require_true(|bac|::pow2_u64(10u32) == 1024u64);
+    require_true(|bac|::pow2_u64(64u32) == 0u64);
+}

@@ -1,0 +1,8 @@
+use ieee_and_bitwise_arithmetic_test.omg as ibtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_ieee_and_bitwise_arithmetic" };
+    _ = builder.tests.group::<|ibtest|::IeeeAndBitwiseArithmeticTests::run>();
+}

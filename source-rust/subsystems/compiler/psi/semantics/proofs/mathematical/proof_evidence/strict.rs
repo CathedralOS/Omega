@@ -52,9 +52,16 @@ const UNVISITED_EXTENT: u32 = u32::MAX;
 fn context_independent(
     arena: &TermArena,
     root: TermHandle,
-    free_variables: &mut [u32],
+    free_variables: &mut Vec<u32>,
     budget: &mut Budget,
 ) -> Result<bool, StrictProofEvidenceError> {
+    if arena.required_bindings(root) == Some(0) {
+        budget.consume()?;
+        return Ok(true);
+    }
+    if free_variables.is_empty() {
+        free_variables.resize(arena.len() + 1, UNVISITED_EXTENT);
+    }
     let mut pending = vec![(root, false)];
     while let Some((handle, finish)) = pending.pop() {
         budget.consume()?;
@@ -123,7 +130,9 @@ pub fn strict_and_abstract_proof_evidence(
 ) -> Result<AbstractedProofEvidence, StrictAndAbstractError> {
     let (mut strict, checked) = strict_proof_evidence_context_checked(arena, proof_evidence, budget)
         .map_err(StrictAndAbstractError::Strict)?;
-    strict.context.splice(0..0, hypotheses.iter().copied());
+    if !hypotheses.is_empty() {
+        strict.context.splice(0..0, hypotheses.iter().copied());
+    }
     crate::proof_evidence_abstraction::abstract_proof_evidence_assumptions_with_signature(
         arena, &strict, checked, selected, budget,
     )
@@ -137,7 +146,7 @@ fn strict_proof_evidence_context_checked(
 ) -> Result<(MathematicalProofEvidence, Option<(Signature, InferredTypes)>), StrictProofEvidenceError> {
     let mut checked =
         verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)?;
-    let mut free_variables = vec![UNVISITED_EXTENT; arena.len() + 1];
+    let mut free_variables = Vec::new();
     for (index, premise) in proof_evidence.context.iter().copied().enumerate() {
         if !context_independent(arena, premise, &mut free_variables, budget)? {
             return Err(StrictProofEvidenceError::DependentPremise(index));
