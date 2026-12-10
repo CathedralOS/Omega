@@ -1,0 +1,406 @@
+// Bind the caller-stack contribution of an opaque provider to the selected plan,
+// requirement, and admission receipt.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/same-stack/src/admit_same_stack_contribution.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use {wire}/fnv1a.omg as fnv;
+
+public const MAX_HOSTED_FOREIGN_FRAMES: u64 = 64u64;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_ZERO_NORMALIZED_IDENTITY: u8 = 1u8;
+public const ERR_ZERO_SELECTED_REPORT_IDENTITY: u8 = 2u8;
+public const ERR_ZERO_SELECTED_COMMITMENT: u8 = 3u8;
+public const ERR_REPORT_IDENTITY_MISMATCH: u8 = 4u8;
+public const ERR_COMMITMENT_MISMATCH: u8 = 5u8;
+public const ERR_ABSENT_REQUIREMENT_IDENTITY: u8 = 6u8;
+public const ERR_REQUIREMENT_IDENTITY_MISMATCH: u8 = 7u8;
+public const ERR_INVALID_ALIGNMENT: u8 = 8u8;
+public const ERR_HOSTED_FRAMES_CAPACITY: u8 = 9u8;
+
+public data NormalizedIdResult [copy] {
+    status: u8;
+    identity: u64;
+}
+
+public data SameStackContributionAdmissionCandidate [copy] {
+    provider_plan_report_identity: u64;
+    provider_plan_commitment: [u8; 32];
+    requirement_identity: u32;
+    receipt: u64;
+    bytes: u64;
+    alignment: u64;
+}
+
+public data AdmittedSameStackContribution {
+    report_identity: u64;
+    commitment: [u8; 32];
+    provider_plan_report_identity: u64;
+    provider_plan_commitment: [u8; 32];
+    requirement_identity: u32;
+    receipt: u64;
+    bytes: u64;
+    alignment: u64;
+    hosted_foreign_frame_count: u64;
+    hosted_foreign_frames: [[u8; 32]; 64];
+}
+
+public machine normalized_id_from_u64(
+    identity: u64
+) -> NormalizedIdResult {
+    match identity == 0u64 {
+        true -> NormalizedIdResult { status: ERR_ZERO_NORMALIZED_IDENTITY, identity: 0u64 },
+        _ -> NormalizedIdResult { status: ERR_OK, identity: identity }
+    }
+}
+
+public machine is_power_of_two(
+    value: u64
+) -> bool {
+    value != 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+public machine digest_is_zero(
+    digest: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(digest, 0u64)
+
+    machine walk(
+        digest: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match digest[i] == 0u8 {
+                    true -> walk(digest, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine digest_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine digest_cmp(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match {
+                    a[i] < b[i] -> -1i8,
+                    a[i] > b[i] -> 1i8,
+                    _ -> walk(a, b, i + 1u64)
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+public machine admitted_contribution_report_fingerprint(
+    candidate: @SameStackContributionAdmissionCandidate
+) -> u64
+    terminates?
+{
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable hash, candidate.provider_plan_report_identity);
+    |fnv|::fnv1a_bytes(@mutable hash, @candidate.provider_plan_commitment[..]);
+    |fnv|::fnv1a_u64(@mutable hash, candidate.requirement_identity as u64);
+    |fnv|::fnv1a_u64(@mutable hash, candidate.receipt);
+    |fnv|::fnv1a_u64(@mutable hash, candidate.bytes);
+    |fnv|::fnv1a_u64(@mutable hash, candidate.alignment);
+    |fnv|::fnv1a_finish_or(hash, |fnv|::FNV1A_OFFSET_BASIS)
+}
+
+public machine admitted_contribution_commitment(
+    enc: @mutable |de|::DomainDigestEncoder,
+    candidate: @SameStackContributionAdmissionCandidate
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 38] = "omega.task.same-stack-contribution.v1\0";
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_u64(enc, candidate.provider_plan_report_identity);
+    |de|::dde_raw(enc, @candidate.provider_plan_commitment[..]);
+    |de|::dde_u32(enc, candidate.requirement_identity);
+    |de|::dde_u64(enc, candidate.receipt);
+    |de|::dde_u64(enc, candidate.bytes);
+    |de|::dde_u64(enc, candidate.alignment);
+    |de|::dde_finish(enc)
+}
+
+public machine admit_same_stack_contribution(
+    enc: @mutable |de|::DomainDigestEncoder,
+    candidate: @SameStackContributionAdmissionCandidate,
+    selected_provider_plan_report_identity: u64,
+    selected_provider_plan_commitment: @[u8; 32],
+    selected_requirement_identity: u32,
+    out: @mutable AdmittedSameStackContribution
+) -> u8
+    terminates?
+{
+    let sel_zero: bool = digest_is_zero(selected_provider_plan_commitment);
+    let cand_zero: bool = digest_is_zero(@candidate.provider_plan_commitment);
+    let comm_eq: bool = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
+    transition {
+        selected_provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
+        sel_zero -> ERR_ZERO_SELECTED_COMMITMENT,
+        candidate.provider_plan_report_identity != selected_provider_plan_report_identity -> ERR_REPORT_IDENTITY_MISMATCH,
+        cand_zero || !comm_eq -> ERR_COMMITMENT_MISMATCH,
+        selected_requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
+        candidate.requirement_identity != selected_requirement_identity -> ERR_REQUIREMENT_IDENTITY_MISMATCH,
+        candidate.receipt == 0u64 -> ERR_ZERO_NORMALIZED_IDENTITY,
+        !is_power_of_two(candidate.alignment) -> ERR_INVALID_ALIGNMENT,
+        _ -> {
+            out.report_identity = admitted_contribution_report_fingerprint(candidate);
+            out.commitment = admitted_contribution_commitment(enc, candidate);
+            out.provider_plan_report_identity = candidate.provider_plan_report_identity;
+            out.provider_plan_commitment = candidate.provider_plan_commitment;
+            out.requirement_identity = candidate.requirement_identity;
+            out.receipt = candidate.receipt;
+            out.bytes = candidate.bytes;
+            out.alignment = candidate.alignment;
+            out.hosted_foreign_frame_count = 0u64;
+            ERR_OK
+        }
+    }
+}
+
+// Insert `item` into sorted unique slice `arr[0..cnt]`, returning new count (or `cnt + 1` > cap on overflow).
+machine insert_sorted_unique(
+    arr: @mutable [[u8; 32]; 64],
+    cnt: u64,
+    item: [u8; 32]
+) -> u64
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
+    terminates?
+{
+    find_pos(arr, cnt, item, 0u64)
+
+    machine find_pos(
+        arr: @mutable [[u8; 32]; 64],
+        cnt: u64,
+        item: [u8; 32],
+        pos: u64
+    ) -> u64
+        requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
+        terminates?
+    {
+        transition pos < cnt {
+            true -> {
+                let c: i8 = digest_cmp(@arr[pos], @item);
+                match {
+                    c == 0i8 -> cnt,
+                    c > 0i8 -> insert_at(arr, cnt, pos, item),
+                    _ -> find_pos(arr, cnt, item, pos + 1u64)
+                }
+            },
+            _ -> insert_at(arr, cnt, cnt, item)
+        }
+    }
+
+    machine insert_at(
+        arr: @mutable [[u8; 32]; 64],
+        cnt: u64,
+        pos: u64,
+        item: [u8; 32]
+    ) -> u64
+        requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
+        terminates?
+    {
+        transition cnt < MAX_HOSTED_FOREIGN_FRAMES {
+            true -> {
+                shift_right(arr, cnt, pos);
+                arr[pos] = item;
+                cnt + 1u64
+            },
+            _ -> 65u64
+        }
+    }
+
+    machine shift_right(
+        arr: @mutable [[u8; 32]; 64],
+        i: u64,
+        pos: u64
+    )
+        requires i < MAX_HOSTED_FOREIGN_FRAMES, pos <= i
+        terminates?
+    {
+        transition i > pos {
+            true -> {
+                arr[i] = arr[i - 1u64];
+                shift_right(arr, i - 1u64, pos)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Carry the hosted native bindings an opaque same-stack provider reaches.
+// Deduplicates and sorts `receipts` canonically (matching Rust `BTreeSet<[u8; 32]>`),
+// updates the commitment under `omega.task.same-stack-contribution.hosted.v1\0`,
+// and merges them into `admitted.hosted_foreign_frames`.
+public machine with_hosted_foreign_frames(
+    enc: @mutable |de|::DomainDigestEncoder,
+    admitted: @mutable AdmittedSameStackContribution,
+    receipts: @[[u8; 32]]
+) -> u8
+    terminates?
+{
+    transition receipts.length == 0u64 {
+        true -> ERR_OK,
+        _ -> apply_receipts(enc, admitted, receipts)
+    }
+
+    machine apply_receipts(
+        enc: @mutable |de|::DomainDigestEncoder,
+        admitted: @mutable AdmittedSameStackContribution,
+        receipts: @[[u8; 32]]
+    ) -> u8
+        terminates?
+    {
+        mutable unique: [[u8; 32]; 64];
+        let u_cnt: u64 = collect_unique(receipts, 0u64, @mutable unique, 0u64);
+        transition u_cnt > MAX_HOSTED_FOREIGN_FRAMES {
+            true -> ERR_HOSTED_FRAMES_CAPACITY,
+            _ -> merge_and_commit(enc, admitted, @unique, u_cnt)
+        }
+    }
+
+    machine collect_unique(
+        receipts: @[[u8; 32]],
+        i: u64,
+        unique: @mutable [[u8; 32]; 64],
+        cnt: u64
+    ) -> u64
+        requires i <= receipts.length, cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        terminates?
+    {
+        transition i < receipts.length {
+            true -> {
+                let next_cnt: u64 = insert_sorted_unique(unique, cnt, receipts[i]);
+                match next_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
+                    true -> collect_unique(receipts, i + 1u64, unique, next_cnt),
+                    _ -> 65u64
+                }
+            },
+            _ -> cnt
+        }
+    }
+
+    machine merge_and_commit(
+        enc: @mutable |de|::DomainDigestEncoder,
+        admitted: @mutable AdmittedSameStackContribution,
+        unique: @[[u8; 32]; 64],
+        u_cnt: u64
+    ) -> u8
+        requires u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        terminates?
+    {
+        let cur_cnt: u64 = admitted.hosted_foreign_frame_count;
+        transition cur_cnt > MAX_HOSTED_FOREIGN_FRAMES {
+            true -> ERR_HOSTED_FRAMES_CAPACITY,
+            _ -> {
+                let merged_cnt: u64 = merge_loop(unique, 0u64, u_cnt, @mutable admitted.hosted_foreign_frames, cur_cnt);
+                match merged_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
+                    true -> {
+                        let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
+                        |de|::dde_init(enc, @domain[..]);
+                        |de|::dde_raw(enc, @admitted.commitment[..]);
+                        |de|::dde_u64(enc, u_cnt);
+                        hash_unique(enc, unique, 0u64, u_cnt);
+                        admitted.commitment = |de|::dde_finish(enc);
+                        admitted.hosted_foreign_frame_count = merged_cnt;
+                        ERR_OK
+                    },
+                    _ -> ERR_HOSTED_FRAMES_CAPACITY
+                }
+            }
+        }
+    }
+
+    machine merge_loop(
+        unique: @[[u8; 32]; 64],
+        i: u64,
+        u_cnt: u64,
+        dst: @mutable [[u8; 32]; 64],
+        dst_cnt: u64
+    ) -> u64
+        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, dst_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        terminates?
+    {
+        transition i < u_cnt {
+            true -> {
+                let next_cnt: u64 = insert_sorted_unique(dst, dst_cnt, unique[i]);
+                match next_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
+                    true -> merge_loop(unique, i + 1u64, u_cnt, dst, next_cnt),
+                    _ -> 65u64
+                }
+            },
+            _ -> dst_cnt
+        }
+    }
+
+    machine hash_unique(
+        enc: @mutable |de|::DomainDigestEncoder,
+        unique: @[[u8; 32]; 64],
+        i: u64,
+        u_cnt: u64
+    )
+        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        terminates?
+    {
+        transition i < u_cnt {
+            true -> {
+                |de|::dde_raw(enc, @unique[i][..]);
+                hash_unique(enc, unique, i + 1u64, u_cnt)
+            },
+            _ -> {
+            }
+        }
+    }
+}

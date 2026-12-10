@@ -53,8 +53,16 @@ macro_rules! commitment_digest {
                 self.0
             }
 
-            pub fn is_zero(self) -> bool {
-                self.0 == [0; 32]
+            #[inline]
+            pub const fn is_zero(self) -> bool {
+                let mut i = 0;
+                while i < 32 {
+                    if self.0[i] != 0 {
+                        return false;
+                    }
+                    i += 1;
+                }
+                true
             }
         }
     };
@@ -72,7 +80,7 @@ normalized_id!(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SameStackContributionAdmissionCandidate {
     pub provider_plan_report_identity: u64, // Historical compact report coordinate; not admission authority.
-    pub provider_plan_commitment: SameStackProviderPlanCommitment, // Strong SHA-256 identity of the selected provider plan.
+    pub provider_plan_commitment: SameStackProviderPlanCommitment, // Strong BLAKE3 identity of the selected provider plan.
     pub requirement_identity: terminal_psi::TerminalIdentityIndex,
     pub receipt: SameStackContributionAdmissionReceiptId,
     pub bytes: u64,
@@ -116,7 +124,11 @@ impl AdmittedSameStackContribution {
             hash.raw(receipt);
         }
         self.commitment = SameStackContributionCommitment::from_digest(hash.finish());
-        self.hosted_foreign_frames.extend(receipts);
+        if self.hosted_foreign_frames.is_empty() {
+            self.hosted_foreign_frames = receipts;
+        } else {
+            self.hosted_foreign_frames.extend(receipts);
+        }
         self
     }
 
@@ -221,14 +233,13 @@ pub fn admit_same_stack_contribution(
     })
 }
 
+#[inline]
 fn admitted_contribution_report_fingerprint(
     candidate: &SameStackContributionAdmissionCandidate,
 ) -> u64 {
     let mut hash = Fnv1a::new();
     hash.u64(candidate.provider_plan_report_identity);
-    for byte in candidate.provider_plan_commitment.as_bytes() {
-        hash.byte(byte);
-    }
+    hash.bytes(&candidate.provider_plan_commitment.as_bytes());
     hash.u64(candidate.requirement_identity.0 as u64);
     hash.u64(candidate.receipt.normalized_identity());
     hash.u64(candidate.bytes);
@@ -236,6 +247,7 @@ fn admitted_contribution_report_fingerprint(
     hash.finish_or(Fnv1a::OFFSET_BASIS)
 }
 
+#[inline]
 fn admitted_contribution_commitment(
     candidate: &SameStackContributionAdmissionCandidate,
 ) -> SameStackContributionCommitment {
@@ -243,8 +255,8 @@ fn admitted_contribution_commitment(
         wire::digest_encoder::DomainDigestEncoder::new(b"omega.task.same-stack-contribution.v1\0");
     hash.u64(candidate.provider_plan_report_identity);
     hash.raw(&candidate.provider_plan_commitment.as_bytes());
-    hash.raw(&candidate.requirement_identity.0.to_le_bytes());
-    hash.raw(&candidate.receipt.normalized_identity().to_le_bytes());
+    hash.u32(candidate.requirement_identity.0);
+    hash.u64(candidate.receipt.normalized_identity());
     hash.u64(candidate.bytes);
     hash.u64(candidate.alignment);
     SameStackContributionCommitment::from_digest(hash.finish())

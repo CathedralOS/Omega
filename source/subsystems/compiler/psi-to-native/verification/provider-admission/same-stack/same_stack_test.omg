@@ -1,0 +1,261 @@
+// Unit tests for `source/subsystems/compiler/psi-to-native/verification/provider-admission/same-stack/`.
+// Ports every test from `src/tests.rs` with byte-exact golden FNV-1a and BLAKE3
+// commitment cross-checks, plus hosted foreign frame set ordering and commitment tests.
+
+use {wire}/digest_encoder.omg as de;
+use admit_same_stack_contribution.omg as ss;
+
+public data SameStackTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    admitted_a: |ss|::AdmittedSameStackContribution;
+    admitted_b: |ss|::AdmittedSameStackContribution;
+}
+
+public trait SameStackTests {
+    machine run(
+        bufs: @mutable SameStackTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SameStackTestFn = machine(bufs: @mutable SameStackTestBufs) crashes? Trap terminates?;
+
+public machine with_same_stack_bufs<const Test: SameStackTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SameStackTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine filled32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine sample_candidate(
+) -> |ss|::SameStackContributionAdmissionCandidate {
+    |ss|::SameStackContributionAdmissionCandidate {
+        provider_plan_report_identity: 17u64,
+        provider_plan_commitment: filled32(7u8),
+        requirement_identity: 1u32,
+        receipt: 19u64,
+        bytes: 0u64,
+        alignment: 16u64
+    }
+}
+
+public machine test_zero_byte_provider_leaf_exact_golden(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap
+    terminates?
+{
+    let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
+    let sel_comm: [u8; 32] = cand.provider_plan_commitment;
+    let rc: u8 = |ss|::admit_same_stack_contribution(
+        @mutable bufs.enc,
+        @cand,
+        cand.provider_plan_report_identity,
+        @sel_comm,
+        cand.requirement_identity,
+        @mutable bufs.admitted_a
+    );
+    // Exact BLAKE3 golden commitment matching Rust `tests.rs::a_zero_byte_provider_leaf_keeps_its_exact_contribution`.
+    let expected_comm: [u8; 32] = [
+        0xe4u8,
+        0x88u8,
+        0x6eu8,
+        0xe2u8,
+        0xd6u8,
+        0x1du8,
+        0x84u8,
+        0xc9u8,
+        0x82u8,
+        0x01u8,
+        0xa9u8,
+        0x40u8,
+        0x86u8,
+        0xabu8,
+        0xe7u8,
+        0xa1u8,
+        0x76u8,
+        0x88u8,
+        0xeau8,
+        0x46u8,
+        0xecu8,
+        0xddu8,
+        0x9du8,
+        0x25u8,
+        0xe3u8,
+        0x40u8,
+        0xa8u8,
+        0x32u8,
+        0x18u8,
+        0xeau8,
+        0xc2u8,
+        0xd7u8
+    ];
+    // 0x2c7194780071e676 == 3202504279784351350
+    let ok: bool = rc == |ss|::ERR_OK && bufs.admitted_a.bytes == 0u64 && bufs.admitted_a.alignment == 16u64 && bufs.admitted_a.receipt == 19u64
+        && |ss|::digest_eq(@bufs.admitted_a.provider_plan_commitment, @sel_comm) && bufs.admitted_a.requirement_identity == 1u32 && bufs.admitted_a.report_identity == 0x2c7194780071e676u64
+        && |ss|::digest_eq(@bufs.admitted_a.commitment, @expected_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
+    require_true(ok);
+}
+
+public machine test_changed_plan_or_requirement_refused(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap
+    terminates?
+{
+    let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
+    let c7: [u8; 32] = filled32(7u8);
+    let c0: [u8; 32] = filled32(0u8);
+    let c9: [u8; 32] = filled32(9u8);
+
+    let r0: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 0u64, @c7, 1u32, @mutable bufs.admitted_a);
+    let r1: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 18u64, @c7, 1u32, @mutable bufs.admitted_a);
+    let r2: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @c0, 1u32, @mutable bufs.admitted_a);
+    let r3: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @c9, 1u32, @mutable bufs.admitted_a);
+    let r4: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @c7, 0u32, @mutable bufs.admitted_a);
+    let r5: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @c7, 2u32, @mutable bufs.admitted_a);
+
+    require_true(r0 == |ss|::ERR_ZERO_SELECTED_REPORT_IDENTITY && r1 == |ss|::ERR_REPORT_IDENTITY_MISMATCH && r2 == |ss|::ERR_ZERO_SELECTED_COMMITMENT
+        && r3 == |ss|::ERR_COMMITMENT_MISMATCH && r4 == |ss|::ERR_ABSENT_REQUIREMENT_IDENTITY && r5 == |ss|::ERR_REQUIREMENT_IDENTITY_MISMATCH);
+}
+
+public machine test_zero_receipts_and_invalid_alignment_refused(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_id: |ss|::NormalizedIdResult = |ss|::normalized_id_from_u64(0u64);
+    let good_id: |ss|::NormalizedIdResult = |ss|::normalized_id_from_u64(19u64);
+    let c7: [u8; 32] = filled32(7u8);
+
+    let bad_zero_align: |ss|::SameStackContributionAdmissionCandidate = |ss|::SameStackContributionAdmissionCandidate {
+        provider_plan_report_identity: 17u64,
+        provider_plan_commitment: c7,
+        requirement_identity: 1u32,
+        receipt: 19u64,
+        bytes: 0u64,
+        alignment: 0u64
+    };
+    let bad_odd_align: |ss|::SameStackContributionAdmissionCandidate = |ss|::SameStackContributionAdmissionCandidate {
+        provider_plan_report_identity: 17u64,
+        provider_plan_commitment: c7,
+        requirement_identity: 1u32,
+        receipt: 19u64,
+        bytes: 0u64,
+        alignment: 3u64
+    };
+    let bad_zero_rcpt: |ss|::SameStackContributionAdmissionCandidate = |ss|::SameStackContributionAdmissionCandidate {
+        provider_plan_report_identity: 17u64,
+        provider_plan_commitment: c7,
+        requirement_identity: 1u32,
+        receipt: 0u64,
+        bytes: 0u64,
+        alignment: 16u64
+    };
+
+    let ra: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @bad_zero_align, 17u64, @c7, 1u32, @mutable bufs.admitted_a);
+    let rb: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @bad_odd_align, 17u64, @c7, 1u32, @mutable bufs.admitted_a);
+    let rc: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @bad_zero_rcpt, 17u64, @c7, 1u32, @mutable bufs.admitted_a);
+
+    require_true(zero_id.status == |ss|::ERR_ZERO_NORMALIZED_IDENTITY && good_id.status == |ss|::ERR_OK && good_id.identity == 19u64 && ra == |ss|::ERR_INVALID_ALIGNMENT
+        && rb == |ss|::ERR_INVALID_ALIGNMENT && rc == |ss|::ERR_ZERO_NORMALIZED_IDENTITY);
+}
+
+public machine test_hosted_foreign_frames_canonical_ordering(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap
+    terminates?
+{
+    let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
+    let sel_comm: [u8; 32] = cand.provider_plan_commitment;
+    let rca: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_a);
+    let rcb: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b);
+    let base_comm: [u8; 32] = bufs.admitted_a.commitment;
+
+    // Empty receipt slice is a no-op and preserves exact commitment.
+    let empty: [[u8; 32]; 0] = [];
+    let rc_empty: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @empty[..]);
+    let empty_unchanged: bool = rc_empty == |ss|::ERR_OK && |ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
+
+    // Order-independent and duplicate-insensitive canonical BTreeSet parity.
+    let d1: [u8; 32] = filled32(1u8);
+    let d2: [u8; 32] = filled32(2u8);
+    let set_a: [[u8; 32]; 3] = [d2, d1, d2];
+    let set_b: [[u8; 32]; 2] = [d1, d2];
+    let rc_ha: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @set_a[..]);
+    let rc_hb: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @set_b[..]);
+
+    let ok: bool = rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK && empty_unchanged && rc_ha == |ss|::ERR_OK && rc_hb == |ss|::ERR_OK && !|ss|::digest_eq(
+        @bufs.admitted_a.commitment,
+        @base_comm
+    ) && |ss|::digest_eq(@bufs.admitted_a.commitment, @bufs.admitted_b.commitment) && bufs.admitted_a.hosted_foreign_frame_count == 2u64 && |ss|::digest_eq(
+        @bufs.admitted_a.hosted_foreign_frames[0u64],
+        @d1
+    ) && |ss|::digest_eq(@bufs.admitted_a.hosted_foreign_frames[1u64], @d2);
+    require_true(ok);
+}
