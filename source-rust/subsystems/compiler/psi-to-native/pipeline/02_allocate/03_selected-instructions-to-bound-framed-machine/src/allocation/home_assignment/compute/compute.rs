@@ -3,6 +3,7 @@ pub(crate) mod domain;
 pub(crate) mod placement;
 pub(crate) mod prepared_affinities;
 pub(crate) mod prepared_conflicts;
+pub(crate) mod preservation_preference;
 pub(crate) mod two_address;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
