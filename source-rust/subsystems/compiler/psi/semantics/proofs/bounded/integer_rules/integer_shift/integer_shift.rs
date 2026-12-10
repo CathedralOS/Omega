@@ -95,6 +95,11 @@ pub fn check_integer_shift_chain_witness(
             value_type,
         ));
     }
+    let Some(width) = value_type.bits() else {
+        return Err(IntegerShiftChainWitnessError::UnsupportedValueCarrier(
+            value_type,
+        ));
+    };
     if witness.steps.is_empty() {
         return Err(IntegerShiftChainWitnessError::EmptyShiftChain);
     }
@@ -106,8 +111,9 @@ pub fn check_integer_shift_chain_witness(
         return Err(IntegerShiftChainWitnessError::NonCanonicalDefinitionOrder);
     }
 
-    let mut current = witness.root.clone();
-    let mut values = vec![current.clone()];
+    let mut current: &ScalarTerm = &witness.root;
+    let mut values: Vec<&ScalarTerm> = Vec::with_capacity(witness.steps.len() + 1);
+    values.push(current);
     let mut checked_steps = Vec::with_capacity(witness.steps.len());
     for step in &witness.steps {
         let index = step.definition_axiom;
@@ -152,7 +158,7 @@ pub fn check_integer_shift_chain_witness(
             }
         };
         if nested_value_type != value_type
-            || operand.as_ref() != &current
+            || operand.as_ref() != current
             || next.scalar_type() != ScalarType::Integer(value_type)
         {
             return Err(IntegerShiftChainWitnessError::ShiftChainMismatch(index));
@@ -171,11 +177,6 @@ pub fn check_integer_shift_chain_witness(
             count_type,
             count_term,
         )?;
-        let Some(width) = value_type.bits() else {
-            return Err(IntegerShiftChainWitnessError::UnsupportedValueCarrier(
-                value_type,
-            ));
-        };
         if count >= u128::from(width) {
             return Err(IntegerShiftChainWitnessError::CountOutsideValueWidth {
                 index,
@@ -183,11 +184,11 @@ pub fn check_integer_shift_chain_witness(
                 width,
             });
         }
-        if values.contains(next) {
+        if values.contains(&next) {
             return Err(IntegerShiftChainWitnessError::CyclicValue(index));
         }
-        current = next.clone();
-        values.push(current.clone());
+        current = next;
+        values.push(current);
         checked_steps.push(CheckedIntegerShiftStep {
             direction,
             count_type,
@@ -196,7 +197,7 @@ pub fn check_integer_shift_chain_witness(
             count_axiom: step.count_axiom,
         });
     }
-    if current != witness.target {
+    if current != &witness.target {
         return Err(IntegerShiftChainWitnessError::TargetMismatch);
     }
 

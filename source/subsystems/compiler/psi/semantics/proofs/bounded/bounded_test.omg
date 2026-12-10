@@ -2,6 +2,7 @@ use admission_and_classicality.omg as bd;
 use open_terms_and_order.omg as ot;
 use equality_and_order_rules.omg as eo;
 use propositional_and_traversal.omg as pt;
+use ieee_and_shift_cast_chains.omg as isc;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -655,4 +656,186 @@ public machine test_propositional_and_scoped_traversal()
     );
     require_true(imp.status == |pt|::TRAV_OK);
     require_true(imp.ambient_count == 0u64);
+}
+
+public machine test_ieee_order_shift_and_cast_chains()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. IEEE positive order chains: a <= b, b == c, c < d => a < d.
+    let ieee_goal_lt: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
+        kind: |isc|::IEEE_CMP_LT,
+        format_id: 1u8,
+        left: 10u32,
+        right: 40u32
+    };
+    let ieee_chain: [|isc|::IeeeOrderEdge; 3] = [
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_LE,
+            format_id: 1u8,
+            left: 10u32,
+            right: 20u32
+        },
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_EQ,
+            format_id: 1u8,
+            left: 30u32,
+            right: 20u32
+        },
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_LT,
+            format_id: 1u8,
+            left: 30u32,
+            right: 40u32
+        }
+    ];
+    require_true(|isc|::check_ieee_order_chain(ieee_goal_lt, @ieee_chain[..]) == |isc|::IEEE_OK);
+
+    // Equality chain symmetry: c == b, b == a => a == c.
+    let ieee_goal_eq: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
+        kind: |isc|::IEEE_CMP_EQ,
+        format_id: 1u8,
+        left: 10u32,
+        right: 30u32
+    };
+    let eq_chain: [|isc|::IeeeOrderEdge; 2] = [
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_EQ,
+            format_id: 1u8,
+            left: 30u32,
+            right: 20u32
+        },
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_EQ,
+            format_id: 1u8,
+            left: 20u32,
+            right: 10u32
+        }
+    ];
+    require_true(|isc|::check_ieee_order_chain(ieee_goal_eq, @eq_chain[..]) == |isc|::IEEE_OK);
+
+    // Negative IEEE cases: non-positive conclusion (NEQ / NaN complement), missing strict edge, order in equality chain.
+    let ieee_goal_neq: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
+        kind: |isc|::IEEE_CMP_NEQ,
+        format_id: 1u8,
+        left: 10u32,
+        right: 40u32
+    };
+    require_true(|isc|::check_ieee_order_chain(ieee_goal_neq, @ieee_chain[..]) == |isc|::IEEE_ERR_CONCLUSION_NOT_POSITIVE);
+
+    let weak_chain: [|isc|::IeeeOrderEdge; 2] = [
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_LE,
+            format_id: 1u8,
+            left: 10u32,
+            right: 20u32
+        },
+        |isc|::IeeeOrderEdge {
+            kind: |isc|::IEEE_CMP_LE,
+            format_id: 1u8,
+            left: 20u32,
+            right: 40u32
+        }
+    ];
+    require_true(|isc|::check_ieee_order_chain(ieee_goal_lt, @weak_chain[..]) == |isc|::IEEE_ERR_MISSING_STRICT_EDGE);
+    require_true(|isc|::check_ieee_order_chain(ieee_goal_eq, @weak_chain[..]) == |isc|::IEEE_ERR_ORDER_IN_EQUALITY_CHAIN);
+
+    // 2. Exact integer shift chains: valid, out-of-width count, cyclic value, target mismatch.
+    let shift_ok: [|isc|::ShiftChainStep; 2] = [
+        |isc|::ShiftChainStep {
+            definition_axiom: 1u32,
+            direction: |isc|::SHIFT_LEFT,
+            value_carrier: 2u8,
+            operand_val: 100u32,
+            next_val: 101u32,
+            count: 3u16
+        },
+        |isc|::ShiftChainStep {
+            definition_axiom: 4u32,
+            direction: |isc|::SHIFT_RIGHT,
+            value_carrier: 2u8,
+            operand_val: 101u32,
+            next_val: 102u32,
+            count: 1u16
+        }
+    ];
+    require_true(|isc|::check_shift_chain_steps(100u32, 102u32, 2u8, 32u16, @shift_ok[..]) == |isc|::CHAIN_OK);
+    require_true(|isc|::check_shift_chain_steps(100u32, 103u32, 2u8, 32u16, @shift_ok[..]) == |isc|::CHAIN_ERR_TARGET_MISMATCH);
+
+    let shift_oob: [|isc|::ShiftChainStep; 1] = [|isc|::ShiftChainStep { definition_axiom: 1u32, direction: |isc|::SHIFT_LEFT, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 32u16 }];
+    require_true(|isc|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @shift_oob[..]) == |isc|::CHAIN_ERR_COUNT_OUTSIDE_WIDTH);
+
+    let shift_cycle: [|isc|::ShiftChainStep; 2] = [
+        |isc|::ShiftChainStep {
+            definition_axiom: 1u32,
+            direction: |isc|::SHIFT_LEFT,
+            value_carrier: 2u8,
+            operand_val: 100u32,
+            next_val: 101u32,
+            count: 1u16
+        },
+        |isc|::ShiftChainStep {
+            definition_axiom: 2u32,
+            direction: |isc|::SHIFT_RIGHT,
+            value_carrier: 2u8,
+            operand_val: 101u32,
+            next_val: 100u32,
+            count: 1u16
+        }
+    ];
+    require_true(|isc|::check_shift_chain_steps(100u32, 100u32, 2u8, 32u16, @shift_cycle[..]) == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+
+    // 3. Exact integer cast/widen chains with interval intersection:
+    // i32 -> exact_cast u8 ([0, 255]) -> widen i16 ([-32768, 32767]) => intersection [0, 255].
+    let c_i32: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 32u16 };
+    let c_u8: |isc|::CastCarrier = |isc|::CastCarrier { signed: false, bits: 8u16 };
+    let c_i16: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 16u16 };
+    let cast_ok: [|isc|::CastChainStep; 2] = [
+        |isc|::CastChainStep {
+            definition_axiom: 10u32,
+            exact_cast: true,
+            source_carrier: c_i32,
+            target_carrier: c_u8,
+            operand_val: 1u32,
+            next_val: 2u32
+        },
+        |isc|::CastChainStep {
+            definition_axiom: 11u32,
+            exact_cast: false,
+            source_carrier: c_u8,
+            target_carrier: c_i16,
+            operand_val: 2u32,
+            next_val: 3u32
+        }
+    ];
+    let cast_res: |isc|::CastChainResult = |isc|::check_cast_chain_steps(1u32, 3u32, c_i32, @cast_ok[..]);
+    require_true(cast_res.status == |isc|::CHAIN_OK);
+    require_true(cast_res.has_interval);
+    require_true(cast_res.interval_min == 0i64);
+    require_true(cast_res.interval_max == 255i64);
+
+    // Negative cast cases: invalid edge (widen i32 -> u8) and cyclic value.
+    let cast_bad_edge: [|isc|::CastChainStep; 1] = [|isc|::CastChainStep { definition_axiom: 10u32, exact_cast: false, source_carrier: c_i32, target_carrier: c_u8, operand_val: 1u32, next_val: 2u32 }];
+    require_true(|isc|::check_cast_chain_steps(1u32, 2u32, c_i32, @cast_bad_edge[..]).status == |isc|::CHAIN_ERR_INVALID_CAST_EDGE);
+
+    let cast_cycle: [|isc|::CastChainStep; 2] = [
+        |isc|::CastChainStep {
+            definition_axiom: 10u32,
+            exact_cast: true,
+            source_carrier: c_i32,
+            target_carrier: c_u8,
+            operand_val: 1u32,
+            next_val: 2u32
+        },
+        |isc|::CastChainStep {
+            definition_axiom: 11u32,
+            exact_cast: false,
+            source_carrier: c_u8,
+            target_carrier: c_i32,
+            operand_val: 2u32,
+            next_val: 1u32
+        }
+    ];
+    require_true(|isc|::check_cast_chain_steps(1u32, 1u32, c_i32, @cast_cycle[..]).status == |isc|::CHAIN_ERR_CYCLIC_VALUE);
 }
