@@ -1046,6 +1046,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaEntryBoundKind::UnsignedCeiling ->
                 entry_next(root, offset, index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(row.maximum, row.ceiling_high)))
             OmegaEntryBoundKind::Interval -> entry_interval(root, offset, index, row, best)
+            OmegaEntryBoundKind::LiteralPair -> entry_interval(root, offset, index, row, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
@@ -1100,6 +1101,13 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let amount: i32 = self.expr_const_pos_i32(row.right);
         transition amount > 0 {
             true -> return omega_word_upper_min(carrier, omega_u64_sub_small(left, amount))
+            _ -> subtract_wide(carrier, left, self.immutable_value_source(row.right))
+        }
+    }
+    machine subtract_wide(carrier: OmegaWordUpper, left: OmegaWordUpper, rhs: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::WideLiteral -> return omega_word_upper_min(carrier,
+                omega_u64_sub_wide(left, self.value_payloads[rhs], self.wide_literal_highs[rhs]))
             _ -> return omega_word_upper_min(carrier, left)
         }
     }
@@ -1189,5 +1197,34 @@ machine omega_u64_sub_small(value: OmegaWordUpper, k: i32) -> OmegaWordUpper {
             true -> return OmegaWordUpper::AtMost(new_low, omega_previous_limb(high))
             _ -> return OmegaWordUpper::AtMost(new_low, high)
         }
+    }
+}
+
+// Subtract a 64-bit unsigned constant from a 64-bit unsigned upper bound
+// using 16-bit half-limbs so host i32 never overflows.
+machine omega_u64_sub_wide(value: OmegaWordUpper, sub_low: i32, sub_high: i32) -> OmegaWordUpper {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> return OmegaWordUpper::Unbounded
+    }
+    machine check(low: i32, high: i32) {
+        transition omega_word_at_most(sub_low, sub_high, low, high) == 1 {
+            true -> sub(low, high)
+            _ -> return OmegaWordUpper::AtMost(low, high)
+        }
+    }
+    machine sub(low: i32, high: i32) {
+        let d0: i32 = (low & 65535) - (sub_low & 65535);
+        let b0: i32 = d0 < 0;
+        let r0: i32 = d0 + (b0 << 16);
+        let d1: i32 = ((low >> 16) & 65535) - ((sub_low >> 16) & 65535) - b0;
+        let b1: i32 = d1 < 0;
+        let r1: i32 = d1 + (b1 << 16);
+        let d2: i32 = (high & 65535) - (sub_high & 65535) - b1;
+        let b2: i32 = d2 < 0;
+        let r2: i32 = d2 + (b2 << 16);
+        let d3: i32 = ((high >> 16) & 65535) - ((sub_high >> 16) & 65535) - b2;
+        let r3: i32 = d3 & 65535;
+        return OmegaWordUpper::AtMost((r1 << 16) | r0, (r3 << 16) | r2);
     }
 }

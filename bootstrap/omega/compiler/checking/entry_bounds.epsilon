@@ -79,6 +79,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
+            OmegaBinaryOperatorKind::Or -> return self.decode_literal_disjunction(source, state_index, row, site)
             OmegaBinaryOperatorKind::Equal -> equality(row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
@@ -482,7 +483,27 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
         OmegaCheckedValueKind::NegativeI32Literal -> return 1
         OmegaCheckedValueKind::Place -> return self.immutable_integer_place(state, expression)
         OmegaCheckedValueKind::ForwardedReference -> slice(self.value_payloads[expression], self.state_first_parameter(state))
+        OmegaCheckedValueKind::RepresentationCast -> return self.stable_bound_argument(state, self.value_payloads[expression])
+        OmegaCheckedValueKind::ExactAddition -> binary()
+        OmegaCheckedValueKind::ExactSubtraction -> binary()
+        OmegaCheckedValueKind::ExactSignedArithmetic -> binary()
+        OmegaCheckedValueKind::ExactWordArithmetic -> binary()
+        OmegaCheckedValueKind::WidthBoundArithmetic -> binary()
+        OmegaCheckedValueKind::WordOperation -> binary()
+        OmegaCheckedValueKind::LowBits -> binary()
         _ -> return 0
+    }
+    machine binary() {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> return 0
+        }
+    }
+    machine operands(row: OmegaBinaryExpressionSyntax) {
+        transition self.stable_bound_argument(state, row.left) {
+            1 -> return self.stable_bound_argument(state, row.right)
+            _ -> return 0
+        }
     }
     machine slice(slot: i32, first: i32) {
         transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
@@ -534,6 +555,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine prove(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
+            OmegaEntryBoundKind::LiteralPair -> proved_order(index, self.prove_literal_pair(source, state_index, before,
+                argument, bound.minimum, bound.maximum, guard, truth))
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, self.prove_signed_range(source,
                 state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth))
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
@@ -735,6 +758,7 @@ machine OmegaScalarCompiler::entry_order_ceiling(
     machine fact(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> endpoint(index, bound)
+            OmegaEntryBoundKind::LiteralPair -> endpoint(index, bound)
             _ -> next(index + 1)
         }
     }
@@ -744,6 +768,159 @@ machine OmegaScalarCompiler::entry_order_ceiling(
             (bound.maximum - strict <= maximum) {
             true -> return 1
             _ -> next(index + 1)
+        }
+    }
+}
+
+// Decode `x == a || x == b` on one unsigned scalar parameter with non-negative
+// i32 literal endpoints into an exact LiteralPair entry bound. Inside the
+// callee, the convex interval [min(a, b), max(a, b)] is sound; callers must
+// prove the argument equals `a` or equals `b` (never merely between them).
+machine OmegaScalarCompiler::decode_literal_disjunction(
+    @mutable self, source: @[u8], state_index: i32, row: OmegaBinaryExpressionSyntax, site: i32
+) -> i32 {
+    transition self.bound_total < 16384 {
+        true -> left_kind()
+        _ -> unsupported()
+    }
+    machine left_kind() {
+        transition self.parser.expressions[row.left].kind {
+            OmegaExpressionKind::Binary -> left_eq(self.parser.binary_expressions[self.parser.expressions[row.left].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine left_eq(left_row: OmegaBinaryExpressionSyntax) {
+        transition left_row.operator {
+            OmegaBinaryOperatorKind::Equal -> right_kind(left_row)
+            _ -> unsupported()
+        }
+    }
+    machine right_kind(left_row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Binary -> right_eq(left_row, self.parser.binary_expressions[self.parser.expressions[row.right].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine right_eq(left_row: OmegaBinaryExpressionSyntax, right_row: OmegaBinaryExpressionSyntax) {
+        transition right_row.operator {
+            OmegaBinaryOperatorKind::Equal -> left_slot(left_row, right_row, self.unsigned_formal(source, state_index, 0, left_row.left, 1))
+            _ -> unsupported()
+        }
+    }
+    machine left_slot(left_row: OmegaBinaryExpressionSyntax, right_row: OmegaBinaryExpressionSyntax, slot: i32) {
+        transition slot >= 0 {
+            true -> right_slot(slot, left_row.right, right_row)
+            _ -> left_slot_swapped(left_row, right_row, self.unsigned_formal(source, state_index, 0, left_row.right, 1))
+        }
+    }
+    machine left_slot_swapped(left_row: OmegaBinaryExpressionSyntax, right_row: OmegaBinaryExpressionSyntax, slot: i32) {
+        transition slot >= 0 {
+            true -> right_slot(slot, left_row.left, right_row)
+            _ -> unsupported()
+        }
+    }
+    machine right_slot(slot: i32, left_lit: i32, right_row: OmegaBinaryExpressionSyntax) {
+        transition self.unsigned_formal(source, state_index, 0, right_row.left, 1) == slot {
+            true -> check_lit_kinds(slot, left_lit, right_row.right)
+            _ -> right_slot_swapped(slot, left_lit, right_row)
+        }
+    }
+    machine right_slot_swapped(slot: i32, left_lit: i32, right_row: OmegaBinaryExpressionSyntax) {
+        transition self.unsigned_formal(source, state_index, 0, right_row.right, 1) == slot {
+            true -> check_lit_kinds(slot, left_lit, right_row.left)
+            _ -> unsupported()
+        }
+    }
+    machine check_lit_kinds(slot: i32, left_lit: i32, right_lit: i32) {
+        transition self.parser.expressions[left_lit].kind {
+            OmegaExpressionKind::Integer -> check_right_lit_kind(slot, left_lit, right_lit)
+            _ -> unsupported()
+        }
+    }
+    machine check_right_lit_kind(slot: i32, left_lit: i32, right_lit: i32) {
+        transition self.parser.expressions[right_lit].kind {
+            OmegaExpressionKind::Integer -> scan_left(slot, left_lit, right_lit, omega_integer_policy_carrier(self.parameter_types[slot]))
+            _ -> unsupported()
+        }
+    }
+    machine scan_left(slot: i32, left_lit: i32, right_lit: i32, kind: i32) {
+        self.scan_integer(source, self.parser.expressions[left_lit], kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> scan_right(slot, right_lit, kind, self.literal_value)
+            _ -> unsupported()
+        }
+    }
+    machine scan_right(slot: i32, right_lit: i32, kind: i32, first: i32) {
+        self.scan_integer(source, self.parser.expressions[right_lit], kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> order_pair(slot, first, self.literal_value)
+            _ -> unsupported()
+        }
+    }
+    machine order_pair(slot: i32, first: i32, second: i32) {
+        transition first <= second {
+            true -> retain(slot, first, second)
+            _ -> retain(slot, second, first)
+        }
+    }
+    machine retain(slot: i32, minimum: i32, maximum: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::LiteralPair;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].minimum = minimum;
+        self.entry_bounds[self.bound_total].maximum = maximum;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, site); return 0; }
+}
+
+machine OmegaScalarCompiler::prove_literal_pair(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    argument: i32, first: i32, second: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (self.prove_bound(source, state_index, before, argument, first, first, guard, truth) == 1) ||
+        (self.prove_bound(source, state_index, before, argument, second, second, guard, truth) == 1) {
+        true -> return 1
+        _ -> origin(self.immutable_value_source(argument))
+    }
+    machine origin(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::MatchExpr ->
+                return self.match_meets_bound(source, state_index, before,
+                    self.parser.expressions[value], OmegaMatchBound::LiteralPair(first, second))
+            OmegaCheckedValueKind::Place -> entry_pair(value)
+            _ -> return 0
+        }
+    }
+    machine entry_pair(value: i32) {
+        let root: i32 = self.place_roots[value];
+        transition (self.place_fields[value] < 0) && (self.place_offsets[value] == 0) &&
+            (self.place_indirect[value] == 0) && (root >= 0) && (root < 16384) &&
+            (self.preserve_entry_place(state_index, before, root, 0) == 1) {
+            true -> next(root, 0)
+            _ -> return 0
+        }
+    }
+    machine next(root: i32, index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> check(root, index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> return 0
+        }
+    }
+    machine check(root: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::LiteralPair -> matches(root, index, bound)
+            _ -> next(root, index + 1)
+        }
+    }
+    machine matches(root: i32, index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == root) && (bound.offset == 0) && (bound.field < 0) &&
+            ((bound.minimum == first) || (bound.minimum == second)) &&
+            ((bound.maximum == first) || (bound.maximum == second)) {
+            true -> return 1
+            _ -> next(root, index + 1)
         }
     }
 }
