@@ -28,11 +28,10 @@ pub(in crate::planning::package_review) fn identities(
     purpose: source_provenance::DependencyScope,
 ) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
     use source_compiler::representations::source_state::service_declarations::exact_identity;
-    use std::collections::BTreeMap;
     if module.interfaces.services.is_empty() {
         return Ok(Vec::new());
     }
-    let mut declarations = BTreeMap::<String, Vec<&TraitDefinition>>::new();
+    let mut declarations: Vec<(String, &TraitDefinition)> = Vec::new();
     for slot in source.traits().iter().filter(|slot| {
         slot.is_boundary
             && source
@@ -40,22 +39,31 @@ pub(in crate::planning::package_review) fn identities(
                 .symbol_is_in_dependency_scope(slot.symbol, purpose)
     }) {
         if let Ok(id) = exact_identity(source, slot.symbol, exact_sources) {
-            declarations.entry(id).or_default().push(slot);
+            declarations.push((id, slot));
         }
     }
+    declarations.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     // Terminal schemas use the pair (physical declaration, receiver
     // application). A Build nomination can retain the same receiver through
     // its own declaration. Join the Product source before selecting its schema.
-    let mut surfaces = BTreeMap::new();
+    let mut surfaces = Vec::new();
     for schema in &module.interfaces.service_schemas {
         let key = module
             .identities
             .text(schema.declaration)
             .ok_or_else(|| unavailable("the checked schema's physical declaration"))?;
-        if declarations.contains_key(key) && surfaces.insert(schema.application, schema).is_some() {
-            return Err(unavailable(
-                "one Product declaration per service application",
-            ));
+        if declarations
+            .binary_search_by(|entry| entry.0.as_str().cmp(key))
+            .is_ok()
+        {
+            match surfaces.binary_search_by_key(&schema.application, |&(app, _)| app) {
+                Ok(_) => {
+                    return Err(unavailable(
+                        "one Product declaration per service application",
+                    ));
+                }
+                Err(slot) => surfaces.insert(slot, (schema.application, schema)),
+            }
         }
     }
     module
@@ -64,8 +72,9 @@ pub(in crate::planning::package_review) fn identities(
         .iter()
         .map(|service| {
             let schema = surfaces
-                .get(&service.identity)
-                .ok_or_else(|| unavailable("the exported service's complete receiver schema"))?;
+                .binary_search_by_key(&service.identity, |&(app, _)| app)
+                .map(|slot| surfaces[slot].1)
+                .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
             let application = module
                 .identities
                 .text(service.identity)
@@ -79,7 +88,11 @@ pub(in crate::planning::package_review) fn identities(
                 .identities
                 .text(schema.declaration)
                 .ok_or_else(|| unavailable("the exported service's physical declaration"))?;
-            let Some([owner]) = declarations.get(key).map(Vec::as_slice) else {
+            let start = declarations.partition_point(|entry| entry.0.as_str() < key);
+            let end = declarations.partition_point(|entry| entry.0.as_str() <= key);
+            let owner = if end == start + 1 {
+                declarations[start].1
+            } else {
                 return Err(unavailable(
                     "a unique original declaration of the exported service",
                 ));

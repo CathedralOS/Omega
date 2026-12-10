@@ -189,10 +189,13 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
     const VISITING: u8 = 1;
     const COMPLETED: u8 = 2;
 
-    let mut positions = std::collections::HashMap::with_capacity(jobs.len());
-    for (index, job) in jobs.iter().enumerate() {
-        positions.entry(job.application).or_insert(index);
-    }
+    let mut positions: Vec<(ScalarApplicationId, usize)> = jobs
+        .iter()
+        .enumerate()
+        .map(|(index, job)| (job.application, index))
+        .collect();
+    positions.sort_by_key(|&(application, _)| application);
+    positions.dedup_by_key(|entry| entry.0);
 
     let mut state = vec![UNVISITED; jobs.len()];
     let mut order = Vec::with_capacity(jobs.len());
@@ -213,9 +216,10 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
             }
             let dependency = jobs[position].dependencies[*next_dependency];
             *next_dependency += 1;
-            let &dependency_position = positions
-                .get(&dependency)
-                .ok_or("scalar execution dependency was not discovered")?;
+            let dependency_position = positions
+                .binary_search_by_key(&dependency, |&(application, _)| application)
+                .map(|slot| positions[slot].1)
+                .map_err(|_| "scalar execution dependency was not discovered")?;
             if state[dependency_position] == VISITING {
                 let reason = match &jobs[position].execution {
                     Execution::Entry { prerequisites, .. } => {

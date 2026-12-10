@@ -16,7 +16,6 @@ use review_evidence::record::{
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::signature::StateSignature;
-use std::collections::BTreeMap;
 use target::TargetProfile;
 
 pub(in crate::planning::package_review) fn project(
@@ -54,14 +53,18 @@ pub(in crate::planning::package_review) fn project(
         native.terminal_authority_permission_identities(),
     )
     .map_err(unavailable)?;
-    let mut services = BTreeMap::new();
+    let mut services: Vec<(
+        review_evidence::record::PackageReviewServiceIdentity,
+        ServiceSchema,
+        PackagePolicyTerminalService,
+    )> = Vec::new();
     for binding in grants {
         let (symbol, schema) = semantic_bindings::checked_service(input, selected, binding)?;
         let receiver = input.schema_effect_scope(symbol, &schema)?;
         let service = input.effect_identity(&receiver)?;
-        let (existing_schema, reviewed) = match services.entry(service.clone()) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
+        let slot = match services.binary_search_by(|entry| entry.0.cmp(&service)) {
+            Ok(slot) => slot,
+            Err(slot) => {
                 let declared = project_service(
                     input,
                     selected,
@@ -70,9 +73,11 @@ pub(in crate::planning::package_review) fn project(
                     &schema,
                     opaque_selections,
                 )?;
-                entry.insert((schema.clone(), declared))
+                services.insert(slot, (service, schema.clone(), declared));
+                slot
             }
         };
+        let (_, existing_schema, reviewed) = &mut services[slot];
         if *existing_schema != schema {
             return Err(unavailable(
                 "one complete service schema for receiver permissions",
@@ -101,7 +106,7 @@ pub(in crate::planning::package_review) fn project(
             });
         }
     }
-    for (_, mut service) in services.into_values() {
+    for (_, _, mut service) in services {
         service
             .permissions
             .sort_by(|a, b| a.requirement.cmp(&b.requirement));
@@ -133,14 +138,21 @@ fn project_service<'a>(
     let slot = receiver.declaration;
     let symbol = slot.symbol;
     let service = input.effect_identity(receiver)?;
-    let mut signatures = BTreeMap::new();
-    for signature in source.trait_machine_signatures(slot) {
-        let identity = source.trait_requirement_callable_identity_text(slot, signature);
-        if signatures.insert(identity, signature).is_some() {
-            return Err(unavailable(
-                "a unique callable identity in the declared service",
-            ));
-        }
+    let mut signatures: Vec<(String, &StateSignature)> = source
+        .trait_machine_signatures(slot)
+        .iter()
+        .map(|signature| {
+            (
+                source.trait_requirement_callable_identity_text(slot, signature),
+                signature,
+            )
+        })
+        .collect();
+    signatures.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if signatures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(unavailable(
+            "a unique callable identity in the declared service",
+        ));
     }
     let service_scope = SignatureScope::service(input, symbol)?;
     let static_parameters = input.scoped_parameters(symbol, &service_scope)?;
@@ -160,12 +172,19 @@ fn project_service<'a>(
             "the complete service method inventory for receiver permissions",
         ));
     }
+    let mut used_signatures = vec![false; signatures.len()];
     let mut methods = Vec::with_capacity(signatures.len());
     for method in &schema.declaration.methods {
         let identity = schema.identity_text(method.requirement_identity);
-        let signature = signatures.remove(identity).ok_or_else(|| {
-            unavailable("the original declaration of every permission-service method")
-        })?;
+        let sig_index = signatures
+            .binary_search_by(|entry| entry.0.as_str().cmp(identity))
+            .ok()
+            .filter(|&idx| !used_signatures[idx])
+            .ok_or_else(|| {
+                unavailable("the original declaration of every permission-service method")
+            })?;
+        used_signatures[sig_index] = true;
+        let signature = signatures[sig_index].1;
         let requirement = input.nominal(signature.symbol)?;
         let formals = source.state_signature_parameters(signature);
         if formals.len() != method.parameter_count

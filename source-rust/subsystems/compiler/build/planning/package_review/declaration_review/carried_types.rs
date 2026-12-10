@@ -11,14 +11,17 @@ use review_evidence::record::{
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::PackageSourceConsumptionCommitment;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
 
 pub(in crate::planning::package_review) struct CarriedTypes {
-    suppliers: BTreeMap<PackageKeyIdentity, PackageSourceConsumptionCommitment>,
+    suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)>,
     // Only the emitted review reads this inventory. Checking and name resolution
     // use the accepted source's own declaration scope.
     uses: RefCell<
-        BTreeMap<PackageReviewNominalIdentity, (PackageSourceConsumptionCommitment, Exposure)>,
+        Vec<(
+            PackageReviewNominalIdentity,
+            PackageSourceConsumptionCommitment,
+            Exposure,
+        )>,
     >,
 }
 
@@ -27,19 +30,27 @@ impl CarriedTypes {
         inputs: &package_compilation::PackageCompilationInputs,
         target: target::TargetProfile,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut suppliers = BTreeMap::new();
+        let mut suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)> =
+            Vec::new();
         for (scope, handoff) in inputs.dependency_build_handoff_instances() {
             if scope != package_compilation::build_declarations::DependencyPurpose::Product {
                 continue;
             }
-            if handoff.target() != target
-                || suppliers
-                    .insert(handoff.package(), handoff.source_consumption_commitment())
-                    .is_some()
-            {
+            if handoff.target() != target {
                 return Err(unavailable(
                     "a unique checked supplier source occurrence on this target",
                 ));
+            }
+            let package = handoff.package();
+            match suppliers.binary_search_by_key(&package, |&(key, _)| key) {
+                Ok(_) => {
+                    return Err(unavailable(
+                        "a unique checked supplier source occurrence on this target",
+                    ));
+                }
+                Err(slot) => {
+                    suppliers.insert(slot, (package, handoff.source_consumption_commitment()));
+                }
             }
         }
         Ok(Self {
@@ -56,13 +67,21 @@ impl CarriedTypes {
         let PackageReviewNominalOwner::Package(owner) = dependency.owner() else {
             return Err(unavailable("the package owner of a carried type"));
         };
-        let commitment = self.suppliers.get(&owner).ok_or_else(|| {
-            unavailable("the checked Product source commitment of a carried type's supplier")
-        })?;
+        let commitment = self
+            .suppliers
+            .binary_search_by_key(&owner, |&(key, _)| key)
+            .map(|slot| self.suppliers[slot].1)
+            .map_err(|_| {
+                unavailable("the checked Product source commitment of a carried type's supplier")
+            })?;
         let mut uses = self.uses.borrow_mut();
-        let entry = uses.entry(dependency).or_insert((*commitment, exposure));
-        if exposure == Exposure::PublicInterface {
-            entry.1 = exposure;
+        match uses.binary_search_by(|entry| entry.0.cmp(&dependency)) {
+            Ok(slot) => {
+                if exposure == Exposure::PublicInterface {
+                    uses[slot].2 = exposure;
+                }
+            }
+            Err(slot) => uses.insert(slot, (dependency, commitment, exposure)),
         }
         Ok(())
     }
@@ -90,10 +109,15 @@ impl PolicySource<'_> {
                         )
                 }),
         );
-        let mut visited = HashSet::new();
+        let mut visited: Vec<(u32, u32)> = Vec::new();
         for occurrence in collect_selected_program_type_occurrences(source, &owners) {
-            if !visited.insert(occurrence.reference) {
-                continue;
+            let key = (
+                occurrence.reference.arena_index(),
+                occurrence.reference.generation(),
+            );
+            match visited.binary_search(&key) {
+                Ok(_) => continue,
+                Err(slot) => visited.insert(slot, key),
             }
             for symbol in collect_type_symbol_dependencies(source, occurrence.reference) {
                 if !symbols.symbols().nodes().is_valid(symbol) {
@@ -118,11 +142,11 @@ impl PolicySource<'_> {
             .uses
             .borrow()
             .iter()
-            .map(|(dependency, &(supplier_sources, exposure))| {
+            .map(|(dependency, supplier_sources, exposure)| {
                 PackagePolicySemanticDependency::CarriedType {
                     dependency: dependency.clone(),
-                    supplier_sources,
-                    exposure,
+                    supplier_sources: *supplier_sources,
+                    exposure: *exposure,
                 }
             })
             .collect())

@@ -14,7 +14,6 @@ use build_providers::plans::{
 use diagnostics::Diagnostic;
 use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use target::TargetProfile;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
@@ -192,18 +191,29 @@ pub(super) fn query_checked_entry(
         .max()
         .unwrap_or(0);
 
-    let boundary_by_identity: BTreeMap<&str, BoundaryMachineId> = module
+    let mut boundary_by_identity: Vec<(&str, BoundaryMachineId)> = module
         .interfaces
         .boundary_machines
         .iter()
+        .rev()
         .filter_map(|decl| Some((module.identities.text(decl.identity)?, decl.id)))
         .collect();
+    boundary_by_identity.sort_by_key(|&(name, _)| name);
+    boundary_by_identity.dedup_by_key(|entry| entry.0);
+    let lookup_boundary = |name: &str| -> Option<BoundaryMachineId> {
+        boundary_by_identity
+            .binary_search_by_key(&name, |&(entry, _)| entry)
+            .ok()
+            .map(|slot| boundary_by_identity[slot].1)
+    };
 
-    let imported_plan_digests: BTreeSet<ProviderPlanDigest> = proposal
+    let mut imported_plan_digests: Vec<ProviderPlanDigest> = proposal
         .component_imports()
         .iter()
         .map(|import| import.plan())
         .collect();
+    imported_plan_digests.sort_unstable();
+    imported_plan_digests.dedup();
 
     let mut plan_rows_by_boundary: BoundaryTable<(&ProviderPlan, &ProviderPlanRow)> =
         BoundaryTable::new(boundary_capacity);
@@ -215,11 +225,11 @@ pub(super) fn query_checked_entry(
                 .selection
                 .selected_row_requirement_identities(plan.report_fingerprint(), requirement)
             {
-                if let Some(&boundary_id) = boundary_by_identity.get(alias) {
+                if let Some(boundary_id) = lookup_boundary(alias) {
                     plan_rows_by_boundary.insert_if_absent(boundary_id, (plan, row));
                 }
             }
-            if let Some(&boundary_id) = boundary_by_identity.get(requirement) {
+            if let Some(boundary_id) = lookup_boundary(requirement) {
                 plan_rows_by_boundary.insert_if_absent(boundary_id, (plan, row));
             }
         }
@@ -227,7 +237,7 @@ pub(super) fn query_checked_entry(
     for leaf in &proposal.providers().direct_boundary_leaves {
         for row in &leaf.plan.rows {
             let requirement = leaf.plan.identities.text(row.requirement_identity);
-            if let Some(&boundary_id) = boundary_by_identity.get(requirement) {
+            if let Some(boundary_id) = lookup_boundary(requirement) {
                 plan_rows_by_boundary.insert_if_absent(boundary_id, (&leaf.plan, row));
             }
         }
@@ -244,11 +254,13 @@ pub(super) fn query_checked_entry(
     let mut replaceable_selections: BoundaryTable<String> = BoundaryTable::new(boundary_capacity);
     let mut implementations: Vec<CallableBoundaryImplementation> = Vec::new();
     for adapter in proposal.providers().checked_adapters.rows() {
-        if imported_plan_digests.contains(&adapter.provider_plan_digest) {
+        if imported_plan_digests
+            .binary_search(&adapter.provider_plan_digest)
+            .is_ok()
+        {
             continue;
         }
-        let Some(&boundary_id) = boundary_by_identity.get(adapter.requirement_identity.as_str())
-        else {
+        let Some(boundary_id) = lookup_boundary(adapter.requirement_identity.as_str()) else {
             continue;
         };
         if let Some(machine_id) = resolve_adapter_machine(
@@ -377,13 +389,13 @@ pub(super) fn query_checked_entry(
 
     let mut operations: BoundaryTable<OutgoingBoundaryOperation> =
         BoundaryTable::new(boundary_capacity);
-    let mut all_services: BTreeSet<String> = BTreeSet::new();
-    let mut assumptions: BTreeSet<OutgoingOperationAssumption> = BTreeSet::new();
-    let mut gaps: BTreeSet<CoverageGap> = BTreeSet::new();
+    let mut all_services: Vec<String> = Vec::new();
+    let mut assumptions: Vec<OutgoingOperationAssumption> = Vec::new();
+    let mut gaps: Vec<CoverageGap> = Vec::new();
 
     let mut classify_boundary = |caller: &str, boundary_id: BoundaryMachineId| {
         let Some(boundary) = module.boundary_machine(boundary_id) else {
-            gaps.insert(CoverageGap {
+            gaps.push(CoverageGap {
                 caller: caller.to_owned(),
                 target: Label::Boundary(boundary_id).to_string(),
                 reason: "reached boundary invocation has no declaration in Terminal Psi".to_owned(),
@@ -427,13 +439,14 @@ pub(super) fn query_checked_entry(
                     }
                 }
             }
-            let ceiling_vec: Vec<String> = ceiling.iter().cloned().collect();
-            assumptions.insert(OutgoingOperationAssumption {
+            ceiling.sort_unstable();
+            ceiling.dedup();
+            assumptions.push(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
                 detail: AssumptionDetail::ReplaceableProvider(&plan.provider_type).to_string(),
             });
             for assumption in verified.assumptions() {
-                assumptions.insert(OutgoingOperationAssumption {
+                assumptions.push(OutgoingOperationAssumption {
                     subject: boundary_identity.clone(),
                     detail: AssumptionDetail::VerifiedComponent(assumption).to_string(),
                 });
@@ -441,18 +454,20 @@ pub(super) fn query_checked_entry(
             (
                 OutgoingOperationBinding::Replaceable {
                     provider: Some(plan.provider_type.clone()),
-                    replacement_ceiling: ceiling_vec.clone(),
+                    replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
             )
         } else if let Some((provider, machine, _)) = local_adapters.get(boundary_id) {
-            let mut services = BTreeSet::new();
+            let mut services = Vec::new();
             for service_id in &boundary.fixed_service_reach {
                 collect_service_with_parents(module, *service_id, &mut services);
             }
             if let Some(owning) = boundary.owning_service {
                 collect_service_with_parents(module, owning, &mut services);
             }
+            services.sort_unstable();
+            services.dedup();
             (
                 OutgoingOperationBinding::SelectedLocal {
                     provider: provider.clone(),
@@ -473,7 +488,7 @@ pub(super) fn query_checked_entry(
                 }
                 ProviderBinding::CheckedAdapter { .. } => {
                     let services = collect_declared_boundary_services(module, boundary);
-                    gaps.insert(CoverageGap {
+                    gaps.push(CoverageGap {
                         caller: caller.to_owned(),
                         target: boundary_identity.clone(),
                         reason:
@@ -485,7 +500,7 @@ pub(super) fn query_checked_entry(
                 opaque => {
                     let (kind, detail) = describe_opaque_binding(opaque);
                     let services = collect_declared_boundary_services(module, boundary);
-                    assumptions.insert(OutgoingOperationAssumption {
+                    assumptions.push(OutgoingOperationAssumption {
                         subject: boundary_identity.clone(),
                         detail: AssumptionDetail::OpaqueContract {
                             kind: &kind,
@@ -493,7 +508,7 @@ pub(super) fn query_checked_entry(
                         }
                         .to_string(),
                     });
-                    gaps.insert(CoverageGap {
+                    gaps.push(CoverageGap {
                         caller: caller.to_owned(),
                         target: boundary_identity.clone(),
                         reason: GapReason::OpaqueContract {
@@ -510,22 +525,21 @@ pub(super) fn query_checked_entry(
             }
         } else if let Some(provider_identity) = replaceable_selections.get(boundary_id) {
             let ceiling = collect_replacement_ceiling(module, boundary, &boundary_identity);
-            let ceiling_vec: Vec<String> = ceiling.iter().cloned().collect();
-            assumptions.insert(OutgoingOperationAssumption {
+            assumptions.push(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
                 detail: AssumptionDetail::ReplaceableProvider(provider_identity).to_string(),
             });
             (
                 OutgoingOperationBinding::Replaceable {
                     provider: Some(provider_identity.clone()),
-                    replacement_ceiling: ceiling_vec,
+                    replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
             )
         } else if let Some(native_binding) = native_bindings_by_boundary.get(boundary_id) {
             let (kind, detail) = describe_evaluated_native_binding(native_binding);
             let services = collect_declared_boundary_services(module, boundary);
-            assumptions.insert(OutgoingOperationAssumption {
+            assumptions.push(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
                 detail: AssumptionDetail::OpaqueContract {
                     kind: &kind,
@@ -533,7 +547,7 @@ pub(super) fn query_checked_entry(
                 }
                 .to_string(),
             });
-            gaps.insert(CoverageGap {
+            gaps.push(CoverageGap {
                 caller: caller.to_owned(),
                 target: boundary_identity.clone(),
                 reason: GapReason::OpaqueContract {
@@ -548,8 +562,7 @@ pub(super) fn query_checked_entry(
             )
         } else if boundary.service_reach_is_installation_bound {
             let ceiling = collect_replacement_ceiling(module, boundary, &boundary_identity);
-            let ceiling_vec: Vec<String> = ceiling.iter().cloned().collect();
-            assumptions.insert(OutgoingOperationAssumption {
+            assumptions.push(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
                 detail: "installation-bound replaceable requirement bounded by its published service ceiling"
                     .to_owned(),
@@ -557,13 +570,13 @@ pub(super) fn query_checked_entry(
             (
                 OutgoingOperationBinding::Replaceable {
                     provider: None,
-                    replacement_ceiling: ceiling_vec,
+                    replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
             )
         } else {
             let services = collect_declared_boundary_services(module, boundary);
-            gaps.insert(CoverageGap {
+            gaps.push(CoverageGap {
                 caller: caller.to_owned(),
                 target: boundary_identity.clone(),
                 reason: "boundary operation has no selected provider in this checked deployment"
@@ -579,7 +592,7 @@ pub(super) fn query_checked_entry(
                 boundary_id,
                 boundary_identity,
                 binding,
-                services: op_services.into_iter().collect(),
+                services: op_services,
             },
         );
     };
@@ -601,7 +614,7 @@ pub(super) fn query_checked_entry(
             ReachedCallableTarget::Declaration(_) => {}
             ReachedCallableTarget::Opaque => {
                 if invocation.invocation.boundary.is_none() {
-                    gaps.insert(CoverageGap {
+                    gaps.push(CoverageGap {
                         caller,
                         target: Label::Debug(&invocation.invocation.site).to_string(),
                         reason: "opaque invocation without an admitted boundary contract"
@@ -611,7 +624,7 @@ pub(super) fn query_checked_entry(
             }
             ReachedCallableTarget::Callable(possibilities) => {
                 for input in &possibilities.inputs {
-                    gaps.insert(CoverageGap {
+                    gaps.push(CoverageGap {
                         caller: caller.clone(),
                         target: Label::CallableInput(&input.parameter).to_string(),
                         reason: "callable value arrives from an unresolved formal parameter"
@@ -619,7 +632,7 @@ pub(super) fn query_checked_entry(
                     });
                 }
                 for ceiling in &possibilities.unresolved_ceilings {
-                    gaps.insert(CoverageGap {
+                    gaps.push(CoverageGap {
                         caller: caller.clone(),
                         target: Label::CallableContract(ceiling.get()).to_string(),
                         reason: "callable value is bounded only by an unresolved contract ceiling"
@@ -630,8 +643,8 @@ pub(super) fn query_checked_entry(
         }
     }
 
-    let mut port_writes: BTreeSet<(String, u16, u8)> = BTreeSet::new();
-    let mut register_accesses: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut port_writes: Vec<(String, u16, u8)> = Vec::new();
+    let mut register_accesses: Vec<(String, String)> = Vec::new();
     for &machine_id in &reached.reached_machines {
         let Some(machine) = module.machine(machine_id) else {
             continue;
@@ -646,32 +659,32 @@ pub(super) fn query_checked_entry(
                     } => {
                         collect_service_with_parents(module, *service, &mut all_services);
                         let service_name = service_direct_name(module, *service);
-                        port_writes.insert((service_name, *port, *value));
+                        port_writes.push((service_name, *port, *value));
                     }
                     OperationKind::ActivateTaskRegister { service, .. } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             "TaskRegisterActivate".to_owned(),
                         ));
                     }
                     OperationKind::ReloadSegmentDescriptors { service, kind, .. } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             Label::WrappedDebug("SegmentReload", kind).to_string(),
                         ));
                     }
                     OperationKind::ReadSegmentSelector { service, register } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             Label::WrappedDebug("SegmentRead", register).to_string(),
                         ));
                     }
                     OperationKind::ReadTaskRegister { service } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             "TaskRegisterRead".to_owned(),
                         ));
@@ -680,7 +693,7 @@ pub(super) fn query_checked_entry(
                         service, operation, ..
                     } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             Label::WrappedDebug("GlobalDescriptorTable", operation).to_string(),
                         ));
@@ -690,7 +703,7 @@ pub(super) fn query_checked_entry(
                         event,
                     } => {
                         collect_service_with_parents(module, *service, &mut all_services);
-                        register_accesses.insert((
+                        register_accesses.push((
                             service_direct_name(module, *service),
                             Label::Debug(&event.operation()).to_string(),
                         ));
@@ -703,7 +716,7 @@ pub(super) fn query_checked_entry(
                     )
                 {
                     for atom in atoms {
-                        all_services.insert(atom.name().to_owned());
+                        all_services.push(atom.name().to_owned());
                     }
                 }
             }
@@ -716,7 +729,7 @@ pub(super) fn query_checked_entry(
             {
                 for service in [machine_control, interrupt_control] {
                     collect_service_with_parents(module, service, &mut all_services);
-                    register_accesses.insert((
+                    register_accesses.push((
                         service_direct_name(module, service),
                         Label::WrappedDebug("PrivilegeExit", &kind).to_string(),
                     ));
@@ -732,11 +745,21 @@ pub(super) fn query_checked_entry(
         .collect();
     reached_machines.sort();
     reached_machines.dedup();
+    all_services.sort_unstable();
+    all_services.dedup();
+    port_writes.sort_unstable();
+    port_writes.dedup();
+    register_accesses.sort_unstable();
+    register_accesses.dedup();
+    assumptions.sort();
+    assumptions.dedup();
+    gaps.sort();
+    gaps.dedup();
 
     let coverage = if gaps.is_empty() {
         OutgoingCoverage::Complete
     } else {
-        OutgoingCoverage::Incomplete(gaps.into_iter().collect())
+        OutgoingCoverage::Incomplete(gaps)
     };
 
     Ok(CheckedEntryOutgoingOperations {
@@ -745,10 +768,10 @@ pub(super) fn query_checked_entry(
         entry_identity,
         reached_machines,
         operations: operations.into_values(),
-        services: all_services.into_iter().collect(),
-        port_writes: port_writes.into_iter().collect(),
-        register_accesses: register_accesses.into_iter().collect(),
-        assumptions: assumptions.into_iter().collect(),
+        services: all_services,
+        port_writes,
+        register_accesses,
+        assumptions,
         coverage,
     })
 }
@@ -932,8 +955,8 @@ fn resolve_adapter_machine(
 fn collect_declared_boundary_services(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
-) -> BTreeSet<String> {
-    let mut services = BTreeSet::new();
+) -> Vec<String> {
+    let mut services = Vec::new();
     for service_id in &boundary.fixed_service_reach {
         collect_service_with_parents(module, *service_id, &mut services);
     }
@@ -943,6 +966,8 @@ fn collect_declared_boundary_services(
     if let Some(owning) = boundary.owning_service {
         collect_service_with_parents(module, owning, &mut services);
     }
+    services.sort_unstable();
+    services.dedup();
     services
 }
 
@@ -950,7 +975,7 @@ fn collect_replacement_ceiling(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
     boundary_identity: &str,
-) -> BTreeSet<String> {
+) -> Vec<String> {
     let mut ceiling = collect_declared_boundary_services(module, boundary);
     for dependency in &module
         .interfaces
@@ -963,6 +988,8 @@ fn collect_replacement_ceiling(
             }
         }
     }
+    ceiling.sort_unstable();
+    ceiling.dedup();
     ceiling
 }
 
@@ -974,26 +1001,28 @@ fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
         .unwrap_or_else(|| Label::Service(id).to_string())
 }
 
-fn service_name_with_parents(module: &TerminalModule, id: ServiceId) -> Option<BTreeSet<String>> {
-    let mut names = BTreeSet::new();
+fn service_name_with_parents(module: &TerminalModule, id: ServiceId) -> Option<Vec<String>> {
+    let mut names = Vec::new();
     collect_service_with_parents(module, id, &mut names);
-    (!names.is_empty()).then_some(names)
+    if names.is_empty() {
+        return None;
+    }
+    names.sort_unstable();
+    names.dedup();
+    Some(names)
 }
 
-fn collect_service_with_parents(
-    module: &TerminalModule,
-    id: ServiceId,
-    out: &mut BTreeSet<String>,
-) {
+fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mut Vec<String>) {
     let mut stack = vec![id];
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<ServiceId> = Vec::new();
     while let Some(current) = stack.pop() {
-        if !visited.insert(current) {
+        if visited.contains(&current) {
             continue;
         }
+        visited.push(current);
         if let Some(decl) = module.service(current) {
             if let Some(name) = module.identities.text(decl.identity) {
-                out.insert(name.to_owned());
+                out.push(name.to_owned());
             }
             for &parent in &decl.parents {
                 stack.push(parent);

@@ -35,13 +35,20 @@ pub(in crate::planning::package_review) fn critical_services(
 ) -> Result<Vec<(PackageReviewServiceIdentity, Class)>, Vec<Diagnostic>> {
     let mut classes = Vec::new();
     let source = input.typed();
-    let mut classified_declarations = std::collections::BTreeMap::new();
+    let mut classified_declarations: Vec<(
+        review_evidence::record::PackageReviewNominalIdentity,
+        Class,
+    )> = Vec::new();
     for declaration in source.traits().iter().filter(|d| d.is_boundary) {
         if let Some(class) = source
             .core_vocabulary(declaration.symbol)
             .and_then(critical_class)
         {
-            classified_declarations.insert(input.nominal(declaration.symbol)?, class);
+            let nominal = input.nominal(declaration.symbol)?;
+            match classified_declarations.binary_search_by(|entry| entry.0.cmp(&nominal)) {
+                Ok(slot) => classified_declarations[slot].1 = class,
+                Err(slot) => classified_declarations.insert(slot, (nominal, class)),
+            }
         }
     }
     for service in policy
@@ -50,8 +57,10 @@ pub(in crate::planning::package_review) fn critical_services(
         .iter()
         .flat_map(|row| row.exposed_services())
     {
-        if let Some(&class) = classified_declarations.get(&service.declaration) {
-            classes.push((service.clone(), class));
+        if let Ok(slot) =
+            classified_declarations.binary_search_by(|entry| entry.0.cmp(&service.declaration))
+        {
+            classes.push((service.clone(), classified_declarations[slot].1));
         }
     }
     // Console binds a physical provider. Its requirements declare the core

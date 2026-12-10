@@ -7,7 +7,7 @@ use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, ServiceId, TargetMachineCallable as Callable,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use terminal_semantics::callable_values::{
     CallableBoundaryImplementation, reachable_callable_invocations,
 };
@@ -42,18 +42,18 @@ impl PolicySource<'_> {
         let module = accepted.module();
         let elaboration = accepted.closure().elaboration();
 
-        let mut load_identities = BTreeSet::new();
-        let mut foreign_identities = BTreeSet::new();
+        let mut load_identities: Vec<String> = Vec::new();
+        let mut foreign_identities: Vec<String> = Vec::new();
         for (id, row) in typed.service_reaches.all_definitions() {
             match typed.core_vocabulary(row.symbol) {
                 Some(CoreVocabulary::NativeImageLoadService) => {
                     if let Some(identity) = typed.service_reach_application_identity(id) {
-                        load_identities.insert(identity);
+                        load_identities.push(identity);
                     }
                 }
                 Some(CoreVocabulary::UnsafeAtom(UnsafeAtom::ForeignCodeExecution)) => {
                     if let Some(identity) = typed.service_reach_application_identity(id) {
-                        foreign_identities.insert(identity);
+                        foreign_identities.push(identity);
                     } else if let Some(service) = module
                         .retained_core_unsafe_service(UnsafeAtom::ForeignCodeExecution)
                         .map_err(|reason| {
@@ -63,12 +63,16 @@ impl PolicySource<'_> {
                         })?
                         && let Some(identity) = module.identities.text(service.identity)
                     {
-                        foreign_identities.insert(identity.to_owned());
+                        foreign_identities.push(identity.to_owned());
                     }
                 }
                 _ => {}
             }
         }
+        load_identities.sort_unstable();
+        load_identities.dedup();
+        foreign_identities.sort_unstable();
+        foreign_identities.dedup();
 
         let mut load_services: Vec<ServiceId> = Vec::new();
         let mut foreign_services: Vec<ServiceId> = Vec::new();
@@ -76,10 +80,16 @@ impl PolicySource<'_> {
             let Some(identity) = module.identities.text(row.identity) else {
                 continue;
             };
-            if load_identities.contains(identity) {
+            if load_identities
+                .binary_search_by(|entry| entry.as_str().cmp(identity))
+                .is_ok()
+            {
                 load_services.push(row.id);
             }
-            if foreign_identities.contains(identity) {
+            if foreign_identities
+                .binary_search_by(|entry| entry.as_str().cmp(identity))
+                .is_ok()
+            {
                 foreign_services.push(row.id);
             }
         }
@@ -218,37 +228,67 @@ fn collect_boundary_call_paths(
             ]
         })?;
 
-    let mut edges: BTreeMap<Callable, BTreeSet<Callable>> = BTreeMap::new();
+    let mut edges: Vec<(Callable, Callable)> = Vec::new();
     for row in &reached.invocations {
         let caller = Callable::Machine(row.caller);
         let source = if let Some(id) = row.invocation.boundary {
             let boundary = Callable::Boundary(id);
-            edges.entry(caller).or_default().insert(boundary);
+            edges.push((caller, boundary));
             boundary
         } else {
             caller
         };
         for &machine in &row.selected_machines {
-            edges
-                .entry(source)
-                .or_default()
-                .insert(Callable::Machine(machine));
+            edges.push((source, Callable::Machine(machine)));
         }
     }
     for (boundary, machine) in provider_edges {
-        edges
-            .entry(Callable::Boundary(boundary))
-            .or_default()
-            .insert(Callable::Machine(machine));
+        edges.push((Callable::Boundary(boundary), Callable::Machine(machine)));
     }
+    edges.sort_unstable();
+    edges.dedup();
+
+    let mut max_machine: usize = 0;
+    let mut max_boundary: usize = 0;
+    let mut track = |callable: Callable| match callable {
+        Callable::Machine(id) => max_machine = max_machine.max(id.get() as usize + 1),
+        Callable::Boundary(id) => max_boundary = max_boundary.max(id.get() as usize + 1),
+    };
+    for &root in &roots {
+        track(Callable::Machine(root));
+    }
+    for &(boundary, _, _, _) in targets {
+        track(Callable::Boundary(boundary));
+    }
+    for &(from, to) in &edges {
+        track(from);
+        track(to);
+    }
+    let total_nodes = max_machine + max_boundary;
+    let node_index = |callable: Callable| -> usize {
+        match callable {
+            Callable::Machine(id) => id.get() as usize,
+            Callable::Boundary(id) => max_machine + id.get() as usize,
+        }
+    };
 
     let mut result = vec![Vec::new(); targets.len()];
+    let mut visited_gen: Vec<u32> = vec![0; total_nodes];
+    let mut parent: Vec<Option<Callable>> = vec![None; total_nodes];
+    let mut queue = VecDeque::new();
+    let mut generation: u32 = 0;
 
     for root in roots {
+        generation = generation.wrapping_add(1);
+        if generation == 0 {
+            visited_gen.fill(0);
+            generation = 1;
+        }
+        queue.clear();
         let start = Callable::Machine(root);
-        let mut parent: BTreeMap<Callable, Option<Callable>> = BTreeMap::new();
-        let mut queue = VecDeque::new();
-        parent.insert(start, None);
+        let start_idx = node_index(start);
+        visited_gen[start_idx] = generation;
+        parent[start_idx] = None;
         queue.push_back(start);
         while let Some(node) = queue.pop_front() {
             if let Callable::Boundary(boundary) = node
@@ -258,7 +298,7 @@ fn collect_boundary_call_paths(
                 let mut cursor = Some(node);
                 while let Some(step) = cursor {
                     raw.push(step);
-                    cursor = parent.get(&step).copied().flatten();
+                    cursor = parent[node_index(step)];
                 }
                 raw.reverse();
                 let mut named = Vec::with_capacity(raw.len());
@@ -279,12 +319,16 @@ fn collect_boundary_call_paths(
                 }
                 result[slot].push(named);
             }
-            if let Some(nexts) = edges.get(&node) {
-                for &next in nexts {
-                    if let std::collections::btree_map::Entry::Vacant(slot) = parent.entry(next) {
-                        slot.insert(Some(node));
-                        queue.push_back(next);
-                    }
+            let edge_start = edges.partition_point(|&(from, _)| from < node);
+            for &(from, next) in &edges[edge_start..] {
+                if from != node {
+                    break;
+                }
+                let next_idx = node_index(next);
+                if visited_gen[next_idx] != generation {
+                    visited_gen[next_idx] = generation;
+                    parent[next_idx] = Some(node);
+                    queue.push_back(next);
                 }
             }
         }

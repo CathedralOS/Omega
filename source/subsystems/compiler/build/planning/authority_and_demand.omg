@@ -1,0 +1,268 @@
+// Data-oriented scalar demand position lookup, critical authority classification,
+// and dense generation-stamped callable-graph BFS reachability.
+// Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/demand.rs`
+// and `source-rust/subsystems/compiler/build/planning/package_review/authority_review/{authority.rs, native_execution.rs}`.
+// Dangerous authority classes (matching `PackageReviewDangerousAuthorityClass`).
+public const AUTHORITY_NONE: u8 = 0u8;
+public const AUTHORITY_NETWORK: u8 = 1u8;
+public const AUTHORITY_FILESYSTEM: u8 = 2u8;
+public const AUTHORITY_PROCESS: u8 = 3u8;
+public const AUTHORITY_MACHINE_CONTROL: u8 = 4u8;
+public const AUTHORITY_PORT_IO: u8 = 5u8;
+public const AUTHORITY_INTERRUPT_CONTROL: u8 = 6u8;
+public const AUTHORITY_INTERRUPT_ENTRY: u8 = 7u8;
+public const AUTHORITY_ROOT_MEMORY: u8 = 8u8;
+public const AUTHORITY_NATIVE_IMAGE_LOAD: u8 = 9u8;
+public const AUTHORITY_FOREIGN_CODE_EXECUTION: u8 = 10u8;
+
+// Core vocabulary tags relevant to critical authority classification.
+public const VOCAB_OTHER: u8 = 0u8;
+public const VOCAB_NETWORK: u8 = 1u8;
+public const VOCAB_FILESYSTEM: u8 = 2u8;
+public const VOCAB_STD_INPUT: u8 = 3u8;
+public const VOCAB_STD_OUTPUT: u8 = 4u8;
+public const VOCAB_PROCESS_EXIT: u8 = 5u8;
+public const VOCAB_MACHINE_CONTROL: u8 = 6u8;
+public const VOCAB_PORT_IO: u8 = 7u8;
+public const VOCAB_INTERRUPT_CONTROL: u8 = 8u8;
+public const VOCAB_INTERRUPT_ENTRY: u8 = 9u8;
+public const VOCAB_ROOT_MEMORY: u8 = 10u8;
+public const VOCAB_NATIVE_IMAGE_LOAD: u8 = 11u8;
+public const VOCAB_FOREIGN_CODE_EXECUTION: u8 = 12u8;
+
+public const MISSING_U32: u32 = 4294967295u32;
+
+public data DemandPositionEntry [copy] {
+    application_id: u32;
+    job_index: u32;
+}
+
+public data OptU32 [copy] {
+    found: bool;
+    value: u32;
+}
+
+public data CallableEdge [copy] {
+    from_node: u32;
+    to_node: u32;
+}
+
+// Mirrors `authority.rs::critical_class`.
+public machine critical_service_class(
+    vocab_tag: u8
+) -> u8 {
+    match vocab_tag {
+        1u8 -> AUTHORITY_NETWORK,
+        2u8 -> AUTHORITY_FILESYSTEM,
+        3u8 -> AUTHORITY_PROCESS,
+        4u8 -> AUTHORITY_PROCESS,
+        5u8 -> AUTHORITY_PROCESS,
+        6u8 -> AUTHORITY_MACHINE_CONTROL,
+        7u8 -> AUTHORITY_PORT_IO,
+        8u8 -> AUTHORITY_INTERRUPT_CONTROL,
+        9u8 -> AUTHORITY_INTERRUPT_ENTRY,
+        10u8 -> AUTHORITY_ROOT_MEMORY,
+        11u8 -> AUTHORITY_NATIVE_IMAGE_LOAD,
+        12u8 -> AUTHORITY_FOREIGN_CODE_EXECUTION,
+        _ -> AUTHORITY_NONE
+    }
+}
+
+// O(log N) binary search over a sorted `(application_id, job_index)` slice.
+// Mirrors `demand.rs::execution_order` position lookup without hashing.
+public machine lookup_demand_position(
+    positions: @[DemandPositionEntry],
+    application_id: u32
+) -> OptU32 {
+    lookup_demand_position_range(positions, application_id, 0u64, positions.length)
+}
+
+machine lookup_demand_position_range(
+    positions: @[DemandPositionEntry],
+    application_id: u32,
+    lo: u64,
+    len: u64
+) -> OptU32
+    requires lo <= positions.length
+    requires len <= positions.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> OptU32 { found: false, value: 0u32 },
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= positions.length - lo {
+                false -> OptU32 { found: false, value: 0u32 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> OptU32 { found: false, value: 0u32 },
+                        true -> {
+                            let entry: DemandPositionEntry = positions[mid];
+                            match entry.application_id == application_id {
+                                true -> OptU32 { found: true, value: entry.job_index },
+                                false ->
+                                    match entry.application_id < application_id {
+                                        true -> lookup_demand_position_range(positions, application_id, mid + 1u64, rem - 1u64),
+                                        false -> lookup_demand_position_range(positions, application_id, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log N) partition_point for sorted flat callable edges (`edges.partition_point(|e| e.from_node < node)`).
+// Mirrors `native_execution.rs::collect_boundary_call_paths` sorted flat edge index.
+public machine find_edge_span_start(
+    edges: @[CallableEdge],
+    from_node: u32
+) -> u64
+    ensures result <= edges.length
+{
+    let pos: u64 = find_edge_span_range(edges, from_node, 0u64, edges.length);
+    match pos <= edges.length {
+        true -> pos,
+        false -> edges.length
+    }
+}
+
+machine find_edge_span_range(
+    edges: @[CallableEdge],
+    from_node: u32,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= edges.length
+    requires len <= edges.length - lo
+    terminates by len
+{
+    match len > 0u64 {
+        false -> lo,
+        true -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= edges.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = len - half;
+                    match rem >= 1u64 {
+                        false -> lo,
+                        true -> {
+                            let edge: CallableEdge = edges[mid];
+                            match edge.from_node < from_node {
+                                true -> find_edge_span_range(edges, from_node, mid + 1u64, rem - 1u64),
+                                false -> find_edge_span_range(edges, from_node, lo, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compute dense node index for Machine vs Boundary callable IDs.
+// Mirrors `native_execution.rs::collect_boundary_call_paths::node_index`.
+public machine dense_callable_node_index(
+    is_boundary: bool,
+    callable_id: u32,
+    max_machine: u32
+) -> u64 {
+    match is_boundary {
+        true -> (max_machine as u64) + (callable_id as u64),
+        false -> callable_id as u64
+    }
+}
+
+// Dense generation-stamped BFS shortest-path parent discovery over flat sorted edges.
+// Mirrors `native_execution.rs::collect_boundary_call_paths` with zero per-root map allocations.
+public machine bfs_shortest_parents_dense_gen(
+    edges: @[CallableEdge],
+    start_node: u32,
+    generation: u32,
+    visited_gen: @mutable [u32],
+    parent: @mutable [u32],
+    queue: @mutable [u32]
+) -> u64
+    requires visited_gen.length == parent.length && visited_gen.length == queue.length
+    requires (start_node as u64) < visited_gen.length
+    requires generation > 0u32
+{
+    let start_idx: u64 = start_node as u64;
+    visited_gen[start_idx] = generation;
+    parent[start_idx] = MISSING_U32;
+    queue[0u64] = start_node;
+    bfs_drain_queue(edges, generation, visited_gen, parent, queue, 0u64, 1u64)
+}
+
+machine bfs_drain_queue(
+    edges: @[CallableEdge],
+    generation: u32,
+    visited_gen: @mutable [u32],
+    parent: @mutable [u32],
+    queue: @mutable [u32],
+    head: u64,
+    tail: u64
+) -> u64
+    requires visited_gen.length == parent.length && visited_gen.length == queue.length
+    requires head <= tail && tail <= queue.length
+    terminates by queue.length - head
+{
+    match head < tail {
+        false -> tail,
+        true -> {
+            let node: u32 = queue[head];
+            let start_edge: u64 = find_edge_span_start(edges, node);
+            let next_tail: u64 = bfs_relax_edges(edges, node, generation, visited_gen, parent, queue, start_edge, tail);
+            bfs_drain_queue(edges, generation, visited_gen, parent, queue, head + 1u64, next_tail)
+        }
+    }
+}
+
+machine bfs_relax_edges(
+    edges: @[CallableEdge],
+    node: u32,
+    generation: u32,
+    visited_gen: @mutable [u32],
+    parent: @mutable [u32],
+    queue: @mutable [u32],
+    edge_idx: u64,
+    tail: u64
+) -> u64
+    requires visited_gen.length == parent.length && visited_gen.length == queue.length
+    requires edge_idx <= edges.length && tail <= queue.length
+    ensures result >= tail && result <= queue.length
+    terminates by edges.length - edge_idx
+{
+    match edge_idx < edges.length {
+        false -> tail,
+        true -> {
+            let edge: CallableEdge = edges[edge_idx];
+            match edge.from_node == node {
+                false -> tail,
+                true -> {
+                    let next_node: u32 = edge.to_node;
+                    let next_idx: u64 = next_node as u64;
+                    match next_idx < visited_gen.length && tail < queue.length {
+                        false -> bfs_relax_edges(edges, node, generation, visited_gen, parent, queue, edge_idx + 1u64, tail),
+                        true ->
+                            match visited_gen[next_idx] != generation {
+                                false -> bfs_relax_edges(edges, node, generation, visited_gen, parent, queue, edge_idx + 1u64, tail),
+                                true -> {
+                                    visited_gen[next_idx] = generation;
+                                    parent[next_idx] = node;
+                                    queue[tail] = next_node;
+                                    bfs_relax_edges(edges, node, generation, visited_gen, parent, queue, edge_idx + 1u64, tail + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
