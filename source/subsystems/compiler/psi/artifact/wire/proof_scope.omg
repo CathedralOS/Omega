@@ -1,0 +1,1160 @@
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/proof_scope.rs`.
+// Validates ProofApplicationScope declarations, callable headers, recursive
+// components, emitted callable associations, machine/state ownership, static
+// binders, call summaries, and static application bindings using a single
+// dense declaration-flag table, dense state-owner table, and zero-allocation
+// small-span distinctness scans instead of BTreeMap/BTreeSet allocations.
+
+public const PS_MAX_ITEMS: u64 = 32u64;
+
+public const PS_OK: u8 = 0u8;
+public const PS_ERR_ABSENT_DECL: u8 = 1u8;
+public const PS_ERR_DECL_ENTRY: u8 = 2u8;
+public const PS_ERR_HEADER_ORDER: u8 = 3u8;
+public const PS_ERR_HEADER_BODY: u8 = 4u8;
+public const PS_ERR_RECURSIVE: u8 = 5u8;
+public const PS_ERR_CALLABLE_ASSOC: u8 = 6u8;
+public const PS_ERR_MACHINE_DUP: u8 = 7u8;
+public const PS_ERR_STATE_OWNER: u8 = 8u8;
+public const PS_ERR_BINDER_DUP: u8 = 9u8;
+public const PS_ERR_SUMMARY: u8 = 10u8;
+public const PS_ERR_PARAM_DUP: u8 = 11u8;
+public const PS_ERR_SPAN: u8 = 12u8;
+
+public const PS_DECL_MISSING: u8 = 0u8;
+public const PS_DECL_UNAVAILABLE: u8 = 1u8;
+public const PS_DECL_NOMINAL: u8 = 2u8;
+public const PS_DECL_OPERATOR: u8 = 3u8;
+public const PS_DECL_CALLABLE: u8 = 4u8;
+
+const PS_FLAG_RECURSIVE: u8 = 1u8;
+const PS_FLAG_BOUND: u8 = 2u8;
+const PS_FLAG_MACHINE: u8 = 4u8;
+const PS_FLAG_SUMMARY: u8 = 8u8;
+
+public data ProofScopeDeclSpec [copy] {
+    kind: u8;
+    identity_index: u32;
+    has_nonempty_text: bool;
+    callable_identity: u32;
+}
+
+public data ProofCallableHeaderSpec [copy] {
+    declaration: u32;
+    has_package: bool;
+    package_id: u32;
+    eval_ok: bool;
+    eval_nonempty_reason: bool;
+    eval_nonempty_name: bool;
+    eval_has_package_custody: bool;
+    eval_custody_package: u32;
+    eval_selections_ok: bool;
+    eval_selections_nonempty_reason: bool;
+    callable_ok: bool;
+    callable_identity: u32;
+    callable_nonempty_reason: bool;
+    sync_ok: bool;
+    sync_nonempty_reason: bool;
+    sync_start: u32;
+    sync_len: u32;
+}
+
+public data ProofSyncTargetSpec [copy] {
+    declaration_identity: u32;
+    has_application: bool;
+    application_identity: u32;
+}
+
+public data ProofRecursiveComponentSpec [copy] {
+    members_start: u32;
+    members_len: u32;
+    calls_start: u32;
+    calls_len: u32;
+}
+
+public data ProofRecursiveCallSpec [copy] {
+    caller: u32;
+    callee: u32;
+    call_ordinal: u32;
+}
+
+public data ProofCallableAssocSpec [copy] {
+    present: bool;
+    declaration: u32;
+    callable_key: u64;
+}
+
+public data ProofPlanMachineSpec [copy] {
+    machine: u32;
+    states_start: u32;
+    states_len: u32;
+    binders_start: u32;
+    binders_len: u32;
+}
+
+public data ProofCallSummarySpec [copy] {
+    machine: u32;
+    calls_start: u32;
+    calls_len: u32;
+}
+
+public data ProofCallEdgeSpec [copy] {
+    binder: u32;
+    callee: u32;
+    state: u32;
+    operator: u32;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data ProofStaticBindingSpec [copy] {
+    parameter: u32;
+    selected: u32;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data ProofProviderCandidateSpec [copy] {
+    requirement: u32;
+    realization: u32;
+}
+
+public data ProofScopeModel {
+    identity_nonempty: [bool; 32];
+    identity_len: u64;
+    decls: [ProofScopeDeclSpec; 32];
+    decls_len: u64;
+    headers: [ProofCallableHeaderSpec; 32];
+    headers_len: u64;
+    sync_targets: [ProofSyncTargetSpec; 32];
+    sync_targets_len: u64;
+    pending_eval_owners: [u32; 32];
+    pending_eval_len: u64;
+    rec_components: [ProofRecursiveComponentSpec; 16];
+    rec_components_len: u64;
+    rec_members: [u32; 32];
+    rec_members_len: u64;
+    rec_calls: [ProofRecursiveCallSpec; 32];
+    rec_calls_len: u64;
+    callables: [ProofCallableAssocSpec; 32];
+    callables_len: u64;
+    plan_symbols: [u32; 32];
+    plan_symbols_len: u64;
+    plan_machines: [ProofPlanMachineSpec; 32];
+    plan_machines_len: u64;
+    plan_deps: [u32; 32];
+    plan_deps_len: u64;
+    plan_providers: [ProofProviderCandidateSpec; 32];
+    plan_providers_len: u64;
+    graph_machines: [ProofCallSummarySpec; 32];
+    graph_machines_len: u64;
+    graph_calls: [ProofCallEdgeSpec; 32];
+    graph_calls_len: u64;
+    graph_bindings: [ProofStaticBindingSpec; 32];
+    graph_bindings_len: u64;
+    graph_cleanup: [u32; 32];
+    graph_cleanup_len: u64;
+}
+
+public data ProofScopeScratch {
+    decl_flags: [u8; 32];
+    state_owners: [u32; 32];
+    emitted_callables: [u64; 32];
+    emitted_callables_len: u64;
+}
+
+public machine ps_zero_scratch(
+    scratch: @mutable ProofScopeScratch
+)
+    reaches none
+    terminates?
+{
+    ps_zero_loop(scratch, 0u64)
+}
+
+machine ps_zero_loop(
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+)
+    requires i <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < PS_MAX_ITEMS {
+        true -> {
+            scratch.decl_flags[i] = 0u8;
+            scratch.state_owners[i] = 0u32;
+            scratch.emitted_callables[i] = 0u64;
+            ps_zero_loop(scratch, i + 1u64)
+        },
+        _ -> {
+            scratch.emitted_callables_len = 0u64;
+        }
+    }
+}
+
+machine ps_decl_valid(
+    m: @ProofScopeModel,
+    id: u32
+) -> bool
+    requires m.decls_len <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    id > 0u32 && ((id as u64) <= m.decls_len)
+}
+
+machine ps_decl_slot(
+    m: @ProofScopeModel,
+    id: u32
+) -> u64
+    requires m.decls_len <= PS_MAX_ITEMS
+    ensures result <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition id > 0u32 && ((id as u64) <= m.decls_len) {
+        true -> (id as u64) - 1u64,
+        _ -> PS_MAX_ITEMS
+    }
+}
+
+machine ps_text_valid(
+    m: @ProofScopeModel,
+    id: u32
+) -> bool
+    requires m.identity_len <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition id > 0u32 && ((id as u64) <= m.identity_len) {
+        true -> m.identity_nonempty[(id as u64) - 1u64],
+        _ -> false
+    }
+}
+
+machine ps_check_decls(
+    m: @ProofScopeModel,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.identity_len <= PS_MAX_ITEMS && i <= m.decls_len
+    reaches none
+    terminates?
+{
+    transition i < m.decls_len {
+        true -> {
+            let row: ProofScopeDeclSpec = m.decls[i];
+            let ok: bool = match row.kind == PS_DECL_MISSING {
+                true -> false,
+                _ -> {
+                    match row.kind == PS_DECL_UNAVAILABLE {
+                        true -> row.has_nonempty_text,
+                        _ -> {
+                            match row.kind == PS_DECL_NOMINAL {
+                                true -> ps_text_valid(m, row.identity_index),
+                                _ -> {
+                                    match row.kind == PS_DECL_OPERATOR {
+                                        true -> ps_text_valid(m, row.identity_index) && row.has_nonempty_text,
+                                        _ -> {
+                                            match row.kind == PS_DECL_CALLABLE {
+                                                true -> ps_text_valid(m, row.callable_identity),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            transition ok {
+                true -> ps_check_decls(m, i + 1u64),
+                _ -> PS_ERR_DECL_ENTRY
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_sync_targets(
+    m: @ProofScopeModel,
+    i: u64,
+    end: u64
+) -> u8
+    requires m.identity_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let t: ProofSyncTargetSpec = m.sync_targets[i];
+            let app_ok: bool = match t.has_application {
+                true -> ps_text_valid(m, t.application_identity),
+                _ -> true
+            };
+            transition ps_text_valid(m, t.declaration_identity) && app_ok {
+                true -> ps_check_sync_targets(m, i + 1u64, end),
+                _ -> PS_ERR_HEADER_BODY
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_headers(
+    m: @ProofScopeModel,
+    i: u64,
+    has_prev: bool,
+    prev_decl: u32
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS
+        && m.identity_len <= PS_MAX_ITEMS
+        && m.headers_len <= PS_MAX_ITEMS
+        && m.sync_targets_len <= PS_MAX_ITEMS
+        && i <= m.headers_len
+    reaches none
+    terminates?
+{
+    transition i < m.headers_len {
+        true -> {
+            let h: ProofCallableHeaderSpec = m.headers[i];
+            transition has_prev && h.declaration <= prev_decl {
+                true -> PS_ERR_HEADER_ORDER,
+                _ -> {
+                    let decl_slot: u64 = ps_decl_slot(m, h.declaration);
+                    transition decl_slot < PS_MAX_ITEMS {
+                        true -> {
+                            let eval_valid: bool = match h.eval_ok {
+                                true -> {
+                                    let custody_ok: bool = match h.eval_has_package_custody {
+                                        true -> h.has_package && h.package_id == h.eval_custody_package,
+                                        _ -> true
+                                    };
+                                    let sel_ok: bool = match h.eval_selections_ok {
+                                        true -> true,
+                                        _ -> h.eval_selections_nonempty_reason
+                                    };
+                                    h.eval_nonempty_name && custody_ok && sel_ok
+                                },
+                                _ -> h.eval_nonempty_reason
+                            };
+                            let decl_row: ProofScopeDeclSpec = m.decls[decl_slot];
+                            let callable_valid: bool = match h.callable_ok {
+                                true -> {
+                                    let matches_decl: bool = match decl_row.kind == PS_DECL_CALLABLE {
+                                        true -> decl_row.callable_identity == h.callable_identity,
+                                        _ -> true
+                                    };
+                                    ps_text_valid(m, h.callable_identity) && matches_decl
+                                },
+                                _ -> h.callable_nonempty_reason
+                            };
+                            transition eval_valid && callable_valid {
+                                true -> {
+                                    transition h.sync_ok {
+                                        true -> {
+                                            let s_start: u64 = h.sync_start as u64;
+                                            let s_end: u64 = s_start + (h.sync_len as u64);
+                                            transition s_start <= s_end && s_end <= m.sync_targets_len {
+                                                true -> {
+                                                    let st: u8 = ps_check_sync_targets(m, s_start, s_end);
+                                                    transition st != PS_OK {
+                                                        true -> st,
+                                                        _ -> ps_check_headers(m, i + 1u64, true, h.declaration)
+                                                    }
+                                                },
+                                                _ -> PS_ERR_SPAN
+                                            }
+                                        },
+                                        _ -> {
+                                            transition h.sync_nonempty_reason {
+                                                true -> ps_check_headers(m, i + 1u64, true, h.declaration),
+                                                _ -> PS_ERR_HEADER_BODY
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> PS_ERR_HEADER_BODY
+                            }
+                        },
+                        _ -> PS_ERR_ABSENT_DECL
+                    }
+                }
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_pending_eval(
+    m: @ProofScopeModel,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.pending_eval_len <= PS_MAX_ITEMS && i <= m.pending_eval_len
+    reaches none
+    terminates?
+{
+    transition i < m.pending_eval_len {
+        true -> {
+            let owner: u32 = m.pending_eval_owners[i];
+            transition owner != 0u32 && !ps_decl_valid(m, owner) {
+                true -> PS_ERR_ABSENT_DECL,
+                _ -> ps_check_pending_eval(m, i + 1u64)
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_slice_contains_u32(
+    arr: @[u32],
+    i: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires i <= end && end <= arr.length
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            transition arr[i] == target {
+                true -> true,
+                _ -> ps_slice_contains_u32(arr, i + 1u64, end, target)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine ps_slice_all_distinct_inner(
+    arr: @[u32],
+    i: u64,
+    j: u64,
+    end: u64
+) -> bool
+    requires i < end && j <= end && end <= arr.length
+    reaches none
+    terminates?
+{
+    transition j < end {
+        true -> {
+            transition arr[i] == arr[j] {
+                true -> false,
+                _ -> ps_slice_all_distinct_inner(arr, i, j + 1u64, end)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine ps_slice_all_distinct_u32(
+    arr: @[u32],
+    i: u64,
+    end: u64
+) -> bool
+    requires i <= end && end <= arr.length
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            transition ps_slice_all_distinct_inner(arr, i, i + 1u64, end) {
+                true -> ps_slice_all_distinct_u32(arr, i + 1u64, end),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine ps_find_call_summary(
+    m: @ProofScopeModel,
+    i: u64,
+    target_machine: u32
+) -> u64
+    requires m.graph_machines_len <= PS_MAX_ITEMS && i <= m.graph_machines_len
+    ensures result >= i, result <= m.graph_machines_len
+    reaches none
+    terminates?
+{
+    transition i < m.graph_machines_len {
+        true -> {
+            transition m.graph_machines[i].machine == target_machine {
+                true -> i,
+                _ -> ps_find_call_summary(m, i + 1u64, target_machine)
+            }
+        },
+        _ -> m.graph_machines_len
+    }
+}
+
+machine ps_resolve_callee_machine(
+    m: @ProofScopeModel,
+    i: u64,
+    edge_callee: u32
+) -> u32
+    requires m.plan_machines_len <= PS_MAX_ITEMS && m.plan_symbols_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
+    reaches none
+    terminates?
+{
+    transition i < m.plan_machines_len {
+        true -> {
+            let row: ProofPlanMachineSpec = m.plan_machines[i];
+            let s_start: u64 = row.states_start as u64;
+            let s_end: u64 = s_start + (row.states_len as u64);
+            let in_states: bool = match s_start <= s_end && s_end <= m.plan_symbols_len {
+                true -> ps_slice_contains_u32(@m.plan_symbols[..], s_start, s_end, edge_callee),
+                _ -> false
+            };
+            transition row.machine == edge_callee || in_states {
+                true -> row.machine,
+                _ -> ps_resolve_callee_machine(m, i + 1u64, edge_callee)
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+machine ps_mark_rec_members(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64,
+    end: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let member: u32 = m.rec_members[i];
+            let slot: u64 = ps_decl_slot(m, member);
+            transition slot < PS_MAX_ITEMS {
+                true -> {
+                    let flags: u8 = scratch.decl_flags[slot];
+                    transition (flags & PS_FLAG_RECURSIVE) != 0u8 {
+                        true -> PS_ERR_RECURSIVE,
+                        _ -> {
+                            scratch.decl_flags[slot] = flags | PS_FLAG_RECURSIVE;
+                            ps_mark_rec_members(m, scratch, i + 1u64, end)
+                        }
+                    }
+                },
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_rec_calls(
+    m: @ProofScopeModel,
+    m_start: u64,
+    m_end: u64,
+    i: u64,
+    end: u64
+) -> u8
+    requires m.plan_machines_len <= PS_MAX_ITEMS
+        && m.plan_symbols_len <= PS_MAX_ITEMS
+        && m.graph_machines_len <= PS_MAX_ITEMS
+        && m.graph_calls_len <= PS_MAX_ITEMS
+        && m_start <= m_end
+        && m_end <= PS_MAX_ITEMS
+        && i <= end
+        && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let call: ProofRecursiveCallSpec = m.rec_calls[i];
+            transition !ps_slice_contains_u32(@m.rec_members[..], m_start, m_end, call.caller) || !ps_slice_contains_u32(
+                    @m.rec_members[..],
+                    m_start,
+                    m_end,
+                    call.callee
+                ) {
+                true -> PS_ERR_RECURSIVE,
+                _ -> {
+                    let gm_idx: u64 = ps_find_call_summary(m, 0u64, call.caller);
+                    transition gm_idx < m.graph_machines_len {
+                        true -> {
+                            let summary: ProofCallSummarySpec = m.graph_machines[gm_idx];
+                            let e_start: u64 = summary.calls_start as u64;
+                            let e_end: u64 = e_start + (summary.calls_len as u64);
+                            let ord: u64 = call.call_ordinal as u64;
+                            transition e_start <= e_end && e_end <= m.graph_calls_len && ord < (summary.calls_len as u64) {
+                                true -> {
+                                    let edge_idx: u64 = e_start + ord;
+                                    transition edge_idx < PS_MAX_ITEMS {
+                                        true -> {
+                                            let edge: ProofCallEdgeSpec = m.graph_calls[edge_idx];
+                                            let resolved: u32 = ps_resolve_callee_machine(m, 0u64, edge.callee);
+                                            transition resolved != call.callee {
+                                                true -> PS_ERR_RECURSIVE,
+                                                _ -> ps_check_rec_calls(m, m_start, m_end, i + 1u64, end)
+                                            }
+                                        },
+                                        _ -> PS_ERR_RECURSIVE
+                                    }
+                                },
+                                _ -> PS_ERR_RECURSIVE
+                            }
+                        },
+                        _ -> PS_ERR_RECURSIVE
+                    }
+                }
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_rec_components(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS
+        && m.rec_components_len <= 16u64
+        && m.rec_members_len <= PS_MAX_ITEMS
+        && m.rec_calls_len <= PS_MAX_ITEMS
+        && m.plan_machines_len <= PS_MAX_ITEMS
+        && m.plan_symbols_len <= PS_MAX_ITEMS
+        && m.graph_machines_len <= PS_MAX_ITEMS
+        && m.graph_calls_len <= PS_MAX_ITEMS
+        && i <= m.rec_components_len
+    reaches none
+    terminates?
+{
+    transition i < m.rec_components_len {
+        true -> {
+            let comp: ProofRecursiveComponentSpec = m.rec_components[i];
+            let m_start: u64 = comp.members_start as u64;
+            let m_end: u64 = m_start + (comp.members_len as u64);
+            let c_start: u64 = comp.calls_start as u64;
+            let c_end: u64 = c_start + (comp.calls_len as u64);
+            transition m_start <= m_end && m_end <= m.rec_members_len && c_start <= c_end && c_end <= m.rec_calls_len {
+                true -> {
+                    transition m_start == m_end {
+                        true -> PS_ERR_RECURSIVE,
+                        _ -> {
+                            let st_m: u8 = ps_mark_rec_members(m, scratch, m_start, m_end);
+                            transition st_m != PS_OK {
+                                true -> st_m,
+                                _ -> {
+                                    let st_c: u8 = ps_check_rec_calls(m, m_start, m_end, c_start, c_end);
+                                    transition st_c != PS_OK {
+                                        true -> st_c,
+                                        _ -> ps_check_rec_components(m, scratch, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> PS_ERR_SPAN
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_u64_lb(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < key {
+                true -> ps_u64_lb(arr, mid + 1u64, hi, key),
+                _ -> ps_u64_lb(arr, lo, mid, key)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine ps_u64_shift(
+    arr: @mutable [u64],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < arr.length
+    reaches none
+    terminates?
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1u64];
+            ps_u64_shift(arr, pos, idx - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ps_check_callables(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.callables_len <= PS_MAX_ITEMS && i <= m.callables_len
+    reaches none
+    terminates?
+{
+    transition i < m.callables_len {
+        true -> {
+            let row: ProofCallableAssocSpec = m.callables[i];
+            transition !row.present {
+                true -> PS_ERR_CALLABLE_ASSOC,
+                _ -> {
+                    let slot: u64 = ps_decl_slot(m, row.declaration);
+                    transition slot < PS_MAX_ITEMS {
+                        true -> {
+                            let flags: u8 = scratch.decl_flags[slot];
+                            transition (flags & PS_FLAG_BOUND) != 0u8 {
+                                true -> PS_ERR_CALLABLE_ASSOC,
+                                _ -> {
+                                    scratch.decl_flags[slot] = flags | PS_FLAG_BOUND;
+                                    let clen: u64 = scratch.emitted_callables_len;
+                                    transition clen < PS_MAX_ITEMS {
+                                        true -> {
+                                            let pos: u64 = ps_u64_lb(@scratch.emitted_callables[..], 0u64, clen, row.callable_key);
+                                            transition pos < clen {
+                                                true -> {
+                                                    transition scratch.emitted_callables[pos] == row.callable_key {
+                                                        true -> PS_ERR_CALLABLE_ASSOC,
+                                                        _ -> {
+                                                            ps_u64_shift(@mutable scratch.emitted_callables[..], pos, clen);
+                                                            scratch.emitted_callables[pos] = row.callable_key;
+                                                            scratch.emitted_callables_len = clen + 1u64;
+                                                            ps_check_callables(m, scratch, i + 1u64)
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    ps_u64_shift(@mutable scratch.emitted_callables[..], pos, clen);
+                                                    scratch.emitted_callables[pos] = row.callable_key;
+                                                    scratch.emitted_callables_len = clen + 1u64;
+                                                    ps_check_callables(m, scratch, i + 1u64)
+                                                }
+                                            }
+                                        },
+                                        _ -> PS_ERR_SPAN
+                                    }
+                                }
+                            }
+                        },
+                        _ -> PS_ERR_ABSENT_DECL
+                    }
+                }
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_decl_list(
+    m: @ProofScopeModel,
+    arr: @[u32],
+    i: u64,
+    n: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && n <= arr.length && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            transition ps_decl_valid(m, arr[i]) {
+                true -> ps_check_decl_list(m, arr, i + 1u64, n),
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_seed_machine_owners(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+)
+    requires m.decls_len <= PS_MAX_ITEMS && m.plan_machines_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
+    reaches none
+    terminates?
+{
+    transition i < m.plan_machines_len {
+        true -> {
+            let mach: u32 = m.plan_machines[i].
+            machine;
+            let slot: u64 = ps_decl_slot(m, mach);
+            match slot < PS_MAX_ITEMS {
+                true -> {
+                    scratch.state_owners[slot] = mach;
+                },
+                _ -> {
+                }
+            };
+            ps_seed_machine_owners(m, scratch, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ps_claim_machine_states(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    owner: u32,
+    i: u64,
+    end: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            let st: u32 = m.plan_symbols[i];
+            let slot: u64 = ps_decl_slot(m, st);
+            transition slot < PS_MAX_ITEMS {
+                true -> {
+                    let existing: u32 = scratch.state_owners[slot];
+                    transition existing != 0u32 && existing != owner {
+                        true -> PS_ERR_STATE_OWNER,
+                        _ -> {
+                            scratch.state_owners[slot] = owner;
+                            ps_claim_machine_states(m, scratch, owner, i + 1u64, end)
+                        }
+                    }
+                },
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_plan_machines(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.plan_machines_len <= PS_MAX_ITEMS && m.plan_symbols_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
+    reaches none
+    terminates?
+{
+    transition i < m.plan_machines_len {
+        true -> {
+            let row: ProofPlanMachineSpec = m.plan_machines[i];
+            let slot: u64 = ps_decl_slot(m, row.machine);
+            transition slot < PS_MAX_ITEMS {
+                true -> {
+                    let flags: u8 = scratch.decl_flags[slot];
+                    transition (flags & PS_FLAG_MACHINE) != 0u8 {
+                        true -> PS_ERR_MACHINE_DUP,
+                        _ -> {
+                            scratch.decl_flags[slot] = flags | PS_FLAG_MACHINE;
+                            let s_start: u64 = row.states_start as u64;
+                            let s_end: u64 = s_start + (row.states_len as u64);
+                            let b_start: u64 = row.binders_start as u64;
+                            let b_end: u64 = b_start + (row.binders_len as u64);
+                            transition s_start <= s_end && s_end <= m.plan_symbols_len && b_start <= b_end && b_end <= m.plan_symbols_len {
+                                true -> {
+                                    transition ps_slice_all_distinct_u32(@m.plan_symbols[..], s_start, s_end) {
+                                        true -> {
+                                            let st_own: u8 = ps_claim_machine_states(m, scratch, row.machine, s_start, s_end);
+                                            transition st_own != PS_OK {
+                                                true -> st_own,
+                                                _ -> {
+                                                    transition ps_slice_all_distinct_u32(@m.plan_symbols[..], b_start, b_end) {
+                                                        true -> ps_check_plan_machines(m, scratch, i + 1u64),
+                                                        _ -> PS_ERR_BINDER_DUP
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> PS_ERR_STATE_OWNER
+                                    }
+                                },
+                                _ -> PS_ERR_SPAN
+                            }
+                        }
+                    }
+                },
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_providers(
+    m: @ProofScopeModel,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.plan_providers_len <= PS_MAX_ITEMS && i <= m.plan_providers_len
+    reaches none
+    terminates?
+{
+    transition i < m.plan_providers_len {
+        true -> {
+            let p: ProofProviderCandidateSpec = m.plan_providers[i];
+            transition ps_decl_valid(m, p.requirement) && ps_decl_valid(m, p.realization) {
+                true -> ps_check_providers(m, i + 1u64),
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_summaries(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.graph_machines_len <= PS_MAX_ITEMS && i <= m.graph_machines_len
+    reaches none
+    terminates?
+{
+    transition i < m.graph_machines_len {
+        true -> {
+            let mach: u32 = m.graph_machines[i].
+            machine;
+            let slot: u64 = ps_decl_slot(m, mach);
+            transition slot < PS_MAX_ITEMS {
+                true -> {
+                    let flags: u8 = scratch.decl_flags[slot];
+                    transition (flags & PS_FLAG_MACHINE) == 0u8 || (flags & PS_FLAG_SUMMARY) != 0u8 {
+                        true -> PS_ERR_SUMMARY,
+                        _ -> {
+                            scratch.decl_flags[slot] = flags | PS_FLAG_SUMMARY;
+                            ps_check_summaries(m, scratch, i + 1u64)
+                        }
+                    }
+                },
+                _ -> PS_ERR_SUMMARY
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_binding_params_distinct_inner(
+    m: @ProofScopeModel,
+    i: u64,
+    j: u64,
+    end: u64
+) -> bool
+    requires i < end && j <= end && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition j < end {
+        true -> {
+            transition m.graph_bindings[i].parameter == m.graph_bindings[j].parameter {
+                true -> false,
+                _ -> ps_binding_params_distinct_inner(m, i, j + 1u64, end)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine ps_binding_params_distinct(
+    m: @ProofScopeModel,
+    i: u64,
+    end: u64
+) -> bool
+    requires i <= end && end <= PS_MAX_ITEMS
+    reaches none
+    terminates?
+{
+    transition i < end {
+        true -> {
+            transition ps_binding_params_distinct_inner(m, i, i + 1u64, end) {
+                true -> ps_binding_params_distinct(m, i + 1u64, end),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine ps_check_graph_calls(
+    m: @ProofScopeModel,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.graph_calls_len <= PS_MAX_ITEMS && m.graph_bindings_len <= PS_MAX_ITEMS && i <= m.graph_calls_len
+    reaches none
+    terminates?
+{
+    transition i < m.graph_calls_len {
+        true -> {
+            let c: ProofCallEdgeSpec = m.graph_calls[i];
+            let ok_b: bool = c.binder == 0u32 || ps_decl_valid(m, c.binder);
+            let ok_c: bool = c.callee == 0u32 || ps_decl_valid(m, c.callee);
+            let ok_s: bool = c.state == 0u32 || ps_decl_valid(m, c.state);
+            let ok_o: bool = c.operator == 0u32 || ps_decl_valid(m, c.operator);
+            transition ok_b && ok_c && ok_s && ok_o {
+                true -> {
+                    let a_start: u64 = c.args_start as u64;
+                    let a_end: u64 = a_start + (c.args_len as u64);
+                    transition a_start <= a_end && a_end <= m.graph_bindings_len {
+                        true -> {
+                            transition ps_binding_params_distinct(m, a_start, a_end) {
+                                true -> ps_check_graph_calls(m, i + 1u64),
+                                _ -> PS_ERR_PARAM_DUP
+                            }
+                        },
+                        _ -> PS_ERR_SPAN
+                    }
+                },
+                _ -> PS_ERR_ABSENT_DECL
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+machine ps_check_graph_bindings(
+    m: @ProofScopeModel,
+    i: u64
+) -> u8
+    requires m.decls_len <= PS_MAX_ITEMS && m.graph_bindings_len <= PS_MAX_ITEMS && i <= m.graph_bindings_len
+    reaches none
+    terminates?
+{
+    transition i < m.graph_bindings_len {
+        true -> {
+            let b: ProofStaticBindingSpec = m.graph_bindings[i];
+            let a_start: u64 = b.args_start as u64;
+            let a_end: u64 = a_start + (b.args_len as u64);
+            transition a_start <= a_end && a_end <= m.graph_bindings_len {
+                true -> {
+                    transition ps_binding_params_distinct(m, a_start, a_end) {
+                        true -> {
+                            transition ps_decl_valid(m, b.parameter) && ps_decl_valid(m, b.selected) {
+                                true -> ps_check_graph_bindings(m, i + 1u64),
+                                _ -> PS_ERR_ABSENT_DECL
+                            }
+                        },
+                        _ -> PS_ERR_PARAM_DUP
+                    }
+                },
+                _ -> PS_ERR_SPAN
+            }
+        },
+        _ -> PS_OK
+    }
+}
+
+public machine ps_validate_scope(
+    m: @ProofScopeModel,
+    scratch: @mutable ProofScopeScratch
+) -> u8
+    reaches none
+    terminates?
+{
+    transition m.identity_len > PS_MAX_ITEMS || m.decls_len > PS_MAX_ITEMS || m.headers_len > PS_MAX_ITEMS || m.sync_targets_len > PS_MAX_ITEMS
+            || m.pending_eval_len > PS_MAX_ITEMS || m.rec_components_len > 16u64 || m.rec_members_len > PS_MAX_ITEMS || m.rec_calls_len > PS_MAX_ITEMS
+            || m.callables_len > PS_MAX_ITEMS || m.plan_symbols_len > PS_MAX_ITEMS || m.plan_machines_len > PS_MAX_ITEMS || m.plan_deps_len > PS_MAX_ITEMS
+            || m.plan_providers_len > PS_MAX_ITEMS || m.graph_machines_len > PS_MAX_ITEMS || m.graph_calls_len > PS_MAX_ITEMS || m.graph_bindings_len > PS_MAX_ITEMS
+            || m.graph_cleanup_len > PS_MAX_ITEMS {
+        true -> PS_ERR_SPAN,
+        _ -> {
+            ps_zero_scratch(scratch);
+            let st1: u8 = ps_check_decls(m, 0u64);
+            transition st1 != PS_OK {
+                true -> st1,
+                _ -> {
+                    let st2: u8 = ps_check_headers(m, 0u64, false, 0u32);
+                    transition st2 != PS_OK {
+                        true -> st2,
+                        _ -> {
+                            let st3: u8 = ps_check_pending_eval(m, 0u64);
+                            transition st3 != PS_OK {
+                                true -> st3,
+                                _ -> {
+                                    let st4: u8 = ps_check_rec_components(m, scratch, 0u64);
+                                    transition st4 != PS_OK {
+                                        true -> st4,
+                                        _ -> {
+                                            let st5: u8 = ps_check_callables(m, scratch, 0u64);
+                                            transition st5 != PS_OK {
+                                                true -> st5,
+                                                _ -> {
+                                                    let st6: u8 = ps_check_decl_list(m, @m.plan_symbols[..], 0u64, m.plan_symbols_len);
+                                                    transition st6 != PS_OK {
+                                                        true -> st6,
+                                                        _ -> {
+                                                            ps_seed_machine_owners(m, scratch, 0u64);
+                                                            let st7: u8 = ps_check_plan_machines(m, scratch, 0u64);
+                                                            transition st7 != PS_OK {
+                                                                true -> st7,
+                                                                _ -> {
+                                                                    let st8: u8 = ps_check_decl_list(m, @m.plan_deps[..], 0u64, m.plan_deps_len);
+                                                                    transition st8 != PS_OK {
+                                                                        true -> st8,
+                                                                        _ -> {
+                                                                            let st9: u8 = ps_check_providers(m, 0u64);
+                                                                            transition st9 != PS_OK {
+                                                                                true -> st9,
+                                                                                _ -> {
+                                                                                    let st10: u8 = ps_check_summaries(m, scratch, 0u64);
+                                                                                    transition st10 != PS_OK {
+                                                                                        true -> st10,
+                                                                                        _ -> {
+                                                                                            let st11: u8 = ps_check_graph_calls(m, 0u64);
+                                                                                            transition st11 != PS_OK {
+                                                                                                true -> st11,
+                                                                                                _ -> {
+                                                                                                    let st12: u8 = ps_check_graph_bindings(m, 0u64);
+                                                                                                    transition st12 != PS_OK {
+                                                                                                        true -> st12,
+                                                                                                        _ ->
+                                                                                                            ps_check_decl_list(
+                                                                                                                m,
+                                                                                                                @m.graph_cleanup[..],
+                                                                                                                0u64,
+                                                                                                                m.graph_cleanup_len
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

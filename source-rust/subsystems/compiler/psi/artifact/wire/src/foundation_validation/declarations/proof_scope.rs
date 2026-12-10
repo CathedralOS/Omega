@@ -1,21 +1,46 @@
 use super::super::super::wire::require_increasing;
 use crate::codec_error::{CodecError, malformed};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
-    ProofApplicationScope, ProofDeclarationId, ProofScopeDeclaration, TerminalIdentityIndex,
-    TerminalIdentityTable,
+    ProofApplicationScope, ProofDeclarationId, ProofScopeDeclaration, TargetMachineCallable,
+    TerminalIdentityIndex, TerminalIdentityTable,
 };
+
+const FLAG_RECURSIVE_BODY: u8 = 1 << 0;
+const FLAG_BOUND_DECL: u8 = 1 << 1;
+const FLAG_MACHINE: u8 = 1 << 2;
+const FLAG_SUMMARY: u8 = 1 << 3;
+
+fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool {
+    if items.len() <= 16 {
+        for (index, left) in items.iter().enumerate() {
+            let left_key = key(left);
+            if items[index + 1..]
+                .iter()
+                .any(|right| key(right) == left_key)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    let mut keys: Vec<K> = items.iter().map(key).collect();
+    keys.sort_unstable();
+    keys.windows(2).all(|pair| pair[0] != pair[1])
+}
 
 pub(crate) fn validate(
     scope: &ProofApplicationScope,
     identities: &TerminalIdentityTable,
 ) -> Result<(), CodecError> {
-    let declaration = |identity: ProofDeclarationId| {
-        if scope.declaration(identity).is_some() {
-            Ok(())
-        } else {
-            malformed("proof scope references an absent declaration")
-        }
+    let decl_count = scope.declarations.storage_slice().len();
+    let decl_slot = |identity: ProofDeclarationId| -> Option<usize> {
+        let position = usize::try_from(identity.0.checked_sub(1)?).ok()?;
+        (position < decl_count).then_some(position)
+    };
+    let declaration = |identity: ProofDeclarationId| -> Result<usize, CodecError> {
+        decl_slot(identity).ok_or(CodecError::MalformedStructuralFoundation(
+            "proof scope references an absent declaration",
+        ))
     };
     let text = |identity: TerminalIdentityIndex| {
         if identities
@@ -113,8 +138,7 @@ pub(crate) fn validate(
             Err(_) => {}
         }
     }
-    let mut bound_declarations = BTreeSet::new();
-    let mut recursive_bodies = BTreeSet::new();
+    let mut decl_flags = vec![0u8; decl_count];
     for (_, owner) in scope.pending_evaluation_conditions.iter() {
         if owner.0 != 0 {
             declaration(*owner)?;
@@ -130,10 +154,11 @@ pub(crate) fn validate(
             return malformed("checked recursive component has no members");
         }
         for member in members {
-            declaration(*member)?;
-            if !recursive_bodies.insert(*member) {
+            let slot = declaration(*member)?;
+            if decl_flags[slot] & FLAG_RECURSIVE_BODY != 0 {
                 return malformed("checked recursive body belongs to competing components");
             }
+            decl_flags[slot] |= FLAG_RECURSIVE_BODY;
         }
         let calls = scope.recursive_calls.span(component.calls).ok_or(
             CodecError::MalformedStructuralFoundation("checked recursive component lost its calls"),
@@ -174,7 +199,7 @@ pub(crate) fn validate(
             }
         }
     }
-    let mut callables = BTreeSet::new();
+    let mut callables: Vec<TargetMachineCallable> = Vec::with_capacity(scope.callables.len());
     for (_, row) in scope.callables.iter() {
         let terminal_psi::ProofCallableAssociation::Callable {
             declaration: owner,
@@ -183,41 +208,48 @@ pub(crate) fn validate(
         else {
             return malformed("proof scope callable association is absent");
         };
-        declaration(*owner)?;
-        if !bound_declarations.insert(*owner) || !callables.insert(*callable) {
+        let slot = declaration(*owner)?;
+        if decl_flags[slot] & FLAG_BOUND_DECL != 0 {
             return malformed("proof scope has an ambiguous emitted callable association");
         }
+        decl_flags[slot] |= FLAG_BOUND_DECL;
+        callables.push(*callable);
+    }
+    if !all_distinct_by(&callables, |callable| *callable) {
+        return malformed("proof scope has an ambiguous emitted callable association");
     }
     let plan = &scope.plan;
     for (_, identity) in plan.symbols.iter() {
         declaration(*identity)?;
     }
-    let mut machines = BTreeSet::new();
-    let mut state_owners: BTreeMap<_, _> = plan
-        .machines
-        .iter()
-        .map(|(_, row)| (row.machine, row.machine))
-        .collect();
+    let mut state_owners = vec![ProofDeclarationId(0); decl_count];
     for (_, row) in plan.machines.iter() {
-        declaration(row.machine)?;
-        if !machines.insert(row.machine) {
+        if let Some(slot) = decl_slot(row.machine) {
+            state_owners[slot] = row.machine;
+        }
+    }
+    for (_, row) in plan.machines.iter() {
+        let machine_slot = declaration(row.machine)?;
+        if decl_flags[machine_slot] & FLAG_MACHINE != 0 {
             return malformed("proof scope repeats a machine");
         }
-        let mut local_states = BTreeSet::new();
-        for state in
+        decl_flags[machine_slot] |= FLAG_MACHINE;
+        let states =
             plan.symbols
                 .span(row.states)
                 .ok_or(CodecError::MalformedStructuralFoundation(
                     "proof scope lost its state span",
-                ))?
-        {
-            if !local_states.insert(*state)
-                || state_owners
-                    .insert(*state, row.machine)
-                    .is_some_and(|owner| owner != row.machine)
-            {
+                ))?;
+        if !all_distinct_by(states, |state| *state) {
+            return malformed("proof scope state has ambiguous ownership");
+        }
+        for state in states {
+            let slot = declaration(*state)?;
+            let existing = state_owners[slot];
+            if existing.0 != 0 && existing != row.machine {
                 return malformed("proof scope state has ambiguous ownership");
             }
+            state_owners[slot] = row.machine;
         }
         let binders =
             plan.symbols
@@ -225,7 +257,7 @@ pub(crate) fn validate(
                 .ok_or(CodecError::MalformedStructuralFoundation(
                     "proof scope lost its binder span",
                 ))?;
-        if binders.iter().collect::<BTreeSet<_>>().len() != binders.len() {
+        if !all_distinct_by(binders, |binder| *binder) {
             return malformed("proof scope repeats a static binder");
         }
     }
@@ -237,11 +269,14 @@ pub(crate) fn validate(
         declaration(*realization)?;
     }
     let graph = &scope.calls;
-    let mut summaries = BTreeSet::new();
     for (_, row) in graph.machines().iter() {
-        if !machines.contains(&row.machine) || !summaries.insert(row.machine) {
+        let Some(slot) = decl_slot(row.machine) else {
+            return malformed("proof scope has an unknown or repeated call summary");
+        };
+        if decl_flags[slot] & FLAG_MACHINE == 0 || decl_flags[slot] & FLAG_SUMMARY != 0 {
             return malformed("proof scope has an unknown or repeated call summary");
         }
+        decl_flags[slot] |= FLAG_SUMMARY;
     }
     for (_, call) in graph.calls.iter() {
         for identity in [call.binder, call.callee, call.state, call.operator] {
@@ -256,18 +291,15 @@ pub(crate) fn validate(
         .map(|(_, call)| call.arguments)
         .chain(graph.bindings.iter().map(|(_, binding)| binding.arguments))
     {
-        let mut parameters = BTreeSet::new();
-        for binding in
+        let bindings =
             graph
                 .bindings
                 .span(arguments)
                 .ok_or(CodecError::MalformedStructuralFoundation(
                     "proof scope lost its binding span",
-                ))?
-        {
-            if !parameters.insert(binding.parameter) {
-                return malformed("proof scope static application repeats a parameter");
-            }
+                ))?;
+        if !all_distinct_by(bindings, |binding| binding.parameter) {
+            return malformed("proof scope static application repeats a parameter");
         }
     }
     for (_, binding) in graph.bindings.iter() {
