@@ -1,0 +1,665 @@
+// Call-free same-block CSE for pure `AddressOffset` and `MaterializeI64` definitions.
+//
+// 1:1 port of `cse_same_block_address_offsets_and_immediates` from
+// `source-rust/.../src/selected_rewrites/vector_promotion/address_cse.rs`.
+
+use large_offset_split.omg as los;
+
+public const MAX_MAT_CSE_DISTANCE: u64 = 32u64;
+public const MAX_ADDR_CSE_DISTANCE: u64 = 64u64;
+
+public const SCOPE_UNUSED: u8 = 0u8;
+public const SCOPE_LOCAL: u8 = 1u8;
+public const SCOPE_NONLOCAL: u8 = 2u8;
+
+public const KEY_NONE: u8 = 0u8;
+public const KEY_ADDR_OFFSET: u8 = 1u8;
+public const KEY_MAT_I64: u8 = 2u8;
+
+public data VregMeta [copy] {
+    valid: bool;
+    reg_class: u8;
+    scalar_type: u8;
+}
+
+public data PureKey [copy] {
+    kind: u8;
+    base: u64;
+    byte_offset: u32;
+    imm_val: u64;
+    reg_class: u8;
+    scalar_type: u8;
+}
+
+public machine key_eq(
+    a: PureKey,
+    b: PureKey
+) -> bool {
+    a.kind == b.kind && a.base == b.base && a.byte_offset == b.byte_offset && a.imm_val == b.imm_val && a.reg_class == b.reg_class && a.scalar_type == b.scalar_type
+}
+
+public data SeenEntry [copy] {
+    key: PureKey;
+    vreg: u64;
+    inst_idx: u64;
+}
+
+public data ProvMove [copy] {
+    src_idx: u64;
+    dst_idx: u64;
+}
+
+public data CseResult [copy] {
+    changed: bool;
+    kept_len: u64;
+    prov_move_count: u64;
+}
+
+machine resolve_vreg(
+    repl_map: @[u64],
+    v: u64
+) -> u64 {
+    transition v < repl_map.length {
+        true -> {
+            let mapped: u64 = repl_map[v];
+            transition mapped != |los|::EMPTY_IDX {
+                true -> mapped,
+                false -> v
+            }
+        },
+        false -> v
+    }
+}
+
+machine is_multi_def_at(
+    is_multi_def: @[bool],
+    v: u64
+) -> bool {
+    transition v < is_multi_def.length {
+        true -> is_multi_def[v],
+        false -> false
+    }
+}
+
+machine vreg_meta_at(
+    meta: @[VregMeta],
+    v: u64
+) -> VregMeta {
+    transition v < meta.length {
+        true -> meta[v],
+        false -> VregMeta { valid: false, reg_class: 0u8, scalar_type: 0u8 }
+    }
+}
+
+machine is_local_only_in_block(
+    use_scope: @[u8],
+    use_block: @[u64],
+    v: u64,
+    b_idx: u64
+) -> bool {
+    transition v < use_scope.length && v < use_block.length {
+        true -> {
+            use_scope[v] == SCOPE_LOCAL && use_block[v] == b_idx
+        },
+        false -> false
+    }
+}
+
+// Compute dense per-vreg usage scopes across all instructions + nonlocal edge uses.
+public machine compute_use_scopes(
+    insts: @[|los|::InstRec],
+    inst_count: u64,
+    edge_args: @[u64],
+    edge_arg_count: u64,
+    use_scope: @mutable [u8],
+    use_block: @mutable [u64]
+) -> u64
+    terminates?
+{
+    _ = clear_u8_loop(use_scope, 0u64);
+    _ = record_inst_uses_loop(insts, inst_count, use_scope, use_block, 0u64);
+    mark_nonlocal_loop(edge_args, edge_arg_count, use_scope, 0u64)
+}
+
+machine clear_u8_loop(
+    buf: @mutable [u8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = SCOPE_UNUSED;
+            clear_u8_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine record_one_use(
+    use_scope: @mutable [u8],
+    use_block: @mutable [u64],
+    v: u64,
+    access: u8,
+    b_idx: u64
+) -> u64 {
+    transition access == |los|::ACCESS_NONE || access == |los|::ACCESS_DEF || v >= use_scope.length || v >= use_block.length {
+        true -> 0u64,
+        false -> {
+            let cur: u8 = use_scope[v];
+            transition cur == SCOPE_UNUSED {
+                true -> {
+                    use_scope[v] = SCOPE_LOCAL;
+                    use_block[v] = b_idx;
+                    1u64
+                },
+                false -> {
+                    transition cur == SCOPE_LOCAL && use_block[v] == b_idx {
+                        true -> 1u64,
+                        false -> {
+                            use_scope[v] = SCOPE_NONLOCAL;
+                            1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_inst_uses_loop(
+    insts: @[|los|::InstRec],
+    inst_count: u64,
+    use_scope: @mutable [u8],
+    use_block: @mutable [u64],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= inst_count || idx >= insts.length {
+        true -> 0u64,
+        false -> {
+            let ins: |los|::InstRec = insts[idx];
+            _ = record_one_use(use_scope, use_block, ins.op0, ins.op0_access, ins.block_idx);
+            _ = record_one_use(use_scope, use_block, ins.op1, ins.op1_access, ins.block_idx);
+            record_inst_uses_loop(insts, inst_count, use_scope, use_block, idx + 1u64)
+        }
+    }
+}
+
+machine mark_nonlocal_loop(
+    edge_args: @[u64],
+    count: u64,
+    use_scope: @mutable [u8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= count || idx >= edge_args.length {
+        true -> 0u64,
+        false -> {
+            let v: u64 = edge_args[idx];
+            _ = set_nonlocal_if(v, use_scope);
+            mark_nonlocal_loop(edge_args, count, use_scope, idx + 1u64)
+        }
+    }
+}
+
+machine set_nonlocal_if(
+    v: u64,
+    use_scope: @mutable [u8]
+) -> u64 {
+    transition v < use_scope.length {
+        true -> {
+            use_scope[v] = SCOPE_NONLOCAL;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+data ExtractedKey [copy] {
+    key: PureKey;
+    dst: u64;
+    max_dist: u64;
+}
+
+machine extract_pure_key(
+    ins: |los|::InstRec,
+    is_multi_def: @[bool],
+    vreg_meta: @[VregMeta],
+    repl_map: @[u64]
+) -> ExtractedKey {
+    let empty_k: PureKey = PureKey {
+        kind: KEY_NONE,
+        base: 0u64,
+        byte_offset: 0u32,
+        imm_val: 0u64,
+        reg_class: 0u8,
+        scalar_type: 0u8
+    };
+    transition !ins.unprotected || ins.has_mem_access {
+        true -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 },
+        false -> {
+            transition ins.kind == |los|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |los|::ACCESS_USE && ins.op1_access == |los|::ACCESS_DEF {
+                true -> {
+                    let base: u64 = resolve_vreg(repl_map, ins.op0);
+                    let dst: u64 = ins.op1;
+                    let m: VregMeta = vreg_meta_at(vreg_meta, dst);
+                    transition base != dst && !is_multi_def_at(is_multi_def, base) && !is_multi_def_at(is_multi_def, dst) && m.valid {
+                        true ->
+                            ExtractedKey {
+                                key: PureKey {
+                                    kind: KEY_ADDR_OFFSET,
+                                    base: base,
+                                    byte_offset: ins.byte_offset,
+                                    imm_val: 0u64,
+                                    reg_class: m.reg_class,
+                                    scalar_type: m.scalar_type
+                                },
+                                dst: dst,
+                                max_dist: MAX_ADDR_CSE_DISTANCE
+                            },
+                        false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
+                    }
+                },
+                false -> {
+                    transition ins.kind == |los|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |los|::ACCESS_DEF {
+                        true -> {
+                            let dst: u64 = ins.op0;
+                            let m: VregMeta = vreg_meta_at(vreg_meta, dst);
+                            transition !is_multi_def_at(is_multi_def, dst) && m.valid {
+                                true ->
+                                    ExtractedKey {
+                                        key: PureKey {
+                                            kind: KEY_MAT_I64,
+                                            base: 0u64,
+                                            byte_offset: 0u32,
+                                            imm_val: ins.imm_val,
+                                            reg_class: m.reg_class,
+                                            scalar_type: m.scalar_type
+                                        },
+                                        dst: dst,
+                                        max_dist: MAX_MAT_CSE_DISTANCE
+                                    },
+                                false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
+                            }
+                        },
+                        false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_seen_within_dist(
+    seen: @[SeenEntry],
+    seen_len: u64,
+    needle: PureKey,
+    cur_idx: u64,
+    max_dist: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= seen_len || idx >= seen.length {
+        true -> |los|::EMPTY_IDX,
+        false -> {
+            let e: SeenEntry = seen[idx];
+            let within: bool = e.inst_idx <= cur_idx && (cur_idx - e.inst_idx) <= max_dist;
+            transition key_eq(e.key, needle) && within {
+                true -> idx,
+                false -> find_seen_within_dist(seen, seen_len, needle, cur_idx, max_dist, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_seen_key(
+    seen: @[SeenEntry],
+    seen_len: u64,
+    needle: PureKey,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= seen_len || idx >= seen.length {
+        true -> |los|::EMPTY_IDX,
+        false -> {
+            transition key_eq(seen[idx].key, needle) {
+                true -> idx,
+                false -> find_seen_key(seen, seen_len, needle, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine upsert_seen(
+    seen: @mutable [SeenEntry],
+    seen_len: u64,
+    k: PureKey,
+    dst: u64,
+    i: u64
+) -> u64
+    terminates?
+{
+    let pos: u64 = find_seen_key(seen, seen_len, k, 0u64);
+    transition pos != |los|::EMPTY_IDX && pos < seen.length {
+        true -> {
+            seen[pos] = SeenEntry { key: k, vreg: dst, inst_idx: i };
+            seen_len
+        },
+        false -> {
+            transition seen_len < seen.length {
+                true -> {
+                    seen[seen_len] = SeenEntry { key: k, vreg: dst, inst_idx: i };
+                    seen_len + 1u64
+                },
+                false -> seen_len
+            }
+        }
+    }
+}
+
+machine clear_repl_map_loop(
+    buf: @mutable [u64],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = |los|::EMPTY_IDX;
+            clear_repl_map_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine clear_bool_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    limit: u64
+) -> u64
+    terminates?
+{
+    transition idx >= limit || idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = false;
+            clear_bool_loop(buf, idx + 1u64, limit)
+        }
+    }
+}
+
+data ScanBlockState [copy] {
+    seen_len: u64;
+    repl_count: u64;
+    prov_count: u64;
+}
+
+machine cse_scan_block_loop(
+    block_idx: u64,
+    insts: @[|los|::InstRec],
+    inst_count: u64,
+    is_multi_def: @[bool],
+    vreg_meta: @[VregMeta],
+    use_scope: @[u8],
+    use_block: @[u64],
+    seen: @mutable [SeenEntry],
+    repl_map: @mutable [u64],
+    delete_flags: @mutable [bool],
+    prov_moves: @mutable [ProvMove],
+    i: u64,
+    st: ScanBlockState
+) -> ScanBlockState
+    terminates?
+{
+    transition i >= inst_count || i >= insts.length || i >= delete_flags.length {
+        true -> st,
+        false -> {
+            let ins: |los|::InstRec = insts[i];
+            transition ins.kind == |los|::INST_CALL_LIKE {
+                true ->
+                    cse_scan_block_loop(
+                        block_idx,
+                        insts,
+                        inst_count,
+                        is_multi_def,
+                        vreg_meta,
+                        use_scope,
+                        use_block,
+                        seen,
+                        repl_map,
+                        delete_flags,
+                        prov_moves,
+                        i + 1u64,
+                        ScanBlockState {
+                            seen_len: 0u64,
+                            repl_count: st.repl_count,
+                            prov_count: st.prov_count
+                        }
+                    ),
+                false -> {
+                    let ext: ExtractedKey = extract_pure_key(ins, is_multi_def, vreg_meta, repl_map);
+                    transition ext.key.kind == KEY_NONE {
+                        true ->
+                            cse_scan_block_loop(
+                                block_idx,
+                                insts,
+                                inst_count,
+                                is_multi_def,
+                                vreg_meta,
+                                use_scope,
+                                use_block,
+                                seen,
+                                repl_map,
+                                delete_flags,
+                                prov_moves,
+                                i + 1u64,
+                                st
+                            ),
+                        false -> {
+                            let local_ok: bool = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
+                            let hit_pos: u64 = find_seen_within_dist(seen, st.seen_len, ext.key, i, ext.max_dist, 0u64);
+                            transition local_ok && hit_pos != |los|::EMPTY_IDX && hit_pos < seen.length && ext.dst < repl_map.length {
+                                true -> {
+                                    let prev: SeenEntry = seen[hit_pos];
+                                    repl_map[ext.dst] = prev.vreg;
+                                    delete_flags[i] = true;
+                                    let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, i, prev.inst_idx);
+                                    let next_rc: u64 = sat_inc_u64(st.repl_count);
+                                    cse_scan_block_loop(
+                                        block_idx,
+                                        insts,
+                                        inst_count,
+                                        is_multi_def,
+                                        vreg_meta,
+                                        use_scope,
+                                        use_block,
+                                        seen,
+                                        repl_map,
+                                        delete_flags,
+                                        prov_moves,
+                                        i + 1u64,
+                                        ScanBlockState {
+                                            seen_len: st.seen_len,
+                                            repl_count: next_rc,
+                                            prov_count: next_prov
+                                        }
+                                    )
+                                },
+                                false -> {
+                                    let next_seen: u64 = upsert_seen(seen, st.seen_len, ext.key, ext.dst, i);
+                                    cse_scan_block_loop(
+                                        block_idx,
+                                        insts,
+                                        inst_count,
+                                        is_multi_def,
+                                        vreg_meta,
+                                        use_scope,
+                                        use_block,
+                                        seen,
+                                        repl_map,
+                                        delete_flags,
+                                        prov_moves,
+                                        i + 1u64,
+                                        ScanBlockState {
+                                            seen_len: next_seen,
+                                            repl_count: st.repl_count,
+                                            prov_count: st.prov_count
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sat_inc_u64(
+    x: u64
+) -> u64 {
+    transition x < 18446744073709551615u64 {
+        true -> {
+            x + 1u64
+        },
+        false -> x
+    }
+}
+
+machine push_prov_move(
+    prov_moves: @mutable [ProvMove],
+    count: u64,
+    src_idx: u64,
+    dst_idx: u64
+) -> u64 {
+    transition count < prov_moves.length {
+        true -> {
+            prov_moves[count] = ProvMove { src_idx: src_idx, dst_idx: dst_idx };
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine rewrite_op_if_use(
+    repl_map: @[u64],
+    v: u64,
+    access: u8
+) -> u64 {
+    transition access == |los|::ACCESS_USE || access == |los|::ACCESS_USE_DEF {
+        true -> resolve_vreg(repl_map, v),
+        false -> v
+    }
+}
+
+machine rewrite_and_compact_loop(
+    insts: @mutable [|los|::InstRec],
+    inst_count: u64,
+    delete_flags: @[bool],
+    repl_map: @[u64],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    terminates?
+{
+    transition read_idx >= inst_count || read_idx >= insts.length || read_idx >= delete_flags.length {
+        true -> write_idx,
+        false -> {
+            transition delete_flags[read_idx] {
+                true -> rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_idx + 1u64, write_idx),
+                false -> {
+                    let old: |los|::InstRec = insts[read_idx];
+                    let new_op0: u64 = rewrite_op_if_use(repl_map, old.op0, old.op0_access);
+                    let new_op1: u64 = rewrite_op_if_use(repl_map, old.op1, old.op1_access);
+                    let rewritten: |los|::InstRec = |los|::InstRec {
+                        kind: old.kind,
+                        byte_offset: old.byte_offset,
+                        byte_size: old.byte_size,
+                        imm_val: old.imm_val,
+                        op_count: old.op_count,
+                        op0: new_op0,
+                        op0_access: old.op0_access,
+                        op1: new_op1,
+                        op1_access: old.op1_access,
+                        unprotected: old.unprotected,
+                        has_mem_access: old.has_mem_access,
+                        other_origin_dep: old.other_origin_dep,
+                        block_idx: old.block_idx
+                    };
+                    let next_w: u64 = write_inst_if(insts, write_idx, rewritten);
+                    rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_idx + 1u64, next_w)
+                }
+            }
+        }
+    }
+}
+
+machine write_inst_if(
+    insts: @mutable [|los|::InstRec],
+    idx: u64,
+    val: |los|::InstRec
+) -> u64 {
+    transition idx < insts.length {
+        true -> {
+            insts[idx] = val;
+            idx + 1u64
+        },
+        false -> idx
+    }
+}
+
+public machine cse_same_block(
+    block_idx: u64,
+    insts: @mutable [|los|::InstRec],
+    inst_count: u64,
+    is_multi_def: @[bool],
+    vreg_meta: @[VregMeta],
+    use_scope: @[u8],
+    use_block: @[u64],
+    seen: @mutable [SeenEntry],
+    repl_map: @mutable [u64],
+    delete_flags: @mutable [bool],
+    prov_moves: @mutable [ProvMove]
+) -> CseResult
+    terminates?
+{
+    transition inst_count < 2u64 {
+        true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
+        false -> {
+            _ = clear_repl_map_loop(repl_map, 0u64);
+            _ = clear_bool_loop(delete_flags, 0u64, inst_count);
+            let st: ScanBlockState = cse_scan_block_loop(
+                block_idx,
+                insts,
+                inst_count,
+                is_multi_def,
+                vreg_meta,
+                use_scope,
+                use_block,
+                seen,
+                repl_map,
+                delete_flags,
+                prov_moves,
+                0u64,
+                ScanBlockState { seen_len: 0u64, repl_count: 0u64, prov_count: 0u64 }
+            );
+            transition st.repl_count == 0u64 {
+                true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
+                false -> {
+                    let kept: u64 = rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, 0u64, 0u64);
+                    CseResult {
+                        changed: true,
+                        kept_len: kept,
+                        prov_move_count: st.prov_count
+                    }
+                }
+            }
+        }
+    }
+}
