@@ -1,0 +1,8 @@
+use package_substitution_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_substitution" };
+    _ = builder.tests.group::<|test|::PackageSubstitutionTests::run>();
+}
