@@ -1,0 +1,86 @@
+// Unit & parity tests for `source_files.omg`.
+
+use source_files.omg as sf;
+
+public data SourceFilesTestBufs {
+    sources: |sf|::LoadedSources;
+}
+
+public trait SourceFilesTests {
+    machine run(
+        bufs: @mutable SourceFilesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) crashes? Trap terminates?;
+
+public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SourceFilesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_loaded_sources_and_origin_classification(
+    bufs: @mutable SourceFilesTestBufs
+)
+    satisfies SourceFilesTests::run
+    crashes? Trap
+    terminates?
+{
+    // SourceOrigin::is_toolchain parity
+    require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_NONE));
+    require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_USER));
+    require_true(|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_TOOLCHAIN));
+    require_true(|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT));
+    require_true(|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
+
+    // LoadedSource default parity
+    let def: |sf|::LoadedSourceRecord = |sf|::loaded_source_default();
+    require_true(def.source_id == 0u32);
+    require_true(def.path.len == 0u64);
+    require_true(def.text.len == 0u64);
+    require_true(def.origin == |sf|::SOURCE_ORIGIN_NONE);
+    require_true(def.scope == |sf|::DEPENDENCY_SCOPE_PRODUCT);
+
+    // LoadedSources batch assembly & lookup
+    |sf|::loaded_sources_init(@mutable bufs.sources);
+    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
+
+    let p0: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
+    let t0: [u8; 4] = [100u8, 97u8, 116u8, 97u8];
+    let p1: [u8; 8] = [99u8, 111u8, 114u8, 101u8, 46u8, 111u8, 109u8, 103u8];
+    let t1: [u8; 0] = [];
+    require_true(|sf|::loaded_sources_push(@mutable bufs.sources, 1u32, @p0[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT));
+    require_true(|sf|::loaded_sources_push(@mutable bufs.sources, 2u32, @p1[..], @t1[..], |sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, |sf|::DEPENDENCY_SCOPE_BUILD));
+    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 2u64);
+    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 1u32) == 0u64);
+    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 2u32) == 1u64);
+    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 9u32) == |sf|::SOURCE_FILES_MAX_ITEMS);
+    require_true(|sf|::loaded_sources_text_matches(@bufs.sources, 0u64, @t0[..]));
+    require_true(|sf|::loaded_sources_text_matches(@bufs.sources, 1u64, @t1[..]));
+    require_true(!|sf|::loaded_sources_text_matches(@bufs.sources, 0u64, @t1[..]));
+    require_true(!|sf|::source_origin_is_toolchain(bufs.sources.items[0].origin));
+    require_true(|sf|::source_origin_is_toolchain(bufs.sources.items[1].origin));
+}
