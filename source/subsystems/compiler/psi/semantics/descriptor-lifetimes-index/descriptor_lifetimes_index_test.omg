@@ -1,0 +1,147 @@
+use structural_type_index.omg as sti;
+use step_index_and_reborrow.omg as sir;
+
+public trait DescriptorLifetimesIndexTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_type_slot_and_borrow_flags()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
+    let u: |sti|::TypeSlot = |sti|::type_slot_record(empty, 3u64);
+    let d: |sti|::TypeSlot = |sti|::type_slot_record(u, 7u64);
+
+    assert_true(!|sti|::type_slot_has_first(empty));
+    assert_true(|sti|::type_slot_is_unique(u));
+    assert_true(u.first_index == 3u64);
+    // Duplicate keeps first_index for find() while unique() rejects it.
+    assert_true(|sti|::type_slot_has_first(d));
+    assert_true(!|sti|::type_slot_is_unique(d));
+    assert_true(d.first_index == 3u64);
+
+    assert_true(|sti|::use_dense_type_table(10u64, 104u64));
+    assert_true(!|sti|::use_dense_type_table(10u64, 105u64));
+    assert_true(|sti|::slot_inventory_cell_index(4u64, 3u64) == 35u64);
+
+    // Borrow flag caching (HAS_BORROWED_STORAGE = bits 0,1; CONTAINS_REF = bits 2,3)
+    let f0: u64 = 0u64;
+    let f1: u64 = |sti|::borrow_flag_record(f0, 1u64, 2u64, true);
+    let f2: u64 = |sti|::borrow_flag_record(f1, 4u64, 8u64, false);
+    assert_true(|sti|::borrow_flag_is_known(f2, 1u64));
+    assert_true(|sti|::borrow_flag_value(f2, 2u64));
+    assert_true(|sti|::borrow_flag_is_known(f2, 4u64));
+    assert_true(!|sti|::borrow_flag_value(f2, 8u64));
+
+    assert_true(|sti|::valid_fixed_element_interval(0u64, 16u64, 16u64));
+    assert_true(!|sti|::valid_fixed_element_interval(5u64, 5u64, 16u64));
+    assert_true(!|sti|::valid_fixed_element_interval(0u64, 4097u64, 5000u64));
+}
+
+public machine test_view_element_descriptor_prefix()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let idx_view: |sti|::ViewPathStep = |sti|::ViewPathStep { kind: 1u64, owner_is_view_descriptor: true };
+    let field_step: |sti|::ViewPathStep = |sti|::ViewPathStep { kind: 0u64, owner_is_view_descriptor: false };
+    let ref_step: |sti|::ViewPathStep = |sti|::ViewPathStep { kind: 3u64, owner_is_view_descriptor: false };
+    let ext_step: |sti|::ViewPathStep = |sti|::ViewPathStep { kind: 4u64, owner_is_view_descriptor: false };
+
+    // Chained inner view capture: [view_index, field, view_index]
+    let chained: |sti|::ViewPath4 = |sti|::ViewPath4 {
+        len: 3u64,
+        s0: idx_view,
+        s1: field_step,
+        s2: idx_view,
+        s3: ext_step
+    };
+    let strict_chained: |sti|::ViewPrefixResult = |sti|::view_element_descriptor_prefix(chained, false);
+    let resolved_chained: |sti|::ViewPrefixResult = |sti|::view_element_descriptor_prefix(chained, true);
+
+    // Referent after view index: [view_index, referent, view_index]
+    let with_ref: |sti|::ViewPath4 = |sti|::ViewPath4 {
+        len: 3u64,
+        s0: idx_view,
+        s1: ref_step,
+        s2: idx_view,
+        s3: ext_step
+    };
+    let strict_ref: |sti|::ViewPrefixResult = |sti|::view_element_descriptor_prefix(with_ref, false);
+    let resolved_ref: |sti|::ViewPrefixResult = |sti|::view_element_descriptor_prefix(with_ref, true);
+
+    // Extent stops early preserving prior prefix
+    let with_extent: |sti|::ViewPath4 = |sti|::ViewPath4 {
+        len: 2u64,
+        s0: idx_view,
+        s1: ext_step,
+        s2: idx_view,
+        s3: ext_step
+    };
+    let ext_res: |sti|::ViewPrefixResult = |sti|::view_element_descriptor_prefix(with_extent, false);
+
+    assert_true(strict_chained.status == 1u64);
+    assert_true(resolved_chained.status == 0u64);
+    assert_true(resolved_chained.has_prefix && resolved_chained.prefix_index == 2u64);
+    assert_true(strict_ref.status == 2u64);
+    assert_true(resolved_ref.status == 0u64);
+    assert_true(resolved_ref.has_prefix && resolved_ref.prefix_index == 2u64);
+    assert_true(ext_res.status == 0u64);
+    assert_true(ext_res.has_prefix && ext_res.prefix_index == 0u64);
+}
+
+public machine test_step_index_and_final_view_reborrow()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted keys: (1, whole), (2, field 3), (2, field 7), (4, whole)
+    let tbl: |sir|::SortedLocTable4 = |sir|::SortedLocTable4 {
+        len: 4u64,
+        k0: |sir|::SortedLocKey { root: 1u64, path_len: 0u64, seg0: 0u64 },
+        k1: |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 3u64 },
+        k2: |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 7u64 },
+        k3: |sir|::SortedLocKey { root: 4u64, path_len: 0u64, seg0: 0u64 }
+    };
+    let p1_f5: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 1u64, path_len: 1u64, seg0: 5u64 };
+    let p2_whole: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 2u64, path_len: 0u64, seg0: 0u64 };
+    let p2_f4: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 4u64 };
+    let p3_whole: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 3u64, path_len: 0u64, seg0: 0u64 };
+
+    assert_true(|sir|::any_sorted_contains(tbl, p1_f5));
+    assert_true(!|sir|::any_sorted_contains(tbl, p2_f4));
+    assert_true(|sir|::any_sorted_contained_by(tbl, p2_whole));
+    assert_true(!|sir|::any_sorted_contained_by(tbl, p3_whole));
+
+    assert_true(!|sir|::should_build_step_index(7u64, 7u64, 7u64, 7u64));
+    assert_true(|sir|::should_build_step_index(0u64, 8u64, 0u64, 0u64));
+    assert_true(|sir|::borrowed_successor_valid(1u64, true, 1u64));
+    assert_true(!|sir|::borrowed_successor_valid(1u64, true, 0u64));
+    assert_true(!|sir|::borrowed_successor_valid(2u64, true, 1u64));
+    assert_true(|sir|::is_fresh_definition(false, true));
+    assert_true(!|sir|::is_fresh_definition(true, true));
+
+    // Shared reborrow allows non-empty previous.live (as long as not live at birth);
+    // Mutable reborrow requires previous.live to be empty.
+    assert_true(|sir|::final_view_reborrow_eligible(1u64, 1u64, true, false, true, true, false, false, false));
+    assert_true(!|sir|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, false));
+    assert_true(|sir|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, true));
+}

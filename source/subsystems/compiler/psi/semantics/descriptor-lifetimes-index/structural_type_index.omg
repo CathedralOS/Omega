@@ -1,0 +1,196 @@
+// 1:1 port of StructuralTypeIndex, TypeSlot, borrow_flags cache, fixed_element,
+// and view_element_descriptor_prefix from descriptors/descriptor_lifetimes/locations.rs
+// TypeSlotTag: 0 = Empty, 1 = Unique, 2 = Duplicate
+public data TypeSlot [copy] {
+    tag: u64;
+    first_index: u64;
+}
+
+public machine type_slot_empty(
+) -> TypeSlot {
+    TypeSlot { tag: 0u64, first_index: 0u64 }
+}
+
+public machine type_slot_record(
+    slot: TypeSlot,
+    index: u64
+) -> TypeSlot {
+    transition (slot.tag) {
+        0u64 -> TypeSlot { tag: 1u64, first_index: index },
+        _ -> TypeSlot { tag: 2u64, first_index: slot.first_index }
+    }
+}
+
+public machine type_slot_has_first(
+    slot: TypeSlot
+) -> bool {
+    slot.tag != 0u64
+}
+
+public machine type_slot_is_unique(
+    slot: TypeSlot
+) -> bool {
+    slot.tag == 1u64
+}
+
+// Mirrors StructuralTypeIndex::new dense_limit = len * 4 + 64.
+public machine use_dense_type_table(
+    type_count: u64,
+    max_id: u64
+) -> bool
+    requires type_count <= 1000000u64
+{
+    let dense_limit: u64 = (type_count * 4u64) + 64u64;
+    max_id <= dense_limit
+}
+
+// Mirrors SLOT_INVENTORY_KEYS_PER_TYPE = 8.
+public machine slot_inventory_cell_index(
+    position: u64,
+    key: u64
+) -> u64
+    requires position <= 1000000u64
+    requires key < 8u64
+{
+    (position * 8u64) + key
+}
+
+// Borrow flag bit layout (locations.rs lines 85-90):
+// bit 0: HAS_BORROWED_STORAGE_KNOWN, bit 1: HAS_BORROWED_STORAGE_VALUE
+// bit 2: CONTAINS_REFERENCE_KNOWN,   bit 3: CONTAINS_REFERENCE_VALUE
+// bit 4: CONTAINS_CONCRETE_REF_KNOWN, bit 5: CONTAINS_CONCRETE_REF_VALUE
+public machine borrow_flag_is_known(
+    bits: u64,
+    known_bit: u64
+) -> bool {
+    (bits & known_bit) != 0u64
+}
+
+public machine borrow_flag_value(
+    bits: u64,
+    value_bit: u64
+) -> bool {
+    (bits & value_bit) != 0u64
+}
+
+public machine borrow_flag_record(
+    bits: u64,
+    known_bit: u64,
+    value_bit: u64,
+    value: bool
+) -> u64 {
+    transition (value) {
+        true -> {
+            bits | known_bit | value_bit
+        },
+        false -> {
+            bits | known_bit
+        }
+    }
+}
+
+// Mirrors fixed_element_paths interval validation:
+// !empty && end <= length && (end - start) <= 4096.
+public machine valid_fixed_element_interval(
+    start: u64,
+    end: u64,
+    length: u64
+) -> bool {
+    start < end && end <= length && (end - start) <= 4096u64
+}
+
+// --- view_element_descriptor_prefix_with ---
+// PathStepKind:
+//   0 = Field (non-view), 1 = FixedIndex, 2 = RuntimeIndex, 3 = Referent, 4 = Extent
+// Result status:
+//   0 = Ok (prefix_idx valid if has_prefix), 1 = ChainedViewErr, 2 = ReferentUnderUnresolvedElementErr
+public data ViewPathStep [copy] {
+    kind: u64;
+    owner_is_view_descriptor: bool;
+}
+
+public data ViewPath4 [copy] {
+    len: u64;
+    s0: ViewPathStep;
+    s1: ViewPathStep;
+    s2: ViewPathStep;
+    s3: ViewPathStep;
+}
+
+public data ViewPrefixResult [copy] {
+    status: u64;
+    has_prefix: bool;
+    prefix_index: u64;
+}
+
+machine step_at(
+    path: ViewPath4,
+    idx: u64
+) -> ViewPathStep
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> path.s0,
+        1u64 -> path.s1,
+        2u64 -> path.s2,
+        _ -> path.s3
+    }
+}
+
+machine view_prefix_loop(
+    path: ViewPath4,
+    idx: u64,
+    allow_chained_captures: bool,
+    has_elem: bool,
+    elem_pos: u64
+) -> ViewPrefixResult
+    requires path.len <= 4u64
+    requires idx <= path.len
+    terminates by path.len - idx
+{
+    transition (idx >= path.len) {
+        true -> ViewPrefixResult { status: 0u64, has_prefix: has_elem, prefix_index: elem_pos },
+        false -> {
+            let step: ViewPathStep = step_at(path, idx);
+            let is_index: bool = step.kind == 1u64 || step.kind == 2u64;
+            transition (is_index && step.owner_is_view_descriptor) {
+                true -> {
+                    transition (has_elem && !allow_chained_captures) {
+                        true -> ViewPrefixResult { status: 1u64, has_prefix: false, prefix_index: 0u64 },
+                        false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, true, idx)
+                    }
+                },
+                false -> {
+                    transition (step.kind == 3u64) {
+                        true -> {
+                            transition (has_elem) {
+                                true -> {
+                                    transition (allow_chained_captures) {
+                                        true -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, false, 0u64),
+                                        false -> ViewPrefixResult { status: 2u64, has_prefix: false, prefix_index: 0u64 }
+                                    }
+                                },
+                                false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, false, 0u64)
+                            }
+                        },
+                        false -> {
+                            transition (step.kind == 4u64) {
+                                true -> ViewPrefixResult { status: 0u64, has_prefix: has_elem, prefix_index: elem_pos },
+                                false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, has_elem, elem_pos)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine view_element_descriptor_prefix(
+    path: ViewPath4,
+    allow_chained_captures: bool
+) -> ViewPrefixResult
+    requires path.len <= 4u64
+{
+    view_prefix_loop(path, 0u64, allow_chained_captures, false, 0u64)
+}

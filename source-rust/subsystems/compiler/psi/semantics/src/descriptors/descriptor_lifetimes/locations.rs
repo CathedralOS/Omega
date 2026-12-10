@@ -378,7 +378,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
             })
             .collect::<Vec<_>>();
-        self.resolved_path(root_type, &path, |_, _, _| None)?;
+        self.resolved_tip(root_type, &path, |_, _, _| None)?;
         Some(DescriptorLocation { root, path })
     }
 
@@ -583,7 +583,7 @@ pub fn canonical_descriptor_location(
             CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
         })
         .collect::<Vec<_>>();
-    resolved_path(types, root_type, &path, |_, _, _| None)?;
+    resolved_tip_with(&types.iter(), root_type, &path, |_, _, _| None)?;
     Some(DescriptorLocation { root, path })
 }
 
@@ -604,7 +604,10 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
     path: &[StructuralPathSegment],
     final_field: Option<StructuralFieldId>,
 ) -> Option<DescriptorLocation> {
-    let mut result = DescriptorLocation::whole(root);
+    let mut result = DescriptorLocation {
+        root,
+        path: Vec::with_capacity(path.len() + usize::from(final_field.is_some())),
+    };
     let mut tip = Some(root_type);
     let mut case_fields = None;
     for (position, segment) in path.iter().enumerate() {
@@ -763,7 +766,9 @@ pub(crate) fn fixed_element_paths<'path>(
         StructuralTypeShape::Reference { .. }
     );
     Some(interval.map(move |index| {
-        let mut path = prefix.to_vec();
+        let mut path =
+            Vec::with_capacity(prefix.len() + usize::from(crosses_reference) + 1 + suffix.len());
+        path.extend_from_slice(prefix);
         if crosses_reference {
             path.push(StructuralPathSegment::Referent);
         }
