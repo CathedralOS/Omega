@@ -24,20 +24,28 @@ pub(super) struct SortedExpressionHandles {
 
 impl SortedExpressionHandles {
     pub(super) fn from_handles(handles: impl IntoIterator<Item = ExpressionHandle>) -> Self {
-        let mut keys = handles
+        let keys = handles
             .into_iter()
             .filter(|handle| handle.is_valid())
             .map(|handle| (handle.arena_index(), handle.generation()))
             .collect::<Vec<_>>();
-        keys.sort_unstable();
-        keys.dedup();
+        Self::from_keys(keys)
+    }
+
+    fn from_keys(mut keys: Vec<(u32, u32)>) -> Self {
+        if keys.len() > 1 && !keys.windows(2).all(|pair| pair[0] < pair[1]) {
+            keys.sort_unstable();
+            keys.dedup();
+        }
         Self { keys }
     }
 
     pub(super) fn contains(&self, handle: ExpressionHandle) -> bool {
-        self.keys
-            .binary_search(&(handle.arena_index(), handle.generation()))
-            .is_ok()
+        !self.keys.is_empty()
+            && self
+                .keys
+                .binary_search(&(handle.arena_index(), handle.generation()))
+                .is_ok()
     }
 }
 
@@ -45,7 +53,7 @@ pub(super) fn contract_clause_expression_handles(
     program: &SymbolResolvedTrees,
     first_signature_contract: usize,
 ) -> SortedExpressionHandles {
-    let mut handles = Vec::new();
+    let mut keys = Vec::new();
     for (_, contract) in program
         .tables
         .declarations
@@ -60,78 +68,76 @@ pub(super) fn contract_clause_expression_handles(
                 ProofFact::Expression(expression) => *expression,
                 ProofFact::Membership(membership) => membership.value,
             };
-            collect_expression_subtree(program, root, &mut handles);
+            collect_expression_subtree(program, root, &mut keys);
         }
     }
-    SortedExpressionHandles::from_handles(handles)
+    SortedExpressionHandles::from_keys(keys)
 }
 
 fn collect_expression_subtree(
     program: &SymbolResolvedTrees,
     root: ExpressionHandle,
-    handles: &mut Vec<ExpressionHandle>,
+    keys: &mut Vec<(u32, u32)>,
 ) {
     if !root.is_valid() {
         return;
     }
-    handles.push(root);
+    keys.push((root.arena_index(), root.generation()));
     let expressions = &program.tables.bodies.expressions;
     match expressions.expression(root) {
         ExpressionNode::Call(call) => {
             if call.receiver.is_valid() {
-                collect_expression_subtree(program, call.receiver, handles);
+                collect_expression_subtree(program, call.receiver, keys);
             }
             for argument in expressions.expression_handles(call.arguments) {
-                collect_expression_subtree(program, *argument, handles);
+                collect_expression_subtree(program, *argument, keys);
             }
         }
         ExpressionNode::Binary(binary) => {
-            collect_expression_subtree(program, binary.left, handles);
-            collect_expression_subtree(program, binary.right, handles);
+            collect_expression_subtree(program, binary.left, keys);
+            collect_expression_subtree(program, binary.right, keys);
         }
-        ExpressionNode::Unary(unary) => collect_expression_subtree(program, unary.operand, handles),
-        ExpressionNode::Cast(cast) => collect_expression_subtree(program, cast.value, handles),
+        ExpressionNode::Unary(unary) => collect_expression_subtree(program, unary.operand, keys),
+        ExpressionNode::Cast(cast) => collect_expression_subtree(program, cast.value, keys),
         ExpressionNode::Member(member) => {
-            collect_expression_subtree(program, member.receiver, handles)
+            collect_expression_subtree(program, member.receiver, keys)
         }
-        ExpressionNode::Borrow(borrow) => {
-            collect_expression_subtree(program, borrow.target, handles)
-        }
+        ExpressionNode::Borrow(borrow) => collect_expression_subtree(program, borrow.target, keys),
         ExpressionNode::Indexed(indexed) => {
-            collect_expression_subtree(program, indexed.collection, handles);
-            collect_expression_subtree(program, indexed.index, handles);
+            collect_expression_subtree(program, indexed.collection, keys);
+            collect_expression_subtree(program, indexed.index, keys);
         }
         ExpressionNode::Membership(membership) => {
-            collect_expression_subtree(program, membership.value, handles)
+            collect_expression_subtree(program, membership.value, keys)
         }
         ExpressionNode::Atomic(atomic) => {
-            collect_expression_subtree(program, atomic.value, handles);
-            collect_expression_subtree(program, atomic.result, handles);
+            collect_expression_subtree(program, atomic.value, keys);
+            collect_expression_subtree(program, atomic.result, keys);
         }
         ExpressionNode::Range(range) => {
-            collect_expression_subtree(program, range.start, handles);
-            collect_expression_subtree(program, range.end, handles);
+            collect_expression_subtree(program, range.start, keys);
+            collect_expression_subtree(program, range.end, keys);
         }
         ExpressionNode::ArrayLiteral(elements) => {
             for element in expressions.expression_handles(*elements) {
-                collect_expression_subtree(program, *element, handles);
+                collect_expression_subtree(program, *element, keys);
             }
         }
         ExpressionNode::StructLiteral(literal) => {
             for field in expressions.struct_fields(literal.fields) {
-                collect_expression_subtree(program, field.value, handles);
+                collect_expression_subtree(program, field.value, keys);
             }
         }
         // Contract clauses hold no block; typing refuses one there.
-        ExpressionNode::Block(block) => collect_expression_subtree(program, block.tail, handles),
+        ExpressionNode::Block(block) => collect_expression_subtree(program, block.tail, keys),
         ExpressionNode::Match(dispatch) => {
             for subject in expressions.match_subject_values(*dispatch) {
-                collect_expression_subtree(program, subject, handles);
+                collect_expression_subtree(program, subject, keys);
             }
             for arm in expressions.match_arms(dispatch.arms) {
-                collect_expression_subtree(program, arm.value, handles);
+                collect_expression_subtree(program, arm.value, keys);
                 for pattern in expressions.match_row_dependencies(arm) {
-                    collect_expression_subtree(program, pattern, handles);
+                    collect_expression_subtree(program, pattern, keys);
                 }
             }
         }
@@ -139,12 +145,12 @@ fn collect_expression_subtree(
             collect_expression_subtree(
                 program,
                 expressions.match_subject(saved.capture).subject,
-                handles,
+                keys,
             );
-            collect_expression_subtree(program, saved.pattern_head, handles);
+            collect_expression_subtree(program, saved.pattern_head, keys);
         }
         ExpressionNode::RequirementBinding(binding) => {
-            collect_expression_subtree(program, binding.machine, handles);
+            collect_expression_subtree(program, binding.machine, keys);
         }
         ExpressionNode::Name(_)
         | ExpressionNode::Integer(_)

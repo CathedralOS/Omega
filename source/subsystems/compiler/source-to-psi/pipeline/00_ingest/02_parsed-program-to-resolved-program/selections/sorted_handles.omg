@@ -1,0 +1,246 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/selections/sorted_handles.omg:
+1:1 Omega port of `SortedExpressionHandles` from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/authored_selections/candidates.rs`.
+
+Maintains a sorted, deduplicated table of valid `(arena_index, generation)` handle
+keys with an O(N) strictly-sorted fast path (skipping sort and compaction when
+handles arrive in ascending arena order) and O(log N) binary-search membership.
+*/
+
+public const SEH_MAX_KEYS: u64 = 128u64;
+
+public data ExprHandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SortedExpressionHandles [copy] {
+    keys: [ExprHandleKey; 128];
+    len: u64;
+}
+
+public machine ehk_is_valid(
+    key: ExprHandleKey
+) -> bool
+    reaches none
+    terminates?
+{
+    key.generation != 0u32
+}
+
+public machine ehk_lt(
+    a: ExprHandleKey,
+    b: ExprHandleKey
+) -> bool
+    reaches none
+    terminates?
+{
+    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public machine ehk_eq(
+    a: ExprHandleKey,
+    b: ExprHandleKey
+) -> bool
+    reaches none
+    terminates?
+{
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine seh_reset(
+    set: @mutable SortedExpressionHandles
+)
+    reaches none
+    terminates?
+{
+    set.len = 0u64;
+}
+
+public machine seh_push_raw(
+    set: @mutable SortedExpressionHandles,
+    key: ExprHandleKey
+) -> bool
+    reaches none
+    terminates?
+{
+    transition ehk_is_valid(key) {
+        true -> {
+            let len: u64 = set.len;
+            transition len < SEH_MAX_KEYS {
+                true -> {
+                    set.keys[len] = key;
+                    set.len = len + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine seh_is_strictly_sorted(
+    set: @SortedExpressionHandles,
+    i: u64,
+    len: u64
+) -> bool
+    requires len <= SEH_MAX_KEYS && i <= len
+    reaches none
+    terminates?
+{
+    transition i + 1u64 < len {
+        true -> {
+            let ordered: bool = ehk_lt(set.keys[i], set.keys[i + 1u64]);
+            transition ordered {
+                true -> seh_is_strictly_sorted(set, i + 1u64, len),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine seh_insert_into_prefix(
+    set: @mutable SortedExpressionHandles,
+    j: u64,
+    key: ExprHandleKey
+)
+    requires j < SEH_MAX_KEYS
+    reaches none
+    terminates?
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: ExprHandleKey = set.keys[j - 1u64];
+            transition ehk_lt(key, prev) {
+                true -> {
+                    set.keys[j] = prev;
+                    seh_insert_into_prefix(set, j - 1u64, key)
+                },
+                _ -> {
+                    set.keys[j] = key;
+                }
+            }
+        },
+        _ -> {
+            set.keys[0u64] = key;
+        }
+    }
+}
+
+machine seh_insertion_sort(
+    set: @mutable SortedExpressionHandles,
+    i: u64,
+    len: u64
+)
+    requires len <= SEH_MAX_KEYS && i <= len
+    reaches none
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let key: ExprHandleKey = set.keys[i];
+            seh_insert_into_prefix(set, i, key);
+            seh_insertion_sort(set, i + 1u64, len)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine seh_dedup_sorted(
+    set: @mutable SortedExpressionHandles,
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+    ensures result <= len
+    reaches none
+    terminates?
+{
+    transition read_idx < len {
+        true -> {
+            let cur: ExprHandleKey = set.keys[read_idx];
+            let prev: ExprHandleKey = set.keys[write_idx - 1u64];
+            transition ehk_eq(prev, cur) {
+                true -> seh_dedup_sorted(set, read_idx + 1u64, write_idx, len),
+                _ -> {
+                    set.keys[write_idx] = cur;
+                    seh_dedup_sorted(set, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        },
+        _ -> write_idx
+    }
+}
+
+// Finalize raw pushed handles into a strictly sorted, deduplicated set.
+// Skips sort and compaction when already strictly sorted (common arena-order case).
+public machine seh_finalize(
+    set: @mutable SortedExpressionHandles
+)
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len > 1u64 && len <= SEH_MAX_KEYS {
+        true -> {
+            transition seh_is_strictly_sorted(set, 0u64, len) {
+                true -> {
+                },
+                _ -> {
+                    seh_insertion_sort(set, 1u64, len);
+                    let unique_len: u64 = seh_dedup_sorted(set, 1u64, 1u64, len);
+                    set.len = unique_len;
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine seh_bsearch(
+    set: @SortedExpressionHandles,
+    lo: u64,
+    hi: u64,
+    key: ExprHandleKey
+) -> bool
+    requires lo <= hi && hi <= SEH_MAX_KEYS
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: ExprHandleKey = set.keys[mid];
+            transition ehk_eq(cur, key) {
+                true -> true,
+                _ -> {
+                    transition ehk_lt(cur, key) {
+                        true -> seh_bsearch(set, mid + 1u64, hi, key),
+                        _ -> seh_bsearch(set, lo, mid, key)
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine seh_contains(
+    set: @SortedExpressionHandles,
+    key: ExprHandleKey
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len > 0u64 && len <= SEH_MAX_KEYS && ehk_is_valid(key) {
+        true -> seh_bsearch(set, 0u64, len, key),
+        _ -> false
+    }
+}

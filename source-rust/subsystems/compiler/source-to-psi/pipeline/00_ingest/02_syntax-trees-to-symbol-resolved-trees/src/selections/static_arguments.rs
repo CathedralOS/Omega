@@ -10,7 +10,6 @@ use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::{JoinedPath, SymbolLookup, SymbolTable};
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
-use std::collections::HashMap;
 use symbols::{SymbolHandle, SymbolKind};
 
 #[derive(Clone, Copy)]
@@ -20,16 +19,35 @@ struct Member {
     complete: bool,
 }
 
+#[derive(Clone, Copy)]
+enum MemberSlot {
+    Unique(Member),
+    Ambiguous,
+}
+
+struct MemberRow {
+    owner: (u32, u32),
+    name: Box<str>,
+    slot: MemberSlot,
+}
+
 struct Members {
-    rows: crate::tables::HandleMap<symbols::Symbol, HashMap<String, Vec<Member>>>,
+    rows: Vec<MemberRow>,
 }
 
 impl Members {
     fn collect(program: &SymbolResolvedTrees) -> Self {
-        let mut rows: crate::tables::HandleMap<symbols::Symbol, HashMap<String, Vec<Member>>> =
-            crate::tables::HandleMap::new();
+        let total_rows = program
+            .conformances
+            .iter()
+            .map(|implementation| implementation.rows.len())
+            .sum();
+        let mut rows = Vec::with_capacity(total_rows);
         for implementation in program.conformances.iter() {
-            let names = rows.entry_or_default(implementation.symbol);
+            let owner = (
+                implementation.symbol.arena_index(),
+                implementation.symbol.generation(),
+            );
             for row in &implementation.rows {
                 let complete = row.declaring_trait.is_valid()
                     && row.requirement.is_valid()
@@ -44,15 +62,45 @@ impl Members {
                                     program.machine_state(*state).symbol == row.realization_state
                                 })
                         });
-                names
-                    .entry(row.requirement_name.as_str().to_owned())
-                    .or_default()
-                    .push(Member {
+                rows.push(MemberRow {
+                    owner,
+                    name: row.requirement_name.as_str().into(),
+                    slot: MemberSlot::Unique(Member {
                         machine: row.realization_machine,
                         entry: row.realization_state,
                         complete,
-                    });
+                    }),
+                });
             }
+        }
+        Self::from_rows(rows)
+    }
+
+    fn from_rows(mut rows: Vec<MemberRow>) -> Self {
+        if rows.len() > 1
+            && !rows.windows(2).all(|pair| {
+                (pair[0].owner, pair[0].name.as_ref()) < (pair[1].owner, pair[1].name.as_ref())
+            })
+        {
+            rows.sort_unstable_by(|left, right| {
+                left.owner
+                    .cmp(&right.owner)
+                    .then_with(|| left.name.cmp(&right.name))
+            });
+            let mut write = 1usize;
+            for read in 1..rows.len() {
+                if rows[write - 1].owner == rows[read].owner
+                    && rows[write - 1].name == rows[read].name
+                {
+                    rows[write - 1].slot = MemberSlot::Ambiguous;
+                } else {
+                    if write != read {
+                        rows.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            rows.truncate(write);
         }
         Self { rows }
     }
@@ -63,22 +111,24 @@ impl Members {
         name: &str,
         at: SourceSpan,
     ) -> Result<Member, Diagnostic> {
-        match self
-            .rows
-            .get(&owner)
-            .and_then(|names| names.get(name))
-            .map(Vec::as_slice)
-        {
-            Some([member]) if member.complete => Ok(*member),
-            Some([_]) => Err(error(
-                at,
-                "named implementation member lost its exact normalized realization",
-            )),
-            Some(_) => Err(error(
-                at,
-                "named implementation member is ambiguous between requirement overloads",
-            )),
-            None => Err(error(
+        let owner_key = (owner.arena_index(), owner.generation());
+        match self.rows.binary_search_by(|row| {
+            row.owner
+                .cmp(&owner_key)
+                .then_with(|| row.name.as_ref().cmp(name))
+        }) {
+            Ok(index) => match self.rows[index].slot {
+                MemberSlot::Unique(member) if member.complete => Ok(member),
+                MemberSlot::Unique(_) => Err(error(
+                    at,
+                    "named implementation member lost its exact normalized realization",
+                )),
+                MemberSlot::Ambiguous => Err(error(
+                    at,
+                    "named implementation member is ambiguous between requirement overloads",
+                )),
+            },
+            Err(_) => Err(error(
                 at,
                 "named implementation has no such requirement member",
             )),
@@ -121,28 +171,24 @@ pub(super) fn bind(
     first_storage: crate::lowering::lowerer::StorageWatermarks,
     first_roots: crate::lowering::lowerer::RootWatermarks,
 ) -> Result<(), Diagnostic> {
-    let expressions = program
+    let mut expressions = Vec::new();
+    let mut name_static_applications = Vec::new();
+    for (handle, node) in program
         .tables
         .bodies
         .expressions
         .iter_expressions_from(first_storage.expressions)
-        .filter_map(|(handle, node)| {
-            matches!(node, ExpressionNode::Call(call) if !call.machine_arguments.is_empty())
-                .then_some(handle)
-        })
-        .collect::<Vec<_>>();
-    let name_static_applications = program
-        .tables
-        .bodies
-        .expressions
-        .iter_expressions_from(first_storage.expressions)
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Name(path) if path.static_application.is_valid() => {
-                Some((handle, path.static_application))
+    {
+        match node {
+            ExpressionNode::Call(call) if !call.machine_arguments.is_empty() => {
+                expressions.push(handle);
             }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            ExpressionNode::Name(path) if path.static_application.is_valid() => {
+                name_static_applications.push((handle, path.static_application));
+            }
+            _ => {}
+        }
+    }
     let statements = program
         .tables
         .declarations
