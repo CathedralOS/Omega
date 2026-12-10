@@ -1549,6 +1549,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/subsystems/interpreter", "omega_interpreter"),
     ("source/subsystems/package-manager", "omega_package_manager"),
     ("source/foundation/bignum", "omega_bignum"),
+    ("source/foundation/source-text", "omega_source_text"),
 ];
 
 fn parse_omega_use_package(line: &str) -> Option<&str> {

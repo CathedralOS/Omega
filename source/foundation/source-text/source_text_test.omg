@@ -1,0 +1,213 @@
+// Unit & parity tests for `source/foundation/source-text/`.
+// Covers every doctest and unit test from `source-rust/foundation/source-text/src/lib.rs`
+// plus UTF-8 mid-character offsets, out-of-bounds offsets, and buffer boundary controls.
+
+use source_text.omg as st;
+
+public data SourceTextTestBufs {
+    out: [u8; 256];
+}
+
+public trait SourceTextTests {
+    machine run(
+        bufs: @mutable SourceTextTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SourceTextTestFn = machine(bufs: @mutable SourceTextTestBufs) crashes? Trap terminates?;
+
+public machine with_source_text_bufs<const Test: SourceTextTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SourceTextTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_equal(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a_len <= a.length && a_len == b.length {
+        true -> loop_cmp(a, b, a_len, 0),
+        _ -> false
+    }
+    machine loop_cmp(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_cmp(a, b, len, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_span_and_source_span_constructors(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+    terminates?
+{
+    let s1: |st|::Span = |st|::span_new(7, 12);
+    let s2: |st|::Span = |st|::span_new(7, 12);
+    let s3: |st|::Span = |st|::span_new(12, 7);
+    require_true(|st|::span_eq(s1, s2));
+    require_true(!|st|::span_eq(s1, s3));
+    require_true(|st|::span_len(s1) == 5);
+    require_true(|st|::span_len(s3) == 0);
+
+    let id1: |st|::SourceId = |st|::source_id_new(3);
+    let id2: |st|::SourceId = |st|::source_id_new(4);
+    let sp1: |st|::SourceSpan = |st|::source_span_new(id1, s1);
+    let sp2: |st|::SourceSpan = |st|::source_span_new(id1, s2);
+    let sp3: |st|::SourceSpan = |st|::source_span_new(id2, s1);
+    require_true(|st|::source_span_eq(sp1, sp2));
+    require_true(!|st|::source_span_eq(sp1, sp3));
+}
+
+machine test_source_position_utf8_and_multiline(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+    terminates?
+{
+    // "é\nx" = [0xC3, 0xA9, 0x0A, 0x78]
+    let text: [u8; 4] = [195u8, 169u8, 10u8, 120u8];
+    let p0: |st|::SourcePosition = |st|::source_position_of(@text[..], 0);
+    require_true(p0.line == 1 && p0.column == 1);
+
+    // Mid-character byte offset 1 still counts leading byte at index 0.
+    let p1: |st|::SourcePosition = |st|::source_position_of(@text[..], 1);
+    require_true(p1.line == 1 && p1.column == 2);
+
+    // Doctest case: offset 2 is after 'é' (2 bytes, 1 scalar).
+    let p2: |st|::SourcePosition = |st|::source_position_of(@text[..], 2);
+    require_true(p2.line == 1 && p2.column == 2);
+
+    // Doctest case: offset 3 is after '\n'.
+    let p3: |st|::SourcePosition = |st|::source_position_of(@text[..], 3);
+    require_true(p3.line == 2 && p3.column == 1);
+
+    // Offset at end and past end clamp cleanly.
+    let p4: |st|::SourcePosition = |st|::source_position_of(@text[..], 4);
+    require_true(p4.line == 2 && p4.column == 2);
+    let p99: |st|::SourcePosition = |st|::source_position_of(@text[..], 99);
+    require_true(p99.line == 2 && p99.column == 2);
+
+    // Multi-line with 3-byte and 4-byte UTF-8 scalars: "a\n€😀z"
+    // 'a'=0x61, '\n'=0x0A, '€'=[0xE2,0x82,0xAC], '😀'=[0xF0,0x9F,0x98,0x80], 'z'=0x7A
+    let multi: [u8; 10] = [
+        97u8,
+        10u8,
+        226u8,
+        130u8,
+        172u8,
+        240u8,
+        159u8,
+        152u8,
+        128u8,
+        122u8
+    ];
+    let pm_euro_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 5);
+    require_true(pm_euro_end.line == 2 && pm_euro_end.column == 2);
+    let pm_emoji_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 9);
+    require_true(pm_emoji_end.line == 2 && pm_emoji_end.column == 3);
+    let pm_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 10);
+    require_true(pm_end.line == 2 && pm_end.column == 4);
+}
+
+machine test_byte_view_equality_independent_of_owner_and_offset(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+    terminates?
+{
+    let storage: [u8; 4] = [9u8, 0u8, 255u8, 8u8];
+    let separate_buf: [u8; 2] = [0u8, 255u8];
+
+    let view_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 3);
+    let sep_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(2, 0, 2);
+    let other_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 0, 2);
+    let bad_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 3, 2);
+    let oob_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 5);
+
+    require_true(view_r.ok && sep_r.ok && other_r.ok);
+    require_true(!bad_r.ok && !oob_r.ok);
+    require_true(|st|::source_byte_range_len(view_r.range) == 2);
+
+    require_true(|st|::source_bytes_eq(@storage[..], view_r.range, @separate_buf[..], sep_r.range));
+    require_true(!|st|::source_bytes_eq(@storage[..], view_r.range, @storage[..], other_r.range));
+}
+
+machine test_display_literal_bytes_escapes_and_bounds(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty input -> "\"\""
+    let empty_buf: [u8; 1] = [0u8];
+    let exp_empty: [u8; 2] = "\"\"";
+    let r_empty: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_buf[0..0], @mutable bufs.out[..]);
+    require_true(r_empty.ok && r_empty.out_len == 2);
+    require_true(|st|::display_literal_bytes_len(@empty_buf[0..0]) == 2);
+    require_true(bytes_equal(@bufs.out[..], r_empty.out_len, @exp_empty[..]));
+
+    // Plain printable ASCII
+    let plain: [u8; 8] = "hello ~!";
+    let exp_plain: [u8; 10] = "\"hello ~!\"";
+    let r_plain: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable bufs.out[..]);
+    require_true(r_plain.ok && r_plain.out_len == 10);
+    require_true(|st|::display_literal_bytes_len(@plain[..]) == 10);
+    require_true(bytes_equal(@bufs.out[..], r_plain.out_len, @exp_plain[..]));
+
+    // All special escapes + low/high hex bytes: [\ , " , \n , \r , \t , 0x00 , 0x1f , 0x7f , 0xff]
+    let mixed: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
+    let r_mixed: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@mixed[..], @mutable bufs.out[..]);
+    let expected_mixed: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
+    require_true(r_mixed.ok && r_mixed.out_len == 28);
+    require_true(|st|::display_literal_bytes_len(@mixed[..]) == 28);
+    require_true(bytes_equal(@bufs.out[..], r_mixed.out_len, @expected_mixed[..]));
+
+    // Too-small buffer fails closed without trapping.
+    mutable tiny: [u8; 3] = [0u8, 0u8, 0u8];
+    let r_tiny: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable tiny[..]);
+    require_true(!r_tiny.ok);
+}

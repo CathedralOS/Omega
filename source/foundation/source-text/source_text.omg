@@ -1,0 +1,508 @@
+// Byte-offset source spans, 1-based UTF-8 line/column positions, shared byte
+// ranges, and escaped literal byte formatting.
+// Mirrors `source-rust/foundation/source-text/src/lib.rs` 1:1 in the self-host
+// Omega subset with zero heap allocations.
+
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine span_new(
+    start: u64,
+    end: u64
+) -> Span {
+    Span { start: start, end: end }
+}
+
+public machine span_eq(
+    a: Span,
+    b: Span
+) -> bool {
+    a.start == b.start && a.end == b.end
+}
+
+public machine span_len(
+    span: Span
+) -> u64 {
+    match span.end >= span.start {
+        true -> span.end - span.start,
+        _ -> 0
+    }
+}
+
+public data SourceId [copy] {
+    index: u64;
+}
+
+public machine source_id_new(
+    index: u64
+) -> SourceId {
+    SourceId { index: index }
+}
+
+public machine source_id_eq(
+    a: SourceId,
+    b: SourceId
+) -> bool {
+    a.index == b.index
+}
+
+public data SourceSpan [copy] {
+    source_id: SourceId;
+    span: Span;
+}
+
+public machine source_span_new(
+    source_id: SourceId,
+    span: Span
+) -> SourceSpan {
+    SourceSpan { source_id: source_id, span: span }
+}
+
+public machine source_span_eq(
+    a: SourceSpan,
+    b: SourceSpan
+) -> bool {
+    source_id_eq(a.source_id, b.source_id) && span_eq(a.span, b.span)
+}
+
+public data SourcePosition [copy] {
+    line: u64;
+    column: u64;
+}
+
+// Non-owning view into a shared source byte buffer (mirrors `SourceBytes`).
+public data SourceByteRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data SourceByteRangeResult [copy] {
+    ok: bool;
+    range: SourceByteRange;
+}
+
+public machine source_byte_range_from_shared(
+    storage_len: u64,
+    start: u64,
+    end: u64
+) -> SourceByteRangeResult {
+    match start <= end && end <= storage_len {
+        true -> SourceByteRangeResult { ok: true, range: SourceByteRange { start: start, end: end } },
+        _ -> SourceByteRangeResult { ok: false, range: SourceByteRange { start: 0, end: 0 } }
+    }
+}
+
+public machine source_byte_range_len(
+    range: SourceByteRange
+) -> u64 {
+    match range.end >= range.start {
+        true -> range.end - range.start,
+        _ -> 0
+    }
+}
+
+// Content-based equality independent of backing storage or offset.
+public machine source_bytes_eq(
+    left_storage: @[u8],
+    left: SourceByteRange,
+    right_storage: @[u8],
+    right: SourceByteRange
+) -> bool
+    terminates?
+{
+    match left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
+        true -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end),
+        _ -> false
+    }
+
+    machine compare(
+        ls: @[u8],
+        li: u64,
+        l_end: u64,
+        rs: @[u8],
+        ri: u64,
+        r_end: u64
+    ) -> bool
+        requires li <= l_end && l_end <= ls.length
+        requires ri <= r_end && r_end <= rs.length
+        terminates?
+    {
+        match li < l_end && ri < r_end {
+            true ->
+                match ls[li] == rs[ri] {
+                    true -> compare(ls, li + 1, l_end, rs, ri + 1, r_end),
+                    _ -> false
+                },
+            _ -> li == l_end && ri == r_end
+        }
+    }
+}
+
+// Compute 1-based UTF-8 line and column for `byte_offset` in `source`.
+// Counts `\n` bytes across `source[0..limit]` to find `line` and the start of
+// the final line, then counts UTF-8 scalar lead bytes (`(b & 0xC0) != 0x80`)
+// only on that final line.
+public machine source_position_of(
+    source: @[u8],
+    byte_offset: u64
+) -> SourcePosition
+    terminates?
+{
+    let limit: u64 = match byte_offset <= source.length {
+        true -> byte_offset,
+        _ -> source.length
+    };
+    scan_lines(source, limit, 0, 0, 0)
+
+    machine scan_lines(
+        src: @[u8],
+        limit: u64,
+        i: u64,
+        nl_count: u64,
+        line_start: u64
+    ) -> SourcePosition
+        requires limit <= src.length
+        requires i <= limit
+        requires nl_count <= i
+        requires line_start <= i
+        terminates?
+    {
+        transition i < limit {
+            true ->
+                match src[i] == 10u8 {
+                    true -> scan_lines(src, limit, i + 1, nl_count + 1, i + 1),
+                    _ -> scan_lines(src, limit, i + 1, nl_count, line_start)
+                },
+            _ -> count_col(src, limit, line_start, nl_count, 0)
+        }
+    }
+
+    machine count_col(
+        src: @[u8],
+        limit: u64,
+        i: u64,
+        nl_count: u64,
+        col_count: u64
+    ) -> SourcePosition
+        requires limit <= src.length
+        requires i <= limit
+        requires nl_count <= limit
+        requires col_count <= i
+        terminates?
+    {
+        transition i < limit {
+            true ->
+                match (src[i] & 192u8) != 128u8 {
+                    true -> count_col(src, limit, i + 1, nl_count, col_count + 1),
+                    _ -> count_col(src, limit, i + 1, nl_count, col_count)
+                },
+            _ -> finish(nl_count, col_count)
+        }
+    }
+
+    machine finish(
+        nl_count: u64,
+        col_count: u64
+    ) -> SourcePosition {
+        let line: u64 = match nl_count < 18446744073709551615u64 {
+            true -> nl_count + 1,
+            _ -> 18446744073709551615u64
+        };
+        let col: u64 = match col_count < 18446744073709551615u64 {
+            true -> col_count + 1,
+            _ -> 18446744073709551615u64
+        };
+        SourcePosition { line: line, column: col }
+    }
+}
+
+public data DisplayLiteralResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
+machine hex_lower_digit(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        _ -> 87u8 + nibble
+    }
+}
+
+machine escaped_byte_width(
+    b: u8
+) -> u64 {
+    match b == 92u8 || b == 34u8 || b == 10u8 || b == 13u8 || b == 9u8 {
+        true -> 2,
+        _ ->
+            match b >= 32u8 && b <= 126u8 {
+                true -> 1,
+                _ -> 4
+            }
+    }
+}
+
+// Compute the exact output byte length of `display_literal_bytes(bytes)`.
+public machine display_literal_bytes_len(
+    bytes: @[u8]
+) -> u64
+    terminates?
+{
+    scan(bytes, 0, 2)
+
+    machine scan(
+        src: @[u8],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> add_width(src, i, acc, escaped_byte_width(src[i])),
+            _ -> acc
+        }
+    }
+
+    machine add_width(
+        src: @[u8],
+        i: u64,
+        acc: u64,
+        w: u64
+    ) -> u64
+        requires i < src.length
+        terminates?
+    {
+        match w <= 18446744073709551615u64 - acc {
+            true -> scan(src, i + 1, acc + w),
+            _ -> 18446744073709551615u64
+        }
+    }
+}
+
+// Format `bytes` as a quoted Omega byte/string literal into `out`, matching
+// `source_text::display_literal_bytes` byte for byte without heap allocation.
+public machine display_literal_bytes(
+    bytes: @[u8],
+    out: @mutable [u8]
+) -> DisplayLiteralResult
+    terminates?
+{
+    match out.length >= 2 {
+        true -> start_emit(bytes, out),
+        _ -> DisplayLiteralResult { ok: false, out_len: 0 }
+    }
+
+    machine start_emit(
+        src: @[u8],
+        out: @mutable [u8]
+    ) -> DisplayLiteralResult
+        requires out.length >= 2
+        terminates?
+    {
+        out[0] = 34u8;
+        emit_loop(src, 0, out, 1)
+    }
+
+    machine emit_loop(
+        src: @[u8],
+        i: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i <= src.length
+        requires pos <= out.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> emit_one(src, i, src[i], out, pos),
+            _ -> close_quote(out, pos)
+        }
+    }
+
+    machine emit_one(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos <= out.length
+        terminates?
+    {
+        match b {
+            92u8 -> emit_esc2(src, i, 92u8, out, pos),
+            34u8 -> emit_esc2(src, i, 34u8, out, pos),
+            10u8 -> emit_esc2(src, i, 110u8, out, pos),
+            13u8 -> emit_esc2(src, i, 114u8, out, pos),
+            9u8 -> emit_esc2(src, i, 116u8, out, pos),
+            _ ->
+                match b >= 32u8 && b <= 126u8 {
+                    true -> emit_plain(src, i, b, out, pos),
+                    _ -> emit_hex(src, i, b, out, pos)
+                }
+        }
+    }
+
+    machine emit_plain(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos <= out.length
+        terminates?
+    {
+        match pos < out.length {
+            true -> {
+                out[pos] = b;
+                emit_loop(src, i + 1, out, pos + 1)
+            },
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine emit_esc2(
+        src: @[u8],
+        i: u64,
+        code: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos <= out.length
+        terminates?
+    {
+        match pos < out.length {
+            true -> write_esc2_second(src, i, code, out, pos),
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine write_esc2_second(
+        src: @[u8],
+        i: u64,
+        code: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos < out.length
+        terminates?
+    {
+        let p1: u64 = pos + 1;
+        match p1 < out.length {
+            true -> {
+                out[pos] = 92u8;
+                out[p1] = code;
+                emit_loop(src, i + 1, out, p1 + 1)
+            },
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine emit_hex(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos <= out.length
+        terminates?
+    {
+        match pos < out.length {
+            true -> emit_hex_1(src, i, b, out, pos),
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine emit_hex_1(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos < out.length
+        terminates?
+    {
+        let p1: u64 = pos + 1;
+        match p1 < out.length {
+            true -> emit_hex_2(src, i, b, out, pos, p1),
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine emit_hex_2(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64,
+        p1: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos < out.length && p1 < out.length
+        terminates?
+    {
+        let p2: u64 = p1 + 1;
+        match p2 < out.length {
+            true -> emit_hex_3(src, i, b, out, pos, p1, p2),
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine emit_hex_3(
+        src: @[u8],
+        i: u64,
+        b: u8,
+        out: @mutable [u8],
+        pos: u64,
+        p1: u64,
+        p2: u64
+    ) -> DisplayLiteralResult
+        requires i < src.length
+        requires pos < out.length && p1 < out.length && p2 < out.length
+        terminates?
+    {
+        let p3: u64 = p2 + 1;
+        match p3 < out.length {
+            true -> {
+                let hi: u8 = (b >> 4) & 15u8;
+                let lo: u8 = b & 15u8;
+                out[pos] = 92u8;
+                out[p1] = 120u8;
+                out[p2] = hex_lower_digit(hi);
+                out[p3] = hex_lower_digit(lo);
+                emit_loop(src, i + 1, out, p3 + 1)
+            },
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+
+    machine close_quote(
+        out: @mutable [u8],
+        pos: u64
+    ) -> DisplayLiteralResult
+        requires pos <= out.length
+    {
+        match pos < out.length {
+            true -> {
+                out[pos] = 34u8;
+                DisplayLiteralResult { ok: true, out_len: pos + 1 }
+            },
+            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+        }
+    }
+}
