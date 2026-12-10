@@ -1,0 +1,8 @@
+use source_text_test.omg as st_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "omega_source_text" };
+    _ = builder.tests.group::<|st_test|::SourceTextTests::run, |st_test|::with_source_text_bufs>();
+}

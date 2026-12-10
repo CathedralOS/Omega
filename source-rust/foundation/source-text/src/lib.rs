@@ -68,23 +68,30 @@ pub struct SourcePosition {
 
 impl SourcePosition {
     pub fn of(source: &str, byte_offset: usize) -> Self {
-        let mut line = 1;
-        let mut column = 1;
+        let bytes = source.as_bytes();
+        let limit = byte_offset.min(bytes.len());
+        let prefix = &bytes[..limit];
 
-        for (index, character) in source.char_indices() {
-            if index >= byte_offset {
-                break;
-            }
-
-            if character == '\n' {
-                line += 1;
-                column = 1;
-            } else {
-                column += 1;
+        let mut newlines = 0usize;
+        let mut line_start = 0usize;
+        for (index, &byte) in prefix.iter().enumerate() {
+            if byte == b'\n' {
+                newlines += 1;
+                line_start = index + 1;
             }
         }
 
-        SourcePosition { line, column }
+        // In valid UTF-8, every scalar starts at a non-continuation byte
+        // (`(b & 0xC0) != 0x80`), and `\n` never appears inside a multibyte scalar.
+        let column_chars = prefix[line_start..]
+            .iter()
+            .filter(|&&byte| (byte & 0xC0) != 0x80)
+            .count();
+
+        SourcePosition {
+            line: newlines + 1,
+            column: column_chars + 1,
+        }
     }
 }
 
@@ -171,21 +178,38 @@ impl std::hash::Hash for SourceBytes {
 }
 
 pub fn display_literal_bytes(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len().saturating_mul(4).saturating_add(2));
-    output.push('"');
-    for byte in bytes {
-        match byte {
-            b'\\' => output.push_str("\\\\"),
-            b'"' => output.push_str("\\\""),
-            b'\n' => output.push_str("\\n"),
-            b'\r' => output.push_str("\\r"),
-            b'\t' => output.push_str("\\t"),
-            0x20..=0x7e => output.push(char::from(*byte)),
-            _ => output.push_str(&format!("\\x{byte:02x}")),
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
+    out.push(b'"');
+    let mut run_start = 0usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        let is_plain = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
+        if is_plain {
+            continue;
         }
+        if run_start < index {
+            out.extend_from_slice(&bytes[run_start..index]);
+        }
+        match byte {
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            _ => out.extend_from_slice(&[
+                b'\\',
+                b'x',
+                HEX[(byte >> 4) as usize],
+                HEX[(byte & 0x0f) as usize],
+            ]),
+        }
+        run_start = index + 1;
     }
-    output.push('"');
-    output
+    if run_start < bytes.len() {
+        out.extend_from_slice(&bytes[run_start..]);
+    }
+    out.push(b'"');
+    String::from_utf8(out).expect("escaped literal bytes are valid ASCII")
 }
 
 #[cfg(test)]
@@ -199,5 +223,45 @@ mod tests {
         assert_eq!(view, separate);
         assert_ne!(view, SourceBytes::from_shared(storage, 0..2));
         assert_eq!(format!("{view:?}"), "[0, 255]");
+    }
+
+    #[test]
+    fn source_position_matches_char_indices_for_utf8_and_mid_scalar_offsets() {
+        let samples = ["", "abc", "é\nx", "a\n€😀z\n\nend"];
+        for sample in samples {
+            for offset in 0..=(sample.len() + 2) {
+                let mut expected_line = 1;
+                let mut expected_col = 1;
+                for (index, ch) in sample.char_indices() {
+                    if index >= offset {
+                        break;
+                    }
+                    if ch == '\n' {
+                        expected_line += 1;
+                        expected_col = 1;
+                    } else {
+                        expected_col += 1;
+                    }
+                }
+                assert_eq!(
+                    SourcePosition::of(sample, offset),
+                    SourcePosition {
+                        line: expected_line,
+                        column: expected_col,
+                    },
+                    "mismatch for sample={sample:?} offset={offset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn display_literal_bytes_escapes_control_quotes_and_non_ascii() {
+        assert_eq!(display_literal_bytes(b""), "\"\"");
+        assert_eq!(display_literal_bytes(b"hello ~!"), "\"hello ~!\"");
+        assert_eq!(
+            display_literal_bytes(&[b'\\', b'"', b'\n', b'\r', b'\t', 0x00, 0x1f, 0x7f, 0xff]),
+            "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\""
+        );
     }
 }
