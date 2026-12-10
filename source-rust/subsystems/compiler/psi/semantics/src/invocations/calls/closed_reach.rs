@@ -228,26 +228,39 @@ fn validate_write_frame_body(
 }
 
 pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(), &'static str> {
-    use std::collections::{BTreeMap, BTreeSet};
     use terminal_psi::{ClosedReachArgument, TerminalIdentityIndex};
 
-    let machines = module
+    let mut machines: Vec<_> = module
         .machines
         .iter()
         .map(|machine| (machine.id, machine))
-        .collect::<BTreeMap<_, _>>();
-    if machines.len() != module.machines.len() {
+        .collect();
+    machines.sort_unstable_by_key(|(id, _)| *id);
+    if machines.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("closed reach machine identities are ambiguous");
     }
-    let services = module
+    let find_machine = |id| {
+        machines
+            .binary_search_by_key(&id, |(key, _)| *key)
+            .ok()
+            .map(|pos| machines[pos].1)
+    };
+    let mut services: Vec<_> = module
         .interfaces
         .services
         .iter()
         .map(|service| (service.id, service))
-        .collect::<BTreeMap<_, _>>();
-    if services.len() != module.interfaces.services.len() {
+        .collect();
+    services.sort_unstable_by_key(|(id, _)| *id);
+    if services.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("closed reach service identities are ambiguous");
     }
+    let find_service = |id| {
+        services
+            .binary_search_by_key(&id, |(key, _)| *key)
+            .ok()
+            .map(|pos| services[pos].1)
+    };
     let identity = |coordinate: TerminalIdentityIndex| {
         module
             .identities
@@ -255,15 +268,13 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             .filter(|text| !text.is_empty())
             .ok_or("closed reach has an invalid or empty identity")
     };
-    let service_identity = |service| identity(services.get(&service)?.identity).ok();
+    let service_identity = |service| identity(find_service(service)?.identity).ok();
     let row = |row: &[semantic_vocabulary::ServiceId]| -> Result<(), &'static str> {
         if row.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("closed reach service row is not strictly ordered");
         }
-        for service in row {
-            let declaration = services
-                .get(service)
-                .ok_or("closed reach has an unknown service")?;
+        for &service in row {
+            let declaration = find_service(service).ok_or("closed reach has an unknown service")?;
             if declaration
                 .parents
                 .iter()
@@ -274,24 +285,26 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         }
         Ok(())
     };
+    let mut invocations = Vec::new();
     for machine in &module.machines {
-        let operations = machine
-            .operations()
-            .map(|operation| (operation.id, operation))
-            .collect::<BTreeMap<_, _>>();
-        if operations.len() != machine.operations().count() {
-            return Err("closed reach owner operation identities are ambiguous");
+        let mut seen_operations = arena::IdSet::<semantic_vocabulary::OperationId>::new();
+        for operation in machine.operations() {
+            if !seen_operations.insert(operation.id) {
+                return Err("closed reach owner operation identities are ambiguous");
+            }
+            if operation.static_reach_binding.is_some()
+                && operation.kind.module_invocation().is_none()
+            {
+                return Err("closed reach marker is not an ordinary module invocation");
+            }
         }
-        if operations.values().any(|operation| {
-            operation.static_reach_binding.is_some() && operation.kind.module_invocation().is_none()
-        }) {
-            return Err("closed reach marker is not an ordinary module invocation");
-        }
-        let invocations = machine
-            .module_invocations()
-            .map(|invocation| (invocation.site, invocation))
-            .collect::<BTreeMap<_, _>>();
-        if invocations.len() != machine.module_invocations().count() {
+        invocations.clear();
+        invocations.extend(machine.module_invocations());
+        invocations.sort_unstable_by_key(|invocation| invocation.site);
+        if invocations
+            .windows(2)
+            .any(|pair| pair[0].site == pair[1].site)
+        {
             return Err("closed reach invocation identities are ambiguous");
         }
         let declaration = machine
@@ -303,7 +316,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 return Err("checked specialization has no retained application");
             }
             if invocations
-                .values()
+                .iter()
                 .any(|invocation| invocation.static_reach_binding.is_some())
             {
                 return Err("closed reach invocation marker has no retained application");
@@ -402,7 +415,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             );
         }
         if invocations
-            .values()
+            .iter()
             .any(|call| call.static_reach_binding.is_some())
             || !application.forwarded_calls.is_empty()
         {
@@ -498,9 +511,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         }
                     }
                     if let Some(callee) = binding.callee {
-                        let callee = machines
-                            .get(&callee)
-                            .ok_or("closed reach selected callee is absent")?;
+                        let callee =
+                            find_machine(callee).ok_or("closed reach selected callee is absent")?;
                         if callee.declaration.as_ref().is_none_or(|decl| {
                             !decl.matches_selection(
                                 binding.selected_identity,
@@ -548,14 +560,14 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         {
             return Err("closed forwarded call occurrences are not strictly ordered");
         }
-        let mut forwarded_binders = BTreeSet::new();
+        let mut forwarded_binders = Vec::new();
         for call in &application.forwarded_calls {
             if call.bindings.is_empty()
                 || call.bindings.windows(2).any(|pair| pair[0].0 >= pair[1].0)
             {
                 return Err("closed forwarded call bindings are empty or not strictly ordered");
             }
-            let valid_site = invocations.values().any(|invocation| {
+            let valid_site = invocations.iter().any(|invocation| {
                 let invocation_site = match invocation.site {
                     semantic_vocabulary::InvocationSite::Operation(id) => {
                         terminal_psi::CallSite::Operation(id)
@@ -575,9 +587,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             if !valid_site {
                 return Err("closed forwarded call has no exact owner invocation");
             }
-            let callee = machines
-                .get(&call.callee)
-                .ok_or("closed forwarded call callee is absent")?;
+            let callee =
+                find_machine(call.callee).ok_or("closed forwarded call callee is absent")?;
             let callee_app = callee
                 .closed_reach_application
                 .as_ref()
@@ -600,22 +611,22 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 {
                     return Err("closed forwarded call changed its selected callback contract");
                 }
-                forwarded_binders.insert(caller_binder);
+                forwarded_binders.push(caller_binder);
             }
         }
-        let called_binders = application
-            .calls
-            .iter()
-            .map(|call| call.binder)
-            .collect::<BTreeSet<_>>();
+        forwarded_binders.sort_unstable();
+        forwarded_binders.dedup();
+        let mut called_binders: Vec<_> = application.calls.iter().map(|call| call.binder).collect();
+        called_binders.sort_unstable();
+        called_binders.dedup();
         let union = application.reach_dependency.evaluate(|dependency| {
             let Some(ClosedReachParameter::Machine(binding)) = application.parameter(dependency)
             else {
                 return Err("closed reach dependency is outside its machine telescope");
             };
             if binding.nominal_requirement.is_none()
-                && !called_binders.contains(&dependency)
-                && !forwarded_binders.contains(&dependency)
+                && called_binders.binary_search(&dependency).is_err()
+                && forwarded_binders.binary_search(&dependency).is_err()
             {
                 return Err("closed reach structural dependency has no exact call occurrence");
             }
@@ -633,7 +644,9 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         }
         for call in &application.calls {
             let invocation = invocations
-                .get(&call.site)
+                .binary_search_by_key(&call.site, |inv| inv.site)
+                .ok()
+                .map(|pos| &invocations[pos])
                 .ok_or("closed reach call has no exact owner invocation")?;
             if invocation.static_reach_binding != Some(call.binder) {
                 return Err("closed reach call differs from its invocation binder marker");
@@ -646,9 +659,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             match (&binding.schema, &call.application) {
                 (None, None) if binding.callee == Some(callee) => {}
                 (Some(schema), Some(expected)) if expected.callee == callee => {
-                    let selected = machines
-                        .get(&callee)
-                        .ok_or("closed reach schema callee is absent")?;
+                    let selected =
+                        find_machine(callee).ok_or("closed reach schema callee is absent")?;
                     let selected = selected
                         .closed_reach_application
                         .as_ref()
@@ -700,7 +712,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 _ => return Err("closed reach direct call lost its exact selection or schema"),
             }
         }
-        for invocation in invocations.values() {
+        for invocation in &invocations {
             if let Some(binder) = invocation.static_reach_binding {
                 let call = application
                     .calls
