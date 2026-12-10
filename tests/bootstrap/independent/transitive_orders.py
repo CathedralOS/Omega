@@ -2573,6 +2573,107 @@ machine main() -> u8 terminates? {
     )
 
 
+def sub_add_cancellation_and_guard_headroom_cases():
+    pos_src = rb"""
+machine check_span(src: @[u8], start: u64, len: u64) -> u8
+requires len >= 2, start + 2 <= src.length, start + len <= src.length terminates? {
+    let b0: u8 = src[start];
+    let b1: u8 = src[start + 1];
+    transition b0 == 97 && b1 == 98 { true -> 20, _ -> 0 }
+}
+
+machine emit_span(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, end <= src.length terminates? {
+    let len: u64 = end - start;
+    match len >= 2 && len <= 10 {
+        true -> check_span(src, start, len),
+        _ -> 0
+    }
+}
+
+machine pair_end(src: @[u8], start: u64, end: u64) -> u8
+requires start <= end, end <= src.length terminates? {
+    transition end - start == 3 { true -> 22, _ -> 0 }
+}
+
+machine scan_pair_unbounded(src: @[u8], start: u64, idx: u64) -> u8
+requires start <= idx, idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> pair_end(src, start, idx + 2),
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let a: u8 = emit_span("abcdef", 0, 4);
+    let b: u8 = scan_pair_unbounded("abcdef", 1, 2);
+    transition a == 20 && b == 22 { true -> 42, _ -> 1 }
+}
+"""
+    neg_wrong_base = rb"""
+machine need_span(src: @[u8], start: u64, len: u64) -> u8
+requires start + len <= src.length terminates? { 42 }
+
+machine bad(src: @[u8], start: u64, other: u64, end: u64) -> u8
+requires other <= end, end <= src.length terminates? {
+    let len: u64 = end - other;
+    need_span(src, start, len)
+}
+machine main() -> u8 terminates? { bad("abcd", 2, 0, 3) }
+"""
+    neg_diff_small = rb"""
+machine need_two(src: @[u8], start: u64) -> u8
+requires start + 2 <= src.length terminates? { 42 }
+
+machine bad(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, end <= src.length terminates? {
+    let len: u64 = end - start;
+    transition len >= 1 { true -> need_two(src, start), _ -> 0 }
+}
+machine main() -> u8 terminates? { bad("ab", 0, 2) }
+"""
+    neg_diff_strict = rb"""
+machine need_strict_two(src: @[u8], start: u64) -> u8
+requires start + 2 < src.length terminates? { 42 }
+
+machine bad(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, end <= src.length terminates? {
+    let len: u64 = end - start;
+    transition len >= 2 { true -> need_strict_two(src, start), _ -> 0 }
+}
+machine main() -> u8 terminates? { bad("abc", 0, 2) }
+"""
+    neg_headroom_overflow = rb"""
+machine bad(src: @[u8], idx: u64) -> u64
+requires idx < src.length terminates? {
+    transition idx + 1 < src.length {
+        true -> idx + 3,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad("abcd", 0);
+    42
+}
+"""
+    return (
+        [
+            ("sub-add-cancellation-and-guard-headroom",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("sub-add-cancel-wrong-base-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_base)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-guard-too-small-refused",
+             encode([("app", 0)], [], [(0, neg_diff_small)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-guard-strict-from-incl-refused",
+             encode([("app", 0)], [], [(0, neg_diff_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guard-u64-headroom-too-large-refused",
+             encode([("app", 0)], [], [(0, neg_headroom_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2651,4 +2752,7 @@ if __name__ == "__main__":
     os_pos, os_neg = offset_sum_reassociation_and_order_cases()
     programs.extend(os_pos)
     refusals.extend(os_neg)
+    sa_pos, sa_neg = sub_add_cancellation_and_guard_headroom_cases()
+    programs.extend(sa_pos)
+    refusals.extend(sa_neg)
     run_cases(__doc__, programs, refusals)

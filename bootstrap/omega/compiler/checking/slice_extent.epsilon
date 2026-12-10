@@ -143,8 +143,20 @@ machine OmegaScalarCompiler::slice_sub_cancels_addend(
     machine difference(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_operand(row.left, slot) {
             1 -> other(row.right, self.equation_terms[other_term])
+            _ -> cancel_general(row, self.equation_terms[other_term])
+        }
+    }
+    // For any checked exact unsigned subtraction `hi - lo`, `lo + (hi - lo) == hi`,
+    // so `lo + (hi - lo) <=/< slot.length` whenever `hi <=/< slot.length`.
+    machine cancel_general(row: OmegaBinaryExpressionSyntax, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Parameter{param} -> cancel_arg(row, self.equation_argument(param, first, count, target))
             _ -> return 0
         }
+    }
+    machine cancel_arg(row: OmegaBinaryExpressionSyntax, expr: i32) {
+        return (expr >= 0) && (self.same_unsigned_value(expr, row.right) == 1) &&
+            (self.prove_index_at_length(source, state, before, row.left, slot, guard, truth, strict) == 1);
     }
     machine other(subtrahend: i32, node: OmegaEquationTerm) {
         transition node {
