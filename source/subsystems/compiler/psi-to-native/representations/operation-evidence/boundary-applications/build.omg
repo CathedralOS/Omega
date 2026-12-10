@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use boundary_applications_test.omg as batest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "boundary_applications" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|batest|::BoundaryApplicationsTests::run, |batest|::with_boundary_app_bufs>();
+}

@@ -1,0 +1,265 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-native/representations/operation-evidence/boundary-applications/`.
+// Mirrors all 5 Rust tests in `opaque_applications.rs`, `realization.rs`, and `coverage.rs`,
+// plus negative replay-tampering and Exact application / NativeBinding coverage checks.
+
+use {wire}/digest_encoder.omg as dde;
+use coverage.omg as cov;
+use opaque_applications.omg as oa;
+use realization.omg as real;
+
+public data BoundaryAppTestBufs {
+    opaque: |oa|::BoundaryOpaqueRepresentationApplications;
+    cov_a: |cov|::TerminalBoundaryApplicationCoverage;
+    cov_b: |cov|::TerminalBoundaryApplicationCoverage;
+    enc: |dde|::DomainDigestEncoder;
+}
+
+public trait BoundaryApplicationsTests {
+    machine run(
+        bufs: @mutable BoundaryAppTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BoundaryAppTestFn = machine(bufs: @mutable BoundaryAppTestBufs) crashes? Trap terminates?;
+
+public machine with_boundary_app_bufs<const Test: BoundaryAppTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BoundaryAppTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill32(
+    v: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable d: [u8; 32];
+    go(@mutable d, v, 0u64);
+    d
+
+    machine go(
+        d: @mutable [u8; 32],
+        v: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                d[i] = v;
+                go(d, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine sample_terminal(
+) -> |real|::TerminalPsiIdentity
+    terminates?
+{
+    |real|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fill32(7u8) }
+}
+
+machine init_call_demands(
+    d: @mutable |cov|::TerminalBoundaryApplicationDemands
+)
+    terminates?
+{
+    |cov|::demands_init(d, sample_terminal());
+    let ov: |oa|::TextSpan = |cov|::demands_push_text(d, "operator::call()->unit");
+    _ = |cov|::demands_push_row(
+        d,
+        |cov|::TerminalBoundaryApplicationDemand {
+            terminal_operation: 1u64,
+            declaration_identity: 1u32,
+            overload: ov,
+            application_kind: |cov|::APP_EMPTY,
+            args_start: 0u32,
+            args_len: 0u32
+        }
+    );
+}
+
+// Mirrors `opaque_applications::tests::conflicting_opaque_uses_cannot_hide_behind_another_requirement`.
+public machine test_opaque_applications_canonicalize_and_conflict(
+    bufs: @mutable BoundaryAppTestBufs
+)
+    satisfies BoundaryApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    |oa|::opaque_apps_init(@mutable bufs.opaque);
+    let req: |oa|::TextSpan = |oa|::opaque_apps_push_text(@mutable bufs.opaque, "service::send");
+    let app: |oa|::TextSpan = |oa|::opaque_apps_push_text(@mutable bufs.opaque, "service");
+
+    let first: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: req,
+        abi_declaring_app: app,
+        requirement_identity: 1u32,
+        shape_root: 4u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(1u8)
+    };
+    let other: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: req,
+        abi_declaring_app: app,
+        requirement_identity: 2u32,
+        shape_root: 8u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(2u8)
+    };
+    let conflict: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: req,
+        abi_declaring_app: app,
+        requirement_identity: 3u32,
+        shape_root: 4u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(3u8)
+    };
+
+    let accepted_in: [|oa|::BoundaryOpaqueRepresentationApplication; 3] = [other, first, first];
+    let st_ok: u8 = |oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @accepted_in[..]);
+    require_true(st_ok == |oa|::OPAQUE_OK);
+    require_true(bufs.opaque.count == 2u64);
+    require_true(bufs.opaque.rows[0u64].requirement_identity == 1u32);
+    require_true(bufs.opaque.rows[1u64].requirement_identity == 2u32);
+
+    let conflict_in: [|oa|::BoundaryOpaqueRepresentationApplication; 3] = [first, other, conflict];
+    let st_conflict: u8 = |oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @conflict_in[..]);
+    require_true(st_conflict == |oa|::OPAQUE_ERR_CONFLICT);
+    require_true(bufs.opaque.count == 0u64);
+
+    // Invalid (empty) ABI requirement is rejected.
+    let bad: |oa|::BoundaryOpaqueRepresentationApplication = |oa|::BoundaryOpaqueRepresentationApplication {
+        abi_requirement: |oa|::TextSpan { start: 0u32, len: 0u32 },
+        abi_declaring_app: app,
+        requirement_identity: 4u32,
+        shape_root: 9u16,
+        application_report_fingerprint: 17u64,
+        selected_application_commitment: fill32(4u8)
+    };
+    let bad_in: [|oa|::BoundaryOpaqueRepresentationApplication; 1] = [bad];
+    require_true(|oa|::opaque_apps_canonicalize(@mutable bufs.opaque, @bad_in[..]) == |oa|::OPAQUE_ERR_INVALID_ABI);
+}
+
+// Mirrors `realization::tests::checked_roles_require_strong_plan_and_contract_commitments`.
+public machine test_realization_commitments_and_native_binding(
+    bufs: @mutable BoundaryAppTestBufs
+)
+    satisfies BoundaryApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let z32: [u8; 32] = fill32(0u8);
+    let ones: [u8; 32] = fill32(1u8);
+    let twos: [u8; 32] = fill32(2u8);
+    let threes: [u8; 32] = fill32(3u8);
+
+    // Empty selected-plan digest rejected.
+    let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(6u32, 6u32, ones);
+    let c0: |real|::CompanionResult = |real|::companion_new(1u64, z32, r_ng);
+    require_true(c0.status == |real|::REAL_ERR_EMPTY_PLAN);
+
+    // Empty specialization commitment rejected.
+    let r_sp_bad: |real|::BoundaryApplicationRealization = |real|::realization_specialized(6u32, 6u32, 6u32, z32, ones);
+    let c1: |real|::CompanionResult = |real|::companion_new(1u64, ones, r_sp_bad);
+    require_true(c1.status == |real|::REAL_ERR_EMPTY_COMMITMENT);
+
+    // NativeBinding cannot carry provider-plan custody via `companion_new`.
+    let nb_ok: |real|::CompanionResult = |real|::companion_native_binding(1u64, ones, twos, threes);
+    require_true(nb_ok.status == |real|::REAL_OK && !nb_ok.companion.has_selected_plan);
+    let nb_via_new: |real|::CompanionResult = |real|::companion_new(1u64, ones, nb_ok.companion.realization);
+    require_true(nb_via_new.status == |real|::REAL_ERR_NATIVE_PLAN);
+
+    // NativeBinding with any zero digest is rejected.
+    let nb_bad: |real|::CompanionResult = |real|::companion_native_binding(1u64, ones, z32, threes);
+    require_true(nb_bad.status == |real|::REAL_ERR_EMPTY_COMMITMENT);
+
+    // Alignment rejects wrong operation set.
+    let c_ok: |real|::CompanionResult = |real|::companion_new(2u64, ones, r_ng);
+    require_true(c_ok.status == |real|::REAL_OK);
+    let ops: [u64; 1] = [1u64];
+    let comps: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_ok.companion];
+    require_true(|real|::realizations_new(sample_terminal(), @ops[..], @comps[..], @mutable bufs.cov_a.realizations) == |real|::REAL_ERR_DEMAND_MISMATCH);
+}
+
+// Mirrors `coverage::tests::{coverage_identity_binds_operation_plan_and_role,
+// coverage_identifies_the_exact_compiler_intrinsic,
+// complete_coverage_distinguishes_exact_empty_from_external_absence}` plus replay tampering.
+public machine test_coverage_identities_intrinsics_and_replay(
+    bufs: @mutable BoundaryAppTestBufs
+)
+    satisfies BoundaryApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let term: |real|::TerminalPsiIdentity = sample_terminal();
+    let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(2u32, 3u32, fill32(3u8));
+    let c_plan1: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), r_ng);
+    let c_plan2: |real|::CompanionResult = |real|::companion_new(1u64, fill32(2u8), r_ng);
+    require_true(c_plan1.status == |real|::REAL_OK && c_plan2.status == |real|::REAL_OK);
+
+    init_call_demands(@mutable bufs.cov_a.demands);
+    let arr1: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_plan1.companion];
+    require_true(|real|::realizations_new(term, @bufs.cov_a.demands.ops[0u64..1u64], @arr1[..], @mutable bufs.cov_a.realizations) == |real|::REAL_OK);
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_a, @mutable bufs.enc) == |cov|::COV_OK);
+    require_true(bufs.cov_a.ref_count == 1u64);
+    require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_OK);
+
+    init_call_demands(@mutable bufs.cov_b.demands);
+    let arr2: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_plan2.companion];
+    require_true(|real|::realizations_new(term, @bufs.cov_b.demands.ops[0u64..1u64], @arr2[..], @mutable bufs.cov_b.realizations) == |real|::REAL_OK);
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_OK);
+    require_true(!|real|::digest32_eq(@bufs.cov_a.references[0u64].coverage, @bufs.cov_b.references[0u64].coverage));
+
+    // Tampering with stored coverage reference fails replay.
+    bufs.cov_a.references[0u64].coverage[0u64] = bufs.cov_a.references[0u64].coverage[0u64] ^ 1u8;
+    require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_ERR_REPLAY_MISMATCH);
+
+    // Distinct compiler intrinsics yield distinct coverage digests.
+    let intr_a_bytes: [u8; 8] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let intr_b_bytes: [u8; 8] = [18u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let c_intr_a: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), |real|::realization_intrinsic(@intr_a_bytes[..]));
+    let c_intr_b: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), |real|::realization_intrinsic(@intr_b_bytes[..]));
+    require_true(c_intr_a.status == |real|::REAL_OK && c_intr_b.status == |real|::REAL_OK);
+    let d_intr_a: [u8; 32] = |cov|::coverage_identity(@mutable bufs.enc, term, @bufs.cov_a.demands, 0u64, @c_intr_a.companion);
+    let d_intr_b: [u8; 32] = |cov|::coverage_identity(@mutable bufs.enc, term, @bufs.cov_a.demands, 0u64, @c_intr_b.companion);
+    require_true(!|real|::digest32_eq(@d_intr_a, @d_intr_b));
+
+    // Exact empty coverage validates for the matching terminal and rejects a different terminal.
+    |cov|::demands_init(@mutable bufs.cov_a.demands, term);
+    let empty_ops: [u64; 0] = [];
+    let empty_comps: [|real|::BoundaryApplicationRealizationCompanion; 0] = [];
+    require_true(|real|::realizations_new(term, @empty_ops[..], @empty_comps[..], @mutable bufs.cov_a.realizations) == |real|::REAL_OK);
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_a, @mutable bufs.enc) == |cov|::COV_OK);
+    require_true(bufs.cov_a.ref_count == 0u64);
+    require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_OK);
+
+    let other_term: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: fill32(7u8) };
+    require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, other_term) == |cov|::COV_ERR_TERMINAL_MISMATCH);
+}

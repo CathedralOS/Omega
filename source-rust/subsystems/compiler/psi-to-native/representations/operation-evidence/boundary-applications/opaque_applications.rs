@@ -32,16 +32,37 @@ impl BoundaryOpaqueRepresentationApplications {
         for row in &rows {
             row.abi.validate()?;
         }
-        rows.sort();
-        rows.dedup();
-        // The published row order also includes the requirement index. Two
-        // conflicting entries for one ABI and shape root can sort apart.
-        let mut edges = std::collections::BTreeSet::new();
-        if rows
-            .iter()
-            .any(|row| !edges.insert((&row.abi, row.shape_root)))
-        {
-            return Err("boundary opaque custody carries two different applications at one edge");
+        if rows.len() > 1 {
+            rows.sort();
+            rows.dedup();
+            // The published row order also includes the requirement index. Two
+            // conflicting entries for one ABI and shape root can sort apart,
+            // though rows sharing an ABI are contiguous after sorting.
+            for chunk in rows.chunk_by(|a, b| a.abi == b.abi) {
+                if chunk.len() <= 1 {
+                    continue;
+                }
+                if chunk.len() <= 32 {
+                    for (index, row) in chunk.iter().enumerate() {
+                        if chunk[index + 1..]
+                            .iter()
+                            .any(|other| other.shape_root == row.shape_root)
+                        {
+                            return Err(
+                                "boundary opaque custody carries two different applications at one edge",
+                            );
+                        }
+                    }
+                } else {
+                    let mut roots: Vec<u16> = chunk.iter().map(|row| row.shape_root).collect();
+                    roots.sort_unstable();
+                    if roots.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(
+                            "boundary opaque custody carries two different applications at one edge",
+                        );
+                    }
+                }
+            }
         }
         Ok(Self { rows })
     }

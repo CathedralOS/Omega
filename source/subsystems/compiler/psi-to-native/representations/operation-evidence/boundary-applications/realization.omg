@@ -1,0 +1,405 @@
+// Closed role-specific boundary realizations and 1:1 Terminal demand alignment.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/boundary-applications/realization.rs` 1:1.
+
+public const REAL_MAX_ROWS: u64 = 32u64;
+
+public const ROLE_NONGENERIC_CHECKED_BODY: u8 = 0u8;
+public const ROLE_SPECIALIZED_CHECKED_BODY: u8 = 1u8;
+public const ROLE_EXACT_COMPILER_INTRINSIC: u8 = 2u8;
+public const ROLE_NATIVE_BINDING: u8 = 3u8;
+
+public const REAL_OK: u8 = 0u8;
+public const REAL_ERR_NATIVE_PLAN: u8 = 1u8;
+public const REAL_ERR_EMPTY_PLAN: u8 = 2u8;
+public const REAL_ERR_EMPTY_COMMITMENT: u8 = 3u8;
+public const REAL_ERR_DEMAND_MISMATCH: u8 = 4u8;
+public const REAL_ERR_CAPACITY: u8 = 5u8;
+
+public data TerminalPsiIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+}
+
+public const INTRINSIC_MAX_BYTES: u64 = 80u64;
+
+public data BoundaryApplicationRealization [copy] {
+    role: u8;
+    template_decl: u32;
+    machine_decl: u32;
+    state_decl: u32;
+    commitment_a: [u8; 32];
+    commitment_b: [u8; 32];
+    commitment_c: [u8; 32];
+    intrinsic_len: u8;
+    intrinsic_bytes: [u8; 80];
+}
+
+public data BoundaryApplicationRealizationCompanion [copy] {
+    terminal_operation: u64;
+    has_selected_plan: bool;
+    selected_plan_digest: [u8; 32];
+    realization: BoundaryApplicationRealization;
+}
+
+public data CompanionResult [copy] {
+    status: u8;
+    companion: BoundaryApplicationRealizationCompanion;
+}
+
+public data TerminalBoundaryApplicationRealizations {
+    terminal_psi: TerminalPsiIdentity;
+    count: u64;
+    rows: [BoundaryApplicationRealizationCompanion; 32];
+}
+
+public machine digest32_is_nonzero(
+    d: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(d, 0u64)
+
+    machine scan(
+        d: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match d[i] != 0u8 {
+                    true -> true,
+                    _ -> scan(d, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine psi_identity_eq(
+    a: @TerminalPsiIdentity,
+    b: @TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
+}
+
+machine has_strong_commitments(
+    r: @BoundaryApplicationRealization
+) -> bool
+    terminates?
+{
+    match r.role {
+        0u8 -> digest32_is_nonzero(@r.commitment_a),
+        1u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b),
+        2u8 -> true,
+        3u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b) && digest32_is_nonzero(@r.commitment_c),
+        _ -> false
+    }
+}
+
+machine empty_companion(
+) -> BoundaryApplicationRealizationCompanion {
+    mutable z: BoundaryApplicationRealizationCompanion;
+    z
+}
+
+public machine companion_new(
+    terminal_operation: u64,
+    selected_plan_digest: [u8; 32],
+    realization: BoundaryApplicationRealization
+) -> CompanionResult
+    terminates?
+{
+    match realization.role == ROLE_NATIVE_BINDING {
+        true -> CompanionResult { status: REAL_ERR_NATIVE_PLAN, companion: empty_companion() },
+        _ ->
+            match !digest32_is_nonzero(@selected_plan_digest) {
+                true -> CompanionResult { status: REAL_ERR_EMPTY_PLAN, companion: empty_companion() },
+                _ ->
+                    match !has_strong_commitments(@realization) {
+                        true -> CompanionResult {
+                                status: REAL_ERR_EMPTY_COMMITMENT,
+                                companion: empty_companion()
+                            },
+                        _ ->
+                            CompanionResult {
+                                status: REAL_OK,
+                                companion: BoundaryApplicationRealizationCompanion {
+                                    terminal_operation: terminal_operation,
+                                    has_selected_plan: true,
+                                    selected_plan_digest: selected_plan_digest,
+                                    realization: realization
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine realization_nongeneric(
+    machine_decl: u32,
+    state_decl: u32,
+    contract_commitment: [u8; 32]
+) -> BoundaryApplicationRealization {
+    mutable r: BoundaryApplicationRealization;
+    r.role = ROLE_NONGENERIC_CHECKED_BODY;
+    r.machine_decl = machine_decl;
+    r.state_decl = state_decl;
+    r.commitment_a = contract_commitment;
+    r
+}
+
+public machine realization_specialized(
+    template_decl: u32,
+    machine_decl: u32,
+    state_decl: u32,
+    specialization_commitment: [u8; 32],
+    contract_commitment: [u8; 32]
+) -> BoundaryApplicationRealization {
+    mutable r: BoundaryApplicationRealization;
+    r.role = ROLE_SPECIALIZED_CHECKED_BODY;
+    r.template_decl = template_decl;
+    r.machine_decl = machine_decl;
+    r.state_decl = state_decl;
+    r.commitment_a = specialization_commitment;
+    r.commitment_b = contract_commitment;
+    r
+}
+
+public machine realization_intrinsic(
+    execution_bytes: @[u8]
+) -> BoundaryApplicationRealization
+    requires execution_bytes.length <= INTRINSIC_MAX_BYTES
+    terminates?
+{
+    mutable r: BoundaryApplicationRealization;
+    r.role = ROLE_EXACT_COMPILER_INTRINSIC;
+    r.intrinsic_len = execution_bytes.length as u8;
+    copy_intr(@mutable r, execution_bytes, 0u64);
+    r
+
+    machine copy_intr(
+        r: @mutable BoundaryApplicationRealization,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && src.length <= INTRINSIC_MAX_BYTES
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                r.intrinsic_bytes[i] = src[i];
+                copy_intr(r, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine companion_native_binding(
+    terminal_operation: u64,
+    receipt: [u8; 32],
+    contract: [u8; 32],
+    calling: [u8; 32]
+) -> CompanionResult
+    terminates?
+{
+    mutable z32: [u8; 32];
+    mutable r: BoundaryApplicationRealization;
+    r.role = ROLE_NATIVE_BINDING;
+    r.commitment_a = receipt;
+    r.commitment_b = contract;
+    r.commitment_c = calling;
+    match !has_strong_commitments(@r) {
+        true -> CompanionResult {
+                status: REAL_ERR_EMPTY_COMMITMENT,
+                companion: empty_companion()
+            },
+        _ ->
+            CompanionResult {
+                status: REAL_OK,
+                companion: BoundaryApplicationRealizationCompanion {
+                    terminal_operation: terminal_operation,
+                    has_selected_plan: false,
+                    selected_plan_digest: z32,
+                    realization: r
+                }
+            }
+    }
+}
+
+// Construct and align `TerminalBoundaryApplicationRealizations` 1:1 against sorted `demand_ops`.
+public machine realizations_new(
+    terminal_psi: TerminalPsiIdentity,
+    demand_ops: @[u64],
+    input: @[BoundaryApplicationRealizationCompanion],
+    out: @mutable TerminalBoundaryApplicationRealizations
+) -> u8
+    terminates?
+{
+    out.terminal_psi = terminal_psi;
+    out.count = 0u64;
+    match input.length != demand_ops.length {
+        true -> REAL_ERR_DEMAND_MISMATCH,
+        _ ->
+            match input.length <= REAL_MAX_ROWS {
+                true -> {
+                    copy_in(input, out, 0u64);
+                    out.count = input.length;
+                    match input.length > 1u64 {
+                        true -> sort_ops(out, input.length, 1u64),
+                        _ -> {
+                        }
+                    };
+                    match ops_align(out, demand_ops, 0u64) {
+                        true -> REAL_OK,
+                        _ -> {
+                            out.count = 0u64;
+                            REAL_ERR_DEMAND_MISMATCH
+                        }
+                    }
+                },
+                _ -> REAL_ERR_CAPACITY
+            }
+    }
+
+    machine copy_in(
+        input: @[BoundaryApplicationRealizationCompanion],
+        out: @mutable TerminalBoundaryApplicationRealizations,
+        i: u64
+    )
+        requires i <= input.length && input.length <= REAL_MAX_ROWS
+        terminates?
+    {
+        transition i < input.length {
+            true -> {
+                out.rows[i] = input[i];
+                copy_in(input, out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_ops(
+        out: @mutable TerminalBoundaryApplicationRealizations,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= REAL_MAX_ROWS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: BoundaryApplicationRealizationCompanion = out.rows[i];
+                ins_op(out, i, key);
+                sort_ops(out, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine ins_op(
+        out: @mutable TerminalBoundaryApplicationRealizations,
+        j: u64,
+        key: BoundaryApplicationRealizationCompanion
+    )
+        requires j < REAL_MAX_ROWS
+        terminates?
+    {
+        transition j > 0u64 && out.rows[j - 1u64].terminal_operation > key.terminal_operation {
+            true -> {
+                out.rows[j] = out.rows[j - 1u64];
+                ins_op(out, j - 1u64, key)
+            },
+            _ -> {
+                out.rows[j] = key;
+            }
+        }
+    }
+
+    machine ops_align(
+        out: @TerminalBoundaryApplicationRealizations,
+        demand_ops: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
+        terminates?
+    {
+        transition i < demand_ops.length {
+            true ->
+                match out.rows[i].terminal_operation == demand_ops[i] {
+                    true -> ops_align(out, demand_ops, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine realizations_validate_for_demands(
+    reals: @TerminalBoundaryApplicationRealizations,
+    demand_terminal: @TerminalPsiIdentity,
+    demand_ops: @[u64]
+) -> u8
+    terminates?
+{
+    match !psi_identity_eq(@reals.terminal_psi, demand_terminal) || reals.count != demand_ops.length || demand_ops.length > REAL_MAX_ROWS {
+        true -> REAL_ERR_DEMAND_MISMATCH,
+        _ ->
+            match check_align(reals, demand_ops, 0u64) {
+                true -> REAL_OK,
+                _ -> REAL_ERR_DEMAND_MISMATCH
+            }
+    }
+
+    machine check_align(
+        reals: @TerminalBoundaryApplicationRealizations,
+        demand_ops: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
+        terminates?
+    {
+        transition i < demand_ops.length {
+            true ->
+                match reals.rows[i].terminal_operation == demand_ops[i] {
+                    true -> check_align(reals, demand_ops, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

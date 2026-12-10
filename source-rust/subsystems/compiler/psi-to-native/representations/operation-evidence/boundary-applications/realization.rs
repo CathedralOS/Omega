@@ -161,12 +161,18 @@ impl TerminalBoundaryApplicationRealizations {
         demands: &TerminalBoundaryApplicationDemands,
         mut rows: Vec<BoundaryApplicationRealizationCompanion>,
     ) -> Result<Self, &'static str> {
-        rows.sort_by_key(|row| row.terminal_operation().get());
-        if rows.len() != demands.rows().len()
-            || !rows
-                .iter()
-                .zip(demands.rows())
-                .all(|(row, demand)| row.terminal_operation() == demand.terminal_operation())
+        if rows.len() != demands.rows().len() {
+            return Err(
+                "boundary application realizations do not cover the exact Terminal demand set",
+            );
+        }
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|row| row.terminal_operation().get());
+        }
+        if !rows
+            .iter()
+            .zip(demands.rows())
+            .all(|(row, demand)| row.terminal_operation() == demand.terminal_operation())
         {
             return Err(
                 "boundary application realizations do not cover the exact Terminal demand set",
