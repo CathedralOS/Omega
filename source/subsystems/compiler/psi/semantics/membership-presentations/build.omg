@@ -1,0 +1,8 @@
+use membership_presentations_test.omg as mptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_membership_presentations" };
+    _ = builder.tests.group::<|mptest|::PsiSemanticsMembershipPresentationsTests::run>();
+}

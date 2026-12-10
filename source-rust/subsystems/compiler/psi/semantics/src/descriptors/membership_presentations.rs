@@ -28,6 +28,9 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
     projected: &mut Vec<StructuralPathQualification>,
     additional_input: &mut Vec<StructuralPathQualification>,
 ) -> Result<(), &'static str> {
+    if whole.is_empty() && projected.is_empty() && additional_input.is_empty() {
+        return Ok(());
+    }
     let present = |domain: StructuralDomainId, carrier: StructuralTypeId| {
         let source = domains
             .clone()
@@ -62,13 +65,47 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
             .ok_or("membership presentation has no destination path carrier")?;
         row.domain = present(row.domain, carrier)?;
     }
-    whole.sort();
-    whole.dedup();
-    projected.sort();
-    projected.dedup();
-    additional_input.sort();
-    additional_input.dedup();
+    if whole.len() > 1 {
+        whole.sort_unstable();
+        whole.dedup();
+    }
+    if projected.len() > 1 {
+        projected.sort_unstable();
+        projected.dedup();
+    }
+    if additional_input.len() > 1 {
+        additional_input.sort_unstable();
+        additional_input.dedup();
+    }
     Ok(())
+}
+
+fn domains_have_same_local_theory<'a>(
+    source: &'a StructuralDomainDeclaration,
+    destination: &StructuralDomainDeclaration,
+) -> Option<&'a [semantic_vocabulary::DomainSemanticId]> {
+    if source.semantic_domain != destination.semantic_domain
+        || source.complete_predicate_theory != destination.complete_predicate_theory
+        || source.predicate != destination.predicate
+        || source.content_projection != destination.content_projection
+        || source.byte_predicate != destination.byte_predicate
+        || source.establishment_routes != destination.establishment_routes
+        || source.access_policy != destination.access_policy
+    {
+        return None;
+    }
+    let (Some(source_required), Some(destination_required)) = (
+        &source.required_memberships,
+        &destination.required_memberships,
+    ) else {
+        return None;
+    };
+    if source_required != destination_required
+        || !source_required.windows(2).all(|pair| pair[0] < pair[1])
+    {
+        return None;
+    }
+    Some(source_required.as_slice())
 }
 
 fn same_presented_theory<'domains>(
@@ -76,6 +113,9 @@ fn same_presented_theory<'domains>(
     source: &'domains StructuralDomainDeclaration,
     destination: &'domains StructuralDomainDeclaration,
 ) -> bool {
+    let Some(root_required) = domains_have_same_local_theory(source, destination) else {
+        return false;
+    };
     let resolve = |semantic_domain, carrier| {
         let mut matches = domains
             .clone()
@@ -89,8 +129,21 @@ fn same_presented_theory<'domains>(
     {
         return false;
     }
-    let mut pending = vec![(source, destination, false)];
-    let mut active = Vec::new();
+    if root_required.is_empty() {
+        return true;
+    }
+    let mut pending = Vec::with_capacity(root_required.len() + 1);
+    pending.push((source, destination, true));
+    for required in root_required.iter().rev() {
+        let Some(source_parent) = resolve(*required, source.carrier) else {
+            return false;
+        };
+        let Some(destination_parent) = resolve(*required, destination.carrier) else {
+            return false;
+        };
+        pending.push((source_parent, destination_parent, false));
+    }
+    let mut active = vec![source.id];
     let mut visited = Vec::new();
     while let Some((source, destination, completed)) = pending.pop() {
         if completed {
@@ -106,27 +159,9 @@ fn same_presented_theory<'domains>(
         if visited.contains(&source.id) {
             continue;
         }
-        if source.semantic_domain != destination.semantic_domain
-            || source.complete_predicate_theory != destination.complete_predicate_theory
-            || source.predicate != destination.predicate
-            || source.content_projection != destination.content_projection
-            || source.byte_predicate != destination.byte_predicate
-            || source.establishment_routes != destination.establishment_routes
-            || source.access_policy != destination.access_policy
-        {
-            return false;
-        }
-        let (Some(source_required), Some(destination_required)) = (
-            &source.required_memberships,
-            &destination.required_memberships,
-        ) else {
+        let Some(source_required) = domains_have_same_local_theory(source, destination) else {
             return false;
         };
-        if source_required != destination_required
-            || !source_required.windows(2).all(|pair| pair[0] < pair[1])
-        {
-            return false;
-        }
         active.push(source.id);
         pending.push((source, destination, true));
         for required in source_required.iter().rev() {

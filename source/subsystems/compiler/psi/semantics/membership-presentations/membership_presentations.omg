@@ -1,0 +1,495 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/membership_presentations.rs`.
+
+public const MP_OK: u8 = 0u8;
+public const MP_ERR_NO_SOURCE: u8 = 1u8;
+public const MP_ERR_CARRIER_CHANGED: u8 = 2u8;
+public const MP_ERR_NO_DEST_THEORY: u8 = 3u8;
+public const MP_ERR_AMBIGUOUS_DEST: u8 = 4u8;
+
+public data DomainDeclRow [copy] {
+    domain_id: u32;
+    semantic_domain_id: u32;
+    carrier_type_id: u32;
+    theory_digest: u64;
+    has_required_memberships: bool;
+    req_start: u64;
+    req_len: u64;
+}
+
+data UniqueDomainHit [copy] {
+    unique: bool;
+    index: u64;
+}
+
+data TheoryFrame [copy] {
+    src_idx: u64;
+    dst_idx: u64;
+    completed: bool;
+}
+
+machine find_domain_by_id_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    len: u64,
+    domain_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> domains.length,
+        false -> {
+            transition domains[idx].domain_id == domain_id {
+                true -> idx,
+                false -> find_domain_by_id_step(domains, idx + 1u64, len, domain_id)
+            }
+        }
+    }
+}
+
+machine resolve_unique_domain_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    len: u64,
+    sem_id: u32,
+    carrier_id: u32,
+    count: u64,
+    first_idx: u64
+) -> UniqueDomainHit
+    requires idx <= len
+    requires len <= domains.length
+    terminates?
+{
+    transition idx == len {
+        true -> UniqueDomainHit { unique: count == 1u64, index: first_idx },
+        false -> {
+            let d: DomainDeclRow = domains[idx];
+            transition d.semantic_domain_id == sem_id && d.carrier_type_id == carrier_id {
+                false -> resolve_unique_domain_step(domains, idx + 1u64, len, sem_id, carrier_id, count, first_idx),
+                true -> {
+                    transition count == 0u64 {
+                        true -> resolve_unique_domain_step(domains, idx + 1u64, len, sem_id, carrier_id, 1u64, idx),
+                        false -> UniqueDomainHit { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reqs_equal_and_strict_step(
+    reqs: @[u32],
+    s_start: u64,
+    d_start: u64,
+    idx: u64,
+    len: u64,
+    has_prev: bool,
+    prev_val: u32
+) -> bool
+    requires idx <= len
+    requires s_start <= reqs.length
+    requires len <= reqs.length - s_start
+    requires d_start <= reqs.length
+    requires len <= reqs.length - d_start
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let sv: u32 = reqs[s_start + idx];
+            let dv: u32 = reqs[d_start + idx];
+            let ok: bool = sv == dv && (!has_prev || prev_val < sv);
+            transition !ok {
+                true -> false,
+                false -> reqs_equal_and_strict_step(reqs, s_start, d_start, idx + 1u64, len, true, sv)
+            }
+        }
+    }
+}
+
+machine domains_local_match(
+    src: DomainDeclRow,
+    dst: DomainDeclRow,
+    reqs: @[u32]
+) -> bool
+    terminates?
+{
+    let basic: bool = src.semantic_domain_id == dst.semantic_domain_id && src.theory_digest == dst.theory_digest && src.has_required_memberships
+        && dst.has_required_memberships && src.req_len == dst.req_len;
+    transition !basic {
+        true -> false,
+        false -> {
+            transition src.req_len == 0u64 {
+                true -> true,
+                false -> {
+                    transition src.req_start <= reqs.length {
+                        false -> false,
+                        true -> {
+                            transition dst.req_start <= reqs.length {
+                                false -> false,
+                                true -> {
+                                    transition src.req_len <= reqs.length - src.req_start {
+                                        false -> false,
+                                        true -> {
+                                            transition dst.req_len <= reqs.length - dst.req_start {
+                                                false -> false,
+                                                true -> reqs_equal_and_strict_step(reqs, src.req_start, dst.req_start, 0u64, src.req_len, false, 0u32)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u32_contains_step(
+    arr: @[u32],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> bool
+    requires idx <= len
+    requires len <= arr.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition arr[idx] == target {
+                true -> true,
+                false -> u32_contains_step(arr, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+data PushParentsResult [copy] {
+    ok: bool;
+    sp: u64;
+}
+
+machine push_parent_pairs_step(
+    domains: @[DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    idx: u64,
+    end: u64,
+    src_carrier: u32,
+    dst_carrier: u32,
+    pending: @mutable [TheoryFrame],
+    sp: u64
+) -> PushParentsResult
+    requires domains_len <= domains.length
+    requires idx <= end
+    requires end <= reqs.length
+    requires sp <= pending.length
+    terminates?
+{
+    transition idx == end {
+        true -> PushParentsResult { ok: true, sp: sp },
+        false -> {
+            let req_sem: u32 = reqs[idx];
+            let sh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, req_sem, src_carrier, 0u64, 0u64);
+            let dh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, req_sem, dst_carrier, 0u64, 0u64);
+            transition sh.unique && dh.unique && sh.index < domains_len && dh.index < domains_len && sp < pending.length {
+                false -> PushParentsResult { ok: false, sp: sp },
+                true -> {
+                    pending[sp] = TheoryFrame { src_idx: sh.index, dst_idx: dh.index, completed: false };
+                    push_parent_pairs_step(domains, domains_len, reqs, idx + 1u64, end, src_carrier, dst_carrier, pending, sp + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine same_theory_dfs_step(
+    domains: @[DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    pending: @mutable [TheoryFrame],
+    sp: u64,
+    active: @mutable [u32],
+    active_len: u64,
+    visited: @mutable [u32],
+    visited_len: u64,
+    fuel: u64
+) -> bool
+    requires domains_len <= domains.length
+    requires sp <= pending.length
+    requires active_len <= active.length
+    requires visited_len <= visited.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> false,
+        false -> {
+            transition sp == 0u64 {
+                true -> true,
+                false -> {
+                    let next_sp: u64 = sp - 1u64;
+                    let top: TheoryFrame = pending[next_sp];
+                    transition top.src_idx < domains_len {
+                        false -> false,
+                        true -> {
+                            transition top.dst_idx < domains_len {
+                                false -> false,
+                                true -> {
+                                    let src: DomainDeclRow = domains[top.src_idx];
+                                    let dst: DomainDeclRow = domains[top.dst_idx];
+                                    transition top.completed {
+                                        true -> {
+                                            transition active_len == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let popped: u32 = active[active_len - 1u64];
+                                                    transition popped != src.domain_id {
+                                                        true -> false,
+                                                        false -> {
+                                                            transition visited_len < visited.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    visited[visited_len] = src.domain_id;
+                                                                    same_theory_dfs_step(
+                                                                        domains,
+                                                                        domains_len,
+                                                                        reqs,
+                                                                        pending,
+                                                                        next_sp,
+                                                                        active,
+                                                                        active_len - 1u64,
+                                                                        visited,
+                                                                        visited_len + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition u32_contains_step(active, 0u64, active_len, src.domain_id) {
+                                                true -> false,
+                                                false -> {
+                                                    transition u32_contains_step(visited, 0u64, visited_len, src.domain_id) {
+                                                        true ->
+                                                            same_theory_dfs_step(
+                                                                domains,
+                                                                domains_len,
+                                                                reqs,
+                                                                pending,
+                                                                next_sp,
+                                                                active,
+                                                                active_len,
+                                                                visited,
+                                                                visited_len,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false -> {
+                                                            transition !domains_local_match(src, dst, reqs) {
+                                                                true -> false,
+                                                                false -> {
+                                                                    transition active_len >= active.length {
+                                                                        true -> false,
+                                                                        false -> {
+                                                                            active[active_len] = src.domain_id;
+                                                                            pending[next_sp] = TheoryFrame {
+                                                                                src_idx: top.src_idx,
+                                                                                dst_idx: top.dst_idx,
+                                                                                completed: true
+                                                                            };
+                                                                            transition src.req_start <= reqs.length {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    transition src.req_len <= reqs.length - src.req_start {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            let pushed: PushParentsResult = push_parent_pairs_step(
+                                                                                                domains,
+                                                                                                domains_len,
+                                                                                                reqs,
+                                                                                                src.req_start,
+                                                                                                src.req_start + src.req_len,
+                                                                                                src.carrier_type_id,
+                                                                                                dst.carrier_type_id,
+                                                                                                pending,
+                                                                                                next_sp + 1u64
+                                                                                            );
+                                                                                            transition pushed.ok && pushed.sp <= pending.length {
+                                                                                                false -> false,
+                                                                                                true ->
+                                                                                                    same_theory_dfs_step(
+                                                                                                        domains,
+                                                                                                        domains_len,
+                                                                                                        reqs,
+                                                                                                        pending,
+                                                                                                        pushed.sp,
+                                                                                                        active,
+                                                                                                        active_len + 1u64,
+                                                                                                        visited,
+                                                                                                        visited_len,
+                                                                                                        fuel - 1u64
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `same_presented_theory(domains, source, destination)` with zero-stack leaf fast-path.
+public machine same_presented_theory(
+    domains: @[DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    src_idx: u64,
+    dst_idx: u64
+) -> bool
+    requires domains_len <= domains.length
+    requires src_idx < domains_len
+    requires dst_idx < domains_len
+    terminates?
+{
+    let src: DomainDeclRow = domains[src_idx];
+    let dst: DomainDeclRow = domains[dst_idx];
+    transition !domains_local_match(src, dst, reqs) {
+        true -> false,
+        false -> {
+            let sh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, src.semantic_domain_id, src.carrier_type_id, 0u64, 0u64);
+            let dh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, dst.semantic_domain_id, dst.carrier_type_id, 0u64, 0u64);
+            let unique_ok: bool = sh.unique && dh.unique && sh.index == src_idx && dh.index == dst_idx;
+            transition !unique_ok {
+                true -> false,
+                false -> {
+                    // Leaf domain with no required parent memberships: 0 DFS stack needed.
+                    transition src.req_len == 0u64 {
+                        true -> true,
+                        false -> {
+                            mutable pending: [TheoryFrame; 64];
+                            mutable active: [u32; 32];
+                            mutable visited: [u32; 64];
+                            pending[0u64] = TheoryFrame { src_idx: src_idx, dst_idx: dst_idx, completed: false };
+                            same_theory_dfs_step(
+                                domains,
+                                domains_len,
+                                reqs,
+                                @mutable pending[..],
+                                1u64,
+                                @mutable active[..],
+                                0u64,
+                                @mutable visited[..],
+                                0u64,
+                                512u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PresentDomainResult [copy] {
+    status: u8;
+    domain_id: u32;
+}
+
+machine find_dest_match_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    len: u64,
+    reqs: @[u32],
+    src_idx: u64,
+    dest_carrier: u32,
+    found_count: u64,
+    first_id: u32
+) -> PresentDomainResult
+    requires idx <= len
+    requires len <= domains.length
+    requires src_idx < len
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found_count == 1u64 {
+                true -> PresentDomainResult { status: MP_OK, domain_id: first_id },
+                false -> PresentDomainResult { status: MP_ERR_NO_DEST_THEORY, domain_id: 0u32 }
+            }
+        },
+        false -> {
+            let cand: DomainDeclRow = domains[idx];
+            let src: DomainDeclRow = domains[src_idx];
+            let matches: bool = cand.carrier_type_id == dest_carrier && cand.semantic_domain_id == src.semantic_domain_id && same_presented_theory(
+                domains,
+                len,
+                reqs,
+                src_idx,
+                idx
+            );
+            transition !matches {
+                true -> find_dest_match_step(domains, idx + 1u64, len, reqs, src_idx, dest_carrier, found_count, first_id),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_dest_match_step(domains, idx + 1u64, len, reqs, src_idx, dest_carrier, 1u64, cand.domain_id),
+                        false -> PresentDomainResult { status: MP_ERR_AMBIGUOUS_DEST, domain_id: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `present(domain, carrier)` in `present_structural_membership_contract`.
+public machine present_domain_for_carrier(
+    domains: @[DomainDeclRow],
+    domains_len: u64,
+    reqs: @[u32],
+    domain_id: u32,
+    dest_carrier: u32,
+    presentation_unchanged: bool
+) -> PresentDomainResult
+    requires domains_len <= domains.length
+    terminates?
+{
+    let spos: u64 = find_domain_by_id_step(domains, 0u64, domains_len, domain_id);
+    transition spos < domains_len {
+        false -> PresentDomainResult { status: MP_ERR_NO_SOURCE, domain_id: 0u32 },
+        true -> {
+            let src: DomainDeclRow = domains[spos];
+            transition src.carrier_type_id == dest_carrier {
+                true -> PresentDomainResult { status: MP_OK, domain_id: domain_id },
+                false -> {
+                    transition !presentation_unchanged {
+                        true -> PresentDomainResult { status: MP_ERR_CARRIER_CHANGED, domain_id: 0u32 },
+                        false -> find_dest_match_step(domains, 0u64, domains_len, reqs, spos, dest_carrier, 0u64, 0u32)
+                    }
+                }
+            }
+        }
+    }
+}
