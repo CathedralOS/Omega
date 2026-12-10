@@ -1,0 +1,430 @@
+// Stage 04 conformance, callback-binder, requirement-binding, and provider-method
+// specialization passes over flat zero-allocation tables.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
+// 04_typed-trees-to-prepared-typed-trees/src/passes/specialization/conformances/
+// {applied_conformances.rs, callable_binder.rs, requirements.rs, provider_methods.rs}` 1:1.
+
+use integer_families.omg as ifam;
+use quotients_and_propositions.omg as qp;
+
+public const BINDER_OK: u8 = 0u8;
+public const BINDER_UNSERVED_FULL_INTERFACE: u8 = 1u8;
+public const BINDER_UNSERVED_CONTRACT_PROOF: u8 = 2u8;
+public const BINDER_UNSERVED_CRASH_ROUTES: u8 = 3u8;
+public const BINDER_UNSERVED_TERMINATION_PROOF: u8 = 4u8;
+public const BINDER_REJECT_STATIC_PARAMS: u8 = 5u8;
+public const BINDER_REJECT_RUNTIME_ARITY: u8 = 6u8;
+public const BINDER_REJECT_PRECONDITION: u8 = 7u8;
+public const BINDER_REJECT_CRASHES_NONE: u8 = 8u8;
+public const BINDER_REJECT_EFFECTS: u8 = 9u8;
+public const BINDER_REJECT_NON_TERMINATING: u8 = 10u8;
+
+public const TERM_NO_GUARANTEE: u8 = 0u8;
+public const TERM_UNCONDITIONAL: u8 = 1u8;
+public const TERM_PREMISED: u8 = 2u8;
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_SKIPPED: u8 = 1u8;
+public const REQ_REJECT_ARITY: u8 = 2u8;
+public const REQ_UNSERVED_ARITY: u8 = 3u8;
+
+public data CallbackBinderSpec [copy] {
+    static_param_count: u32;
+    runtime_param_count: u32;
+    has_invokes: bool;
+    reaches_closed: bool;
+    has_non_crash_contracts: bool;
+    declares_no_crash_route: bool;
+    has_explicit_crash_routes: bool;
+    has_conformance_bounds: bool;
+    has_native_callback_params: bool;
+    all_static_params_standard: bool;
+    suspends: bool;
+    blocks: bool;
+    termination_guarantee: u8;
+}
+
+public data CallbackMachineSpec [copy] {
+    static_param_count: u32;
+    runtime_param_count: u32;
+    has_entry: bool;
+    has_conformance_bounds: bool;
+    has_unproved_requires: bool;
+    has_authored_crashes: bool;
+    suspends: bool;
+    blocks: bool;
+    published_termination: u8;
+}
+
+public data ConformanceAppCloseResult [copy] {
+    closed_count: u32;
+    skipped_open_count: u32;
+    next_table_len: u64;
+    next_gen_sym: u32;
+}
+
+public data RequirementBindResult [copy] {
+    status: u8;
+    binding_declaration: u32;
+    bound_count: u32;
+}
+
+public data ProviderMethodRow [copy] {
+    requirement: u32;
+    provider: u32;
+    realization_machine: u32;
+}
+
+public data ProviderMatchRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+// Structural callable binder judgment (generics.md).
+// Checks closed-interface deferrals, static/runtime parameter shapes,
+// unproved `requires`, `crashes none`, `suspends`/`blocks` refinement,
+// and termination guarantee refinement without allocating contract lists.
+// Mirrors `callable_binder.rs::satisfies_binder` + `binder_shape` 1:1.
+public machine check_callback_binder(
+    binder: CallbackBinderSpec,
+    cb: CallbackMachineSpec
+) -> u8 {
+    match binder.has_invokes || binder.reaches_closed {
+        true -> BINDER_UNSERVED_FULL_INTERFACE,
+        _ ->
+            match binder.has_conformance_bounds || binder.has_native_callback_params || !binder.all_static_params_standard {
+                true -> BINDER_UNSERVED_FULL_INTERFACE,
+                _ ->
+                    match cb.static_param_count != binder.static_param_count || cb.has_conformance_bounds {
+                        true -> BINDER_REJECT_STATIC_PARAMS,
+                        _ ->
+                            match !cb.has_entry {
+                                true -> BINDER_UNSERVED_FULL_INTERFACE,
+                                _ ->
+                                    match cb.runtime_param_count != binder.runtime_param_count {
+                                        true -> BINDER_REJECT_RUNTIME_ARITY,
+                                        _ ->
+                                            match binder.has_non_crash_contracts {
+                                                true -> BINDER_UNSERVED_CONTRACT_PROOF,
+                                                _ ->
+                                                    match cb.has_unproved_requires {
+                                                        true -> BINDER_REJECT_PRECONDITION,
+                                                        _ ->
+                                                            match binder.declares_no_crash_route && cb.has_authored_crashes {
+                                                                true -> BINDER_REJECT_CRASHES_NONE,
+                                                                _ ->
+                                                                    match binder.has_explicit_crash_routes {
+                                                                        true -> BINDER_UNSERVED_CRASH_ROUTES,
+                                                                        _ ->
+                                                                            match (cb.suspends && !binder.suspends) || (cb.blocks && !binder.blocks) {
+                                                                                true -> BINDER_REJECT_EFFECTS,
+                                                                                _ ->
+                                                                                    match binder.termination_guarantee {
+                                                                                        0u8 -> BINDER_OK,
+                                                                                        1u8 ->
+                                                                                            match cb.published_termination {
+                                                                                                1u8 -> BINDER_OK,
+                                                                                                0u8 -> BINDER_REJECT_NON_TERMINATING,
+                                                                                                _ -> BINDER_UNSERVED_TERMINATION_PROOF
+                                                                                            },
+                                                                                        _ -> BINDER_UNSERVED_TERMINATION_PROOF
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Closes every candidate applied generic conformance occurrence in `roots[0..roots.length]`
+// (`TY_GENERIC` whose `base_symbol` names a generic conformance with 0 lifetime params).
+// Open applications (non-`TY_NAMED` or invalid symbol arguments) are left untouched;
+// closed applications are deduplicated in `conf_table` and substituted with `TY_NAMED(closed_symbol)`.
+// Mirrors `applied_conformances.rs::close_declared_applications` + `close_type_reference` 1:1.
+public machine close_declared_conformance_apps(
+    conf_templates: @[|qp|::GenericTemplate],
+    type_refs: @mutable [|ifam|::TypeRefNode],
+    arg_pool: @[u32],
+    roots: @[u32],
+    conf_table: @mutable [|qp|::GeneratedSpecEntry],
+    conf_len: u64,
+    next_gen_sym: u32
+) -> ConformanceAppCloseResult
+    requires conf_len <= conf_table.length
+    ensures result.next_table_len <= conf_table.length
+    terminates?
+{
+    walk(conf_templates, type_refs, arg_pool, roots, 0u64, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
+
+    machine walk(
+        conf_templates: @[|qp|::GenericTemplate],
+        type_refs: @mutable [|ifam|::TypeRefNode],
+        arg_pool: @[u32],
+        roots: @[u32],
+        i: u64,
+        conf_table: @mutable [|qp|::GeneratedSpecEntry],
+        conf_len: u64,
+        gen_sym: u32,
+        closed_cnt: u32,
+        open_cnt: u32
+    ) -> ConformanceAppCloseResult
+        requires i <= roots.length && conf_len <= conf_table.length
+        ensures result.next_table_len <= conf_table.length
+        terminates?
+    {
+        transition i < roots.length {
+            true -> {
+                let occ: u64 = roots[i] as u64;
+                match occ >= type_refs.length {
+                    true -> walk(conf_templates, type_refs, arg_pool, roots, i + 1u64, conf_table, conf_len, gen_sym, closed_cnt, open_cnt),
+                    _ -> {
+                        let node: |ifam|::TypeRefNode = type_refs[occ];
+                        match node.tag != |ifam|::TY_GENERIC || node.lifetime_len != 0u32 || node.arg_len == 0u32 {
+                            true -> walk(conf_templates, type_refs, arg_pool, roots, i + 1u64, conf_table, conf_len, gen_sym, closed_cnt, open_cnt),
+                            _ -> {
+                                let sel: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
+                                    conf_templates,
+                                    @type_refs[..],
+                                    arg_pool,
+                                    node.symbol,
+                                    node.arg_start,
+                                    node.arg_len,
+                                    false,
+                                    conf_table,
+                                    conf_len,
+                                    gen_sym
+                                );
+                                match sel.status == |qp|::SPEC_OK {
+                                    true -> {
+                                        type_refs[occ] = |ifam|::TypeRefNode {
+                                            tag: |ifam|::TY_NAMED,
+                                            symbol: sel.instance,
+                                            arg_start: 0u32,
+                                            arg_len: 0u32,
+                                            lifetime_len: 0u32,
+                                            width_value: 0u64,
+                                            scalar_kind: |ifam|::SCALAR_NONE,
+                                            inner_ref: 0u32
+                                        };
+                                        let nc: u32 = match closed_cnt < 4294967295u32 {
+                                            true -> closed_cnt + 1u32,
+                                            _ -> closed_cnt
+                                        };
+                                        walk(
+                                            conf_templates,
+                                            type_refs,
+                                            arg_pool,
+                                            roots,
+                                            i + 1u64,
+                                            conf_table,
+                                            sel.next_table_len,
+                                            sel.next_gen_sym,
+                                            nc,
+                                            open_cnt
+                                        )
+                                    },
+                                    _ -> {
+                                        let no: u32 = match open_cnt < 4294967295u32 {
+                                            true -> open_cnt + 1u32,
+                                            _ -> open_cnt
+                                        };
+                                        walk(
+                                            conf_templates,
+                                            type_refs,
+                                            arg_pool,
+                                            roots,
+                                            i + 1u64,
+                                            conf_table,
+                                            sel.next_table_len,
+                                            sel.next_gen_sym,
+                                            closed_cnt,
+                                            no
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ConformanceAppCloseResult {
+                    closed_count: closed_cnt,
+                    skipped_open_count: open_cnt,
+                    next_table_len: conf_len,
+                    next_gen_sym: gen_sym
+                }
+        }
+    }
+}
+
+// Validates callable-parameter static argument binding (`V::<Args>(...)`)
+// and value-only requirement binding (`Impl::req::<7>(...)`).
+// Mirrors `requirements.rs::{bind_callable_parameter, bind_requirement}` 1:1.
+public machine check_callable_param_binding(
+    declaration: u32,
+    param_kinds: @[u8],
+    arg_count: u64
+) -> RequirementBindResult
+    terminates?
+{
+    match param_kinds.length != arg_count {
+        true -> RequirementBindResult {
+                status: REQ_REJECT_ARITY,
+                binding_declaration: 0u32,
+                bound_count: 0u32
+            },
+        _ ->
+            match param_kinds.length == 0u64 {
+                true -> RequirementBindResult {
+                        status: REQ_OK,
+                        binding_declaration: declaration,
+                        bound_count: 0u32
+                    },
+                _ ->
+                    match all_kinds_in(param_kinds, 0u64, 3u8) {
+                        false -> RequirementBindResult {
+                                status: REQ_SKIPPED,
+                                binding_declaration: 0u32,
+                                bound_count: 0u32
+                            },
+                        _ ->
+                            RequirementBindResult {
+                                status: REQ_OK,
+                                binding_declaration: declaration,
+                                bound_count: match arg_count <= 4294967295u64 {
+                                    true -> arg_count as u32,
+                                    _ -> 4294967295u32
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine all_kinds_in(
+        kinds: @[u8],
+        i: u64,
+        max_kind: u8
+    ) -> bool
+        requires i <= kinds.length
+        terminates?
+    {
+        transition i < kinds.length {
+            true ->
+                match kinds[i] <= max_kind {
+                    true -> all_kinds_in(kinds, i + 1u64, max_kind),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine check_requirement_value_binding(
+    declaration: u32,
+    param_kinds: @[u8],
+    arg_count: u64
+) -> RequirementBindResult
+    terminates?
+{
+    match all_const_or_value(param_kinds, 0u64) {
+        false -> RequirementBindResult {
+                status: REQ_SKIPPED,
+                binding_declaration: 0u32,
+                bound_count: 0u32
+            },
+        _ ->
+            match param_kinds.length != arg_count {
+                true -> RequirementBindResult {
+                        status: REQ_UNSERVED_ARITY,
+                        binding_declaration: 0u32,
+                        bound_count: 0u32
+                    },
+                _ ->
+                    RequirementBindResult {
+                        status: REQ_OK,
+                        binding_declaration: declaration,
+                        bound_count: match arg_count <= 4294967295u64 {
+                            true -> arg_count as u32,
+                            _ -> 4294967295u32
+                        }
+                    }
+            }
+    }
+
+    machine all_const_or_value(
+        kinds: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= kinds.length
+        terminates?
+    {
+        transition i < kinds.length {
+            true ->
+                match kinds[i] == |qp|::PARAM_KIND_CONST || kinds[i] == |qp|::PARAM_KIND_VALUE {
+                    true -> all_const_or_value(kinds, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Binary-searches a `requirement`-sorted `ProviderMethodRow` slice for all
+// rows implementing `target_requirement` (`partition_point` + contiguous span).
+// Mirrors `provider_methods.rs::SelectedMethods::prepare_applications` 1:1.
+public machine find_provider_method_range(
+    rows: @[ProviderMethodRow],
+    target_requirement: u32
+) -> ProviderMatchRange
+    terminates?
+{
+    let start: u64 = lower_bound(rows, target_requirement, 0u64, rows.length);
+    let end: u64 = scan_end(rows, target_requirement, start);
+    ProviderMatchRange { start: start, count: end - start }
+
+    machine lower_bound(
+        rows: @[ProviderMethodRow],
+        target: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        ensures result <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match rows[mid].requirement < target {
+                    true -> lower_bound(rows, target, mid + 1u64, hi),
+                    _ -> lower_bound(rows, target, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine scan_end(
+        rows: @[ProviderMethodRow],
+        target: u32,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        ensures result >= i && result <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].requirement == target {
+                    true -> scan_end(rows, target, i + 1u64),
+                    _ -> i
+                },
+            _ -> i
+        }
+    }
+}

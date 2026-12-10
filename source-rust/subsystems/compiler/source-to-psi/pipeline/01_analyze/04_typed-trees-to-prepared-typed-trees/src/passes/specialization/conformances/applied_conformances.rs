@@ -24,6 +24,33 @@ use super::GeneratedMachines;
 use super::copy::{copied_symbol, copy_declarations};
 use super::substitution::{substitute_widths, substituted_const_aggregate, substituted_const_int};
 
+fn is_candidate_conformance_occurrence(
+    program: &TypedTrees,
+    occurrence: TypeReferenceHandle,
+) -> bool {
+    if !program
+        .type_reference_table
+        .contains_type_reference(occurrence)
+    {
+        return false;
+    }
+    match program.type_reference_table.type_reference(occurrence) {
+        TypeReferenceNode::Generic { base_symbol, .. } => {
+            base_symbol.is_valid()
+                && program.symbols.symbols().nodes().is_valid(*base_symbol)
+                && program.conformance_by_symbol(*base_symbol).is_some()
+        }
+        TypeReferenceNode::ConstExpression(expression) => {
+            program.expression_table.expression_is_valid(*expression)
+                && matches!(
+                    program.expression_table.expression(*expression),
+                    ExpressionNode::Name(path) if path.static_application.is_valid()
+                )
+        }
+        _ => false,
+    }
+}
+
 /// Close every applied generic implementation appearing inside trait requirements
 /// (such as `|calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>>`),
 /// trait refinements, or conformance trait arguments. Open applications whose
@@ -44,7 +71,9 @@ pub(super) fn close_declared_applications(
                 .type_reference_table
                 .type_reference_handles(requirement.arguments)
             {
-                roots.push((owner, arg));
+                if is_candidate_conformance_occurrence(program, arg) {
+                    roots.push((owner, arg));
+                }
             }
         }
     }
@@ -54,7 +83,9 @@ pub(super) fn close_declared_applications(
             .type_reference_table
             .type_reference_handles(conformance.arguments)
         {
-            roots.push((owner, arg));
+            if is_candidate_conformance_occurrence(program, arg) {
+                roots.push((owner, arg));
+            }
         }
     }
     for (owner, reference) in roots {
@@ -148,7 +179,7 @@ fn close_type_reference(
     if !base_symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(base_symbol) {
         return Ok(());
     }
-    let Some(conformance) = program.conformance_by_symbol(base_symbol).cloned() else {
+    let Some(conformance) = program.conformance_by_symbol(base_symbol) else {
         return Ok(());
     };
     if conformance.type_parameters.is_empty()
@@ -157,10 +188,11 @@ fn close_type_reference(
     {
         return Ok(());
     }
-    let parameters = program.conformance_type_parameters(&conformance).to_vec();
-    if parameters.len() != static_args.len() {
+    let param_slice = program.conformance_type_parameters(conformance);
+    if param_slice.len() != static_args.len() {
         return Ok(());
     }
+    let parameters = param_slice.to_vec();
     let Some(operands) = bind_closed_operands(program, &parameters, &static_args, supplying_owner)?
     else {
         return Ok(());
@@ -212,16 +244,18 @@ pub(super) fn close_static_arguments(
         {
             continue;
         }
-        let Some(conformance) = program.conformance_by_symbol(argument.symbol).cloned() else {
+        let Some(conformance) = program.conformance_by_symbol(argument.symbol) else {
             continue;
         };
         if conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty() {
             continue;
         }
-        let parameters = program.conformance_type_parameters(&conformance).to_vec();
-        if parameters.len() != application.arguments.len() {
+        let param_slice = program.conformance_type_parameters(conformance);
+        if param_slice.len() != application.arguments.len() {
             continue;
         }
+        let conformance_symbol = conformance.symbol;
+        let parameters = param_slice.to_vec();
         let app_args = application.arguments.clone();
         let Some(operands) =
             bind_closed_operands(program, &parameters, &app_args, supplying_owner)?
@@ -230,7 +264,7 @@ pub(super) fn close_static_arguments(
         };
         let closed_symbol = specialize_conformance(
             program,
-            conformance.symbol,
+            conformance_symbol,
             &app_args,
             &operands,
             supplying_owner,
@@ -287,16 +321,19 @@ pub(super) fn specialize_conformance(
         let parameters = program.conformance_type_parameters(&template).to_vec();
         Operand::require_nominal_callbacks(program, &parameters, operands, supplying_owner)?;
 
-        let spelled = operands
-            .iter()
-            .map(|operand| operand.spelled(program))
-            .collect::<Vec<_>>()
-            .join("$");
-        let generated_name = format!(
-            "{}$specialized${spelled}${}",
-            program.symbols.name(template_symbol),
-            program.symbols.symbols().len() + 1,
-        );
+        let template_name = program.symbols.name(template_symbol);
+        let mut generated_name = String::with_capacity(template_name.len() + 32);
+        generated_name.push_str(template_name);
+        generated_name.push_str("$specialized$");
+        for (index, operand) in operands.iter().enumerate() {
+            if index > 0 {
+                generated_name.push('$');
+            }
+            generated_name.push_str(&operand.spelled(program));
+        }
+        generated_name.push('$');
+        use std::fmt::Write as _;
+        let _ = write!(generated_name, "{}", program.symbols.symbols().len() + 1);
         let closed_symbol = program.symbols.insert_generated_root_from(
             template_symbol,
             SymbolKind::Conformance,

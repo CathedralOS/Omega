@@ -1,6 +1,7 @@
 use integer_families.omg as ifam;
 use domain_applications.omg as dom;
 use quotients_and_propositions.omg as qp;
+use conformances_and_binders.omg as cb;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -530,4 +531,196 @@ public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
     require_true(peel_ok.found && peel_ok.contract_handle == 77u32);
     let peel_no: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@type_refs[..], 1u32);
     require_true(!peel_no.found);
+}
+
+public machine test_callback_binder_conformance_closure_requirements_and_providers()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Structural callback binder judgment (generics.md).
+    let base_binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
+        static_param_count: 1u32,
+        runtime_param_count: 2u32,
+        has_invokes: false,
+        reaches_closed: false,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: true,
+        has_explicit_crash_routes: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        all_static_params_standard: true,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |cb|::TERM_UNCONDITIONAL
+    };
+    let good_cb: |cb|::CallbackMachineSpec = |cb|::CallbackMachineSpec {
+        static_param_count: 1u32,
+        runtime_param_count: 2u32,
+        has_entry: true,
+        has_conformance_bounds: false,
+        has_unproved_requires: false,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERM_UNCONDITIONAL
+    };
+    require_true(|cb|::check_callback_binder(base_binder, good_cb) == |cb|::BINDER_OK);
+
+    // Rejects crashing callback when binder declares `crashes none`.
+    let crashing_cb: |cb|::CallbackMachineSpec = |cb|::CallbackMachineSpec {
+        static_param_count: 1u32,
+        runtime_param_count: 2u32,
+        has_entry: true,
+        has_conformance_bounds: false,
+        has_unproved_requires: false,
+        has_authored_crashes: true,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERM_UNCONDITIONAL
+    };
+    require_true(|cb|::check_callback_binder(base_binder, crashing_cb) == |cb|::BINDER_REJECT_CRASHES_NONE);
+
+    // Rejects non-terminating callback when binder promises unconditional termination.
+    let nonterm_cb: |cb|::CallbackMachineSpec = |cb|::CallbackMachineSpec {
+        static_param_count: 1u32,
+        runtime_param_count: 2u32,
+        has_entry: true,
+        has_conformance_bounds: false,
+        has_unproved_requires: false,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERM_NO_GUARANTEE
+    };
+    require_true(|cb|::check_callback_binder(base_binder, nonterm_cb) == |cb|::BINDER_REJECT_NON_TERMINATING);
+
+    // Defers when binder declares `reaches` closed.
+    let closed_reach_binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
+        static_param_count: 1u32,
+        runtime_param_count: 2u32,
+        has_invokes: false,
+        reaches_closed: true,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: false,
+        has_explicit_crash_routes: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        all_static_params_standard: true,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |cb|::TERM_NO_GUARANTEE
+    };
+    require_true(|cb|::check_callback_binder(closed_reach_binder, good_cb) == |cb|::BINDER_UNSERVED_FULL_INTERFACE);
+
+    // 2. Applied conformance closure & deduplication across multiple occurrences.
+    // TypeRefs: 0 = Named(u64 = 10), 1 = Unit (open/non-named), 2 = Generic(Conf 40, [0]), 3 = Generic(Conf 40, [0]), 4 = Generic(Conf 40, [1]).
+    mutable type_refs: [|ifam|::TypeRefNode; 5] = [
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_NAMED,
+            symbol: 10u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::type_ref_unit(),
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 40u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 40u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 40u32,
+            arg_start: 1u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        }
+    ];
+    let arg_pool: [u32; 2] = [0u32, 1u32];
+    let conf_templates: [|qp|::GenericTemplate; 1] = [|qp|::GenericTemplate { symbol: 40u32, binder_count: 1u32, all_binders_are_type: true, lifetime_count: 0u32, has_body: false, formula_expr: 0u32 }];
+    let roots: [u32; 3] = [2u32, 3u32, 4u32];
+    mutable conf_table: [|qp|::GeneratedSpecEntry; 4] = [
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty()
+    ];
+    let close_res: |cb|::ConformanceAppCloseResult = |cb|::close_declared_conformance_apps(
+        @conf_templates[..],
+        @mutable type_refs[..],
+        @arg_pool[..],
+        @roots[..],
+        @mutable conf_table[..],
+        0u64,
+        700u32
+    );
+    require_true(close_res.closed_count == 2u32 && close_res.skipped_open_count == 1u32 && close_res.next_table_len == 1u64);
+    // Occurrences 2 and 3 deduplicated to the same closed conformance symbol `700`; occurrence 4 remained `TY_GENERIC`.
+    require_true(type_refs[2].tag == |ifam|::TY_NAMED && type_refs[2].symbol == 700u32);
+    require_true(type_refs[3].tag == |ifam|::TY_NAMED && type_refs[3].symbol == 700u32);
+    require_true(type_refs[4].tag == |ifam|::TY_GENERIC);
+
+    // 3. Callable-parameter & value-only requirement static binding.
+    let mixed_kinds: [u8; 2] = [|qp|::PARAM_KIND_TYPE, |qp|::PARAM_KIND_CONST];
+    let b_ok: |cb|::RequirementBindResult = |cb|::check_callable_param_binding(99u32, @mixed_kinds[..], 2u64);
+    require_true(b_ok.status == |cb|::REQ_OK && b_ok.binding_declaration == 99u32 && b_ok.bound_count == 2u32);
+    let b_bad: |cb|::RequirementBindResult = |cb|::check_callable_param_binding(99u32, @mixed_kinds[..], 1u64);
+    require_true(b_bad.status == |cb|::REQ_REJECT_ARITY);
+
+    // Value-only requirement skips type parameters, binds const/value parameters, rejects arity mismatch.
+    require_true(|cb|::check_requirement_value_binding(88u32, @mixed_kinds[..], 2u64).status == |cb|::REQ_SKIPPED);
+    let val_kinds: [u8; 2] = [|qp|::PARAM_KIND_CONST, |qp|::PARAM_KIND_VALUE];
+    let r_ok: |cb|::RequirementBindResult = |cb|::check_requirement_value_binding(88u32, @val_kinds[..], 2u64);
+    require_true(r_ok.status == |cb|::REQ_OK && r_ok.binding_declaration == 88u32 && r_ok.bound_count == 2u32);
+    require_true(|cb|::check_requirement_value_binding(88u32, @val_kinds[..], 1u64).status == |cb|::REQ_UNSERVED_ARITY);
+
+    // 4. Provider method binary-search lookup (`partition_point` + range).
+    let p_rows: [|cb|::ProviderMethodRow; 4] = [
+        |cb|::ProviderMethodRow {
+            requirement: 5u32,
+            provider: 100u32,
+            realization_machine: 200u32
+        },
+        |cb|::ProviderMethodRow {
+            requirement: 12u32,
+            provider: 101u32,
+            realization_machine: 201u32
+        },
+        |cb|::ProviderMethodRow {
+            requirement: 12u32,
+            provider: 102u32,
+            realization_machine: 202u32
+        },
+        |cb|::ProviderMethodRow {
+            requirement: 30u32,
+            provider: 103u32,
+            realization_machine: 203u32
+        }
+    ];
+    let hit: |cb|::ProviderMatchRange = |cb|::find_provider_method_range(@p_rows[..], 12u32);
+    require_true(hit.start == 1u64 && hit.count == 2u64);
+    let miss: |cb|::ProviderMatchRange = |cb|::find_provider_method_range(@p_rows[..], 20u32);
+    require_true(miss.count == 0u64);
 }
