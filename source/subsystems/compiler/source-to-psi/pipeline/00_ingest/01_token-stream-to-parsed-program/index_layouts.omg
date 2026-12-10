@@ -3356,7 +3356,7 @@ machine sat_matches_refinement_top(
     requires sd < |arena|::MAX_DECLS
     terminates?
 {
-    walk_ref(src, prog, sd, want_trait, want_trait, 0)
+    walk_ref(src, prog, sd, want_trait, 0)
     machine has_anc(
         prog: @|pops|::ProgramArena,
         start_trait: u64,
@@ -3387,7 +3387,6 @@ machine sat_matches_refinement_top(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         sd: u64,
-        orig_wt: u64,
         cur_wt: u64,
         dep: u64
     ) -> bool
@@ -3395,7 +3394,7 @@ machine sat_matches_refinement_top(
         terminates?
     {
         transition dep < 4 && cur_wt > 0 && cur_wt < |arena|::MAX_DECLS && |icon|::is_trait_refinement_decl(src, prog, cur_wt) {
-            true -> step_ref(src, prog, sd, orig_wt, cur_wt, dep),
+            true -> step_ref(src, prog, sd, cur_wt, dep),
             _ -> false
         }
     }
@@ -3419,7 +3418,6 @@ machine sat_matches_refinement_top(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         sd: u64,
-        orig_wt: u64,
         cur_wt: u64,
         dep: u64
     ) -> bool
@@ -3429,12 +3427,13 @@ machine sat_matches_refinement_top(
         let par: u64 = first_parent_of(prog, cur_wt, 1);
         let hit: bool = par > 0 && has_anc(prog, prog.decls[sd].const_val, prog.decls[sd].alias_type_start, prog.decls[sd].alias_type_len, par);
         transition {
-            hit && orig_wt < |arena|::MAX_DECLS -> check_ref_wildcards(src, prog, sd, orig_wt),
-            par > 0 -> walk_ref(src, prog, sd, orig_wt, par, dep + 1),
+            !check_refinement_rows(src, prog, sd, cur_wt) -> false,
+            hit -> true,
+            par > 0 -> walk_ref(src, prog, sd, par, dep + 1),
             _ -> false
         }
     }
-    machine check_ref_wildcards(
+    machine check_refinement_rows(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         sd: u64,
@@ -3476,43 +3475,55 @@ machine sat_matches_refinement_top(
             let sig_did: u64 = prog.trait_ops[slot].sig_decl;
             let is_wc: bool = sig_did > 0 && sig_did < |arena|::MAX_DECLS && prog.decls[sig_did].name_len == 1 && prog.decls[sig_did].name_start < src.length
                 && src[prog.decls[sig_did].name_start] == 42;
-            let ok: bool = !is_wc || check_sd_rows(prog, sd, sig_did, 1);
+            let ok: bool = sig_did > 0 && sig_did < |arena|::MAX_DECLS && check_sd_rows(src, prog, sd, sig_did, is_wc, 1);
             transition ok {
                 true -> walk_wc_ops(src, prog, sd, fo, oc, k + 1),
                 _ -> false
             }
         }
         machine check_sd_rows(
+            src: @[u8],
             prog: @|pops|::ProgramArena,
             sd: u64,
             sig_did: u64,
+            is_wc: bool,
             r_i: u64
         ) -> bool
             requires sig_did < |arena|::MAX_DECLS
             terminates?
         {
             transition r_i <= prog.sat_row_count && r_i < |arena|::MAX_SAT_ROWS {
-                true -> step_sr(prog, sd, sig_did, r_i),
+                true -> step_sr(src, prog, sd, sig_did, is_wc, r_i),
                 _ -> true
             }
         }
         machine step_sr(
+            src: @[u8],
             prog: @|pops|::ProgramArena,
             sd: u64,
             sig_did: u64,
+            is_wc: bool,
             r_i: u64
         ) -> bool
             requires sig_did < |arena|::MAX_DECLS, r_i < |arena|::MAX_SAT_ROWS
             terminates?
         {
             let r: |ptab|::SatisfiesRow = prog.sat_rows[r_i];
-            let ok: bool = match r.sat_decl == sd && r.impl_decl > 0 && r.impl_decl < |arena|::MAX_DECLS {
-                true ->
-                    ((prog.effects.decl_op_flags[sig_did] & |arena|::EFF_HAS_REACHES) == 0) || ((prog.effects.decl_reaches[r.impl_decl] & (~prog.effects.decl_reaches[sig_did])) == 0),
+            let clause: |ptab|::Decl = prog.decls[sig_did];
+            let covers: bool = is_wc || |icor|::spans_eq(src, clause.name_start, clause.name_len, r.op_name_start, r.op_name_len);
+            let ok: bool = match covers && r.sat_decl == sd && r.impl_decl > 0 && r.impl_decl < |arena|::MAX_DECLS {
+                true -> {
+                    let bounds: u8 = prog.effects.decl_op_flags[sig_did];
+                    let actual: u8 = prog.effects.decl_op_flags[r.impl_decl];
+                    let reach_ok: bool = (bounds & |arena|::EFF_HAS_REACHES) == 0 || (prog.effects.decl_reaches[r.impl_decl] & (~prog.effects.decl_reaches[sig_did])) == 0;
+                    let suspend_ok: bool = (bounds & |arena|::EFF_HAS_SUSPENDS) == 0 || (bounds & |arena|::EFF_SUSPENDS) != 0 || (actual & |arena|::EFF_SUSPENDS) == 0;
+                    let block_ok: bool = (bounds & |arena|::EFF_HAS_BLOCKS) == 0 || (bounds & |arena|::EFF_BLOCKS) != 0 || (actual & |arena|::EFF_BLOCKS) == 0;
+                    reach_ok && suspend_ok && block_ok
+                },
                 _ -> true
             };
             transition ok {
-                true -> check_sd_rows(prog, sd, sig_did, r_i + 1),
+                true -> check_sd_rows(src, prog, sd, sig_did, is_wc, r_i + 1),
                 _ -> false
             }
         }

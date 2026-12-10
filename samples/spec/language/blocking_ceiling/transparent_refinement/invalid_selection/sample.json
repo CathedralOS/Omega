@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_any_contains": [
+    "call may block but its caller's blocks ceiling is false",
+    "trait implementation does not satisfy requirement"
+  ]
+}

@@ -532,12 +532,7 @@ pub(super) fn retain_operation_record(
                     refined.service_reach_row = row;
                     refined.contract_axes.reaches = language_core::ReachAxis::Closed;
                 }
-                if !clause.signature.suspends {
-                    refined.suspends = false;
-                }
-                if !clause.signature.blocks {
-                    refined.blocks = false;
-                }
+                clause.apply_operational_bounds(&mut refined);
             }
             typed.tables.runtime_callable_contracts.insert(
                 typed::callable_values::RuntimeCallableContract {

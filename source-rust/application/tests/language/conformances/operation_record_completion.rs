@@ -313,3 +313,61 @@ machine main() {
     let (output, report) = program::invoke(conflicting_defaults, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
+
+#[test]
+fn transparent_refinement_removes_only_the_authored_operational_possibilities() {
+    fn check(clause: &str, slow: &str, fast: &str, accepted: bool) {
+        let source = format!(
+            "trait Base {{ machine slow() blocks? suspends?; machine fast() blocks? suspends?; }}
+             trait Refined = Base {{ machine {clause}; }}
+             trait Needs<const Impl: Refined> {{}}
+             Choice satisfies Base {{ machine slow() {slow} {{}} machine fast() {fast} {{}} }}
+             Chosen satisfies Needs<Choice> {{}}
+             machine main() {{}}"
+        );
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{source}\n{report}");
+    }
+    check("* suspends false blocks false", "", "", true);
+    check("slow blocks false", "suspends?", "blocks?", true);
+    check("slow reaches none", "suspends? blocks?", "", true);
+    check("* blocks false", "", "blocks?", false);
+    check("slow suspends false", "suspends?", "", false);
+
+    let forward = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { Base::slow = may_block; } machine main() {}";
+    let (output, report) = program::invoke(forward, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("blocks ceiling is false"), "{report}");
+
+    for ordinary in [
+        "trait Base { machine slow() blocks false; }",
+        "machine slow() suspends false {}",
+        "trait Base { machine slow() blocks?; } trait Refined = Base { machine slow blocks true; }",
+    ] {
+        let (output, report) =
+            program::invoke(&format!("{ordinary} machine main() {{}}"), &["--check"]);
+        assert!(!output.status.success(), "{ordinary}\n{report}");
+        assert!(report.contains("found keyword"), "{report}");
+    }
+}
+
+#[test]
+fn materialized_refinement_preserves_a_base_effect_until_explicitly_removed() {
+    for (clause, effect, accepted) in [
+        ("reaches none", "blocks?", true),
+        ("blocks false", "", true),
+        ("blocks false", "blocks?", false),
+    ] {
+        let source = format!(
+            "trait Base {{ machine slow() reaches none blocks?; }}
+             trait Refined = Base {{ machine slow {clause}; }}
+             machine selected() reaches none {effect} {{}}
+             machine main() {{ let value: Refined = Refined {{ slow: (selected satisfies Base::slow) }}; }}"
+        );
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{source}\n{report}");
+        if !accepted {
+            assert!(report.contains("outside the callable contract"), "{report}");
+        }
+    }
+}

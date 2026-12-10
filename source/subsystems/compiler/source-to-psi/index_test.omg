@@ -611,6 +611,47 @@ machine index_transparent_refinement_axes(
     require_true(test_transparent_refinement_axes(ts, prog));
 }
 
+public machine test_refinement_never(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    let local: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine * suspends false blocks false; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow()  {} machine fast()  {} } Chosen satisfies Needs<Choice> {}";
+    let local_ok: bool = |index|::scan_file(local, ts, prog);
+    let named_inherits: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine slow blocks false; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow() suspends? {} machine fast() blocks? {} } Chosen satisfies Needs<Choice> {}";
+    let named_inherits_ok: bool = |index|::scan_file(named_inherits, ts, prog);
+    let wild_block: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow()  {} machine fast() blocks? {} } Chosen satisfies Needs<Choice> {}";
+    let wild_block_ok: bool = !|index|::scan_file(wild_block, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    let named_suspend: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine slow suspends false; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow() suspends? {} machine fast()  {} } Chosen satisfies Needs<Choice> {}";
+    let named_suspend_ok: bool = !|index|::scan_file(named_suspend, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    let ordinary_method: @[u8] = "trait Base { machine slow() blocks false; }";
+    let ordinary_method_ok: bool = !|index|::scan_file(ordinary_method, ts, prog);
+    let ordinary_machine: @[u8] = "machine slow() suspends false {}";
+    let ordinary_machine_ok: bool = !|index|::scan_file(ordinary_machine, ts, prog);
+    let refinement_true: @[u8] = "trait Base { machine slow() blocks?; } trait Refined = Base { machine slow blocks true; }";
+    let refinement_true_ok: bool = !|index|::scan_file(refinement_true, ts, prog);
+    let inherited: @[u8] = "trait Base { machine slow() blocks? suspends?; machine fast() blocks? suspends?; } trait Refined = Base { machine slow reaches none; } trait Needs<const Impl: Refined> {} Choice satisfies Base { machine slow() suspends? blocks? {} machine fast()  {} } Chosen satisfies Needs<Choice> {}";
+    let inherited_ok: bool = |index|::scan_file(inherited, ts, prog);
+    let forward_select: @[u8] = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { Base::slow = may_block; }";
+    let forward_select_ok: bool = !|index|::scan_file(forward_select, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    let forward_quiet: @[u8] = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine quiet() {} Choice satisfies Base { Base::slow = quiet; }";
+    let forward_quiet_ok: bool = |index|::scan_file(forward_quiet, ts, prog);
+    forward_quiet_ok && forward_select_ok && local_ok && named_inherits_ok && wild_block_ok && named_suspend_ok && ordinary_method_ok && ordinary_machine_ok && refinement_true_ok
+        && inherited_ok
+}
+
+machine index_refinement_never(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_refinement_never(ts, prog));
+}
+
 machine index_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
     satisfies IndexTests::run
     crashes? Trap

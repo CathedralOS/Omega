@@ -163,10 +163,11 @@ requires trait_idx < 4093 terminates? {
 
     machine body_step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, tdid: u64, is_boundary: u8, fp0: u64, pc: u64, fo0: u64, oc: u64, prog: @mutable |pops|::ProgramArena) -> u64
     requires tdid < |arena|::MAX_DECLS, cur < 4093, pc < 16, oc < 64 terminates? {
+        let is_refinement: bool = pc > 0 && fp0 < |arena|::MAX_TRAIT_PARENTS && prog.trait_parents[fp0].is_refinement;
         let next_i: u64 = match k == |lex|::TOK_REQUIRES {
             true -> scan_req_parent(ts, cur + 1, tdid, prog),
             _ -> match k == |lex|::TOK_MACHINE {
-                true -> |idcl|::scan_trait_op(src, ts, cur, tdid, is_boundary, prog),
+                true -> |idcl|::scan_trait_op(src, ts, cur, tdid, is_boundary, is_refinement, prog),
                 _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
             }
         };

@@ -25,8 +25,11 @@ keyword** asserts *guaranteed / must*.
 | `crashes Cause` with route guards | Guaranteed to leave via `Cause` with no normal return. |
 | `terminates?` | May fail to terminate (opts out of the uniform termination default). |
 
-Omission always means never suspends, never blocks, never crashes, and
-terminates; there is no `crashes none` or bare `terminates` clause.
+On a machine declaration, omission means never suspends, never blocks, never
+crashes, and terminates. There is no `crashes none` or bare `terminates` clause.
+A [transparent refinement](conformances.md#transparent-refinements) inherits
+omitted axes from the base requirement. Within its member clauses, `suspends
+false` and `blocks false` explicitly remove those possibilities.
 
 Boundary traits provide service identities for `reaches`; declaring or calling
 one does not implicitly add its own name. Calling a boundary requirement adds

@@ -378,8 +378,7 @@ fn parse_refinement_clause<'tokens, 'source>(
                 .suspends_keyword_source_spans
                 .push(input.current_source_span());
             input = input.take_contextual("suspends")?;
-            (signature.suspend_modality, input) =
-                crate::contracts::effects::operational_modality(input)?;
+            (signature.suspend_modality, input) = refinement_operational_modality(input)?;
             signature.suspends = signature.suspend_modality.is_possible();
             continue;
         }
@@ -392,8 +391,7 @@ fn parse_refinement_clause<'tokens, 'source>(
                 .blocks_keyword_source_spans
                 .push(input.current_source_span());
             input = input.take_contextual("blocks")?;
-            (signature.block_modality, input) =
-                crate::contracts::effects::operational_modality(input)?;
+            (signature.block_modality, input) = refinement_operational_modality(input)?;
             signature.blocks = signature.block_modality.is_possible();
             continue;
         }
@@ -425,6 +423,19 @@ fn parse_refinement_clause<'tokens, 'source>(
         signature,
     });
     Ok(((), input))
+}
+
+fn refinement_operational_modality<'tokens, 'source>(
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, language_core::OperationalModality> {
+    if input.at_keyword(KeywordKind::False) {
+        Ok((
+            language_core::OperationalModality::Never,
+            input.take_keyword(KeywordKind::False, "false")?,
+        ))
+    } else {
+        crate::contracts::effects::operational_modality(input)
+    }
 }
 
 fn refinement_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
