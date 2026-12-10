@@ -17,7 +17,8 @@ use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 pub use target_aarch64::frame_protocol::*;
 
 use crate::immediate_offset::{
-    ADD_IMMEDIATE, SUBTRACT_IMMEDIATE, append_offset_steps, append_page_steps,
+    ADD_IMMEDIATE, SUBTRACT_IMMEDIATE, address_word_count, aligned_frame_address_bytes,
+    append_address_bytes, append_page_step_bytes,
 };
 
 pub fn encode_planned_aapcs64_frame_protocol(
@@ -33,8 +34,9 @@ pub fn encode_planned_aapcs64_frame_protocol(
     let probe = plan.probe();
     let slots = plan.slots();
     let scratch = plan.address_scratch();
-    let mut prologue = Vec::new();
-    let mut epilogue = Vec::new();
+    let cap_bytes = (slots.len() + (probe.touches as usize) * 2 + 4) * 4;
+    let mut prologue = Vec::with_capacity(cap_bytes);
+    let mut epilogue = Vec::with_capacity((slots.len() + 4) * 4);
     let mut prologue_steps = FrameProtocolSteps::default();
     let mut epilogue_steps = FrameProtocolSteps::default();
     append_frame_allocation(&mut prologue, &mut prologue_steps, upper_bytes, probe)?;
@@ -144,32 +146,36 @@ fn plan_slot_transfers(
     slots: &[Aarch64FrameSlot],
     lower_bytes: u64,
 ) -> Result<Vec<SlotTransfer>, Aarch64FrameProtocolError> {
-    let mut resolved = Vec::with_capacity(slots.len());
-    for slot in slots {
-        resolved.push((register(model, slot.view)?, slot.offset_bytes - lower_bytes));
-    }
-    let mut transfers = Vec::with_capacity(resolved.len());
+    let mut transfers = Vec::with_capacity(slots.len());
     let mut index = 0;
-    while index < resolved.len() {
-        let (first, offset_bytes) = resolved[index];
-        if let Some(&(second, next_offset)) = resolved.get(index + 1)
-            && next_offset == offset_bytes + 8
-            && offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES
-            && pairable_registers(first, second)
-        {
-            transfers.push(SlotTransfer::Pair {
-                first,
-                second,
-                offset_bytes,
-            });
-            index += 2;
-        } else {
-            transfers.push(SlotTransfer::Single {
-                register: first,
-                offset_bytes,
-            });
-            index += 1;
+    let mut cached_next: Option<Register> = None;
+    while index < slots.len() {
+        let first = match cached_next.take() {
+            Some(reg) => reg,
+            None => register(model, slots[index].view)?,
+        };
+        let offset_bytes = slots[index].offset_bytes - lower_bytes;
+        if index + 1 < slots.len() {
+            let next_offset = slots[index + 1].offset_bytes - lower_bytes;
+            if next_offset == offset_bytes + 8 && offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+                let second = register(model, slots[index + 1].view)?;
+                if pairable_registers(first, second) {
+                    transfers.push(SlotTransfer::Pair {
+                        first,
+                        second,
+                        offset_bytes,
+                    });
+                    index += 2;
+                    continue;
+                }
+                cached_next = Some(second);
+            }
         }
+        transfers.push(SlotTransfer::Single {
+            register: first,
+            offset_bytes,
+        });
+        index += 1;
     }
     Ok(transfers)
 }
@@ -274,26 +280,33 @@ fn append_stack_adjust(
     amount: u64,
     subtract: bool,
 ) -> Result<(), Aarch64FrameProtocolError> {
-    let mut words = Vec::new();
     let opcode = if subtract {
         SUBTRACT_IMMEDIATE
     } else {
         ADD_IMMEDIATE
     };
-    append_offset_steps(&mut words, opcode, 31, 31, amount);
-    for word in words {
+    let mut remaining_pages = amount >> 12;
+    while remaining_pages != 0 {
+        let chunk = remaining_pages.min(4095);
+        let word = opcode | (1 << 22) | ((chunk as u32) << 10) | (31 << 5) | 31;
         append_word(bytes, word);
-        // Each `add`/`sub` immediate moves sp by imm12, shifted left 12 when bit 22 is set.
-        let immediate = (word >> 10) & 0xfff;
-        let moved = if word & (1 << 22) != 0 {
-            immediate << 12
-        } else {
-            immediate
-        };
         record(
             steps,
             bytes,
-            FrameProtocolEffect::AdjustStack { bytes: moved },
+            FrameProtocolEffect::AdjustStack {
+                bytes: (chunk as u32) << 12,
+            },
+        )?;
+        remaining_pages -= chunk;
+    }
+    let low = amount & 4095;
+    if low != 0 {
+        let word = opcode | ((low as u32) << 10) | (31 << 5) | 31;
+        append_word(bytes, word);
+        record(
+            steps,
+            bytes,
+            FrameProtocolEffect::AdjustStack { bytes: low as u32 },
         )?;
     }
     Ok(())
@@ -327,7 +340,7 @@ pub fn encode_aarch64_frame_memory(
     if !load && matches!(value_register, Register::X(number) if number == scratch) {
         return Err(Aarch64FrameProtocolError::NonCanonicalSlots);
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(4);
     append_sized_memory(
         &mut bytes,
         value_register,
@@ -356,7 +369,7 @@ pub fn encode_aarch64_pointer_memory(
     if matches!(value_register, Register::X(number) if number == base_register) {
         return Err(Aarch64FrameProtocolError::NonCanonicalSlots);
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(4);
     append_sized_memory(
         &mut bytes,
         value_register,
@@ -378,12 +391,10 @@ pub fn encode_aarch64_frame_address(
     let Register::X(destination) = register(model, view)? else {
         return Err(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view));
     };
-    Ok(
-        crate::immediate_offset::address_words(destination, 31, u64::from(offset_bytes))
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect(),
-    )
+    let amount = u64::from(offset_bytes);
+    let mut bytes = Vec::with_capacity((address_word_count(amount) as usize) * 4);
+    append_address_bytes(&mut bytes, destination, 31, amount);
+    Ok(bytes)
 }
 
 pub fn encode_aarch64_aligned_frame_address(
@@ -397,14 +408,13 @@ pub fn encode_aarch64_aligned_frame_address(
     let Register::X(destination) = register(model, view)? else {
         return Err(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view));
     };
-    let words = crate::immediate_offset::aligned_frame_address_words(
+    aligned_frame_address_bytes(
         destination,
         offset_bytes,
         alignment_bytes,
         member_offset_bytes,
     )
-    .ok_or(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view))?;
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    .ok_or(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view))
 }
 
 pub fn encode_aarch64_integer_constant(
@@ -416,13 +426,17 @@ pub fn encode_aarch64_integer_constant(
     let Register::X(destination) = register(model, view)? else {
         return Err(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view));
     };
-    let mut words = Vec::new();
+    let mut words = Vec::with_capacity(4);
     crate::selected_form_encoding::movn_materialization::append_canonical_materialization(
         &mut words,
         destination,
         value,
     );
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    Ok(bytes)
 }
 
 fn append_sized_memory(
@@ -447,25 +461,19 @@ fn append_sized_memory(
         // caller reserves this scratch and rejects stores that would clobber
         // their own source while forming the address.
         let scratch = scratch.ok_or(Aarch64FrameProtocolError::NonCanonicalSlots)?;
-        for word in crate::immediate_offset::address_words(scratch, base_register, offset_bytes) {
-            append_word(bytes, word);
-        }
+        append_address_bytes(bytes, scratch, base_register, offset_bytes);
         (scratch, 0)
     } else if offset_bytes / u64::from(byte_size) <= 4095 {
         (base_register, offset_bytes)
     } else {
         let scratch = scratch.ok_or(Aarch64FrameProtocolError::NonCanonicalSlots)?;
-        let mut words = Vec::new();
-        append_page_steps(
-            &mut words,
+        append_page_step_bytes(
+            bytes,
             ADD_IMMEDIATE,
             scratch,
             base_register,
             offset_bytes >> 12,
         );
-        for word in words {
-            append_word(bytes, word);
-        }
         (scratch, offset_bytes & 4095)
     };
     let scaled = (displacement / u64::from(byte_size)) as u32;

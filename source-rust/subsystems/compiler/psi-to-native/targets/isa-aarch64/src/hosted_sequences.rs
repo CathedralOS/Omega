@@ -7,15 +7,13 @@ and literal line writes.
 
 use diagnostics::Diagnostic;
 
-pub(crate) fn read_byte_payload_address(payload_byte_offset: u32) -> Vec<u32> {
-    crate::immediate_offset::address_words(1, 31, u64::from(payload_byte_offset))
-}
+use crate::immediate_offset::{address_word_count, append_address_bytes};
 
-fn read_byte_home_address(
+fn validate_read_byte_home(
     home_byte_offset: u32,
     payload_byte_offset: u32,
     host: &str,
-) -> Result<Vec<u32>, Diagnostic> {
+) -> Result<(), Diagnostic> {
     if !home_byte_offset.is_multiple_of(4)
         || home_byte_offset.checked_add(4) != Some(payload_byte_offset)
     {
@@ -24,53 +22,100 @@ fn read_byte_home_address(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    Ok(read_byte_payload_address(payload_byte_offset))
+    Ok(())
 }
+
+const fn word_movz(register: u8, immediate: u16) -> u32 {
+    0xD280_0000 | ((immediate as u32) << 5) | (register as u32)
+}
+
+const fn word_movk(register: u8, immediate: u16, halfword_shift: u8) -> u32 {
+    0xF280_0000 | ((halfword_shift as u32) << 21) | ((immediate as u32) << 5) | (register as u32)
+}
+
+const fn word_svc(immediate: u16) -> u32 {
+    0xD400_0001 | ((immediate as u32) << 5)
+}
+
+const fn word_brk(immediate: u16) -> u32 {
+    0xD420_0000 | ((immediate as u32) << 5)
+}
+
+const fn word_cmp_x_imm(register: u8, value: u32) -> u32 {
+    0xF100_001F | (value << 10) | ((register as u32) << 5)
+}
+
+const LINUX_READ_BYTE_TAIL: [u32; 13] = [
+    0xb81f_c03f,            // stur wzr, [x1, #-4]
+    0xb900_003f,            // str wzr, [x1]
+    word_movz(0, 0),        // movz x0, #0
+    word_movz(2, 1),        // movz x2, #1
+    word_movz(8, 63),       // movz x8, #63
+    word_svc(0),            // svc #0
+    0xb400_0000 | (7 << 5), // cbz x0, +7
+    word_cmp_x_imm(0, 1),   // cmp x0, #1
+    0x5400_0001 | (4 << 5), // b.ne +4
+    0x5280_0029,            // movz w9, #1
+    0xb81f_c029,            // stur w9, [x1, #-4]
+    0x1400_0002,            // b +2
+    word_brk(0),            // brk #0
+];
+
+const LINUX_WRITE_LINE_LOOP_WORDS: [u32; 8] = [
+    word_movz(8, 64),     // movz x8, #64
+    word_movz(0, 1),      // movz x0, #1
+    word_svc(0),          // svc #0
+    word_cmp_x_imm(0, 0), // cmp x0, #0
+    0x5400_00ad,          // b.le +5 (trap)
+    0x8b00_0021,          // add x1, x1, x0
+    0xeb00_0042,          // subs x2, x2, x0
+    0x54ff_ff41,          // b.ne -6 (loop)
+];
 
 pub fn encode_linux_read_byte_to_stack(
     home_byte_offset: u32,
     payload_byte_offset: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let mut words = read_byte_home_address(home_byte_offset, payload_byte_offset, "Linux")?;
-    words.push(0xb81f_c03f);
-    words.push(0xb900_003f);
-    words.push(u32::from_le_bytes(encode_movz(0, 0)));
-    words.push(u32::from_le_bytes(encode_movz(2, 1)));
-    words.push(u32::from_le_bytes(encode_movz(8, 63)));
-    words.push(u32::from_le_bytes(encode_svc(0)));
-    words.push(0xb400_0000 | (7 << 5));
-    words.push(u32::from_le_bytes(encode_compare_x_immediate(0, 1)?));
-    words.push(0x5400_0001 | (4 << 5));
-    words.push(0x5280_0029);
-    words.push(0xb81f_c029);
-    words.push(0x1400_0002);
-    words.push(u32::from_le_bytes(encode_brk(0)));
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    validate_read_byte_home(home_byte_offset, payload_byte_offset, "Linux")?;
+    let addr_words = address_word_count(u64::from(payload_byte_offset)) as usize;
+    let mut bytes = Vec::with_capacity((addr_words + LINUX_READ_BYTE_TAIL.len()) * 4);
+    append_address_bytes(&mut bytes, 1, 31, u64::from(payload_byte_offset));
+    for word in LINUX_READ_BYTE_TAIL {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    Ok(bytes)
 }
 
 pub fn encode_macos_read_byte_to_stack(
     home_byte_offset: u32,
     payload_byte_offset: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let address = read_byte_home_address(home_byte_offset, payload_byte_offset, "Darwin")?;
-    let reach = u32::try_from(address.len()).expect("one or two address words");
-    let mut words = address.clone();
-    words.push(0xb81f_c03f);
-    words.push(0xb900_003f);
-    words.push(u32::from_le_bytes(encode_movz(0, 0)));
-    words.push(u32::from_le_bytes(encode_movz(2, 1)));
-    words.push(u32::from_le_bytes(encode_movz(16, 3)));
-    words.push(u32::from_le_bytes(encode_svc(0x80)));
-    words.push(0x5400_0002 | ((7 + reach) << 5));
-    words.push(0xb400_0000 | ((7 + reach) << 5));
-    words.push(u32::from_le_bytes(encode_compare_x_immediate(0, 1)?));
-    words.push(0x5400_0001 | ((4 + reach) << 5));
-    words.push(0x5280_0029);
-    words.extend(address);
-    words.push(0xb81f_c029);
-    words.push(0x1400_0002);
-    words.push(u32::from_le_bytes(encode_brk(0)));
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    validate_read_byte_home(home_byte_offset, payload_byte_offset, "Darwin")?;
+    let reach = address_word_count(u64::from(payload_byte_offset)) as u32;
+    let mut bytes = Vec::with_capacity(((reach as usize) * 2 + 14) * 4);
+    append_address_bytes(&mut bytes, 1, 31, u64::from(payload_byte_offset));
+    let addr_byte_len = bytes.len();
+    let mid_words = [
+        0xb81f_c03f,
+        0xb900_003f,
+        word_movz(0, 0),
+        word_movz(2, 1),
+        word_movz(16, 3),
+        word_svc(0x80),
+        0x5400_0002 | ((7 + reach) << 5),
+        0xb400_0000 | ((7 + reach) << 5),
+        word_cmp_x_imm(0, 1),
+        0x5400_0001 | ((4 + reach) << 5),
+        0x5280_0029,
+    ];
+    for word in mid_words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.extend_from_within(..addr_byte_len);
+    for word in [0xb81f_c029_u32, 0x1400_0002, word_brk(0)] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    Ok(bytes)
 }
 
 pub fn encode_linux_write_line_literal(
@@ -90,185 +135,38 @@ pub fn encode_linux_write_line_literal(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    let mut bytes = Vec::new();
-    let adr_offset = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    append_unsigned_immediate(&mut bytes, 2, payload_len);
-    bytes.extend(encode_movz(8, 64));
-    let loop_offset = bytes.len();
-    bytes.extend(encode_movz(0, 1));
-    bytes.extend(encode_svc(0));
-    bytes.extend(encode_compare_x_immediate(0, 0)?);
-    let trap_branch_offset = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend(encode_add_x_register(1, 1, 0));
-    bytes.extend(encode_subs_x_register(2, 2, 0));
-    let loop_branch_offset = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    let data_skip_offset = bytes.len();
-    bytes.extend_from_slice(&[0; 4]);
-    let trap_offset = bytes.len();
-    bytes.extend(encode_brk(0));
-    let data_offset = bytes.len();
-    bytes.extend_from_slice(literal);
-    bytes.push(b'\n');
-    let data_end = bytes.len();
-    while bytes.len() % 4 != 0 {
-        bytes.push(0);
-    }
-    let after_data = bytes.len();
+    let wide_len = payload_len > 0xffff;
+    let data_offset: usize = if wide_len { 52 } else { 48 };
+    let data_end = data_offset + payload_len as usize;
+    let pad = (4 - (data_end & 3)) & 3;
+    let after_data = data_end + pad;
+    let skip_offset = data_offset - 8;
+    let skip_words = ((after_data - skip_offset) / 4) as u32;
+    let adr_imm = data_offset as u32;
+    let adr = 0x1000_0000 | ((adr_imm & 0x3) << 29) | (((adr_imm >> 2) & 0x7ffff) << 5) | 1;
 
-    let adr_distance = i32::try_from(data_offset as i128 - adr_offset as i128).map_err(|_| {
-        Diagnostic::error("Linux AArch64 write_line ADR is out of range")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
-    })?;
-    if !(-(1 << 20)..(1 << 20)).contains(&adr_distance) {
-        return Err(
-            Diagnostic::error("Linux AArch64 write_line ADR is out of range")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed),
+    let mut bytes = Vec::with_capacity(after_data);
+    bytes.extend_from_slice(&adr.to_le_bytes());
+    bytes.extend_from_slice(&word_movz(2, (payload_len & 0xffff) as u16).to_le_bytes());
+    if wide_len {
+        bytes.extend_from_slice(
+            &word_movk(2, ((payload_len >> 16) & 0xffff) as u16, 1).to_le_bytes(),
         );
     }
-    let immediate = adr_distance as u32 & 0x1f_ffff;
-    let adr = 0x1000_0000 | ((immediate & 0x3) << 29) | (((immediate >> 2) & 0x7ffff) << 5) | 1;
-    crate::codec_bytes::patch_encoded(&mut bytes, adr_offset, adr.to_le_bytes());
-    bytes[trap_branch_offset..trap_branch_offset + 4].copy_from_slice(
-        &encode_conditional_branch_less_or_equal(
-            isize::try_from(trap_offset).unwrap() - isize::try_from(trap_branch_offset).unwrap(),
-        )?,
-    );
-    bytes[loop_branch_offset..loop_branch_offset + 4].copy_from_slice(
-        &encode_conditional_branch_not_equal(
-            isize::try_from(loop_offset).unwrap() - isize::try_from(loop_branch_offset).unwrap(),
-        )?,
-    );
-    bytes[data_skip_offset..data_skip_offset + 4].copy_from_slice(&encode_unconditional_branch(
-        isize::try_from(after_data).unwrap() - isize::try_from(data_skip_offset).unwrap(),
-    )?);
+    for word in LINUX_WRITE_LINE_LOOP_WORDS {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.extend_from_slice(&(0x1400_0000 | (skip_words & 0x03ff_ffff)).to_le_bytes());
+    bytes.extend_from_slice(&word_brk(0).to_le_bytes());
+    bytes.extend_from_slice(literal);
+    bytes.push(b'\n');
+    bytes.resize(after_data, 0);
     Ok((bytes, data_offset..data_end))
 }
 
-fn instruction(word: u32) -> [u8; 4] {
-    word.to_le_bytes()
-}
-
-fn encode_movz(register: u8, immediate: u16) -> [u8; 4] {
-    instruction(0xD2800000 | (u32::from(immediate) << 5) | u32::from(register))
-}
-
-fn encode_movk(register: u8, immediate: u16, halfword_shift: u8) -> [u8; 4] {
-    instruction(
-        0xF2800000
-            | (u32::from(halfword_shift) << 21)
-            | (u32::from(immediate) << 5)
-            | u32::from(register),
-    )
-}
-
-fn append_unsigned_immediate(bytes: &mut Vec<u8>, register: u8, value: u64) {
-    bytes.extend(encode_movz(register, halfword(value, 0)));
-    for halfword_shift in 1..4 {
-        let immediate = halfword(value, halfword_shift);
-        if immediate != 0 {
-            bytes.extend(encode_movk(register, immediate, halfword_shift));
-        }
-    }
-}
-
-fn halfword(value: u64, halfword_shift: u8) -> u16 {
-    ((value >> (u64::from(halfword_shift) * 16)) & 0xffff) as u16
-}
-
-fn encode_svc(immediate: u16) -> [u8; 4] {
-    instruction(0xD4000001 | (u32::from(immediate) << 5))
-}
-
+#[cfg(test)]
 fn encode_brk(immediate: u16) -> [u8; 4] {
-    instruction(0xD4200000 | (u32::from(immediate) << 5))
-}
-
-fn encode_compare_x_immediate(register: u8, value: u32) -> Result<[u8; 4], Diagnostic> {
-    if value > 4095 {
-        return Err(Diagnostic::error(format!(
-            "AArch64 MVP encoder cannot compare value `{value}` yet"
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
-    }
-    Ok(instruction(
-        0xF100001F | (value << 10) | (u32::from(register) << 5),
-    ))
-}
-
-fn encode_add_x_register(
-    destination_register: u8,
-    left_register: u8,
-    right_register: u8,
-) -> [u8; 4] {
-    instruction(
-        0x8B000000
-            | (u32::from(right_register) << 16)
-            | (u32::from(left_register) << 5)
-            | u32::from(destination_register),
-    )
-}
-
-fn encode_subs_x_register(
-    destination_register: u8,
-    left_register: u8,
-    right_register: u8,
-) -> [u8; 4] {
-    instruction(
-        0xEB000000
-            | (u32::from(right_register) << 16)
-            | (u32::from(left_register) << 5)
-            | u32::from(destination_register),
-    )
-}
-
-fn encode_conditional_branch_not_equal(byte_distance: isize) -> Result<[u8; 4], Diagnostic> {
-    encode_conditional_branch(byte_distance, 0x1, "b.ne")
-}
-
-fn encode_conditional_branch_less_or_equal(byte_distance: isize) -> Result<[u8; 4], Diagnostic> {
-    encode_conditional_branch(byte_distance, 0xd, "b.le")
-}
-
-fn encode_conditional_branch(
-    byte_distance: isize,
-    condition: u32,
-    instruction_name: &str,
-) -> Result<[u8; 4], Diagnostic> {
-    let distance = checked_instruction_distance(byte_distance, 19, instruction_name)?;
-    Ok(instruction(
-        0x54000000 | ((distance as u32 & 0x7ffff) << 5) | condition,
-    ))
-}
-
-fn encode_unconditional_branch(byte_distance: isize) -> Result<[u8; 4], Diagnostic> {
-    let distance = checked_instruction_distance(byte_distance, 26, "b")?;
-    Ok(instruction(0x14000000 | (distance as u32 & 0x03ff_ffff)))
-}
-
-fn checked_instruction_distance(
-    byte_distance: isize,
-    immediate_bits: u8,
-    instruction_name: &str,
-) -> Result<isize, Diagnostic> {
-    if byte_distance % 4 != 0 {
-        return Err(Diagnostic::error(format!(
-            "AArch64 {instruction_name} target is not instruction aligned: {byte_distance} byte(s)"
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
-    }
-    let distance = byte_distance / 4;
-    let min = -(1isize << (immediate_bits - 1));
-    let max = (1isize << (immediate_bits - 1)) - 1;
-    if distance < min || distance > max {
-        return Err(Diagnostic::error(format!(
-            "AArch64 {instruction_name} target is out of range: {distance} instruction(s)"
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
-    }
-    Ok(distance)
+    word_brk(immediate).to_le_bytes()
 }
 
 #[cfg(test)]

@@ -1,0 +1,316 @@
+// End-to-end verification tests for `backend_isa_aarch64`, cross-checking
+// emitted AArch64 instruction streams against `backend_target_aarch64` decoders.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_calling_conventions}/frame_unwind.omg as fu;
+use {backend_target_aarch64}/frame_protocol.omg as tfp;
+use {backend_target_aarch64}/physical_model.omg as pm;
+use {backend_target_aarch64}/inspection.omg as insp;
+use {backend_target_aarch64}/write_line.omg as wl;
+use immediate_offset.omg as io;
+use floating_control.omg as fc;
+use hosted_sequences.omg as hs;
+use frame_protocol.omg as fp;
+
+public data IsaAarch64Bufs {
+    buf_a: [u8; 1088];
+    buf_b: [u8; 1088];
+    prologue: [u8; 512];
+    epilogue: [u8; 512];
+    p_steps: [|fu|::FrameProtocolStep; 64];
+    e_steps: [|fu|::FrameProtocolStep; 64];
+}
+
+public trait IsaAarch64Tests {
+    machine run(
+        bufs: @mutable IsaAarch64Bufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IsaAarch64TestFn = machine(bufs: @mutable IsaAarch64Bufs) crashes? Trap terminates?;
+
+public machine with_isa_aarch64_bufs<const Test: IsaAarch64TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IsaAarch64Bufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine word_at(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+{
+    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+}
+
+machine check_address_round_trip(
+    buf: @mutable [u8],
+    dst: u8,
+    base: u8,
+    offset: u64
+)
+    requires dst < 32u8 && base < 32u8
+    crashes? Trap
+    terminates?
+{
+    let r: |io|::AppendBytesResult = |io|::append_address_bytes(buf, 0u64, dst, base, offset);
+    assert_true(r.ok && r.next_len == |io|::address_word_count(offset) * 4u64 && r.next_len <= (|io|::MAX_ADDRESS_BYTES as u64));
+    let dec: |insp|::OptU64 = |insp|::decode_address_bytes(@buf[0u64..r.next_len], dst, base);
+    assert_true(dec.some && dec.value == offset);
+}
+
+machine test_offsets_fpcr_and_hosted_sequences(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Immediate offset round-trips across short, 16MiB, 33MiB, and u32::MAX boundaries.
+    check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 0u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 17u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 4192u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 16777215u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 3u8, 7u8, 33554431u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 1u8, 31u8, 4294967295u64);
+
+    // FPCR save/restore: direct displacement (24), page-stepped (65544), max (u32::MAX - 7), unaligned rejection.
+    let s24: |io|::AppendBytesResult = |fc|::encode_save_fpcr_to_sp_displacement(24u32, @mutable bufs.buf_a[..]);
+    let r24: |io|::AppendBytesResult = |fc|::encode_restore_fpcr_from_sp_displacement(24u32, @mutable bufs.buf_b[..]);
+    assert_true(s24.ok && s24.next_len == 8u64 && r24.ok && r24.next_len == 20u64);
+    let slots24: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@bufs.buf_a[0u64..s24.next_len], @bufs.buf_b[0u64..r24.next_len]);
+    assert_true(slots24.some && slots24.save_slot == 24u32 && slots24.restore_slot == 24u32);
+
+    let s_big: |io|::AppendBytesResult = |fc|::encode_save_fpcr_to_sp_displacement(65544u32, @mutable bufs.buf_a[..]);
+    let r_big: |io|::AppendBytesResult = |fc|::encode_restore_fpcr_from_sp_displacement(65544u32, @mutable bufs.buf_b[..]);
+    assert_true(s_big.ok && s_big.next_len == 12u64 && r_big.ok && r_big.next_len == 24u64);
+    let slots_big: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@bufs.buf_a[0u64..s_big.next_len], @bufs.buf_b[0u64..r_big.next_len]);
+    assert_true(slots_big.some && slots_big.save_slot == 65544u32 && slots_big.restore_slot == 65544u32);
+
+    let r_max: |io|::AppendBytesResult = |fc|::encode_restore_fpcr_from_sp_displacement(4294967288u32, @mutable bufs.buf_b[..]);
+    assert_true(r_max.ok && r_max.next_len == (|io|::MAX_FPCR_SEQUENCE_BYTES as u64));
+    assert_true(!|fc|::encode_save_fpcr_to_sp_displacement(4u32, @mutable bufs.buf_a[..]).ok);
+
+    // Linux & macOS read-byte syscall leaves.
+    let lr: |io|::AppendBytesResult = |hs|::encode_linux_read_byte_to_stack(16u32, 20u32, @mutable bufs.buf_a[..]);
+    assert_true(lr.ok && lr.next_len == 56u64 && word_at(@bufs.buf_a[0u64..56u64], 52u64) == 3558866944u32);
+    let mr: |io|::AppendBytesResult = |hs|::encode_macos_read_byte_to_stack(16u32, 20u32, @mutable bufs.buf_b[..]);
+    assert_true(mr.ok && mr.next_len == 64u64 && word_at(@bufs.buf_b[0u64..64u64], 60u64) == 3558866944u32);
+    assert_true(!|hs|::encode_linux_read_byte_to_stack(2u32, 6u32, @mutable bufs.buf_a[..]).ok);
+
+    // Linux write_line literal cross-checked against target_aarch64::write_line::decode.
+    let lit: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
+    let wle: |hs|::WriteLineEncoded = |hs|::encode_linux_write_line_literal(@lit[..], @mutable bufs.buf_a[..]);
+    assert_true(wle.ok && wle.data_start == 48u64 && wle.data_end == 54u64 && wle.total_len == 56u64);
+    let wld: |wl|::WriteLineDecode = |wl|::decode(@bufs.buf_a[0u64..56u64]);
+    assert_true(wld.ok && wld.literal_start == 48u64 && wld.literal_end == 53u64);
+    assert_true(bufs.buf_a[48u64] == 104u8 && bufs.buf_a[53u64] == 10u8 && bufs.buf_a[54u64] == 0u8 && bufs.buf_a[55u64] == 0u8);
+}
+
+machine test_frame_protocol_and_memory_encoders(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    let id_ok: [u8; 32] = |af|::digest32_zero();
+    mutable id_bad: [u8; 32] = id_ok;
+    id_bad[0u64] = 1u8;
+
+    // Adjacent pairable callee-saved registers (x19+x20, x29+x30, d8+d9) pack into 3 stp/ldp pairs.
+    let probe0: |tfp|::Aarch64StackProbe = |tfp|::Aarch64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    let paired_slots: [|tfp|::Aarch64FrameSlot; 6] = [
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(19u8),
+            offset_bytes: 0u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(20u8),
+            offset_bytes: 8u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(29u8),
+            offset_bytes: 16u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(30u8),
+            offset_bytes: 24u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_d(8u8),
+            offset_bytes: 32u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_d(9u8),
+            offset_bytes: 40u64,
+            size_bytes: 8u64
+        }
+    ];
+    let fr: |fp|::EncodedFrameResult = |fp|::encode_aapcs64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        64u64,
+        probe0,
+        @paired_slots[..],
+        @mutable bufs.prologue[..],
+        @mutable bufs.epilogue[..],
+        @mutable bufs.p_steps[..],
+        @mutable bufs.e_steps[..]
+    );
+    assert_true(fr.error == |fp|::ISA_FRAME_OK && fr.prologue_len == 16u64 && fr.epilogue_len == 16u64);
+    assert_true(fr.prologue_step_count == 4u64 && fr.epilogue_step_count == 4u64);
+    assert_true(bufs.p_steps[0u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK && bufs.p_steps[0u64].effect.bytes_or_offset == 64u32);
+    assert_true(bufs.p_steps[1u64].effect.kind == |fu|::FRAME_EFF_REGISTER_PAIR && bufs.p_steps[1u64].effect.first.index == 19u8 && bufs.p_steps[1u64].effect.second.index == 20u8);
+    assert_true(bufs.p_steps[3u64].effect.kind == |fu|::FRAME_EFF_REGISTER_PAIR && bufs.p_steps[3u64].effect.first.wire_class == |na|::REG_CLASS_AARCH64_V
+        && bufs.p_steps[3u64].effect.first.index == 8u8);
+    // Epilogue restores d8/d9 first, then x29/x30, then x19/x20, then adjusts sp.
+    assert_true(bufs.e_steps[0u64].effect.kind == |fu|::FRAME_EFF_REGISTER_PAIR && bufs.e_steps[0u64].effect.first.wire_class == |na|::REG_CLASS_AARCH64_V);
+    assert_true(bufs.e_steps[3u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK && bufs.e_steps[3u64].effect.bytes_or_offset == 64u32);
+
+    // Split large frame (>504B slot offset) with 4 KiB Linux stack probes (6000 bytes => 2 touches).
+    let probe2: |tfp|::Aarch64StackProbe = |tfp|::Aarch64StackProbe { interval_bytes: 4096u64, touches: 2u32 };
+    let split_slots: [|tfp|::Aarch64FrameSlot; 2] = [
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(29u8),
+            offset_bytes: 5984u64,
+            size_bytes: 8u64
+        },
+        |tfp|::Aarch64FrameSlot {
+            view_id: |pm|::view_x(30u8),
+            offset_bytes: 5992u64,
+            size_bytes: 8u64
+        }
+    ];
+    let fr2: |fp|::EncodedFrameResult = |fp|::encode_aapcs64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        6000u64,
+        probe2,
+        @split_slots[..],
+        @mutable bufs.prologue[..],
+        @mutable bufs.epilogue[..],
+        @mutable bufs.p_steps[..],
+        @mutable bufs.e_steps[..]
+    );
+    assert_true(fr2.error == |fp|::ISA_FRAME_OK && fr2.prologue_len > 16u64 && fr2.epilogue_step_count == 4u64);
+    assert_true(bufs.p_steps[2u64].effect.kind == |fu|::FRAME_EFF_REGISTER_PAIR && bufs.p_steps[2u64].effect.bytes_or_offset == 0u32);
+
+    // Frame memory (direct 8B, 16B Q-reg, unaligned 4B using scratch, large offset >32760B, and clobber rejection).
+    let fm8: |fp|::SmallEncodedResult = |fp|::encode_aarch64_frame_memory(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(0u8),
+        16u32,
+        8u8,
+        true,
+        |pm|::view_x(16u8),
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fm8.error == |fp|::ISA_FRAME_OK && fm8.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 4181724128u32);
+    let fmq: |fp|::SmallEncodedResult = |fp|::encode_aarch64_frame_memory(
+        @id_ok,
+        @id_ok,
+        |pm|::view_q(3u8),
+        32u32,
+        16u8,
+        false,
+        |pm|::view_x(16u8),
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fmq.error == |fp|::ISA_FRAME_OK && fmq.len == 4u64);
+    let fm_unaligned: |fp|::SmallEncodedResult = |fp|::encode_aarch64_frame_memory(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(2u8),
+        3u32,
+        4u8,
+        true,
+        |pm|::view_x(16u8),
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fm_unaligned.error == |fp|::ISA_FRAME_OK && fm_unaligned.len == 8u64);
+    let fm_big: |fp|::SmallEncodedResult = |fp|::encode_aarch64_frame_memory(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(2u8),
+        65544u32,
+        8u8,
+        false,
+        |pm|::view_x(16u8),
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fm_big.error == |fp|::ISA_FRAME_OK && fm_big.len == 8u64);
+    assert_true(|fp|::encode_aarch64_frame_memory(@id_ok, @id_ok, |pm|::view_x(16u8), 0u32, 8u8, false, |pm|::view_x(16u8), @mutable bufs.buf_a[..]).error == |fp|::ISA_FRAME_ERR_NON_CANONICAL_SLOTS);
+    assert_true(|fp|::encode_aarch64_frame_memory(@id_bad, @id_ok, |pm|::view_x(0u8), 0u32, 8u8, true, |pm|::view_x(16u8), @mutable bufs.buf_a[..]).error == |fp|::ISA_FRAME_ERR_MODEL_MISMATCH);
+
+    // Pointer memory, aligned frame address, and integer constant materialization (0, movn, 4-chunk).
+    let pm1: |fp|::SmallEncodedResult = |fp|::encode_aarch64_pointer_memory(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(0u8),
+        |pm|::view_x(1u8),
+        8u32,
+        8u8,
+        true,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(pm1.error == |fp|::ISA_FRAME_OK && pm1.len == 4u64);
+    assert_true(|fp|::encode_aarch64_pointer_memory(@id_ok, @id_ok, |pm|::view_x(1u8), |pm|::view_x(1u8), 0u32, 8u8, true, @mutable bufs.buf_a[..]).error == |fp|::ISA_FRAME_ERR_NON_CANONICAL_SLOTS);
+
+    let afa: |fp|::SmallEncodedResult = |fp|::encode_aarch64_aligned_frame_address(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(4u8),
+        32u32,
+        64u16,
+        16u32,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(afa.error == |fp|::ISA_FRAME_OK && afa.len == 12u64);
+
+    let ic0: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(@id_ok, @id_ok, |pm|::view_x(0u8), 0u64, @mutable bufs.buf_a[..]);
+    assert_true(ic0.error == |fp|::ISA_FRAME_OK && ic0.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3531603968u32);
+    let ic_neg1: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(0u8),
+        18446744073709551615u64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic_neg1.error == |fp|::ISA_FRAME_OK && ic_neg1.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 2457862144u32);
+    let ic4: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(3u8),
+        1311768467463790320u64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic4.error == |fp|::ISA_FRAME_OK && ic4.len == 16u64);
+}

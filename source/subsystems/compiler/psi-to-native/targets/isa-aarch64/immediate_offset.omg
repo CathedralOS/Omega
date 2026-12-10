@@ -1,0 +1,387 @@
+// Realize unsigned 32-bit byte offsets on AArch64 as canonical sequences of
+// 64-bit `add`/`sub` immediate instructions, plus canonical 64-bit integer
+// materialization (`movz`/`movn` + `movk`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-aarch64/src/immediate_offset.rs`
+// and `movn_materialization.rs` 1:1.
+
+public const ADD_IMMEDIATE: u32 = 2432696320u32; // 0x9100_0000
+public const SUBTRACT_IMMEDIATE: u32 = 3506438144u32; // 0xd100_0000
+const SHIFT_TWELVE: u32 = 4194304u32; // 1 << 22
+const IMMEDIATE_LIMIT: u64 = 4095u64;
+
+public const MAX_ADDRESS_BYTES: u16 = 1032u16; // 258 * 4
+public const MAX_FPCR_SEQUENCE_BYTES: u16 = 1048u16; // (257 + 5) * 4
+
+public data AppendBytesResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public machine address_word_count(
+    amount: u64
+) -> u64
+    ensures result <= 4503599627370497u64
+{
+    let pages_raw: u64 = amount >> 12u64;
+    let pages: u64 = (pages_raw + 4094u64) / 4095u64;
+    transition (amount & 4095u64) != 0u64 || amount == 0u64 {
+        true -> {
+            pages + 1u64
+        },
+        _ -> pages
+    }
+}
+
+public machine offset_step_word_count(
+    amount: u64
+) -> u64
+    ensures result <= 4503599627370497u64
+{
+    let pages_raw: u64 = amount >> 12u64;
+    let pages: u64 = (pages_raw + 4094u64) / 4095u64;
+    transition (amount & 4095u64) != 0u64 {
+        true -> {
+            pages + 1u64
+        },
+        _ -> pages
+    }
+}
+
+public machine step_word(
+    opcode: u32,
+    shifted: bool,
+    immediate: u64,
+    destination: u8,
+    base: u8
+) -> u32
+    requires immediate <= 4095u64 && destination < 32u8 && base < 32u8
+{
+    let sh: u32 = match shifted {
+        true -> SHIFT_TWELVE,
+        _ -> 0u32
+    };
+    opcode | sh | ((immediate as u32) << 10u32) | ((base as u32) << 5u32) | (destination as u32)
+}
+
+public machine append_word(
+    out: @mutable [u8],
+    pos: u64,
+    word: u32
+) -> AppendBytesResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    transition out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            out[pos] = (word & 255u32) as u8;
+            out[pos + 1u64] = ((word >> 8u32) & 255u32) as u8;
+            out[pos + 2u64] = ((word >> 16u32) & 255u32) as u8;
+            out[pos + 3u64] = ((word >> 24u32) & 255u32) as u8;
+            AppendBytesResult { ok: true, next_len: pos + 4u64 }
+        },
+        _ -> AppendBytesResult { ok: false, next_len: pos }
+    }
+}
+
+public machine append_page_step_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    opcode: u32,
+    destination: u8,
+    base: u8,
+    pages: u64
+) -> AppendBytesResult
+    requires pos <= out.length && destination < 32u8 && base < 32u8
+    ensures result.next_len <= out.length
+{
+    walk(out, pos, opcode, destination, base, pages)
+
+    machine walk(
+        out: @mutable [u8],
+        pos: u64,
+        opcode: u32,
+        destination: u8,
+        source: u8,
+        remaining: u64
+    ) -> AppendBytesResult
+        requires pos <= out.length && destination < 32u8 && source < 32u8
+        ensures result.next_len <= out.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> AppendBytesResult { ok: true, next_len: pos },
+            _ -> {
+                let chunk: u64 = match remaining < IMMEDIATE_LIMIT {
+                    true -> remaining,
+                    _ -> IMMEDIATE_LIMIT
+                };
+                let w: u32 = step_word(opcode, true, chunk, destination, source);
+                let r: AppendBytesResult = append_word(out, pos, w);
+                transition r.ok {
+                    true -> walk(out, r.next_len, opcode, destination, destination, remaining - chunk),
+                    _ -> r
+                }
+            }
+        }
+    }
+}
+
+public machine append_offset_step_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    opcode: u32,
+    destination: u8,
+    base: u8,
+    amount: u64
+) -> AppendBytesResult
+    requires pos <= out.length && destination < 32u8 && base < 32u8
+    ensures result.next_len <= out.length
+{
+    let pr: AppendBytesResult = append_page_step_bytes(out, pos, opcode, destination, base, amount >> 12u64);
+    transition pr.ok {
+        true -> {
+            let low: u64 = amount & IMMEDIATE_LIMIT;
+            transition low == 0u64 {
+                true -> pr,
+                _ -> {
+                    let src: u8 = match pr.next_len == pos {
+                        true -> base,
+                        _ -> destination
+                    };
+                    append_word(out, pr.next_len, step_word(opcode, false, low, destination, src))
+                }
+            }
+        },
+        _ -> pr
+    }
+}
+
+public machine append_address_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    destination: u8,
+    base: u8,
+    amount: u64
+) -> AppendBytesResult
+    requires pos <= out.length && destination < 32u8 && base < 32u8
+    ensures result.next_len <= out.length
+{
+    let r: AppendBytesResult = append_offset_step_bytes(out, pos, ADD_IMMEDIATE, destination, base, amount);
+    transition r.ok {
+        true -> {
+            transition r.next_len == pos {
+                true -> append_word(out, pos, step_word(ADD_IMMEDIATE, false, 0u64, destination, base)),
+                _ -> r
+            }
+        },
+        _ -> r
+    }
+}
+
+machine pow2_shift_u16(
+    alignment: u16
+) -> u32 {
+    match alignment {
+        32u16 -> 5u32,
+        64u16 -> 6u32,
+        128u16 -> 7u32,
+        256u16 -> 8u32,
+        512u16 -> 9u32,
+        1024u16 -> 10u32,
+        2048u16 -> 11u32,
+        4096u16 -> 12u32,
+        8192u16 -> 13u32,
+        16384u16 -> 14u32,
+        32768u16 -> 15u32,
+        _ -> 0u32
+    }
+}
+
+public machine encode_aligned_frame_address(
+    destination: u8,
+    frame_offset: u32,
+    alignment: u16,
+    member_offset: u32,
+    out: @mutable [u8]
+) -> AppendBytesResult
+    requires destination < 32u8
+    ensures result.next_len <= out.length
+{
+    let shift: u32 = pow2_shift_u16(alignment);
+    transition alignment >= 32u16 && shift >= 5u32 && shift <= 15u32 && (frame_offset % 16u32) == 0u32 {
+        true -> {
+            let rounded: u64 = (frame_offset as u64) + ((alignment - 1u16) as u64);
+            let r1: AppendBytesResult = append_address_bytes(out, 0u64, destination, 31u8, rounded);
+            transition r1.ok {
+                true -> {
+                    let and_word: u32 = 2453667840u32 // 0x9240_0000
+                        | ((64u32 - shift) << 16u32) | ((63u32 - shift) << 10u32) | ((destination as u32) << 5u32) | (destination as u32);
+                    let r2: AppendBytesResult = append_word(out, r1.next_len, and_word);
+                    transition r2.ok {
+                        true -> append_offset_step_bytes(out, r2.next_len, ADD_IMMEDIATE, destination, destination, member_offset as u64),
+                        _ -> r2
+                    }
+                },
+                _ -> r1
+            }
+        },
+        _ -> AppendBytesResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine word_movz(
+    rd: u8,
+    imm: u16,
+    shift: u8
+) -> u32
+    requires rd < 32u8 && shift < 4u8
+{
+    3531603968u32 | ((shift as u32) << 21u32) | ((imm as u32) << 5u32) | (rd as u32)
+}
+
+public machine word_movn(
+    rd: u8,
+    imm: u16,
+    shift: u8
+) -> u32
+    requires rd < 32u8 && shift < 4u8
+{
+    2457862144u32 | ((shift as u32) << 21u32) | ((imm as u32) << 5u32) | (rd as u32)
+}
+
+public machine word_movk(
+    rd: u8,
+    imm: u16,
+    shift: u8
+) -> u32
+    requires rd < 32u8 && shift < 4u8
+{
+    4068474880u32 | ((shift as u32) << 21u32) | ((imm as u32) << 5u32) | (rd as u32)
+}
+
+public machine append_canonical_materialization(
+    out: @mutable [u8],
+    pos: u64,
+    rd: u8,
+    value: u64
+) -> AppendBytesResult
+    requires pos <= out.length && rd < 32u8
+    ensures result.next_len <= out.length
+{
+    transition value == 0u64 {
+        true -> append_word(out, pos, word_movz(rd, 0u16, 0u8)),
+        _ -> {
+            let c0: u16 = (value & 65535u64) as u16;
+            let c1: u16 = ((value >> 16u64) & 65535u64) as u16;
+            let c2: u16 = ((value >> 32u64) & 65535u64) as u16;
+            let c3: u16 = ((value >> 48u64) & 65535u64) as u16;
+            let chunks: [u16; 4] = [c0, c1, c2, c3];
+            let nz: u8 = (
+                match c0 != 0u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c1 != 0u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c2 != 0u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c3 != 0u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            );
+            let nf: u8 = (
+                match c0 != 65535u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c1 != 65535u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c2 != 65535u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            ) + (
+                match c3 != 65535u16 {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+            );
+            let use_movn: bool = nf < nz;
+            let skip_val: u16 = match use_movn {
+                true -> 65535u16,
+                _ -> 0u16
+            };
+            let first: u8 = match c0 != skip_val {
+                true -> 0u8,
+                _ -> {
+                    match c1 != skip_val {
+                        true -> 1u8,
+                        _ -> {
+                            match c2 != skip_val {
+                                true -> 2u8,
+                                _ -> {
+                                    match c3 != skip_val {
+                                        true -> 3u8,
+                                        _ -> 0u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            let first_chunk: u16 = chunks[first as u64];
+            let head_word: u32 = match use_movn {
+                true -> word_movn(rd, ~first_chunk, first),
+                _ -> word_movz(rd, first_chunk, first)
+            };
+            let r0: AppendBytesResult = append_word(out, pos, head_word);
+            transition r0.ok {
+                true -> emit_tail(out, r0.next_len, rd, @chunks, skip_val, first + 1u8),
+                _ -> r0
+            }
+        }
+    }
+
+    machine emit_tail(
+        out: @mutable [u8],
+        pos: u64,
+        rd: u8,
+        chunks: @[u16; 4],
+        skip_val: u16,
+        shift: u8
+    ) -> AppendBytesResult
+        requires pos <= out.length && rd < 32u8 && shift <= 4u8
+        ensures result.next_len <= out.length
+        terminates by 4u8 - shift
+    {
+        transition shift < 4u8 {
+            true -> {
+                let c: u16 = chunks[shift as u64];
+                transition c != skip_val {
+                    true -> {
+                        let r: AppendBytesResult = append_word(out, pos, word_movk(rd, c, shift));
+                        transition r.ok {
+                            true -> emit_tail(out, r.next_len, rd, chunks, skip_val, shift + 1u8),
+                            _ -> r
+                        }
+                    },
+                    _ -> emit_tail(out, pos, rd, chunks, skip_val, shift + 1u8)
+                }
+            },
+            _ -> AppendBytesResult { ok: true, next_len: pos }
+        }
+    }
+}

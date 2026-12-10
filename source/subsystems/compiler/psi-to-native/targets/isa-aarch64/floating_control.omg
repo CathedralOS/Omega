@@ -1,0 +1,98 @@
+// Canonical AArch64 `FPCR` save and restore sequences around returning foreign calls.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-aarch64/src/floating_control.rs` 1:1.
+
+use immediate_offset.omg as io;
+
+const SCRATCH_REGISTER: u8 = 9u8;
+public const SAVE_ADDRESS_REGISTER: u8 = 16u8;
+const MRS_FPCR_X9: u32 = 3577431049u32; // 0xd53b_4409
+const MRS_FPCR_X16: u32 = 3577431056u32; // 0xd53b_4410
+const EOR_X16_X16_X9: u32 = 3389620752u32; // 0xca09_0210
+const CBZ_X16_SKIP_MSR: u32 = 3019898960u32; // 0xb400_0050
+const MSR_FPCR_X9: u32 = 3575333897u32; // 0xd51b_4409
+const STR_X9: u32 = 4177526793u32; // 0xf900_0009
+const LDR_X9: u32 = 4181721097u32; // 0xf940_0009
+
+machine append_stack_access_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    access: u32,
+    address: u8,
+    byte_offset: u32
+) -> |io|::AppendBytesResult
+    requires pos <= out.length && address < 32u8 && (byte_offset % 8u32) == 0u32
+    ensures result.next_len <= out.length
+{
+    let scaled: u32 = byte_offset / 8u32;
+    transition scaled <= 4095u32 {
+        true -> {
+            let word: u32 = access | ((scaled & 4095u32) << 10u32) | 992u32; // (31 << 5)
+            |io|::append_word(out, pos, word)
+        },
+        _ -> {
+            let r1: |io|::AppendBytesResult = |io|::append_page_step_bytes(out, pos, |io|::ADD_IMMEDIATE, address, 31u8, (byte_offset >> 12u32) as u64);
+            transition r1.ok {
+                true -> {
+                    let rem_scaled: u32 = ((byte_offset & 4095u32) >> 3u32) & 511u32;
+                    let word: u32 = access | (rem_scaled << 10u32) | ((address as u32) << 5u32);
+                    |io|::append_word(out, r1.next_len, word)
+                },
+                _ -> r1
+            }
+        }
+    }
+}
+
+public machine encode_save_fpcr_to_sp_displacement(
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition (byte_offset % 8u32) == 0u32 {
+        true -> {
+            let r0: |io|::AppendBytesResult = |io|::append_word(out, 0u64, MRS_FPCR_X9);
+            transition r0.ok {
+                true -> append_stack_access_bytes(out, r0.next_len, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset),
+                _ -> r0
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_restore_fpcr_from_sp_displacement(
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition (byte_offset % 8u32) == 0u32 {
+        true -> {
+            let r0: |io|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);
+            transition r0.ok {
+                true -> {
+                    let r1: |io|::AppendBytesResult = |io|::append_word(out, r0.next_len, MRS_FPCR_X16);
+                    transition r1.ok {
+                        true -> {
+                            let r2: |io|::AppendBytesResult = |io|::append_word(out, r1.next_len, EOR_X16_X16_X9);
+                            transition r2.ok {
+                                true -> {
+                                    let r3: |io|::AppendBytesResult = |io|::append_word(out, r2.next_len, CBZ_X16_SKIP_MSR);
+                                    transition r3.ok {
+                                        true -> |io|::append_word(out, r3.next_len, MSR_FPCR_X9),
+                                        _ -> r3
+                                    }
+                                },
+                                _ -> r2
+                            }
+                        },
+                        _ -> r1
+                    }
+                },
+                _ -> r0
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+    }
+}

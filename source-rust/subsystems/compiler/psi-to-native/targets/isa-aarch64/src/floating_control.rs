@@ -10,7 +10,7 @@ slot.
 
 use diagnostics::Diagnostic;
 
-use crate::immediate_offset::{ADD_IMMEDIATE, append_page_steps};
+use crate::immediate_offset::{ADD_IMMEDIATE, append_page_step_bytes};
 
 const SCRATCH_REGISTER: u32 = 9;
 pub(crate) const SAVE_ADDRESS_REGISTER: u8 = 16;
@@ -27,41 +27,58 @@ const MSR_FPCR_X9: u32 = 0xd51b_4400 | SCRATCH_REGISTER;
 const STR_X9: u32 = 0xf900_0000 | SCRATCH_REGISTER;
 const LDR_X9: u32 = 0xf940_0000 | SCRATCH_REGISTER;
 
+const fn stack_access_word_count(byte_offset: u32) -> usize {
+    if byte_offset / 8 <= 0xfff {
+        1
+    } else {
+        (((byte_offset >> 12) as u64).div_ceil(4095) as usize) + 1
+    }
+}
+
 pub fn encode_save_fpcr_to_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, Diagnostic> {
-    let mut words = vec![MRS_FPCR_X9];
-    words.extend(stack_access(STR_X9, SAVE_ADDRESS_REGISTER, byte_offset)?);
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
-}
-
-pub fn encode_restore_fpcr_from_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, Diagnostic> {
-    let mut words = stack_access(LDR_X9, SCRATCH_REGISTER as u8, byte_offset)?;
-    words.push(MRS_FPCR_X16);
-    words.push(EOR_X16_X16_X9);
-    words.push(CBZ_X16_SKIP_MSR);
-    words.push(MSR_FPCR_X9);
-    Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
-}
-
-fn stack_access(access: u32, address: u8, byte_offset: u32) -> Result<Vec<u32>, Diagnostic> {
     if !byte_offset.is_multiple_of(8) {
         return Err(Diagnostic::error(format!(
             "AArch64 FPCR stack displacement `{byte_offset}` is not eight-byte aligned"
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    if byte_offset / 8 <= 0xfff {
-        return Ok(vec![access | ((byte_offset / 8) << 10) | (31 << 5)]);
+    let mut bytes = Vec::with_capacity((1 + stack_access_word_count(byte_offset)) * 4);
+    bytes.extend_from_slice(&MRS_FPCR_X9.to_le_bytes());
+    append_stack_access_bytes(&mut bytes, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset);
+    Ok(bytes)
+}
+
+pub fn encode_restore_fpcr_from_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, Diagnostic> {
+    if !byte_offset.is_multiple_of(8) {
+        return Err(Diagnostic::error(format!(
+            "AArch64 FPCR stack displacement `{byte_offset}` is not eight-byte aligned"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    let mut words = Vec::new();
-    append_page_steps(
-        &mut words,
+    let mut bytes = Vec::with_capacity((stack_access_word_count(byte_offset) + 4) * 4);
+    append_stack_access_bytes(&mut bytes, LDR_X9, SCRATCH_REGISTER as u8, byte_offset);
+    bytes.extend_from_slice(&MRS_FPCR_X16.to_le_bytes());
+    bytes.extend_from_slice(&EOR_X16_X16_X9.to_le_bytes());
+    bytes.extend_from_slice(&CBZ_X16_SKIP_MSR.to_le_bytes());
+    bytes.extend_from_slice(&MSR_FPCR_X9.to_le_bytes());
+    Ok(bytes)
+}
+
+fn append_stack_access_bytes(bytes: &mut Vec<u8>, access: u32, address: u8, byte_offset: u32) {
+    if byte_offset / 8 <= 0xfff {
+        let word = access | ((byte_offset / 8) << 10) | (31 << 5);
+        bytes.extend_from_slice(&word.to_le_bytes());
+        return;
+    }
+    append_page_step_bytes(
+        bytes,
         ADD_IMMEDIATE,
         address,
         31,
         u64::from(byte_offset >> 12),
     );
-    words.push(access | (((byte_offset & 4095) / 8) << 10) | (u32::from(address) << 5));
-    Ok(words)
+    let word = access | (((byte_offset & 4095) / 8) << 10) | (u32::from(address) << 5);
+    bytes.extend_from_slice(&word.to_le_bytes());
 }
 
 #[cfg(test)]
