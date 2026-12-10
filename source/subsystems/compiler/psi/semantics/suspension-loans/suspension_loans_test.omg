@@ -1,0 +1,233 @@
+use suspension_loans.omg as sl;
+
+public trait SuspensionLoansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_argument_classification_and_backing_roots()
+    satisfies SuspensionLoansTests::run
+    crashes? Trap
+{
+    // 1) Explicit Referent takes priority -> Carrier at last Referent index (1)
+    let ref_path: [|sl|::ArgPathSeg; 3] = [
+        |sl|::ArgPathSeg { kind: |sl|::SEG_FIELD, prefix_is_view: false },
+        |sl|::ArgPathSeg { kind: |sl|::SEG_REFERENT, prefix_is_view: false },
+        |sl|::ArgPathSeg { kind: |sl|::SEG_FIELD, prefix_is_view: false }
+    ];
+    let o1: |sl|::ArgOriginOut = |sl|::classify_argument_origin(10u64, |sl|::PLACE_LOCAL, |sl|::ACCESS_OWNED, false, false, |sl|::ACCESS_SHARED, @ref_path[..]);
+    require_true(o1.kind == |sl|::ORIGIN_CARRIER && o1.prefix_len == 1u64);
+
+    // 2) View index -> Carrier at index position (1)
+    let view_path: [|sl|::ArgPathSeg; 2] = [
+        |sl|::ArgPathSeg { kind: |sl|::SEG_FIELD, prefix_is_view: false },
+        |sl|::ArgPathSeg { kind: |sl|::SEG_INDEX, prefix_is_view: true }
+    ];
+    let o2: |sl|::ArgOriginOut = |sl|::classify_argument_origin(
+        11u64,
+        |sl|::PLACE_LOCAL,
+        |sl|::ACCESS_OWNED,
+        false,
+        false,
+        |sl|::ACCESS_MUTABLE,
+        @view_path[..]
+    );
+    require_true(o2.kind == |sl|::ORIGIN_CARRIER && o2.prefix_len == 1u64 && o2.access == |sl|::ACCESS_MUTABLE);
+
+    // 3) Empty-path byte literal descriptor -> DirectOwner; non-literal descriptor -> Carrier
+    let empty_path: [|sl|::ArgPathSeg; 0] = [];
+    let o3: |sl|::ArgOriginOut = |sl|::classify_argument_origin(12u64, |sl|::PLACE_LOCAL, |sl|::ACCESS_OWNED, true, true, |sl|::ACCESS_SHARED, @empty_path[..]);
+    require_true(o3.kind == |sl|::ORIGIN_DIRECT_OWNER && o3.place_id == 12u64);
+
+    // 4) Signature borrowed param -> IncomingParam; block borrowed param -> Carrier
+    let o4: |sl|::ArgOriginOut = |sl|::classify_argument_origin(
+        13u64,
+        |sl|::PLACE_SIG_PARAM,
+        |sl|::ACCESS_MUTABLE,
+        false,
+        false,
+        |sl|::ACCESS_SHARED,
+        @empty_path[..]
+    );
+    require_true(o4.kind == |sl|::ORIGIN_INCOMING_PARAM && o4.place_id == 13u64 && o4.access == |sl|::ACCESS_MUTABLE);
+    let o5: |sl|::ArgOriginOut = |sl|::classify_argument_origin(
+        14u64,
+        |sl|::PLACE_BLOCK_PARAM,
+        |sl|::ACCESS_SHARED,
+        false,
+        false,
+        |sl|::ACCESS_SHARED,
+        @empty_path[..]
+    );
+    require_true(o5.kind == |sl|::ORIGIN_CARRIER && o5.place_id == 14u64);
+
+    // Backing root retention across reborrow chain + loop cycle:
+    // Birth 0: DirectOwner(place 100)
+    // Birth 1: Incoming(param 200)
+    // Birth 2: Formation reborrowing (pos 1, loc 50) -> {Birth 0, Birth 3}
+    // Birth 3: EdgeBorrow reborrowing (pos 2, loc 60) -> {Birth 1, Birth 2} (cycle with Birth 2!)
+    let births: [|sl|::BirthNode; 4] = [
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_DIRECT_OWNER,
+            owner_or_param: 100u64,
+            at_pos: 0u64,
+            parent_loc: 0u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_INCOMING,
+            origin_kind: |sl|::ORIGIN_INCOMING_PARAM,
+            owner_or_param: 200u64,
+            at_pos: 0u64,
+            parent_loc: 0u64,
+            access: |sl|::ACCESS_MUTABLE
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_CARRIER,
+            owner_or_param: 0u64,
+            at_pos: 1u64,
+            parent_loc: 50u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_EDGE_BORROW,
+            origin_kind: |sl|::ORIGIN_CARRIER,
+            owner_or_param: 0u64,
+            at_pos: 2u64,
+            parent_loc: 60u64,
+            access: |sl|::ACCESS_SHARED
+        }
+    ];
+    let surviving: [|sl|::SurvivingEntry; 5] = [
+        |sl|::SurvivingEntry { pos: 3u64, loc: 70u64, birth_idx: 2u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 50u64, birth_idx: 0u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 50u64, birth_idx: 3u64 },
+        |sl|::SurvivingEntry { pos: 2u64, loc: 60u64, birth_idx: 1u64 },
+        |sl|::SurvivingEntry { pos: 2u64, loc: 60u64, birth_idx: 2u64 }
+    ];
+    mutable roots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let rcount: u64 = |sl|::retain_backing_roots(@births[..], @surviving[..], 3u64, 70u64, @mutable roots[..]);
+    require_true(rcount == 2u64);
+    require_true((roots[0u64] == 100u64 && roots[1u64] == 200u64) || (roots[0u64] == 200u64 && roots[1u64] == 100u64));
+}
+
+public machine test_birth_emission_common_backing_and_joins()
+    satisfies SuspensionLoansTests::run
+    crashes? Trap
+{
+    // Birth 0: DirectOwner(10)
+    // Birth 1: DirectOwner(10) (same owner!)
+    // Birth 2: Incoming(20)
+    // Birth 3: Carrier joining {Birth 0, Birth 1} -> common backing Owner(10)!
+    // Birth 4: Carrier joining {Birth 0, Birth 2} -> conflicting backing -> BACKING_UNRESOLVED!
+    // Birth 5: Carrier with single parent Birth 3 -> Reborrow inheriting Owner(10)!
+    let births: [|sl|::BirthNode; 6] = [
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_DIRECT_OWNER,
+            owner_or_param: 10u64,
+            at_pos: 0u64,
+            parent_loc: 0u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_DIRECT_OWNER,
+            owner_or_param: 10u64,
+            at_pos: 0u64,
+            parent_loc: 0u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_INCOMING,
+            origin_kind: |sl|::ORIGIN_INCOMING_PARAM,
+            owner_or_param: 20u64,
+            at_pos: 0u64,
+            parent_loc: 0u64,
+            access: |sl|::ACCESS_MUTABLE
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_CARRIER,
+            owner_or_param: 0u64,
+            at_pos: 1u64,
+            parent_loc: 1u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_CARRIER,
+            owner_or_param: 0u64,
+            at_pos: 1u64,
+            parent_loc: 2u64,
+            access: |sl|::ACCESS_SHARED
+        },
+        |sl|::BirthNode {
+            kind: |sl|::BIRTH_FORMATION,
+            origin_kind: |sl|::ORIGIN_CARRIER,
+            owner_or_param: 0u64,
+            at_pos: 2u64,
+            parent_loc: 3u64,
+            access: |sl|::ACCESS_SHARED
+        }
+    ];
+    let surviving: [|sl|::SurvivingEntry; 5] = [
+        |sl|::SurvivingEntry { pos: 1u64, loc: 1u64, birth_idx: 0u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 1u64, birth_idx: 1u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 2u64, birth_idx: 0u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 2u64, birth_idx: 2u64 },
+        |sl|::SurvivingEntry { pos: 2u64, loc: 3u64, birth_idx: 3u64 }
+    ];
+    let z: |sl|::LoanRecord = |sl|::LoanRecord {
+        resource: 0u8,
+        backing: |sl|::BackingVal { kind: 0u8, id: 0u64 },
+        parent_loan: 0u64,
+        supplier_count: 0u64,
+        access: 0u8
+    };
+    mutable loans: [|sl|::LoanRecord; 8] = [z, z, z, z, z, z, z, z];
+    mutable bhandles: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable bemitted: [bool; 6] = [false, false, false, false, false, false];
+
+    let lcount: u64 = |sl|::materialize_all_births(@births[..], @surviving[..], @mutable loans[..], @mutable bhandles[..], @mutable bemitted[..]);
+    require_true(lcount == 6u64 && bemitted[3u64] && bemitted[4u64] && bemitted[5u64]);
+
+    let h3: u64 = bhandles[3u64];
+    let h4: u64 = bhandles[4u64];
+    let h5: u64 = bhandles[5u64];
+    match h3 < 8u64 && h4 < 8u64 && h5 < 8u64 {
+        true -> {
+            require_true(loans[h3].resource == |sl|::RES_DESCRIPTOR_TRANSFER && loans[h3].backing.kind == |sl|::BACKING_OWNER && loans[h3].backing.id == 10u64
+                && loans[h3].supplier_count == 2u64);
+            require_true(loans[h4].resource == |sl|::RES_DESCRIPTOR_TRANSFER && loans[h4].backing.kind == |sl|::BACKING_UNRESOLVED && loans[h4].supplier_count == 2u64);
+            require_true(loans[h5].resource == |sl|::RES_REBORROW && loans[h5].backing.kind == |sl|::BACKING_OWNER && loans[h5].backing.id == 10u64
+                && loans[h5].parent_loan == h3);
+        },
+        _ -> {
+            require_true(false);
+        }
+    }
+}
