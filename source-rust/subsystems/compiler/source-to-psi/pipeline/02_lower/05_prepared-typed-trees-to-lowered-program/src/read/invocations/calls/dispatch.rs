@@ -389,6 +389,32 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating,
                 )
             }
+            PackedIntegerPrimitive::BroadcastPairI16x4ToI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16,
+                )
+            }
+            PackedIntegerPrimitive::ConcatPairU8x16ToU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32,
+                )
+            }
+            PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16,
+                )
+            }
+            PackedIntegerPrimitive::WidenHighInLanesU8x32ToI16x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16,
+                )
+            }
+            PackedIntegerPrimitive::LowHalfU8x32 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LowHalfU8x32,
+            ),
+            PackedIntegerPrimitive::HighHalfU8x32 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::HighHalfU8x32,
+            ),
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

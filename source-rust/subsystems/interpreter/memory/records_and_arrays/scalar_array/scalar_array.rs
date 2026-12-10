@@ -2858,7 +2858,9 @@ fn packed_binary_lanes(
         | CmpGtU16x8
         | SubHalvingU16x8
         | ShiftLanesI16x8
-        | ShiftLanesU16x8 => {
+        | ShiftLanesU16x8
+        | BroadcastPairI16x4ToI16x16
+        | ConcatPairU8x16ToU8x32 => {
             return Err(malformed());
         }
     })
@@ -2967,6 +2969,10 @@ fn packed_unary_lanes(
         | CastU16x8ToI16x8
         | CastI16x8ToU16x8
         | CastU32x4ToI32x4
-        | CastI32x4ToU32x4 => return Err(malformed()),
+        | CastI32x4ToU32x4
+        | WidenLowInLanesU8x32ToI16x16
+        | WidenHighInLanesU8x32ToI16x16
+        | LowHalfU8x32
+        | HighHalfU8x32 => return Err(malformed()),
     })
 }

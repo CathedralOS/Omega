@@ -162,9 +162,17 @@ pub fn packed_integer_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
         | (
-            PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
+            PackI32x8PairToI16x16Saturating
+            | PackI32x8PairInLanesToI16x16Saturating
+            | BroadcastPairI16x4ToI16x16,
             PackedArrayRole::Result,
         ) => (IntegerSign::Signed, 16, 16),
+        (BroadcastPairI16x4ToI16x16, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Signed, 16, 4)
+        }
+        (ConcatPairU8x16ToU8x32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 16)
+        }
         (WrappingAddI32x8 | WrappingSubI32x8 | WrappingMulI32x8, _)
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
         | (
@@ -172,7 +180,9 @@ pub fn packed_integer_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         ) => (IntegerSign::Signed, 32, 8),
         (
-            NarrowPairI16x16ToU8x32Saturating | NarrowPairInLanesI16x16ToU8x32Saturating,
+            NarrowPairI16x16ToU8x32Saturating
+            | NarrowPairInLanesI16x16ToU8x32Saturating
+            | ConcatPairU8x16ToU8x32,
             PackedArrayRole::Result,
         )
         | (
@@ -351,7 +361,18 @@ pub fn packed_integer_unary_array_type<'types>(
             ShiftRightArithmeticI16x16 { count: 0..=15 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
-        | (WidenU8x16ToI16x16, PackedArrayRole::Result) => (IntegerSign::Signed, 16, 16),
+        | (
+            WidenU8x16ToI16x16 | WidenLowInLanesU8x32ToI16x16 | WidenHighInLanesU8x32ToI16x16,
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 16, 16),
+        (
+            WidenLowInLanesU8x32ToI16x16
+            | WidenHighInLanesU8x32ToI16x16
+            | LowHalfU8x32
+            | HighHalfU8x32,
+            PackedArrayRole::Input,
+        ) => (IntegerSign::Unsigned, 8, 32),
+        (LowHalfU8x32 | HighHalfU8x32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 16),
         (
             ShiftRightArithmeticI32x8 { count: 0..=31 },
             PackedArrayRole::Input | PackedArrayRole::Result,

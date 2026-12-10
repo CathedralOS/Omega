@@ -635,6 +635,44 @@ pub fn emit_packed_integer_unary(
                 ]);
             }
         }
+        PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerUnaryOperation::LowHalfU8x32 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::HighHalfU8x32 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(16),
+                v128_store(0),
+            ]);
+        }
         PackedIntegerUnaryOperation::WidenU8x16ToI16x16 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
@@ -1270,6 +1308,26 @@ pub fn emit_packed_integer_binary(
                 SUBOP_I8X16_NARROW_I16X8_U,
                 out,
             );
+        }
+        PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 => {
+            for (off, src) in [(0u64, left_ptr), (16u64, right_ptr)] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src),
+                    simd_instruction(SUBOP_V128_LOAD64_SPLAT, Some(MemArg::new(1, 0)), None),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => {
+            for (off, src) in [(0u64, left_ptr), (16u64, right_ptr)] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src),
+                    v128_load(0),
+                    v128_store(off),
+                ]);
+            }
         }
         PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);

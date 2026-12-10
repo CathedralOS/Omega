@@ -749,6 +749,14 @@ pub enum SelectedInstructionKind {
     PackedStore256 {
         byte_offset: u32,
     },
+    /// `vpbroadcastq ymm, m64`: one eight-byte load repeated into all four quadwords.
+    PackedBroadcastLoad64To256 {
+        byte_offset: u32,
+    },
+    /// `vbroadcasti128 ymm, m128`: one sixteen-byte load repeated into both lanes.
+    PackedBroadcastLoad128To256 {
+        byte_offset: u32,
+    },
     PackedCopy256Reg,
     PackedSplatF32x8Reg,
     PackedAddF32x8Reg,
@@ -788,6 +796,11 @@ pub enum SelectedInstructionKind {
     PackedUnpackLowQuadwordsI16x16Reg,
     PackedUnpackHighQuadwordsI16x16Reg,
     PackedNarrowPairInLanesI16x16ToU8x32Reg,
+    PackedBlendHalvesI256Reg,
+    PackedExtractLow128Of256Reg,
+    PackedExtractHigh128Of256Reg,
+    PackedWidenLowInLanesU8x32Reg,
+    PackedWidenHighInLanesU8x32Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1574,6 +1587,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::VZeroUpper
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
             | $crate::SelectedInstructionKind::PackedCopy256Reg
             | $crate::SelectedInstructionKind::PackedSplatF32x8Reg
             | $crate::SelectedInstructionKind::PackedAddF32x8Reg
@@ -1609,6 +1624,11 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
             | $crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
             | $crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | $crate::SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | $crate::SelectedInstructionKind::PackedExtractLow128Of256Reg
+            | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
+            | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg

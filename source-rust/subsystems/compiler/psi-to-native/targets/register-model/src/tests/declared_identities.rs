@@ -487,6 +487,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_copy_128_reg: None,
         packed_reduce_int_reg: None,
         packed_shift_lanes_i16x8_reg: None,
+        packed_extract_128_of_256_reg: None,
         packed_concat_u8x8_reg: None,
         packed_shuffle_general_i16x8_reg: None,
         packed_deinterleave3_u8x16_mem_to_regs: None,

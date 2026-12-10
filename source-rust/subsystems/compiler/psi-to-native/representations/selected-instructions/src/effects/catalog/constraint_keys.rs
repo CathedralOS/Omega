@@ -846,8 +846,14 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedCopy128Reg => return self.rows.packed_copy_128_reg,
             MachineSemanticKind::VZeroUpper => return self.rows.vzeroupper,
-            MachineSemanticKind::PackedLoad256 => return self.rows.packed_load_256,
+            MachineSemanticKind::PackedLoad256
+            | MachineSemanticKind::PackedBroadcastLoad64To256
+            | MachineSemanticKind::PackedBroadcastLoad128To256 => return self.rows.packed_load_256,
             MachineSemanticKind::PackedStore256 => return self.rows.packed_store_256,
+            MachineSemanticKind::PackedExtractLow128Of256Reg
+            | MachineSemanticKind::PackedExtractHigh128Of256Reg => {
+                return self.rows.packed_extract_128_of_256_reg;
+            }
             MachineSemanticKind::PackedCopy256Reg => return self.rows.packed_copy_256_reg,
             MachineSemanticKind::PackedSplatF32x8Reg => return self.rows.packed_splat_f32x8_reg,
             MachineSemanticKind::PackedAddF32x8Reg => return self.rows.packed_add_f32x8_reg,
@@ -880,10 +886,14 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg
             | MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg
             | MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg
-            | MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
+            | MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | MachineSemanticKind::PackedBlendHalvesI256Reg => {
                 return self.rows.packed_add_f32x8_reg;
             }
-            MachineSemanticKind::PackedSraI16x16Reg | MachineSemanticKind::PackedSraI32x8Reg => {
+            MachineSemanticKind::PackedSraI16x16Reg
+            | MachineSemanticKind::PackedSraI32x8Reg
+            | MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
+            | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg => {
                 return self.rows.packed_copy_256_reg;
             }
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg

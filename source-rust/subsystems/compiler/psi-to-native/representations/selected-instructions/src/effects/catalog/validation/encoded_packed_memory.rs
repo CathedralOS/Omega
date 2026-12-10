@@ -373,6 +373,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             (declaration.semantic, byte_count),
             (MachineSemanticKind::PackedLoad256, 32)
                 | (MachineSemanticKind::PackedLoad128, 16)
+                | (MachineSemanticKind::PackedBroadcastLoad128To256, 16)
+                | (MachineSemanticKind::PackedBroadcastLoad64To256, 8)
                 | (MachineSemanticKind::PackedLoad64ZeroExtend, 8)
                 | (MachineSemanticKind::PackedLoad32ZeroExtend, 4)
         ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1

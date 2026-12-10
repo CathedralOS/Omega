@@ -250,6 +250,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_copy_128_reg: Some(instruction(1031)),
             packed_reduce_int_reg: Some(instruction(1901)),
             packed_shift_lanes_i16x8_reg: Some(instruction(1902)),
+            packed_extract_128_of_256_reg: Some(instruction(1903)),
             packed_concat_u8x8_reg: Some(instruction(1032)),
             packed_shuffle_general_i16x8_reg: Some(instruction(1033)),
             packed_deinterleave3_u8x16_mem_to_regs: Some(instruction(1034)),
@@ -1100,7 +1101,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 560] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 567] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1464,6 +1465,16 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 560] = [
     (
         MachineAlternativeFamily::PackedNarrowPairInLanesI16x16ToU8x32Reg,
         672,
+    ),
+    (MachineAlternativeFamily::PackedBroadcastLoad64To256, 689),
+    (MachineAlternativeFamily::PackedBroadcastLoad128To256, 690),
+    (MachineAlternativeFamily::PackedExtractLow128Of256Reg, 691),
+    (MachineAlternativeFamily::PackedExtractHigh128Of256Reg, 692),
+    (MachineAlternativeFamily::PackedBlendHalvesI256Reg, 693),
+    (MachineAlternativeFamily::PackedWidenLowInLanesU8x32Reg, 694),
+    (
+        MachineAlternativeFamily::PackedWidenHighInLanesU8x32Reg,
+        695,
     ),
     (MachineAlternativeFamily::PackedToGpr64, 418),
     (MachineAlternativeFamily::PackedHighToGpr64, 460),

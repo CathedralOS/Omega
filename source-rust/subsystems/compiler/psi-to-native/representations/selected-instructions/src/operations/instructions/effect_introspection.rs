@@ -483,6 +483,11 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackLowQuadwordsI16x16Reg
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | Self::PackedBlendHalvesI256Reg
+            | Self::PackedExtractLow128Of256Reg
+            | Self::PackedExtractHigh128Of256Reg
+            | Self::PackedWidenLowInLanesU8x32Reg
+            | Self::PackedWidenHighInLanesU8x32Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
@@ -550,6 +555,8 @@ impl SelectedInstructionKind {
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad128Pair { .. }
             | Self::PackedLoad256 { .. }
+            | Self::PackedBroadcastLoad64To256 { .. }
+            | Self::PackedBroadcastLoad128To256 { .. }
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedDeinterleave4U8x16MemToRegs
             | Self::LoadEncodedScalar
@@ -1055,6 +1062,8 @@ impl SelectedInstructionKind {
             Self::Load64 { byte_offset } => Some((false, byte_offset, 8)),
             Self::Load64Pair { byte_offset } => Some((false, byte_offset, 16)),
             Self::PackedLoad256 { byte_offset } => Some((false, byte_offset, 32)),
+            Self::PackedBroadcastLoad64To256 { byte_offset } => Some((false, byte_offset, 8)),
+            Self::PackedBroadcastLoad128To256 { byte_offset } => Some((false, byte_offset, 16)),
             Self::PackedLoad128Pair { byte_offset } => Some((false, byte_offset, 32)),
             Self::PackedLoad128 { byte_offset } => Some((false, byte_offset, 16)),
             Self::PackedLoad64ZeroExtend { byte_offset } => Some((false, byte_offset, 8)),
@@ -1391,6 +1400,11 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackLowQuadwordsI16x16Reg
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | Self::PackedBlendHalvesI256Reg
+            | Self::PackedExtractLow128Of256Reg
+            | Self::PackedExtractHigh128Of256Reg
+            | Self::PackedWidenLowInLanesU8x32Reg
+            | Self::PackedWidenHighInLanesU8x32Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg

@@ -718,7 +718,9 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
-                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
+                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
+                | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
+                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -1130,7 +1132,11 @@ pub(crate) fn emit(
                 PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI32x8 { .. }
                 | PackedIntegerUnaryOperation::WidenU8x16ToI16x16
-                | PackedIntegerUnaryOperation::WidenI16x8ToI32x8 => {
+                | PackedIntegerUnaryOperation::WidenI16x8ToI32x8
+                | PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
+                | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
+                | PackedIntegerUnaryOperation::LowHalfU8x32
+                | PackedIntegerUnaryOperation::HighHalfU8x32 => {
                     unreachable!("handled by emit_int256")
                 }
             };

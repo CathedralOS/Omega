@@ -1055,6 +1055,37 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpunpcklbwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpunpckhbwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpsrlwImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    VpblenddYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+        imm: u8,
+    },
+    VpbroadcastqYmmLoad {
+        destination_ymm: u8,
+        base: u8,
+        disp: i32,
+    },
+    Vbroadcasti128Load {
+        destination_ymm: u8,
+        base: u8,
+        disp: i32,
+    },
 }
 
 mod sse;

@@ -230,6 +230,48 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0x60) => (
+                        Self::VpunpcklbwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x68) => (
+                        Self::VpunpckhbwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x71) if reg == 2 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 16 {
+                            return None;
+                        }
+                        (
+                            Self::VpsrlwImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (3, 1, false, 0x02) => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        (
+                            Self::VpblenddYmm {
+                                destination_ymm: reg,
+                                left_ymm: vvvv,
+                                right_ymm: rm,
+                                imm,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0xf9) => (
                         Self::VpsubwYmm {
                             destination_ymm: reg,
@@ -1371,6 +1413,16 @@ impl Instruction {
             _ => return None,
         };
         let instruction = match (is_256, map, pp, opcode) {
+            (true, 2, 1, 0x59) => Self::VpbroadcastqYmmLoad {
+                destination_ymm: reg,
+                base: rm,
+                disp,
+            },
+            (true, 2, 1, 0x5a) => Self::Vbroadcasti128Load {
+                destination_ymm: reg,
+                base: rm,
+                disp,
+            },
             (true, 1, 0, 0x10) => Self::VmovupsYmmLoad {
                 destination_ymm: reg,
                 base: rm,

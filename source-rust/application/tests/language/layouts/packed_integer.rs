@@ -7212,6 +7212,19 @@ public machine main() crashes? Trap terminates? {
     let pin: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@a32, @b32);
     let nin: |simd|::Lanes<u8, 32> = |i16x16|::narrow_pair_in_lanes_u8x32_saturating(@p_lo, @p_hi);
 
+    // Shuffle-free lane assembly: duplicated row broadcasts, two-row joins,
+    // in-lane zero-extending widens, and per-lane halves.
+    let row_lo: [i16; 4] = [1i16, -2i16, 3i16, -4i16];
+    let row_hi: [i16; 4] = [5i16, -6i16, 7i16, -32768i16];
+    let bpair: |simd|::Lanes<i16, 16> = |i16x16|::broadcast_pair(@row_lo, @row_hi);
+    let half_lo: [u8; 16] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8];
+    let half_hi: [u8; 16] = [200u8, 201u8, 202u8, 203u8, 204u8, 205u8, 206u8, 207u8, 208u8, 209u8, 210u8, 211u8, 212u8, 213u8, 214u8, 255u8];
+    let joined: |simd|::Lanes<u8, 32> = |u8x32|::concat_pair(@half_lo, @half_hi);
+    let wlo: |simd|::Lanes<i16, 16> = |u8x32|::widen_low_in_lanes(@joined);
+    let whi: |simd|::Lanes<i16, 16> = |u8x32|::widen_high_in_lanes(@joined);
+    let lane_lo: |simd|::Lanes<u8, 16> = |u8x32|::low_lane(@joined);
+    let lane_hi: |simd|::Lanes<u8, 16> = |u8x32|::high_lane(@joined);
+
     let ok_16: bool =
         add16.values[0] == 15i16 && add16.values[2] == -25536i16
         && add16.values[10] == -32768i16 && add16.values[15] == -522i16
@@ -7306,7 +7319,19 @@ public machine main() crashes? Trap terminates? {
         && nin.values[8] == 90u8 && nin.values[15] == 160u8
         && nin.values[16] == 10u8 && nin.values[23] == 80u8
         && nin.values[24] == 0u8 && nin.values[25] == 255u8
-        && nin.values[31] == 250u8;
+        && nin.values[31] == 250u8
+        && bpair.values[0] == 1i16 && bpair.values[3] == -4i16
+        && bpair.values[4] == 1i16 && bpair.values[7] == -4i16
+        && bpair.values[8] == 5i16 && bpair.values[11] == -32768i16
+        && bpair.values[12] == 5i16 && bpair.values[15] == -32768i16
+        && joined.values[0] == 0u8 && joined.values[15] == 15u8
+        && joined.values[16] == 200u8 && joined.values[31] == 255u8
+        && wlo.values[0] == 0i16 && wlo.values[7] == 7i16
+        && wlo.values[8] == 200i16 && wlo.values[15] == 207i16
+        && whi.values[0] == 8i16 && whi.values[7] == 15i16
+        && whi.values[8] == 208i16 && whi.values[15] == 255i16
+        && lane_lo.values[0] == 0u8 && lane_lo.values[15] == 15u8
+        && lane_hi.values[0] == 200u8 && lane_hi.values[15] == 255u8;
 
     transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes {
         true -> done(),

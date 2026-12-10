@@ -1379,8 +1379,11 @@ high quadword interleave over `i16x16` (114), per-128-bit-lane saturating pair
 narrow from `i16x16` to `u8x32` (115), unsigned 16-bit greater-or-equal compare
 over `u16x8` (116), unsigned 16-bit greater-than compare over `u16x8` (117),
 unsigned 16-bit halving subtraction over `u16x8` (118), signed 16-bit per-lane
-variable shift over `i16x8` (119), or unsigned 16-bit per-lane variable shift
-over `u16x8` with signed `i16x8` shift counts (120).
+variable shift over `i16x8` (119), unsigned 16-bit per-lane variable shift
+over `u16x8` with signed `i16x8` shift counts (120), a pair of `i16x4` inputs
+each repeated across both quadwords of its own 128-bit lane of an `i16x16`
+result (121), or a pair of `u8x16` inputs joined into one `u8x32` in linear
+order (122).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1425,7 +1428,10 @@ count byte from 0 through 8), horizontal integer reductions to `[u32; 1]` (42
 reinterpretations (55 `vload_le_i16x8`, 56 `vstore_le_i16x8`, 57
 `vload_le_u16x8`, 58 `vstore_le_u16x8`, 59 `vload_le_i32x4`, 60
 `vstore_le_i32x4`, 61 `vstore_le_u32x4`, 62 `vcast_u16x8_to_i16x8`, 63
-`vcast_i16x8_to_u16x8`, 64 `vcast_u32x4_to_i32x4`, 65 `vcast_i32x4_to_u32x4`).
+`vcast_i16x8_to_u16x8`, 64 `vcast_u32x4_to_i32x4`, 65 `vcast_i32x4_to_u32x4`),
+or 256-bit lane splits of `u8x32` (66 per-128-bit-lane low-eight-byte
+zero-extension to `i16x16`, 67 per-128-bit-lane high-eight-byte zero-extension
+to `i16x16`, 68 low 128-bit lane to `u8x16`, 69 high 128-bit lane to `u8x16`).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

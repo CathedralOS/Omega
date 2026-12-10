@@ -148,6 +148,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedStore128
             | Semantic::PackedLoad256
             | Semantic::PackedStore256
+            | Semantic::PackedBroadcastLoad64To256
+            | Semantic::PackedBroadcastLoad128To256
             | Semantic::PackedLoad64ZeroExtend
             | Semantic::PackedStore64
             | Semantic::PackedLoad32ZeroExtend
@@ -630,6 +632,21 @@ pub(super) fn declaration(
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 32,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedBroadcastLoad64To256 | Semantic::PackedBroadcastLoad128To256 => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: if matches!(semantic, Semantic::PackedBroadcastLoad64To256) {
+                    8
+                } else {
+                    16
+                },
             },
             crate::encoder_resolved(4, Some(10)),
         ),

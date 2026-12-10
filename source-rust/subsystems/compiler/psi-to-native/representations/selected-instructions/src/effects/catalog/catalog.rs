@@ -438,6 +438,13 @@ machine_semantic_kinds! {
     { fixed PackedUnpackLowQuadwordsI16x16Reg },
     { fixed PackedUnpackHighQuadwordsI16x16Reg },
     { fixed PackedNarrowPairInLanesI16x16ToU8x32Reg },
+    { fixed PackedBroadcastLoad64To256 },
+    { fixed PackedBroadcastLoad128To256 },
+    { fixed PackedExtractLow128Of256Reg },
+    { fixed PackedExtractHigh128Of256Reg },
+    { fixed PackedBlendHalvesI256Reg },
+    { fixed PackedWidenLowInLanesU8x32Reg },
+    { fixed PackedWidenHighInLanesU8x32Reg },
     { fixed PackedConcatU8x8Reg },
     { fixed PackedWidenAddU8x8ToI16x8Reg },
     { fixed PackedWidenAddHighU8x16ToI16x8Reg },
@@ -1081,6 +1088,13 @@ pub enum MachineAlternativeFamily {
     PackedUnpackLowQuadwordsI16x16Reg,
     PackedUnpackHighQuadwordsI16x16Reg,
     PackedNarrowPairInLanesI16x16ToU8x32Reg,
+    PackedBroadcastLoad64To256,
+    PackedBroadcastLoad128To256,
+    PackedExtractLow128Of256Reg,
+    PackedExtractHigh128Of256Reg,
+    PackedBlendHalvesI256Reg,
+    PackedWidenLowInLanesU8x32Reg,
+    PackedWidenHighInLanesU8x32Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1655,6 +1669,17 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::VZeroUpper => Self::VZeroUpper,
             MachineSemanticKind::PackedLoad256 => Self::PackedLoad256,
             MachineSemanticKind::PackedStore256 => Self::PackedStore256,
+            MachineSemanticKind::PackedBroadcastLoad64To256 => Self::PackedBroadcastLoad64To256,
+            MachineSemanticKind::PackedBroadcastLoad128To256 => Self::PackedBroadcastLoad128To256,
+            MachineSemanticKind::PackedExtractLow128Of256Reg => Self::PackedExtractLow128Of256Reg,
+            MachineSemanticKind::PackedExtractHigh128Of256Reg => Self::PackedExtractHigh128Of256Reg,
+            MachineSemanticKind::PackedBlendHalvesI256Reg => Self::PackedBlendHalvesI256Reg,
+            MachineSemanticKind::PackedWidenLowInLanesU8x32Reg => {
+                Self::PackedWidenLowInLanesU8x32Reg
+            }
+            MachineSemanticKind::PackedWidenHighInLanesU8x32Reg => {
+                Self::PackedWidenHighInLanesU8x32Reg
+            }
             MachineSemanticKind::PackedCopy256Reg => Self::PackedCopy256Reg,
             MachineSemanticKind::PackedSplatF32x8Reg => Self::PackedSplatF32x8Reg,
             MachineSemanticKind::PackedAddF32x8Reg => Self::PackedAddF32x8Reg,

@@ -34,13 +34,19 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::UnpackHighDoublewordsInLanesI16x16
                 | Bin::UnpackLowQuadwordsInLanesI16x16
                 | Bin::UnpackHighQuadwordsInLanesI16x16
-                | Bin::NarrowPairInLanesI16x16ToU8x32Saturating,
+                | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
+                | Bin::BroadcastPairI16x4ToI16x16
+                | Bin::ConcatPairU8x16ToU8x32,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::WidenU8x16ToI16x16
-                | Un::WidenI16x8ToI32x8,
+                | Un::WidenI16x8ToI32x8
+                | Un::WidenLowInLanesU8x32ToI16x16
+                | Un::WidenHighInLanesU8x32ToI16x16
+                | Un::LowHalfU8x32
+                | Un::HighHalfU8x32,
             ..
         }
     )
@@ -69,11 +75,18 @@ pub(super) fn emit_int256(
                 PackedArrayRole::Result,
             )
             .ok_or_else(invalid)?;
+            // Each input of the pair-joining operations is one half (or one
+            // quarter) of the result; every other binary form reads 32 bytes.
+            let (in_bytes, right_role) = match operation {
+                Bin::BroadcastPairI16x4ToI16x16 => (8, PackedArrayRole::RightInput),
+                Bin::ConcatPairU8x16ToU8x32 => (16, PackedArrayRole::RightInput),
+                _ => (32, PackedArrayRole::Input),
+            };
             (
                 result,
                 vec![
-                    (left, 32, PackedArrayRole::Input),
-                    (right, 32, PackedArrayRole::Input),
+                    (left, in_bytes, PackedArrayRole::Input),
+                    (right, in_bytes, right_role),
                 ],
             )
         }
@@ -92,6 +105,10 @@ pub(super) fn emit_int256(
             let in_bytes = match operation {
                 Un::ShiftRightArithmeticI16x16 { .. } | Un::ShiftRightArithmeticI32x8 { .. } => 32,
                 Un::WidenU8x16ToI16x16 | Un::WidenI16x8ToI32x8 => 16,
+                Un::WidenLowInLanesU8x32ToI16x16
+                | Un::WidenHighInLanesU8x32ToI16x16
+                | Un::LowHalfU8x32
+                | Un::HighHalfU8x32 => 32,
                 _ => unreachable!("handled by packed_integer"),
             };
             (result, vec![(arg, in_bytes, PackedArrayRole::Input)])
@@ -102,7 +119,14 @@ pub(super) fn emit_int256(
     let result_shape = geometry
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
-    if result_shape.byte_size != 32 {
+    let half_result = matches!(
+        row.kind,
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: Un::LowHalfU8x32 | Un::HighHalfU8x32,
+            ..
+        }
+    );
+    if result_shape.byte_size != if half_result { 16 } else { 32 } {
         return Err(invalid());
     }
 
@@ -197,6 +221,82 @@ pub(super) fn emit_int256(
             Ok(v)
         };
         let vout = match &row.kind {
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: op @ (Bin::BroadcastPairI16x4ToI16x16 | Bin::ConcatPairU8x16ToU8x32),
+                ..
+            } => {
+                // Broadcast each half from memory (a pure load, no shuffle uop),
+                // then keep the low lane of the first and the high lane of the
+                // second with a dword blend.
+                let blend_key = keys
+                    .for_semantic(MachineSemanticKind::PackedBlendHalvesI256Reg)
+                    .ok_or_else(invalid)?;
+                let mut halves = [VirtualRegisterId(0); 2];
+                for (slot_index, half) in halves.iter_mut().enumerate() {
+                    let (ptr, place, base_off, bytes) = input_ptrs[slot_index];
+                    let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        base_off,
+                        bytes,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    let kind = if matches!(op, Bin::BroadcastPairI16x4ToI16x16) {
+                        SelectedInstructionKind::PackedBroadcastLoad64To256 { byte_offset: 0 }
+                    } else {
+                        SelectedInstructionKind::PackedBroadcastLoad128To256 { byte_offset: 0 }
+                    };
+                    builder.emit(kind, load256, &[ptr, v], provenance(row))?;
+                    *half = v;
+                }
+                let out = push_typed_scratch(builder, blend_key, 2, vec256_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedBlendHalvesI256Reg,
+                    blend_key,
+                    &[halves[0], halves[1], out],
+                    provenance(row),
+                )?;
+                out
+            }
+            LegalizedScalarInstructionKind::PackedIntegerUnary {
+                operation: op @ (Un::LowHalfU8x32 | Un::HighHalfU8x32),
+                ..
+            } => {
+                let store128 = keys.packed_store_128.ok_or_else(invalid)?;
+                let (reg_kind, sem) = if matches!(op, Un::LowHalfU8x32) {
+                    (
+                        SelectedInstructionKind::PackedExtractLow128Of256Reg,
+                        MachineSemanticKind::PackedExtractLow128Of256Reg,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::PackedExtractHigh128Of256Reg,
+                        MachineSemanticKind::PackedExtractHigh128Of256Reg,
+                    )
+                };
+                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                let vsrc = emit_load256(0)?;
+                let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                builder.emit(reg_kind, reg_key, &[vsrc, half], provenance(row))?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    store128,
+                    &[destination, half],
+                    provenance(row),
+                )?;
+                builder.transport.pointers.push((result.place, destination));
+                return Ok(());
+            }
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
@@ -332,6 +432,24 @@ pub(super) fn emit_int256(
                         &[vsrc, out],
                         provenance(row),
                     )?;
+                    out
+                }
+                Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
+                    let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
+                        (
+                            SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg,
+                            MachineSemanticKind::PackedWidenLowInLanesU8x32Reg,
+                        )
+                    } else {
+                        (
+                            SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg,
+                            MachineSemanticKind::PackedWidenHighInLanesU8x32Reg,
+                        )
+                    };
+                    let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                    let vsrc = emit_load256(0)?;
+                    let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
+                    builder.emit(reg_kind, reg_key, &[vsrc, out], provenance(row))?;
                     out
                 }
                 Un::WidenU8x16ToI16x16 | Un::WidenI16x8ToI32x8 => {
@@ -571,6 +689,47 @@ pub(super) fn emit_int256(
                     emit_store128(builder, vout, half)?;
                 }
             }
+            Bin::BroadcastPairI16x4ToI16x16 => {
+                // Each 128-bit half holds one input repeated in both quadwords.
+                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
+                let reg_key = keys
+                    .for_semantic(MachineSemanticKind::PackedShuffleI16x8Reg)
+                    .ok_or_else(invalid)?;
+                for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
+                    let (ptr, place, base_off, _) = input_ptrs[input_idx];
+                    let v = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        base_off,
+                        8,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 },
+                        load64,
+                        &[ptr, v],
+                        provenance(row),
+                    )?;
+                    let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedShuffleI16x8Reg {
+                            lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                        },
+                        reg_key,
+                        &[v, v, vout],
+                        provenance(row),
+                    )?;
+                    emit_store128(builder, vout, dst_off)?;
+                }
+            }
+            Bin::ConcatPairU8x16ToU8x32 => {
+                for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
+                    let v = emit_load128(builder, input_ptrs[input_idx], 0)?;
+                    emit_store128(builder, v, dst_off)?;
+                }
+            }
             Bin::PackI32x8PairToI16x16Saturating | Bin::NarrowPairI16x16ToU8x32Saturating => {
                 // Linear order: result[0..16] packs left[0..16] with left[16..32];
                 // result[16..32] packs right[0..16] with right[16..32].
@@ -654,6 +813,55 @@ pub(super) fn emit_int256(
                     )?;
                     emit_store128(builder, vout, dst_off)?;
                 }
+            }
+            Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
+                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
+                let reg_key = keys
+                    .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
+                    .ok_or_else(invalid)?;
+                let (ptr, place, base_off, _) = input_ptrs[0];
+                let start = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
+                    0u32
+                } else {
+                    8u32
+                };
+                for half in [0u32, 16u32] {
+                    let src_off = half + start;
+                    let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        base_off + src_off,
+                        8,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad64ZeroExtend {
+                            byte_offset: src_off,
+                        },
+                        load64,
+                        &[ptr, vsrc],
+                        provenance(row),
+                    )?;
+                    let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                        reg_key,
+                        &[vsrc, vout],
+                        provenance(row),
+                    )?;
+                    emit_store128(builder, vout, half)?;
+                }
+            }
+            Un::LowHalfU8x32 | Un::HighHalfU8x32 => {
+                let src_off = if matches!(operation, Un::LowHalfU8x32) {
+                    0u32
+                } else {
+                    16u32
+                };
+                let v = emit_load128(builder, input_ptrs[0], src_off)?;
+                emit_store128(builder, v, 0)?;
             }
             Un::WidenI16x8ToI32x8 => {
                 let low_key = keys

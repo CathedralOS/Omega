@@ -178,6 +178,10 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::SubHalvingU16x8 => P::SubHalvingU16x8,
                 PackedIntegerBinaryOperation::ShiftLanesI16x8 => P::ShiftLanesI16x8,
                 PackedIntegerBinaryOperation::ShiftLanesU16x8 => P::ShiftLanesU16x8,
+                PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 => {
+                    P::BroadcastPairI16x4ToI16x16
+                }
+                PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => P::ConcatPairU8x16ToU8x32,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
@@ -270,6 +274,14 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::CastI16x8ToU16x8 => P::CastI16x8ToU16x8,
                 PackedIntegerUnaryOperation::CastU32x4ToI32x4 => P::CastU32x4ToI32x4,
                 PackedIntegerUnaryOperation::CastI32x4ToU32x4 => P::CastI32x4ToU32x4,
+                PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16 => {
+                    P::WidenLowInLanesU8x32ToI16x16
+                }
+                PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16 => {
+                    P::WidenHighInLanesU8x32ToI16x16
+                }
+                PackedIntegerUnaryOperation::LowHalfU8x32 => P::LowHalfU8x32,
+                PackedIntegerUnaryOperation::HighHalfU8x32 => P::HighHalfU8x32,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
@@ -1011,7 +1023,9 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16
                 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
-                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating => {
+                | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
+                | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
+                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => {
                     return false;
                 }
             };
@@ -1181,7 +1195,11 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI32x8 { .. }
                 | PackedIntegerUnaryOperation::WidenU8x16ToI16x16
-                | PackedIntegerUnaryOperation::WidenI16x8ToI32x8 => return false,
+                | PackedIntegerUnaryOperation::WidenI16x8ToI32x8
+                | PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
+                | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
+                | PackedIntegerUnaryOperation::LowHalfU8x32
+                | PackedIntegerUnaryOperation::HighHalfU8x32 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, ib)
         }
