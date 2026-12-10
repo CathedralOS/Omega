@@ -258,18 +258,25 @@ pub fn check_provider_reach(
         terminal_semantics::body_services::body_service_reaches_in(analyses, implementations)
             .map_err(error)?;
     let scope = &module.scalars.scalar_applications.proof_scope;
-    let declarations = scope
+    let mut declarations = scope
         .callable_headers
         .iter()
         .map(|(_, header)| (header.declaration, header))
-        .collect::<BTreeMap<_, _>>();
+        .collect::<Vec<_>>();
+    if !declarations.is_sorted_by_key(|&(decl, _)| decl) {
+        declarations.sort_unstable_by_key(|&(decl, _)| decl);
+    }
     let mut headers = BTreeMap::new();
     for &callable in calls.keys().chain(calls.values().flat_map(BTreeMap::keys)) {
         if let std::collections::btree_map::Entry::Vacant(slot) = headers.entry(callable) {
             let header = scope
                 .callable_declaration(callable)
-                .and_then(|symbol| declarations.get(&symbol))
-                .copied()
+                .and_then(|symbol| {
+                    declarations
+                        .binary_search_by_key(&symbol, |&(decl, _)| decl)
+                        .ok()
+                        .map(|index| declarations[index].1)
+                })
                 .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
             slot.insert(header);
         }

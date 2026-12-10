@@ -84,21 +84,19 @@ impl AdmittedProviderSelections {
         if module.scalars.folded_constants.target.as_deref() != Some(target) {
             return Err("folded constant closure belongs to another target".into());
         }
-        let expected: Vec<_> = module
-            .scalars
-            .folded_constants
-            .dependencies
-            .iter()
-            .filter(|dependency| dependency.target == target)
-            .cloned()
-            .collect();
         module
             .scalars
             .folded_constants
             .validate_plan_inputs(target, plan_preimages)
             .map_err(str::to_owned)?;
         let mut historical = Vec::new();
-        for dependency in &expected {
+        for dependency in module
+            .scalars
+            .folded_constants
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.target == target)
+        {
             let Some(association) = &dependency.candidate else {
                 continue;
             };
@@ -243,14 +241,17 @@ fn admit_provider_selections(
     identity: terminal_codec::TerminalExecutionIdentity,
     selections: &[ProviderInstallationSelection],
 ) -> Result<AdmittedProviderSelections, ProviderInstallationError> {
-    let mut installed: Vec<(BoundaryMachineId, AdmittedProviderSelection)> = Vec::new();
+    let mut installed: Vec<(BoundaryMachineId, AdmittedProviderSelection)> =
+        Vec::with_capacity(selections.len());
     if !selections.is_empty() {
         let mut candidates_by_boundary = module
             .interfaces
             .provider_candidates
             .iter()
             .collect::<Vec<_>>();
-        candidates_by_boundary.sort_by_key(|candidate| candidate.boundary);
+        if !candidates_by_boundary.is_sorted_by_key(|candidate| candidate.boundary) {
+            candidates_by_boundary.sort_unstable_by_key(|candidate| candidate.boundary);
+        }
         let mut callable_boundaries = module
             .interfaces
             .boundary_machines
@@ -258,26 +259,26 @@ fn admit_provider_selections(
             .filter(|boundary| boundary.role == terminal_psi::BoundaryDeclarationRole::Callable)
             .map(|boundary| boundary.id)
             .collect::<Vec<_>>();
-        callable_boundaries.sort_unstable();
+        if !callable_boundaries.is_sorted() {
+            callable_boundaries.sort_unstable();
+        }
         callable_boundaries.dedup();
         for selection in selections {
             let start = candidates_by_boundary
                 .partition_point(|candidate| candidate.boundary < selection.boundary);
-            let end = candidates_by_boundary
-                .partition_point(|candidate| candidate.boundary <= selection.boundary);
-            let mut candidates =
-                candidates_by_boundary[start..end]
-                    .iter()
-                    .copied()
-                    .filter(|candidate| {
-                        module.identities.text(candidate.provider_identity)
-                            == Some(selection.provider_identity.as_str())
-                            && module
-                                .identities
-                                .text(candidate.provider_declaration.identity())
-                                == Some(selection.provider_declaration.as_str())
-                            && candidate.candidate == selection.candidate
-                    });
+            let mut candidates = candidates_by_boundary[start..]
+                .iter()
+                .copied()
+                .take_while(|candidate| candidate.boundary == selection.boundary)
+                .filter(|candidate| {
+                    module.identities.text(candidate.provider_identity)
+                        == Some(selection.provider_identity.as_str())
+                        && module
+                            .identities
+                            .text(candidate.provider_declaration.identity())
+                            == Some(selection.provider_declaration.as_str())
+                        && candidate.candidate == selection.candidate
+                });
             let candidate = candidates.next();
             let install_slot = installed.binary_search_by_key(&selection.boundary, |&(id, _)| id);
             if selection.provider_identity.is_empty()

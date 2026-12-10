@@ -215,13 +215,13 @@ pub fn close_providers_with_analyses(
             selected_requirements,
         );
     }
-    let roots: Vec<MachineId> = entry.into_iter().collect();
+    let roots = entry.as_slice();
     close_roots_with_analyses(
         module,
         identity,
         Ok(analyses),
         target,
-        &roots,
+        roots,
         selected_requirements,
         None,
     )
@@ -259,10 +259,9 @@ impl ProviderReach<'_> {
         selected_requirements: &[BoundaryMachineId],
         numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-        let roots: Vec<MachineId> = entry.into_iter().collect();
         self.close_roots_with_numeric_support(
             target,
-            &roots,
+            entry.as_slice(),
             selected_requirements,
             numeric_support,
         )
@@ -328,9 +327,11 @@ fn close_roots_with_analyses(
             if invoked_machines.binary_search(&root).is_err() {
                 let sub = reach_from(root)?;
                 reached.extend(sub.boundaries);
-                invoked_machines.extend(sub.reached_machines);
-                invoked_machines.sort_unstable();
-                invoked_machines.dedup();
+                if !sub.reached_machines.is_empty() {
+                    invoked_machines.extend(sub.reached_machines);
+                    invoked_machines.sort_unstable();
+                    invoked_machines.dedup();
+                }
             }
         }
         // Walk callback-free selected provider roots before those with
@@ -347,7 +348,7 @@ fn close_roots_with_analyses(
                     .is_ok()
             })
             .collect();
-        selected_bindings.sort_by_key(|binding| {
+        selected_bindings.sort_unstable_by_key(|binding| {
             let has_callable_formal = module.machine(binding.machine).is_some_and(|machine| {
                 machine.parameters.iter().any(|parameter| {
                     matches!(
@@ -362,9 +363,11 @@ fn close_roots_with_analyses(
             if invoked_machines.binary_search(&binding.machine).is_err() {
                 let sub = reach_from(binding.machine)?;
                 reached.extend(sub.boundaries);
-                invoked_machines.extend(sub.reached_machines);
-                invoked_machines.sort_unstable();
-                invoked_machines.dedup();
+                if !sub.reached_machines.is_empty() {
+                    invoked_machines.extend(sub.reached_machines);
+                    invoked_machines.sort_unstable();
+                    invoked_machines.dedup();
+                }
             }
         }
         reached.extend(selected_requirements.iter().copied());

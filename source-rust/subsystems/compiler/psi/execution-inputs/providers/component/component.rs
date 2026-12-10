@@ -111,17 +111,11 @@ pub fn admit_component_provider<'receiver>(
     let receiver = receiver.into();
     let receiving = receiver
         .module()
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.id == receiving_boundary)
+        .boundary_machine(receiving_boundary)
         .ok_or("component import names no receiving boundary")?;
     let supplying = provider
         .module()
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.id == selected.boundary)
+        .boundary_machine(selected.boundary)
         .ok_or("component export names no producing boundary")?;
     let left = &receiver.module().identities;
     let right = &provider.module().identities;
