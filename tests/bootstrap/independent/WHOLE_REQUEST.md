@@ -270,9 +270,13 @@ python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
 "$work/deployment-program/deployed" < "$work/product.bin" > "$work/constructed.out"
 ```
 
-The compiler controls compare short source, the exact stock boundary, a valid
-source one byte beyond it, and the exact deployment boundary and its next
-byte. Application publication requires the original complete construction
+The seed-derived deployed compiler at `88e4fccf041f` measured 875,898
+bytes (SHA-256 `7f5ac833a08ba62349ae3c6f884746faeaed12efdb428845734c4582b0068f28`).
+Short source and the valid 8,388,609-byte source produced identical linkable
+Delta modules. The stock compiler returned 253 on the latter. The deployed
+compiler issued the source diagnostic at exactly 64 MiB and returned 253 on
+one further byte. A generated Epsilon application then read the final guest
+byte at indices 0, 8,388,607, and 8,388,608, returning 7, 42, and 19. Application publication requires the original complete construction
 support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
