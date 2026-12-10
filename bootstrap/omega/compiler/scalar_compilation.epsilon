@@ -2527,6 +2527,7 @@ machine OmegaScalarCompiler::check_value(
     machine signed_add_or_const(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> signed_operands(row)
+            OmegaBinaryOperatorKind::Multiply -> signed_operands(row)
             _ -> constant()
         }
     }

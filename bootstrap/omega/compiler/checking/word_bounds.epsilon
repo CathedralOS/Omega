@@ -322,6 +322,94 @@ machine OmegaScalarCompiler::prove_signed_range(
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_right(row)
             OmegaBinaryOperatorKind::Subtract -> sub_right(row)
+            OmegaBinaryOperatorKind::Multiply -> mul_right(row)
+            _ -> return 0
+        }
+    }
+    machine mul_right(row: OmegaBinaryExpressionSyntax) {
+        transition self.signed_i32_literal_ok(row.right) {
+            1 -> mul_k(row.left, self.signed_i32_literal_value(row.right))
+            _ -> mul_left(row)
+        }
+    }
+    machine mul_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.signed_i32_literal_ok(row.left) {
+            1 -> mul_k(row.right, self.signed_i32_literal_value(row.left))
+            _ -> return 0
+        }
+    }
+    // Exact integer inequalities for base * k (with at most one of has_min/has_max set):
+    // k > 0: base * k <= M <=> base <= floor(M / k); base * k >= m <=> base >= ceil(m / k).
+    // k < 0: base * k <= M <=> base * (-k) >= -M; base * k >= m <=> base * (-k) <= -m.
+    machine mul_k(base: i32, k: i32) {
+        transition k == 0 {
+            true -> return ((has_min == 0) || (0 >= minimum)) && ((has_max == 0) || (0 <= maximum))
+            _ -> mul_nonzero(base, k)
+        }
+    }
+    machine mul_nonzero(base: i32, k: i32) {
+        transition k > 0 {
+            true -> mul_pos(base, k)
+            _ -> mul_neg_check(base, k)
+        }
+    }
+    machine mul_neg_check(base: i32, k: i32) {
+        transition k > -2147483648 {
+            true -> mul_neg(base, 0 - k)
+            _ -> return 0
+        }
+    }
+    machine mul_pos(base: i32, k: i32) {
+        transition has_max == 1 {
+            true -> mul_pos_max(base, k, maximum)
+            _ -> mul_pos_min(base, k, minimum)
+        }
+    }
+    machine mul_neg(base: i32, pos_k: i32) {
+        transition has_max == 1 {
+            true -> mul_neg_max(base, pos_k)
+            _ -> mul_neg_min(base, pos_k)
+        }
+    }
+    machine mul_neg_max(base: i32, pos_k: i32) {
+        transition maximum > -2147483648 {
+            true -> mul_pos_min(base, pos_k, 0 - maximum)
+            _ -> return 0
+        }
+    }
+    machine mul_neg_min(base: i32, pos_k: i32) {
+        transition minimum > -2147483648 {
+            true -> mul_pos_max(base, pos_k, 0 - minimum)
+            _ -> return 0
+        }
+    }
+    machine mul_pos_max(base: i32, k: i32, limit: i32) {
+        transition limit >= 0 {
+            true -> return self.prove_signed_range(source, state_index, before, base, 0, 0, 1, limit / k, guard, truth)
+            _ -> mul_pos_max_neg(base, k, limit)
+        }
+    }
+    machine mul_pos_max_neg(base: i32, k: i32, limit: i32) {
+        transition limit > -2147483648 {
+            true -> mul_pos_max_floor(base, k, limit, limit / k)
+            _ -> return 0
+        }
+    }
+    machine mul_pos_max_floor(base: i32, k: i32, limit: i32, q: i32) {
+        transition q * k == limit {
+            true -> return self.prove_signed_range(source, state_index, before, base, 0, 0, 1, q, guard, truth)
+            _ -> return self.prove_signed_range(source, state_index, before, base, 0, 0, 1, q - 1, guard, truth)
+        }
+    }
+    machine mul_pos_min(base: i32, k: i32, limit: i32) {
+        transition limit > 0 {
+            true -> return self.prove_signed_range(source, state_index, before, base, 1, (limit - 1) / k + 1, 0, 0, guard, truth)
+            _ -> mul_pos_min_nonpos(base, k, limit)
+        }
+    }
+    machine mul_pos_min_nonpos(base: i32, k: i32, limit: i32) {
+        transition limit > -2147483648 {
+            true -> return self.prove_signed_range(source, state_index, before, base, 1, limit / k, 0, 0, guard, truth)
             _ -> return 0
         }
     }
@@ -489,10 +577,10 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     }
 }
 
-// An i64 addition or subtraction cannot overflow when either both operands lie
-// within [-2^30, 2^30 - 1], adding/subtracting a small nonnegative literal
-// leaves a wide proved margin before i64::MAX / i64::MIN, or 0 - v negates an
-// i64 value proved strictly greater than i64::MIN.
+// An i64 addition, subtraction, or multiplication cannot overflow when both
+// operands lie within the corresponding half-width symmetric range, when an
+// additive literal shift leaves headroom, when negating a value proved
+// greater than i64::MIN, or when multiplying by 0, 1, or -1 (guarded).
 machine OmegaScalarCompiler::prove_signed_binary_fits(
     @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
@@ -501,6 +589,7 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
     transition row.operator {
         OmegaBinaryOperatorKind::Add -> add(guard, truth)
         OmegaBinaryOperatorKind::Subtract -> sub(guard, truth)
+        OmegaBinaryOperatorKind::Multiply -> mul(guard, truth)
         _ -> return 0
     }
     machine add(guard: i32, truth: i32) {
@@ -524,6 +613,41 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
             true -> return 1
             _ -> both_small(guard, truth)
         }
+    }
+    machine mul(guard: i32, truth: i32) {
+        transition (self.signed_i32_literal_ok(row.right) == 1) &&
+            ((self.signed_i32_literal_value(row.right) == 0) || (self.signed_i32_literal_value(row.right) == 1)) {
+            true -> return 1
+            _ -> mul_left_unit(guard, truth)
+        }
+    }
+    machine mul_left_unit(guard: i32, truth: i32) {
+        transition (self.signed_i32_literal_ok(row.left) == 1) &&
+            ((self.signed_i32_literal_value(row.left) == 0) || (self.signed_i32_literal_value(row.left) == 1)) {
+            true -> return 1
+            _ -> mul_neg_one_right(guard, truth)
+        }
+    }
+    machine mul_neg_one_right(guard: i32, truth: i32) {
+        transition (self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == -1) &&
+            ((self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 0, 0, guard, truth) == 1) ||
+             (self.signed_not_i64_min(row.left, guard, truth) == 1)) {
+            true -> return 1
+            _ -> mul_neg_one_left(guard, truth)
+        }
+    }
+    machine mul_neg_one_left(guard: i32, truth: i32) {
+        transition (self.signed_i32_literal_ok(row.left) == 1) && (self.signed_i32_literal_value(row.left) == -1) &&
+            ((self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 0, 0, guard, truth) == 1) ||
+             (self.signed_not_i64_min(row.right, guard, truth) == 1)) {
+            true -> return 1
+            _ -> mul_both_i32(guard, truth)
+        }
+    }
+    // |a| <= 2^31 - 1 and |b| <= 2^31 - 1 => |a * b| <= (2^31 - 1)^2 < 2^62 < i64::MAX.
+    machine mul_both_i32(guard: i32, truth: i32) {
+        return (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 2147483647, guard, truth) == 1) &&
+            (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 2147483647, guard, truth) == 1);
     }
     machine both_small(guard: i32, truth: i32) {
         return (self.prove_signed_range(source, state_index, before, row.left, 1, -1073741823, 1, 1073741823, guard, truth) == 1) &&

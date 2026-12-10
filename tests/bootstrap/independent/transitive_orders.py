@@ -3331,6 +3331,118 @@ machine main() -> u8 terminates? {
     )
 
 
+def signed_i64_multiply_cases():
+    pos_src = rb"""
+machine acc_exp(eval: i64, d: i64) -> i64
+requires d >= 0, d < 10 terminates? {
+    match eval >= 0 && eval < 100000 {
+        true -> eval * 10 + d,
+        _ -> 100000
+    }
+}
+
+machine need_le_7(x: i64) -> i64
+requires x <= 7 terminates? { x }
+
+machine need_ge_neg7(x: i64) -> i64
+requires x >= -7 terminates? { x }
+
+machine check_scaled(a: i64, b: i64) -> i64
+requires a >= -2, a <= 2, b >= -2, b <= 2 terminates? {
+    let p1: i64 = need_le_7(a * 3);
+    let p2: i64 = need_ge_neg7(b * 3);
+    let p3: i64 = need_le_7(b * (-3));
+    let p4: i64 = need_ge_neg7(a * (-3));
+    let u0: i64 = a * 0;
+    let u1: i64 = a * 1;
+    let un: i64 = b * (-1);
+    transition p1 == 6 && p2 == -6 && p3 == 6 && p4 == -6 {
+        true -> u0 + u1 + un,
+        _ -> 0
+    }
+}
+
+machine neg_guarded(v: i64) -> i64 terminates? {
+    transition v != -9223372036854775808i64 {
+        true -> v * (-1),
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let e: i64 = acc_exp(4, 2);
+    let s: i64 = check_scaled(2, -2);
+    let n: i64 = neg_guarded(-12);
+    transition e == 42 && s == 4 && n == 12 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_unbounded = rb"""
+machine bad_mul(a: i64, b: i64) -> i64 terminates? { a * b }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_mul(6, 7);
+    42
+}
+"""
+    neg_neg_one_unguarded = rb"""
+machine bad_neg(v: i64) -> i64 terminates? { v * (-1) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_neg(7);
+    42
+}
+"""
+    neg_pos_ceil_off_by_one = rb"""
+machine need_le_8(x: i64) -> i64
+requires x <= 8 terminates? { x }
+machine bad_ceil(a: i64) -> i64
+requires a >= 0, a <= 3 terminates? { need_le_8(a * 3) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_ceil(2);
+    42
+}
+"""
+    neg_floor_off_by_one = rb"""
+machine need_ge_neg8(x: i64) -> i64
+requires x >= -8 terminates? { x }
+machine bad_floor(a: i64) -> i64
+requires a >= -3, a <= 0 terminates? { need_ge_neg8(a * 3) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_floor(-2);
+    42
+}
+"""
+    neg_factor_off_by_one = rb"""
+machine need_le_8(x: i64) -> i64
+requires x <= 8 terminates? { x }
+machine bad_neg_factor(a: i64) -> i64
+requires a >= -3, a <= 0 terminates? { need_le_8(a * (-3)) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_neg_factor(-2);
+    42
+}
+"""
+    return (
+        [
+            ("signed-i64-multiply-and-scaled-ranges",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("signed-mul-unbounded-refused",
+             encode([("app", 0)], [], [(0, neg_unbounded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-mul-neg-one-unguarded-refused",
+             encode([("app", 0)], [], [(0, neg_neg_one_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-mul-pos-ceil-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_pos_ceil_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-mul-neg-floor-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_floor_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-mul-neg-factor-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_factor_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3436,4 +3548,7 @@ if __name__ == "__main__":
     sc2_pos, sc2_neg = signed_composed_shift_sub_cases()
     programs.extend(sc2_pos)
     refusals.extend(sc2_neg)
+    sm2_pos, sm2_neg = signed_i64_multiply_cases()
+    programs.extend(sm2_pos)
+    refusals.extend(sm2_neg)
     run_cases(__doc__, programs, refusals)
