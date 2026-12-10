@@ -12,7 +12,7 @@ pub enum MachineAlternativeChoiceRule {
     UniqueApplicableInCatalogOrderV1, // Target catalogs partition physical-home configurations so exactly one alternative applies.
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PostAllocationMachineInstruction {
     pub instruction: SelectedInstructionId,
     pub alternative: Arc<MachineAlternative>,
@@ -26,8 +26,30 @@ pub struct PostAllocationMachineInstruction {
     pub unit_clobbers: RegisterUnitList,
 }
 
+impl PartialEq for PostAllocationMachineInstruction {
+    fn eq(&self, other: &Self) -> bool {
+        self.instruction == other.instruction
+            && self.operands.len() == other.operands.len()
+            && self.implicit_unit_uses == other.implicit_unit_uses
+            && self.implicit_unit_defs == other.implicit_unit_defs
+            && self.implicit_unit_clobbers == other.implicit_unit_clobbers
+            && self.unit_uses == other.unit_uses
+            && self.unit_defs == other.unit_defs
+            && self.unit_clobbers == other.unit_clobbers
+            && self.address == other.address
+            && (Arc::ptr_eq(&self.alternative, &other.alternative)
+                || self.alternative == other.alternative)
+            && self.operands == other.operands
+    }
+}
+
 impl PostAllocationMachineInstruction {
     pub fn operand_footprint(&self, operand: u16) -> Option<&PhysicalOperandFootprint> {
+        if let Some(row) = self.operands.get(usize::from(operand))
+            && row.operand == operand
+        {
+            return Some(row);
+        }
         self.operands.iter().find(|row| row.operand == operand)
     }
 

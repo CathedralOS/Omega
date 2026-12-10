@@ -41,7 +41,7 @@ use selected_instructions::{MachineEffectCatalogIdentity, SelectedInstructionPla
 use std::sync::Arc;
 use target::NativeTarget;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PostAllocationMachinePlan {
     /// The final selected program this plan assigns machine choices to. Its
     /// functions are the same shared rows the physical program keeps.
@@ -57,11 +57,36 @@ pub struct PostAllocationMachinePlan {
     pub functions: Vec<PostAllocationMachineFunction>,
 }
 
+impl PartialEq for PostAllocationMachinePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.choice_rule == other.choice_rule
+            && self.register_environment == other.register_environment
+            && self.physical_register_model == other.physical_register_model
+            && self.register_constraints == other.register_constraints
+            && self.machine_effect_catalog == other.machine_effect_catalog
+            && self.functions.len() == other.functions.len()
+            && self.homes == other.homes
+            && (Arc::ptr_eq(&self.selected, &other.selected) || self.selected == other.selected)
+            && (Arc::ptr_eq(
+                &self.post_allocation_manifest,
+                &other.post_allocation_manifest,
+            ) || self.post_allocation_manifest == other.post_allocation_manifest)
+            && self.functions == other.functions
+    }
+}
+
 impl PostAllocationMachinePlan {
     pub fn function(
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<&PostAllocationMachineFunction> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(function) = self.functions.get(probe)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)

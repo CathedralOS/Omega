@@ -37,7 +37,7 @@ public data SelectedBlockSummary [copy] {
 public data ProgramRoots [copy] {
     contracts_identity: [u8; 32];
     psi_fingerprint: [u8; 32];
-    psi_vocabulary_marker: u32;
+    psi_vocabulary_marker: u16;
     work_schedule_marker: u64;
     entry_machine_id: u64;
     target: |tp|::NativeTarget;
@@ -68,6 +68,31 @@ public data ProgramRoots [copy] {
     phase: |inst|::PostAllocationMachinePhaseReceipt;
     function_count: u64;
     identity: [u8; 32];
+}
+
+public data PhysicalProgramReplay [copy] {
+    selected_contracts_identity: [u8; 32];
+    selected_plan_identity: [u8; 32];
+    selected_psi_fingerprint: [u8; 32];
+    selected_psi_vocabulary_marker: u16;
+    selected_work_schedule_marker: u64;
+    selected_entry_machine_id: u64;
+    selected_target: |tp|::NativeTarget;
+    original_machine_identity: [u8; 32];
+    current_machine_identity: [u8; 32];
+    original_env_target: |tp|::NativeTarget;
+    original_env_identity: [u8; 32];
+    original_physical_model_identity: [u8; 32];
+    original_pres_identity: [u8; 32];
+    current_pres_identity: [u8; 32];
+    original_pub_identity: [u8; 32];
+    current_pub_identity: [u8; 32];
+    original_phase: |inst|::PostAllocationMachinePhaseReceipt;
+}
+
+public data OptFunctionIndex [copy] {
+    found: bool;
+    index: u64;
 }
 
 public machine digest32_eq(
@@ -104,6 +129,90 @@ public machine target_eq(
     a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
 }
 
+// Mirrors `PostAllocationMachinePlan::function` with O(1) dense 1-based MachineId probe + linear fallback.
+public machine find_machine_function(
+    functions: @[|inst|::PostAllocationMachineFunction],
+    machine_id: u64
+) -> OptFunctionIndex
+    terminates?
+{
+    transition machine_id > 0u64 {
+        true -> {
+            let probe: u64 = machine_id - 1u64;
+            transition probe < functions.length {
+                true -> {
+                    transition functions[probe].machine_id == machine_id {
+                        true -> OptFunctionIndex { found: true, index: probe },
+                        _ -> scan(functions, machine_id, 0u64)
+                    }
+                },
+                _ -> scan(functions, machine_id, 0u64)
+            }
+        },
+        _ -> scan(functions, machine_id, 0u64)
+    }
+
+    machine scan(
+        buf: @[|inst|::PostAllocationMachineFunction],
+        target: u64,
+        i: u64
+    ) -> OptFunctionIndex
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                transition buf[i].machine_id == target {
+                    true -> OptFunctionIndex { found: true, index: i },
+                    _ -> scan(buf, target, i + 1u64)
+                }
+            },
+            _ -> OptFunctionIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `PostAllocationMachineProgram::function` with O(1) dense 1-based MachineId probe + linear fallback.
+public machine find_selected_function(
+    functions: @[SelectedFunctionSummary],
+    machine_id: u64
+) -> OptFunctionIndex
+    terminates?
+{
+    transition machine_id > 0u64 {
+        true -> {
+            let probe: u64 = machine_id - 1u64;
+            transition probe < functions.length {
+                true -> {
+                    transition functions[probe].machine_id == machine_id {
+                        true -> OptFunctionIndex { found: true, index: probe },
+                        _ -> scan(functions, machine_id, 0u64)
+                    }
+                },
+                _ -> scan(functions, machine_id, 0u64)
+            }
+        },
+        _ -> scan(functions, machine_id, 0u64)
+    }
+
+    machine scan(
+        buf: @[SelectedFunctionSummary],
+        target: u64,
+        i: u64
+    ) -> OptFunctionIndex
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                transition buf[i].machine_id == target {
+                    true -> OptFunctionIndex { found: true, index: i },
+                    _ -> scan(buf, target, i + 1u64)
+                }
+            },
+            _ -> OptFunctionIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
 // Computes exact byte-for-byte BLAKE3 digest matching `PostAllocationMachineProgram::recomputed_identity`
 // over domain `b"omega.physical-machine-program.v5\0"`.
 public machine recompute_program_identity(
@@ -115,7 +224,7 @@ public machine recompute_program_identity(
     |dde|::dde_init(enc, "omega.physical-machine-program.v5");
     |dde|::dde_byte(enc, 0u8);
     |dde|::dde_raw(enc, @roots.psi_fingerprint[..]);
-    |dde|::dde_u32(enc, roots.psi_vocabulary_marker);
+    |dde|::dde_u16(enc, roots.psi_vocabulary_marker);
     |dde|::dde_u64(enc, roots.work_schedule_marker);
     |dde|::dde_u64(enc, roots.entry_machine_id);
     |dde|::dde_raw(enc, @roots.contracts_identity[..]);
@@ -301,6 +410,123 @@ public machine validate_current_program_integrity(
                     }
                 }
             }
+        }
+    }
+}
+
+// Mirrors `validate_current_program` replay correspondence check in `program_validation.rs`.
+public machine validate_current_program(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    roots: @ProgramRoots,
+    replay: @PhysicalProgramReplay,
+    sel_functions: @[SelectedFunctionSummary],
+    orig_sel_functions: @[SelectedFunctionSummary],
+    sel_blocks: @[SelectedBlockSummary],
+    sel_inst_ids: @[u32],
+    phys_functions: @[|inst|::PostAllocationMachineFunction],
+    phys_blocks: @[|inst|::PostAllocationMachineBlock],
+    phys_insts: @[|inst|::PostAllocationMachineInstruction]
+) -> u8
+    terminates?
+{
+    let source_ok: bool = digest32_eq(@roots.contracts_identity, @replay.selected_contracts_identity) && digest32_eq(
+        @roots.machine_selected_identity,
+        @replay.selected_plan_identity
+    ) && digest32_eq(@roots.psi_fingerprint, @replay.selected_psi_fingerprint) && roots.psi_vocabulary_marker == replay.selected_psi_vocabulary_marker
+        && roots.work_schedule_marker == replay.selected_work_schedule_marker && roots.entry_machine_id == replay.selected_entry_machine_id && target_eq(
+        replay.selected_target,
+        roots.machine_target
+    );
+    transition !source_ok {
+        true -> VAL_ERR_SOURCE_MISMATCH,
+        _ -> {
+            transition !digest32_eq(@replay.current_machine_identity, @replay.original_machine_identity) {
+                true -> VAL_ERR_MACHINE_MISMATCH,
+                _ -> {
+                    let reg_ok: bool = digest32_eq(@roots.env_identity, @replay.original_env_identity) && target_eq(
+                        roots.env_target,
+                        replay.original_env_target
+                    ) && digest32_eq(@roots.physical_model_identity, @replay.original_physical_model_identity) && digest32_eq(
+                        @roots.machine_physical_model_identity,
+                        @replay.original_physical_model_identity
+                    ) && digest32_eq(@roots.env_identity, @roots.machine_env_identity) && target_eq(roots.env_target, roots.machine_target);
+                    transition !reg_ok {
+                        true -> VAL_ERR_REGISTER_MISMATCH,
+                        _ -> {
+                            let pres_ok: bool = digest32_eq(@replay.current_pres_identity, @replay.original_pres_identity) && digest32_eq(
+                                @roots.pres_selected_identity,
+                                @roots.machine_selected_identity
+                            ) && digest32_eq(@roots.pres_homes_identity, @roots.machine_homes_identity) && digest32_eq(
+                                @roots.pres_manifest_identity,
+                                @roots.machine_manifest_identity
+                            ) && digest32_eq(@roots.pres_env_identity, @roots.machine_env_identity) && digest32_eq(
+                                @roots.pres_physical_model_identity,
+                                @replay.original_physical_model_identity
+                            ) && target_eq(roots.pres_target, roots.machine_target);
+                            transition !pres_ok {
+                                true -> VAL_ERR_PRESERVATION_MISMATCH,
+                                _ -> {
+                                    transition !digest32_eq(@replay.current_pub_identity, @replay.original_pub_identity) {
+                                        true -> VAL_ERR_PUBLICATION_MISMATCH,
+                                        _ -> {
+                                            let phase_ok: bool = digest32_eq(@roots.phase.complete_selection, @replay.original_phase.complete_selection)
+                                                && digest32_eq(@roots.phase.phase_selections, @replay.original_phase.phase_selections);
+                                            transition !phase_ok {
+                                                true -> VAL_ERR_PHASE_MISMATCH,
+                                                _ -> {
+                                                    transition sel_functions.length != orig_sel_functions.length {
+                                                        true -> VAL_ERR_FUNCTION_ROSTER_MISMATCH,
+                                                        _ -> {
+                                                            transition !check_selected_chunks(sel_functions, orig_sel_functions, 0u64) {
+                                                                true -> VAL_ERR_SOURCE_MISMATCH,
+                                                                _ ->
+                                                                    validate_current_program_integrity(
+                                                                        enc,
+                                                                        roots,
+                                                                        sel_functions,
+                                                                        sel_blocks,
+                                                                        sel_inst_ids,
+                                                                        phys_functions,
+                                                                        phys_blocks,
+                                                                        phys_insts
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_selected_chunks(
+        cur: @[SelectedFunctionSummary],
+        orig: @[SelectedFunctionSummary],
+        i: u64
+    ) -> bool
+        requires cur.length == orig.length
+        requires i <= cur.length
+        terminates?
+    {
+        transition i < cur.length {
+            true -> {
+                let a: SelectedFunctionSummary = cur[i];
+                let b: SelectedFunctionSummary = orig[i];
+                let ok: bool = digest32_eq(@a.contracts_digest, @b.contracts_digest) && a.entry_block_id == b.entry_block_id && a.blocks_range.start == b.blocks_range.start
+                    && a.blocks_range.end == b.blocks_range.end;
+                transition ok {
+                    true -> check_selected_chunks(cur, orig, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }
