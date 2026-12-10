@@ -1,0 +1,771 @@
+// Boundary entry plan pairing, state-footprint and generated-entry evidence
+// validation, canonical fragment/callback ordering, and contract identities.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/calling-conventions/src/plans/plans.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use vocabulary.omg as voc;
+use plan_identity.omg as pi;
+use callback_materializations.omg as cm;
+use call_plan_evaluation.omg as cpe;
+
+// StateEffectsEvidence validation results.
+public const EFFECTS_OK: u8 = 0u8;
+public const EFFECTS_ERR_OUTSIDE_CEILING: u8 = 1u8;
+public const EFFECTS_ERR_UNSAVED_CLOBBER: u8 = 2u8;
+
+// GeneratedEntryControl tags.
+public const GEN_CTRL_FALL_THROUGH: u8 = 0u8;
+public const GEN_CTRL_BRANCH: u8 = 1u8;
+public const GEN_CTRL_CALL: u8 = 2u8;
+public const GEN_CTRL_LOCAL_CALL: u8 = 3u8;
+public const GEN_CTRL_RETURN: u8 = 4u8;
+public const GEN_CTRL_INTERRUPT_RETURN: u8 = 5u8;
+public const GEN_CTRL_STOP: u8 = 6u8;
+
+// GeneratedEntryEvidence validation results.
+public const GEN_OK: u8 = 0u8;
+public const GEN_ERR_UNACCOUNTED_LOCAL_CALL: u8 = 1u8;
+public const GEN_ERR_COVERAGE_GAP_OR_EMPTY: u8 = 2u8;
+public const GEN_ERR_COVERAGE_OVERFLOW: u8 = 3u8;
+public const GEN_ERR_EXCEEDS_IMAGE: u8 = 4u8;
+public const GEN_ERR_INCOMPLETE_COVERAGE: u8 = 5u8;
+public const GEN_ERR_CALL_RELOCATION_MISMATCH: u8 = 6u8;
+public const GEN_ERR_BRANCH_OUT_OF_BOUNDS: u8 = 7u8;
+public const GEN_ERR_BUFFER_OVERFLOW: u8 = 8u8;
+
+// BoundaryStatePlan validation results.
+public const BSTATE_OK: u8 = 0u8;
+public const BSTATE_ERR_ARCH_MISMATCH: u8 = 1u8;
+public const BSTATE_ERR_SAVED_NOT_INTERRUPTED: u8 = 2u8;
+public const BSTATE_ERR_SAVED_NE_RESTORED: u8 = 3u8;
+public const BSTATE_ERR_UNSAVED_PERMITTED_STATE: u8 = 4u8;
+public const BSTATE_ERR_CLOBBERS_EXCEED_CEILING: u8 = 5u8;
+
+public data StateEffectsSummary [copy] {
+    reads_range: |pi|::SliceRange;
+    writes_range: |pi|::SliceRange;
+    machine_state: |voc|::MachineStateSet;
+    clobbered_state: |voc|::MachineStateSet;
+}
+
+public data GeneratedEntryInstruction [copy] {
+    byte_offset: u32;
+    byte_count: u32;
+    effects: StateEffectsSummary;
+    control_kind: u8;
+    target_byte_offset: i64;
+    conditional: bool;
+    field_byte_offset: u32;
+}
+
+public data GeneratedEntryResult [copy] {
+    error: u8;
+    reads_count: u64;
+    writes_count: u64;
+    machine_state: |voc|::MachineStateSet;
+    clobbered_state: |voc|::MachineStateSet;
+}
+
+public data BoundaryEntryResult [copy] {
+    error: u8;
+    call_error: u8;
+    callback_error: u8;
+    state_error: u8;
+    call: |cpe|::CallPlanSummary;
+    state: |voc|::StatePlan;
+}
+
+public machine machine_state_for_registers(
+    regs: @[|na|::MachineRegister]
+) -> |voc|::MachineStateSet
+    terminates?
+{
+    walk(regs, 0u64, |voc|::mstate_set_empty())
+
+    machine walk(
+        regs: @[|na|::MachineRegister],
+        i: u64,
+        acc: |voc|::MachineStateSet
+    ) -> |voc|::MachineStateSet
+        requires i <= regs.length
+        terminates?
+    {
+        transition i < regs.length {
+            true -> {
+                let st: u8 = |voc|::machine_state_for_register(regs[i]);
+                let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(st) };
+                walk(regs, i + 1u64, |voc|::mstate_set_union(acc, bit))
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine state_footprint_report_fingerprint(
+    hasher: @mutable |pi|::PlanHasher,
+    registers: @[|na|::MachineRegister],
+    machine_state: |voc|::MachineStateSet
+) -> u64
+    terminates?
+{
+    |pi|::ph_init(hasher);
+    |pi|::ph_u8(hasher, 225u8);
+    |pi|::ph_register_set(hasher, registers);
+    |pi|::ph_u16(hasher, machine_state.bits);
+    |pi|::ph_finish_compact(hasher)
+}
+
+public machine validate_state_effects(
+    machine_state: |voc|::MachineStateSet,
+    clobbered_state: |voc|::MachineStateSet,
+    plan: |voc|::StatePlan
+) -> u8 {
+    transition !|voc|::mstate_set_contains_all(plan.permitted_transitive_use, machine_state) {
+        true -> EFFECTS_ERR_OUTSIDE_CEILING,
+        _ -> {
+            let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(clobbered_state, plan.interrupted_state);
+            transition !|voc|::mstate_set_contains_all(plan.saved_state, endangered) {
+                true -> EFFECTS_ERR_UNSAVED_CLOBBER,
+                _ -> EFFECTS_OK
+            }
+        }
+    }
+}
+
+data GenWalkState [copy] {
+    error: u8;
+    cursor: u64;
+    call_count: u64;
+    first_call: u32;
+    reads_len: u64;
+    writes_len: u64;
+    use_state: |voc|::MachineStateSet;
+    clob_state: |voc|::MachineStateSet;
+}
+
+data CopyRegsRes [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public machine validate_generated_entry_evidence(
+    byte_count: u64,
+    instructions: @[GeneratedEntryInstruction],
+    reg_pool: @[|na|::MachineRegister],
+    has_body_call: bool,
+    body_call_field: u32,
+    reads_out: @mutable [|na|::MachineRegister],
+    writes_out: @mutable [|na|::MachineRegister]
+) -> GeneratedEntryResult
+    terminates?
+{
+    let init: GenWalkState = GenWalkState {
+        error: GEN_OK,
+        cursor: 0u64,
+        call_count: 0u64,
+        first_call: 0u32,
+        reads_len: 0u64,
+        writes_len: 0u64,
+        use_state: |voc|::mstate_set_empty(),
+        clob_state: |voc|::mstate_set_empty()
+    };
+    let st: GenWalkState = walk_insts(byte_count, instructions, reg_pool, has_body_call, reads_out, writes_out, 0u64, init);
+    transition st.error != GEN_OK {
+        true -> fail_gen(st.error),
+        _ -> {
+            transition st.cursor != byte_count {
+                true -> fail_gen(GEN_ERR_INCOMPLETE_COVERAGE),
+                _ -> {
+                    let calls_ok: bool = match has_body_call {
+                        true -> st.call_count == 1u64 && st.first_call == body_call_field,
+                        _ -> st.call_count == 0u64
+                    };
+                    transition !calls_ok {
+                        true -> fail_gen(GEN_ERR_CALL_RELOCATION_MISMATCH),
+                        _ -> {
+                            transition !check_branches(instructions, 0u64) {
+                                true -> fail_gen(GEN_ERR_BRANCH_OUT_OF_BOUNDS),
+                                _ -> finish_gen(st, reads_out, writes_out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_gen(
+        err: u8
+    ) -> GeneratedEntryResult {
+        GeneratedEntryResult {
+            error: err,
+            reads_count: 0u64,
+            writes_count: 0u64,
+            machine_state: |voc|::mstate_set_empty(),
+            clobbered_state: |voc|::mstate_set_empty()
+        }
+    }
+
+    machine finish_gen(
+        st: GenWalkState,
+        reads_out: @mutable [|na|::MachineRegister],
+        writes_out: @mutable [|na|::MachineRegister]
+    ) -> GeneratedEntryResult
+        terminates?
+    {
+        transition st.reads_len <= reads_out.length && st.writes_len <= writes_out.length {
+            true -> {
+                let rc: u64 = |voc|::canonicalize_register_set(reads_out, st.reads_len);
+                let wc: u64 = |voc|::canonicalize_register_set(writes_out, st.writes_len);
+                let r_st: |voc|::MachineStateSet = machine_state_for_registers(reads_out[0u64..rc]);
+                let w_st: |voc|::MachineStateSet = machine_state_for_registers(writes_out[0u64..wc]);
+                let clob: |voc|::MachineStateSet = |voc|::mstate_set_union(w_st, st.clob_state);
+                let used: |voc|::MachineStateSet = |voc|::mstate_set_union(|voc|::mstate_set_union(st.use_state, clob), r_st);
+                GeneratedEntryResult {
+                    error: GEN_OK,
+                    reads_count: rc,
+                    writes_count: wc,
+                    machine_state: used,
+                    clobbered_state: clob
+                }
+            },
+            _ -> fail_gen(GEN_ERR_BUFFER_OVERFLOW)
+        }
+    }
+
+    machine copy_regs(
+        src: @[|na|::MachineRegister],
+        dst: @mutable [|na|::MachineRegister],
+        dst_len: u64,
+        k: u64
+    ) -> CopyRegsRes
+        requires dst_len <= dst.length && k <= src.length
+        terminates?
+    {
+        transition k < src.length {
+            true -> {
+                transition dst_len >= dst.length {
+                    true -> CopyRegsRes { ok: false, next_len: dst_len },
+                    _ -> {
+                        dst[dst_len] = src[k];
+                        copy_regs(src, dst, dst_len + 1u64, k + 1u64)
+                    }
+                }
+            },
+            _ -> CopyRegsRes { ok: true, next_len: dst_len }
+        }
+    }
+
+    machine copy_range(
+        pool: @[|na|::MachineRegister],
+        r: |pi|::SliceRange,
+        dst: @mutable [|na|::MachineRegister],
+        dst_len: u64
+    ) -> CopyRegsRes
+        requires dst_len <= dst.length
+        terminates?
+    {
+        transition r.start <= r.end && r.end <= pool.length {
+            true -> copy_regs(pool[r.start..r.end], dst, dst_len, 0u64),
+            _ -> CopyRegsRes { ok: false, next_len: dst_len }
+        }
+    }
+
+    machine walk_insts(
+        byte_count: u64,
+        instructions: @[GeneratedEntryInstruction],
+        reg_pool: @[|na|::MachineRegister],
+        has_body_call: bool,
+        reads_out: @mutable [|na|::MachineRegister],
+        writes_out: @mutable [|na|::MachineRegister],
+        i: u64,
+        st: GenWalkState
+    ) -> GenWalkState
+        requires i <= instructions.length && st.reads_len <= reads_out.length && st.writes_len <= writes_out.length
+        terminates?
+    {
+        transition i < instructions.length {
+            true -> {
+                let row: GeneratedEntryInstruction = instructions[i];
+                transition !has_body_call && row.control_kind == GEN_CTRL_LOCAL_CALL {
+                    true ->
+                        GenWalkState {
+                            error: GEN_ERR_UNACCOUNTED_LOCAL_CALL,
+                            cursor: st.cursor,
+                            call_count: st.call_count,
+                            first_call: st.first_call,
+                            reads_len: st.reads_len,
+                            writes_len: st.writes_len,
+                            use_state: st.use_state,
+                            clob_state: st.clob_state
+                        },
+                    _ -> {
+                        transition row.byte_count == 0u32 || (row.byte_offset as u64) != st.cursor {
+                            true ->
+                                GenWalkState {
+                                    error: GEN_ERR_COVERAGE_GAP_OR_EMPTY,
+                                    cursor: st.cursor,
+                                    call_count: st.call_count,
+                                    first_call: st.first_call,
+                                    reads_len: st.reads_len,
+                                    writes_len: st.writes_len,
+                                    use_state: st.use_state,
+                                    clob_state: st.clob_state
+                                },
+                            _ -> {
+                                let step: u64 = row.byte_count as u64;
+                                let next_cursor: u64 = st.cursor + step;
+                                transition next_cursor > byte_count {
+                                    true ->
+                                        GenWalkState {
+                                            error: GEN_ERR_EXCEEDS_IMAGE,
+                                            cursor: next_cursor,
+                                            call_count: st.call_count,
+                                            first_call: st.first_call,
+                                            reads_len: st.reads_len,
+                                            writes_len: st.writes_len,
+                                            use_state: st.use_state,
+                                            clob_state: st.clob_state
+                                        },
+                                    _ -> {
+                                        let rres: CopyRegsRes = copy_range(reg_pool, row.effects.reads_range, reads_out, st.reads_len);
+                                        transition !rres.ok || rres.next_len > reads_out.length {
+                                            true ->
+                                                GenWalkState {
+                                                    error: GEN_ERR_BUFFER_OVERFLOW,
+                                                    cursor: next_cursor,
+                                                    call_count: st.call_count,
+                                                    first_call: st.first_call,
+                                                    reads_len: st.reads_len,
+                                                    writes_len: st.writes_len,
+                                                    use_state: st.use_state,
+                                                    clob_state: st.clob_state
+                                                },
+                                            _ -> {
+                                                let wres: CopyRegsRes = copy_range(reg_pool, row.effects.writes_range, writes_out, st.writes_len);
+                                                transition !wres.ok || wres.next_len > writes_out.length {
+                                                    true ->
+                                                        GenWalkState {
+                                                            error: GEN_ERR_BUFFER_OVERFLOW,
+                                                            cursor: next_cursor,
+                                                            call_count: st.call_count,
+                                                            first_call: st.first_call,
+                                                            reads_len: rres.next_len,
+                                                            writes_len: st.writes_len,
+                                                            use_state: st.use_state,
+                                                            clob_state: st.clob_state
+                                                        },
+                                                    _ -> {
+                                                        let is_call: bool = row.control_kind == GEN_CTRL_CALL;
+                                                        let ncc: u64 = match is_call && st.call_count < 18446744073709551615u64 {
+                                                            true -> {
+                                                                st.call_count + 1u64
+                                                            },
+                                                            _ -> st.call_count
+                                                        };
+                                                        let nfc: u32 = match is_call && st.call_count == 0u64 {
+                                                            true -> row.field_byte_offset,
+                                                            _ -> st.first_call
+                                                        };
+                                                        let nst: GenWalkState = GenWalkState {
+                                                            error: GEN_OK,
+                                                            cursor: next_cursor,
+                                                            call_count: ncc,
+                                                            first_call: nfc,
+                                                            reads_len: rres.next_len,
+                                                            writes_len: wres.next_len,
+                                                            use_state: |voc|::mstate_set_union(st.use_state, row.effects.machine_state),
+                                                            clob_state: |voc|::mstate_set_union(st.clob_state, row.effects.clobbered_state)
+                                                        };
+                                                        walk_insts(byte_count, instructions, reg_pool, has_body_call, reads_out, writes_out, i + 1u64, nst)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> st
+        }
+    }
+
+    // Binary search over strictly-increasing `byte_offset` entries.
+    machine has_instruction_offset(
+        instructions: @[GeneratedEntryInstruction],
+        target: i64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi && hi <= instructions.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: i64 = instructions[mid].byte_offset as i64;
+                transition cur == target {
+                    true -> true,
+                    _ -> {
+                        transition cur < target {
+                            true -> has_instruction_offset(instructions, target, mid + 1u64, hi),
+                            _ -> has_instruction_offset(instructions, target, lo, mid)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_branches(
+        instructions: @[GeneratedEntryInstruction],
+        i: u64
+    ) -> bool
+        requires i <= instructions.length
+        terminates?
+    {
+        transition i < instructions.length {
+            true -> {
+                let row: GeneratedEntryInstruction = instructions[i];
+                transition row.control_kind == GEN_CTRL_BRANCH || row.control_kind == GEN_CTRL_LOCAL_CALL {
+                    true -> {
+                        transition !has_instruction_offset(instructions, row.target_byte_offset, 0u64, instructions.length) {
+                            true -> false,
+                            _ -> check_branches(instructions, i + 1u64)
+                        }
+                    },
+                    _ -> check_branches(instructions, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// --- BoundaryEntryPlan canonicalization, validation, and identity ----------
+
+machine loc_sort_key(
+    loc: |voc|::ValueLocation
+) -> u32 {
+    transition loc.kind == |voc|::LOC_INDIRECT {
+        true -> 0u32,
+        _ -> loc.value_byte_offset
+    }
+}
+
+public machine canonicalize_locations_slice(
+    locs: @mutable [|voc|::ValueLocation]
+)
+    terminates?
+{
+    sort_outer(locs, 1u64)
+
+    machine done() {
+    }
+
+    machine sort_outer(
+        locs: @mutable [|voc|::ValueLocation],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < locs.length {
+            true -> {
+                let key: |voc|::ValueLocation = locs[i];
+                sort_insert(locs, key, loc_sort_key(key), i);
+                sort_outer(locs, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine sort_insert(
+        locs: @mutable [|voc|::ValueLocation],
+        key: |voc|::ValueLocation,
+        key_off: u32,
+        j: u64
+    )
+        requires j < locs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: |voc|::ValueLocation = locs[j - 1u64];
+                transition loc_sort_key(prev) > key_off {
+                    true -> {
+                        locs[j] = prev;
+                        sort_insert(locs, key, key_off, j - 1u64)
+                    },
+                    _ -> {
+                        locs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                locs[0u64] = key;
+            }
+        }
+    }
+}
+
+public machine canonicalize_callback_rows(
+    rows: @mutable [|pi|::CallbackMatRef]
+)
+    terminates?
+{
+    sort_outer(rows, 1u64)
+
+    machine done() {
+    }
+
+    machine sort_outer(
+        rows: @mutable [|pi|::CallbackMatRef],
+        i: u64
+    )
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let key: |pi|::CallbackMatRef = rows[i];
+                sort_insert(rows, key, i);
+                sort_outer(rows, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine sort_insert(
+        rows: @mutable [|pi|::CallbackMatRef],
+        key: |pi|::CallbackMatRef,
+        j: u64
+    )
+        requires j < rows.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: |pi|::CallbackMatRef = rows[j - 1u64];
+                transition prev.binder > key.binder {
+                    true -> {
+                        rows[j] = prev;
+                        sort_insert(rows, key, j - 1u64)
+                    },
+                    _ -> {
+                        rows[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                rows[0u64] = key;
+            }
+        }
+    }
+}
+
+public machine validate_boundary_state_plan(
+    policy: u8,
+    ordinary_clobbers: @[|na|::MachineRegister],
+    state: |voc|::StatePlan
+) -> u8
+    terminates?
+{
+    transition |voc|::policy_architecture(policy) != |voc|::regime_architecture(state.initial_regime) {
+        true -> BSTATE_ERR_ARCH_MISMATCH,
+        _ -> {
+            transition !|voc|::mstate_set_contains_all(state.interrupted_state, state.saved_state) {
+                true -> BSTATE_ERR_SAVED_NOT_INTERRUPTED,
+                _ -> {
+                    transition state.saved_state.bits != state.restored_state.bits {
+                        true -> BSTATE_ERR_SAVED_NE_RESTORED,
+                        _ -> {
+                            let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(state.permitted_transitive_use, state.interrupted_state);
+                            transition !|voc|::mstate_set_contains_all(state.saved_state, endangered) {
+                                true -> BSTATE_ERR_UNSAVED_PERMITTED_STATE,
+                                _ -> {
+                                    let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
+                                    transition !|voc|::mstate_set_contains_all(state.permitted_transitive_use, clob_st) {
+                                        true -> BSTATE_ERR_CLOBBERS_EXCEED_CEILING,
+                                        _ -> BSTATE_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ordinary_boundary_state_plan(
+    policy: u8,
+    ordinary_clobbers: @[|na|::MachineRegister]
+) -> |voc|::StatePlan
+    terminates?
+{
+    let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
+    let base_bits: u16 = |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
+    let perm: |voc|::MachineStateSet = |voc|::mstate_set_union(clob_st, |voc|::MachineStateSet { bits: base_bits });
+    let arch: u8 = |voc|::policy_architecture(policy);
+    let regime: |voc|::MachineRegime = match arch {
+        0u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 },
+        1u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
+        2u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM32_LINEAR, exception_level: 0u8 },
+        _ -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 }
+    };
+    |voc|::StatePlan {
+        initial_regime: regime,
+        interrupted_state: |voc|::mstate_set_empty(),
+        saved_state: |voc|::mstate_set_empty(),
+        restored_state: |voc|::mstate_set_empty(),
+        permitted_transitive_use: perm,
+        stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
+        preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+    }
+}
+
+public machine evaluate_ordinary_boundary_entry_plan(
+    policy: u8,
+    sig_params: @[|voc|::ValueShape],
+    has_sig_result: bool,
+    sig_result: |voc|::ValueShape,
+    params_out: @mutable [|pi|::PlacementRef],
+    locs_out: @mutable [|voc|::ValueLocation],
+    clobbers_out: @mutable [|na|::MachineRegister],
+    scratch_ranges: @mutable [|cpe|::ByteInterval],
+    scratch_stack: @mutable [|cpe|::ByteInterval]
+) -> BoundaryEntryResult
+    requires clobbers_out.length >= 42u64
+    terminates?
+{
+    let call: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        policy,
+        sig_params,
+        has_sig_result,
+        sig_result,
+        params_out,
+        locs_out,
+        clobbers_out,
+        scratch_ranges,
+        scratch_stack
+    );
+    transition call.error != |cpe|::PLAN_OK {
+        true ->
+            BoundaryEntryResult {
+                error: 1u8,
+                call_error: call.error,
+                callback_error: |cm|::CB_OK,
+                state_error: BSTATE_OK,
+                call: call,
+                state: empty_state_plan()
+            },
+        _ -> {
+            transition call.clobber_count <= clobbers_out.length {
+                true -> {
+                    let clobs: @[|na|::MachineRegister] = clobbers_out[0u64..call.clobber_count];
+                    let state: |voc|::StatePlan = ordinary_boundary_state_plan(call.policy, clobs);
+                    let serr: u8 = validate_boundary_state_plan(call.policy, clobs, state);
+                    let err: u8 = match serr == BSTATE_OK {
+                        true -> 0u8,
+                        _ -> 3u8
+                    };
+                    BoundaryEntryResult {
+                        error: err,
+                        call_error: |cpe|::PLAN_OK,
+                        callback_error: |cm|::CB_OK,
+                        state_error: serr,
+                        call: call,
+                        state: state
+                    }
+                },
+                _ ->
+                    BoundaryEntryResult {
+                        error: 1u8,
+                        call_error: |cpe|::PLAN_ERR_BUFFER_OVERFLOW,
+                        callback_error: |cm|::CB_OK,
+                        state_error: BSTATE_OK,
+                        call: call,
+                        state: empty_state_plan()
+                    }
+            }
+        }
+    }
+
+    machine empty_state_plan(
+    ) -> |voc|::StatePlan {
+        |voc|::StatePlan {
+            initial_regime: |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
+            interrupted_state: |voc|::mstate_set_empty(),
+            saved_state: |voc|::mstate_set_empty(),
+            restored_state: |voc|::mstate_set_empty(),
+            permitted_transitive_use: |voc|::mstate_set_empty(),
+            stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
+            preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+        }
+    }
+}
+
+public machine boundary_contract_report_fingerprint(
+    hasher: @mutable |pi|::PlanHasher,
+    call: |cpe|::CallPlanSummary,
+    state: |voc|::StatePlan,
+    params: @[|pi|::PlacementRef],
+    loc_pool: @[|voc|::ValueLocation],
+    ordinary_clobbers: @[|na|::MachineRegister],
+    callbacks: @[|pi|::CallbackMatRef],
+    slot_pool: @[u64]
+) -> u64
+    terminates?
+{
+    |pi|::ph_init(hasher);
+    |pi|::ph_call_plan(
+        hasher,
+        call.stack_alignment,
+        call.shadow_bytes,
+        call.entry_control,
+        params,
+        call.has_result,
+        call.result,
+        loc_pool,
+        ordinary_clobbers,
+        callbacks,
+        slot_pool
+    );
+    |pi|::ph_state_plan(hasher, state);
+    |pi|::ph_finish_compact(hasher)
+}
+
+public machine boundary_contract_commitment_digest(
+    hasher: @mutable |pi|::PlanHasher,
+    call: |cpe|::CallPlanSummary,
+    state: |voc|::StatePlan,
+    params: @[|pi|::PlacementRef],
+    loc_pool: @[|voc|::ValueLocation],
+    ordinary_clobbers: @[|na|::MachineRegister],
+    callbacks: @[|pi|::CallbackMatRef],
+    slot_pool: @[u64]
+) -> [u8; 32]
+    terminates?
+{
+    let dom: [u8; 30] = "omega.boundary-calling-plan.v3";
+    |pi|::ph_init_strong(hasher, @dom[..]);
+    |pi|::ph_call_plan(
+        hasher,
+        call.stack_alignment,
+        call.shadow_bytes,
+        call.entry_control,
+        params,
+        call.has_result,
+        call.result,
+        loc_pool,
+        ordinary_clobbers,
+        callbacks,
+        slot_pool
+    );
+    |pi|::ph_state_plan(hasher, state);
+    |pi|::ph_finish_strong(hasher)
+}

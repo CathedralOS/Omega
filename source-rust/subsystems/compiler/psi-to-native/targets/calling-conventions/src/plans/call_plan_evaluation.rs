@@ -28,55 +28,74 @@ pub fn evaluate_call_plan(
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
     validate_signature_shapes(policy, signature)?;
-    let runtime_signature = CallSignature {
-        parameters: signature
-            .parameters
-            .iter()
-            .copied()
-            .filter(|shape| shape.byte_size != 0 || borrowed_class(shape.class))
-            .collect(),
-        result: signature.result.filter(|shape| shape.byte_size != 0),
-    };
-    let mut plan = match policy {
-        CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(&runtime_signature)?,
-        CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(&runtime_signature)?,
-        CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
-            evaluate_aapcs64(policy, &runtime_signature)?
-        }
-        CallingPolicy::LinuxSyscallX86_64 => evaluate_linux_syscall_x86_64(&runtime_signature)?,
-        CallingPolicy::LinuxSyscallAarch64 => evaluate_linux_syscall_aarch64(&runtime_signature)?,
-        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core | CallingPolicy::WasmCanonicalAbi => {
-            evaluate_wasm_call(policy, &runtime_signature)?
-        }
-    };
-    let mut runtime_parameters = plan.parameters.into_iter();
-    plan.parameters = signature
+    let has_zst_param = signature
         .parameters
         .iter()
-        .copied()
-        .map(|shape| {
-            if shape.byte_size == 0 && !borrowed_class(shape.class) {
-                ValuePlacement {
-                    shape,
-                    locations: Vec::new(),
-                }
-            } else {
-                runtime_parameters
-                    .next()
-                    .expect("runtime call plan covers every nonempty parameter")
-            }
-        })
-        .collect();
-    debug_assert!(runtime_parameters.next().is_none());
-    if signature.result.is_some_and(|shape| shape.byte_size == 0) {
-        plan.result = Some(ValuePlacement {
-            shape: signature.result.expect("zero-sized result exists"),
-            locations: Vec::new(),
-        });
-    }
+        .any(|shape| shape.byte_size == 0 && !borrowed_class(shape.class));
+    let has_zst_result = signature.result.is_some_and(|shape| shape.byte_size == 0);
+    let mut plan = if !has_zst_param && !has_zst_result {
+        evaluate_policy_call_plan(policy, signature)?
+    } else {
+        let runtime_signature = CallSignature {
+            parameters: signature
+                .parameters
+                .iter()
+                .copied()
+                .filter(|shape| shape.byte_size != 0 || borrowed_class(shape.class))
+                .collect(),
+            result: signature.result.filter(|shape| shape.byte_size != 0),
+        };
+        let mut plan = evaluate_policy_call_plan(policy, &runtime_signature)?;
+        if has_zst_param {
+            let mut runtime_parameters = plan.parameters.into_iter();
+            plan.parameters = signature
+                .parameters
+                .iter()
+                .copied()
+                .map(|shape| {
+                    if shape.byte_size == 0 && !borrowed_class(shape.class) {
+                        ValuePlacement {
+                            shape,
+                            locations: Vec::new(),
+                        }
+                    } else {
+                        runtime_parameters
+                            .next()
+                            .expect("runtime call plan covers every nonempty parameter")
+                    }
+                })
+                .collect();
+            debug_assert!(runtime_parameters.next().is_none());
+        }
+        if has_zst_result {
+            plan.result = Some(ValuePlacement {
+                shape: signature.result.expect("zero-sized result exists"),
+                locations: Vec::new(),
+            });
+        }
+        plan
+    };
     plan.policy = policy;
     validate_call_plan(&plan, signature)?;
     Ok(plan)
+}
+
+fn evaluate_policy_call_plan(
+    policy: CallingPolicy,
+    signature: &CallSignature,
+) -> Result<CallPlan, PlanDiagnostic> {
+    match policy {
+        CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
+        CallingPolicy::SystemVAMD64 => evaluate_system_v_amd64(signature),
+        CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => {
+            evaluate_aapcs64(policy, signature)
+        }
+        CallingPolicy::LinuxSyscallX86_64 => evaluate_linux_syscall_x86_64(signature),
+        CallingPolicy::LinuxSyscallAarch64 => evaluate_linux_syscall_aarch64(signature),
+        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core | CallingPolicy::WasmCanonicalAbi => {
+            evaluate_wasm_call(policy, signature)
+        }
+    }
 }
 
 fn validate_signature_shapes(
@@ -184,6 +203,37 @@ pub(crate) fn validate_call_plan(
     Ok(())
 }
 
+struct OccupiedRegisters {
+    bits: u128,
+    overflow: Vec<MachineRegister>,
+}
+
+impl OccupiedRegisters {
+    const fn new() -> Self {
+        Self {
+            bits: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, register: MachineRegister) -> bool {
+        let (class, index) = register.wire_class_index();
+        if (1..=4).contains(&class) && index < 32 {
+            let bit = 1u128 << (u32::from(class - 1) * 32 + u32::from(index));
+            if (self.bits & bit) != 0 {
+                return false;
+            }
+            self.bits |= bit;
+            true
+        } else if self.overflow.contains(&register) {
+            false
+        } else {
+            self.overflow.push(register);
+            true
+        }
+    }
+}
+
 pub(crate) fn validate_call_plan_structure(
     plan: &CallPlan,
     signature: &CallSignature,
@@ -206,7 +256,7 @@ pub(crate) fn validate_call_plan_structure(
         ));
     }
     let architecture = plan.policy.architecture();
-    let mut occupied_registers = RegisterSet::default();
+    let mut occupied_registers = OccupiedRegisters::new();
     let mut occupied_stack_ranges = Vec::new();
     for (index, (placement, shape)) in plan
         .parameters
@@ -223,18 +273,11 @@ pub(crate) fn validate_call_plan_structure(
         for location in &placement.locations {
             match *location {
                 ValueLocation::Register { register, .. } => {
-                    if occupied_registers.contains(register) {
+                    if !occupied_registers.insert(register) {
                         return Err(PlanDiagnostic(format!(
                             "parameter {index} reuses a register occupied by another parameter"
                         )));
                     }
-                    occupied_registers = RegisterSet::new(
-                        occupied_registers
-                            .as_slice()
-                            .iter()
-                            .copied()
-                            .chain([register]),
-                    );
                 }
                 ValueLocation::Stack {
                     stack_byte_offset,
@@ -260,18 +303,11 @@ pub(crate) fn validate_call_plan_structure(
                 } => {
                     match pointer {
                         IndirectPointerLocation::Register(register) => {
-                            if occupied_registers.contains(register) {
+                            if !occupied_registers.insert(register) {
                                 return Err(PlanDiagnostic(format!(
                                     "parameter {index} reuses a register occupied by another parameter"
                                 )));
                             }
-                            occupied_registers = RegisterSet::new(
-                                occupied_registers
-                                    .as_slice()
-                                    .iter()
-                                    .copied()
-                                    .chain([register]),
-                            );
                         }
                         IndirectPointerLocation::Stack {
                             stack_byte_offset, ..
@@ -591,16 +627,26 @@ fn evaluate_system_v_amd64(signature: &CallSignature) -> Result<CallPlan, PlanDi
     Ok(plan)
 }
 
+const AAPCS64_INTEGER_REGISTERS: [MachineRegister; 8] = [
+    MachineRegister::Aarch64X(0),
+    MachineRegister::Aarch64X(1),
+    MachineRegister::Aarch64X(2),
+    MachineRegister::Aarch64X(3),
+    MachineRegister::Aarch64X(4),
+    MachineRegister::Aarch64X(5),
+    MachineRegister::Aarch64X(6),
+    MachineRegister::Aarch64X(7),
+];
+
 fn evaluate_aapcs64(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
     debug_assert!(policy.is_aapcs64());
-    let integer = (0..8).map(MachineRegister::Aarch64X).collect::<Vec<_>>();
     let mut plan = evaluate_split_bank_call(
         policy,
         signature,
-        &integer,
+        &AAPCS64_INTEGER_REGISTERS,
         8,
         MachineRegister::Aarch64V,
         NativeCallingConvention::Aapcs64.integer_result_registers(),
@@ -853,7 +899,9 @@ fn spill_integer_fragments(
 ) -> Result<(), PlanDiagnostic> {
     let first = align_up(*stack_offset, u32::from(shape.alignment.clamp(8, 16)))?;
     let end = stack_end(first, align_up(shape.byte_size, 8)?)?;
-    locations.extend((0..(shape.byte_size.div_ceil(8) as usize)).map(|fragment| {
+    let fragment_count = shape.byte_size.div_ceil(8) as usize;
+    locations.reserve(fragment_count);
+    locations.extend((0..fragment_count).map(|fragment| {
         let value_byte_offset = fragment * 8;
         ValueLocation::stack(
             first + value_byte_offset as u32,
@@ -977,11 +1025,10 @@ fn evaluate_linux_syscall_x86_64(signature: &CallSignature) -> Result<CallPlan, 
 }
 
 fn evaluate_linux_syscall_aarch64(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
-    let registers = (0..6).map(MachineRegister::Aarch64X).collect::<Vec<_>>();
     evaluate_syscall(
         CallingPolicy::LinuxSyscallAarch64,
         signature,
-        &registers,
+        &AAPCS64_INTEGER_REGISTERS[..6],
         MachineRegister::Aarch64X(8),
         MachineRegister::Aarch64X(0),
         CallingPolicy::LinuxSyscallAarch64.ordinary_clobbers(),
