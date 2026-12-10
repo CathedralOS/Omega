@@ -311,12 +311,16 @@ impl SlowCheckMonitor {
         knowledge: usize,
     ) -> MachineGuard {
         let Some(inner) = &self.inner else {
+            let now = Instant::now();
             return MachineGuard {
                 inner: None,
                 token: 0,
                 phase,
                 machine,
-                started: Instant::now(),
+                started: now,
+                subphase: "",
+                subphase_started: now,
+                subphase_ms: Vec::new(),
                 obligations,
                 knowledge,
             };
@@ -345,6 +349,9 @@ impl SlowCheckMonitor {
             phase,
             machine,
             started: now,
+            subphase: "",
+            subphase_started: now,
+            subphase_ms: Vec::new(),
             obligations,
             knowledge,
         }
@@ -388,6 +395,9 @@ pub(crate) struct MachineGuard {
     phase: &'static str,
     machine: MachineId,
     started: Instant,
+    subphase: &'static str,
+    subphase_started: Instant,
+    subphase_ms: Vec<(&'static str, u64)>,
     obligations: usize,
     knowledge: usize,
 }
@@ -399,6 +409,15 @@ impl MachineGuard {
         let Some(inner) = &self.inner else {
             return;
         };
+        let now = Instant::now();
+        if !self.subphase.is_empty() {
+            let ms = elapsed_ms(now.saturating_duration_since(self.subphase_started));
+            if ms > 0 {
+                self.subphase_ms.push((self.subphase, ms));
+            }
+        }
+        self.subphase = subphase;
+        self.subphase_started = now;
         if let Ok(mut state) = inner.state.lock()
             && let Some(slot) = state
                 .in_flight
@@ -434,12 +453,23 @@ impl Drop for MachineGuard {
             });
         }
         if elapsed >= inner.threshold {
+            if !self.subphase.is_empty() {
+                let last_ms = elapsed_ms(self.subphase_started.elapsed());
+                if last_ms > 0 {
+                    self.subphase_ms.push((self.subphase, last_ms));
+                }
+            }
             let label = inner.format_machine(self.machine);
             let stats = inner.format_stats(self.machine, self.obligations, self.knowledge);
+            let mut sub_buf = String::new();
+            for (name, sub_ms) in &self.subphase_ms {
+                use std::fmt::Write as _;
+                let _ = write!(sub_buf, " {name}={sub_ms}ms");
+            }
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(
                 stderr,
-                "[psi-06 slow] finished {ms} ms phase={} machine={label} {stats}",
+                "[psi-06 slow] finished {ms} ms phase={} machine={label} {stats}{sub_buf}",
                 self.phase
             );
             let _ = stderr.flush();

@@ -1364,6 +1364,9 @@ pub(crate) fn search_certificate_with_witnesses(
     diagnose: bool,
 ) -> Checked<CertificateEnvelope> {
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
+    if !diagnose {
+        prover = prover.with_speculative_join_budget();
+    }
     let proof = prover.prove(goal).map_err(|reason| {
         if !diagnose {
             return unproved(
