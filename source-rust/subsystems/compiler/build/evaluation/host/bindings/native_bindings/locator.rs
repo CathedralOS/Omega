@@ -2,7 +2,7 @@
 
 use semantic_vocabulary::{ForeignExportCandidate, ForeignLocatorCandidate, NativeBindingLocator};
 
-pub(super) trait NativeLocatorValue: Clone {
+pub(super) trait NativeLocatorValue: Sized {
     fn case(&self) -> Result<NativeLocatorCase<'_, Self>, String>;
     fn integer(&self) -> Result<i128, String>;
     fn bytes(&self, width: u64, label: &str) -> Result<Vec<u8>, String>;
@@ -184,11 +184,117 @@ fn exact_fields<Value: NativeLocatorValue, const N: usize>(
                 .to_owned(),
         );
     }
-    Ok(std::array::from_fn(|index| case.fields[index].1.clone()))
+    let mut fields = case.fields.into_iter();
+    Ok(std::array::from_fn(|_| {
+        fields.next().expect("checked field count").1
+    }))
 }
 
 fn require_unused_width(width: u64, label: &str) -> Result<(), String> {
     (width == 0)
         .then_some(())
         .ok_or_else(|| format!("{label} must be zero for this locator case"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    enum StubValue {
+        Case {
+            name: &'static str,
+            fields: Vec<(&'static str, StubValue)>,
+        },
+        Int(i128),
+        Bytes(Vec<u8>),
+    }
+
+    impl NativeLocatorValue for StubValue {
+        fn case(&self) -> Result<NativeLocatorCase<'_, Self>, String> {
+            match self {
+                Self::Case { name, fields } => Ok(NativeLocatorCase {
+                    name,
+                    fields: fields
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                *k,
+                                match v {
+                                    Self::Int(n) => Self::Int(*n),
+                                    Self::Bytes(b) => Self::Bytes(b.clone()),
+                                    Self::Case { name, fields } => Self::Case {
+                                        name,
+                                        fields: fields
+                                            .iter()
+                                            .map(|(fk, fv)| {
+                                                (
+                                                    *fk,
+                                                    match fv {
+                                                        Self::Int(n) => Self::Int(*n),
+                                                        Self::Bytes(b) => Self::Bytes(b.clone()),
+                                                        Self::Case { .. } => unreachable!(),
+                                                    },
+                                                )
+                                            })
+                                            .collect(),
+                                    },
+                                },
+                            )
+                        })
+                        .collect(),
+                }),
+                _ => Err("expected case".to_owned()),
+            }
+        }
+
+        fn integer(&self) -> Result<i128, String> {
+            match self {
+                Self::Int(n) => Ok(*n),
+                _ => Err("expected integer".to_owned()),
+            }
+        }
+
+        fn bytes(&self, width: u64, _label: &str) -> Result<Vec<u8>, String> {
+            match self {
+                Self::Bytes(b) if b.len() as u64 == width => Ok(b.clone()),
+                _ => Err("width mismatch".to_owned()),
+            }
+        }
+    }
+
+    #[test]
+    fn locator_decoders_enforce_widths_ordinals_nuls_and_utf8() {
+        let syscall = StubValue::Case {
+            name: "Syscall",
+            fields: vec![("number", StubValue::Int(60))],
+        };
+        assert_eq!(
+            decode_native_locator(syscall, [0, 0, 0]).unwrap(),
+            NativeBindingLocator::Syscall { number: 60 }
+        );
+
+        let bad_wasm = StubValue::Case {
+            name: "DllImport",
+            fields: vec![(
+                "import",
+                StubValue::Case {
+                    name: "WasmImport",
+                    fields: vec![
+                        ("module", StubValue::Bytes(vec![0xff, 0xfe])),
+                        ("name", StubValue::Bytes(b"exit".to_vec())),
+                    ],
+                },
+            )],
+        };
+        assert!(decode_native_locator(bad_wasm, [2, 4, 0]).is_err());
+
+        let nul_export = StubValue::Case {
+            name: "PeByName",
+            fields: vec![
+                ("export", StubValue::Bytes(b"exit".to_vec())),
+                ("section", StubValue::Bytes(b"a\0b".to_vec())),
+            ],
+        };
+        assert!(decode_foreign_export_locator(nul_export, [4, 0, 3]).is_err());
+    }
 }

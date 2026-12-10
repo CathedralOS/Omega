@@ -20,7 +20,8 @@ impl<'a> ValueRef<'a> {
                 "function table binding has no unique `{name}` member"
             ));
         };
-        let mut path = self.path.clone();
+        let mut path = Vec::with_capacity(self.path.len() + 1);
+        path.extend_from_slice(&self.path);
         path.push(Path::Field(field.id));
         Ok(Self {
             shape: &field.shape,
@@ -55,7 +56,7 @@ impl<'a> ValueRef<'a> {
                     value: TerminalScalarValue::Boolean(value),
                     stored_scalar: ScalarType::Boolean,
                 },
-            ) => Ok(value),
+            ) => Ok(*value),
             _ => Err(format!(
                 "function table description `{name}` is not a checked bool"
             )),

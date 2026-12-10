@@ -1,0 +1,246 @@
+// Strictly ordered structural snapshot lookup, contiguous fixed-byte array extraction,
+// and checked byte-budget accounting for native locator commitment.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/native_bindings.rs` 1:1.
+
+public const SNAP_OK: u8 = 0u8;
+public const SNAP_ERR_UNORDERED: u8 = 1u8;
+public const SNAP_ERR_MISSING_CELL: u8 = 2u8;
+public const SNAP_ERR_INVALID_BYTE: u8 = 3u8;
+public const SNAP_ERR_CAPACITY: u8 = 4u8;
+public const SNAP_ERR_OVERFLOW: u8 = 5u8;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SnapshotCell [copy] {
+    prefix_key: u64;
+    element_index: u64;
+    is_scalar_u8: bool;
+    scalar_value: u64;
+    byte_len: u64;
+}
+
+public data BudgetResult [copy] {
+    status: u8;
+    total_bytes: u64;
+}
+
+machine cell_less_than(
+    a: SnapshotCell,
+    b: SnapshotCell
+) -> bool {
+    match a.prefix_key < b.prefix_key {
+        true -> true,
+        false ->
+            match a.prefix_key == b.prefix_key {
+                true -> {
+                    a.element_index < b.element_index
+                },
+                false -> false
+            }
+    }
+}
+
+machine check_strictly_ordered_loop(
+    cells: @[SnapshotCell],
+    last: u64,
+    idx: u64
+) -> bool
+    requires last < cells.length
+    terminates?
+{
+    match idx < last {
+        true ->
+            match cell_less_than(cells[idx], cells[idx + 1u64]) {
+                true -> check_strictly_ordered_loop(cells, last, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine snapshot_is_strictly_ordered(
+    cells: @[SnapshotCell],
+    count: u64
+) -> bool
+    terminates?
+{
+    match count <= cells.length {
+        true ->
+            match count <= 1u64 {
+                true -> true,
+                false -> check_strictly_ordered_loop(cells, count - 1u64, 0u64)
+            },
+        false -> false
+    }
+}
+
+machine find_cell_bsearch(
+    cells: @[SnapshotCell],
+    lo: u64,
+    hi: u64,
+    prefix_key: u64,
+    element_index: u64
+) -> u64
+    requires hi <= cells.length
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: SnapshotCell = cells[mid];
+            match cur.prefix_key == prefix_key && cur.element_index == element_index {
+                true -> mid,
+                false -> {
+                    let target: SnapshotCell = SnapshotCell {
+                        prefix_key: prefix_key,
+                        element_index: element_index,
+                        is_scalar_u8: false,
+                        scalar_value: 0u64,
+                        byte_len: 0u64
+                    };
+                    match cell_less_than(cur, target) {
+                        true -> find_cell_bsearch(cells, mid + 1u64, hi, prefix_key, element_index),
+                        false -> find_cell_bsearch(cells, lo, mid, prefix_key, element_index)
+                    }
+                }
+            }
+        },
+        false -> U64_MAX
+    }
+}
+
+machine extract_contiguous_loop(
+    cells: @[SnapshotCell],
+    cell_count: u64,
+    prefix_key: u64,
+    start_pos: u64,
+    width: u64,
+    out_bytes: @mutable [u8],
+    idx: u64
+) -> u8
+    requires cell_count <= cells.length
+    requires start_pos < cell_count
+    requires width <= out_bytes.length
+    terminates?
+{
+    match idx < width {
+        true -> {
+            let rem: u64 = cell_count - start_pos;
+            let pos: u64 = match idx < rem {
+                true -> {
+                    let candidate_pos: u64 = start_pos + idx;
+                    let c: SnapshotCell = cells[candidate_pos];
+                    match c.prefix_key == prefix_key && c.element_index == idx {
+                        true -> candidate_pos,
+                        false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, idx)
+                    }
+                },
+                false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, idx)
+            };
+            match pos < cell_count {
+                true -> {
+                    let cell: SnapshotCell = cells[pos];
+                    match cell.is_scalar_u8 {
+                        true ->
+                            match cell.scalar_value <= 255u64 {
+                                true -> {
+                                    out_bytes[idx] = cell.scalar_value as u8;
+                                    extract_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, out_bytes, idx + 1u64)
+                                },
+                                false -> SNAP_ERR_INVALID_BYTE
+                            },
+                        false -> SNAP_ERR_INVALID_BYTE
+                    }
+                },
+                false -> SNAP_ERR_MISSING_CELL
+            }
+        },
+        false -> SNAP_OK
+    }
+}
+
+// Extract a fixed-width `u8` array with one binary search for index 0 followed by
+// sequential scanning over adjacent sorted snapshot cells (O(log N + W)).
+public machine extract_fixed_byte_array(
+    cells: @[SnapshotCell],
+    cell_count: u64,
+    prefix_key: u64,
+    width: u64,
+    out_bytes: @mutable [u8]
+) -> u8
+    terminates?
+{
+    match width == 0u64 {
+        true -> SNAP_OK,
+        false ->
+            match cell_count <= cells.length {
+                true ->
+                    match width <= out_bytes.length {
+                        true -> {
+                            let first: u64 = find_cell_bsearch(cells, 0u64, cell_count, prefix_key, 0u64);
+                            match first < cell_count {
+                                true -> extract_contiguous_loop(cells, cell_count, prefix_key, first, width, out_bytes, 0u64),
+                                false -> SNAP_ERR_MISSING_CELL
+                            }
+                        },
+                        false -> SNAP_ERR_CAPACITY
+                    },
+                false -> SNAP_ERR_CAPACITY
+            }
+    }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> BudgetResult {
+    match b > U64_MAX - a {
+        true -> BudgetResult { status: SNAP_ERR_OVERFLOW, total_bytes: 0u64 },
+        false -> BudgetResult { status: SNAP_OK, total_bytes: a + b }
+    }
+}
+
+public machine compute_widths_budget(
+    w0: u64,
+    w1: u64,
+    w2: u64
+) -> BudgetResult {
+    let s1: BudgetResult = checked_add_u64(w0, w1);
+    match s1.status == SNAP_OK {
+        true -> checked_add_u64(s1.total_bytes, w2),
+        false -> s1
+    }
+}
+
+machine sum_snapshot_bytes_loop(
+    cells: @[SnapshotCell],
+    count: u64,
+    idx: u64,
+    acc: u64
+) -> BudgetResult
+    requires count <= cells.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let next: BudgetResult = checked_add_u64(acc, cells[idx].byte_len);
+            match next.status == SNAP_OK {
+                true -> sum_snapshot_bytes_loop(cells, count, idx + 1u64, next.total_bytes),
+                false -> next
+            }
+        },
+        false -> BudgetResult { status: SNAP_OK, total_bytes: acc }
+    }
+}
+
+public machine compute_snapshot_byte_budget(
+    cells: @[SnapshotCell],
+    count: u64
+) -> BudgetResult
+    terminates?
+{
+    match count <= cells.length {
+        true -> sum_snapshot_bytes_loop(cells, count, 0u64, 0u64),
+        false -> BudgetResult { status: SNAP_ERR_CAPACITY, total_bytes: 0u64 }
+    }
+}

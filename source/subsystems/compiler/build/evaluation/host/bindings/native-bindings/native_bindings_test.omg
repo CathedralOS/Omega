@@ -1,0 +1,277 @@
+use locator_decoder.omg as ld;
+use snapshot_reader.omg as sr;
+
+public trait NativeBindingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail()
+    crashes? Trap
+{
+    crash Trap;
+}
+
+public machine test_import_and_export_locator_validation()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 24] = [
+        107u8,
+        101u8,
+        114u8,
+        110u8,
+        101u8,
+        108u8,
+        101u8,
+        120u8,
+        105u8,
+        116u8,
+        46u8,
+        116u8,
+        101u8,
+        120u8,
+        116u8,
+        98u8,
+        0u8,
+        100u8,
+        255u8,
+        254u8,
+        71u8,
+        76u8,
+        73u8,
+        66u8
+    ];
+    let sp_kernel: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 6u64 };
+    let sp_exit: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 6u64, len: 4u64 };
+    let sp_text: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 10u64, len: 5u64 };
+    let sp_nul: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 15u64, len: 3u64 };
+    let sp_bad_utf8: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 18u64, len: 2u64 };
+    let sp_ver: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 20u64, len: 4u64 };
+    let sp_empty: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 0u64 };
+
+    let sys_ok: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_SYSCALL,
+        0u8,
+        |ld|::LocatorWidths { w0: 0u64, w1: 0u64, w2: 0u64 },
+        false,
+        60u64,
+        @pool[..],
+        sp_empty,
+        sp_empty,
+        sp_empty
+    );
+    match sys_ok.status == |ld|::LOC_OK && sys_ok.syscall_number == 60u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let sys_bad_width: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_SYSCALL,
+        0u8,
+        |ld|::LocatorWidths { w0: 1u64, w1: 0u64, w2: 0u64 },
+        false,
+        60u64,
+        @pool[..],
+        sp_empty,
+        sp_empty,
+        sp_empty
+    );
+    match sys_bad_width.status == |ld|::LOC_ERR_NONZERO_UNUSED_WIDTH {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let ord_zero: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_DLL_IMPORT,
+        |ld|::IMPORT_PE_BY_ORDINAL,
+        |ld|::LocatorWidths { w0: 6u64, w1: 0u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_kernel,
+        sp_empty,
+        sp_empty
+    );
+    match ord_zero.status == |ld|::LOC_ERR_INVALID_ORDINAL {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let ord_ok: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_DLL_IMPORT,
+        |ld|::IMPORT_PE_BY_ORDINAL,
+        |ld|::LocatorWidths { w0: 6u64, w1: 0u64, w2: 0u64 },
+        false,
+        42u64,
+        @pool[..],
+        sp_kernel,
+        sp_empty,
+        sp_empty
+    );
+    match ord_ok.status == |ld|::LOC_OK && ord_ok.ordinal == 42u16 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let wasm_bad: |ld|::DecodedImportLocator = |ld|::decode_native_locator(
+        |ld|::BINDING_DLL_IMPORT,
+        |ld|::IMPORT_WASM_IMPORT,
+        |ld|::LocatorWidths { w0: 2u64, w1: 4u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_bad_utf8,
+        sp_exit,
+        sp_empty
+    );
+    match wasm_bad.status == |ld|::LOC_ERR_INVALID_UTF8 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let elf_exp: |ld|::DecodedExportLocator = |ld|::decode_foreign_export_locator(
+        |ld|::EXPORT_ELF_VERSIONED,
+        |ld|::LocatorWidths { w0: 4u64, w1: 4u64, w2: 5u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_exit,
+        sp_ver,
+        sp_text
+    );
+    match elf_exp.status == |ld|::LOC_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let nul_sec: |ld|::DecodedExportLocator = |ld|::decode_foreign_export_locator(
+        |ld|::EXPORT_PE_BY_NAME,
+        |ld|::LocatorWidths { w0: 4u64, w1: 0u64, w2: 3u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_exit,
+        sp_empty,
+        sp_nul
+    );
+    match nul_sec.status == |ld|::LOC_ERR_NUL_BYTE {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let wasm_exp_bad: |ld|::DecodedExportLocator = |ld|::decode_foreign_export_locator(
+        |ld|::EXPORT_WASM_EXPORT,
+        |ld|::LocatorWidths { w0: 2u64, w1: 0u64, w2: 0u64 },
+        false,
+        0u64,
+        @pool[..],
+        sp_bad_utf8,
+        sp_empty,
+        sp_empty
+    );
+    match wasm_exp_bad.status == |ld|::LOC_ERR_INVALID_UTF8 {
+        true -> {
+        },
+        false -> fail()
+    };
+}
+
+public machine test_snapshot_ordering_and_contiguous_extraction()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let cells: [|sr|::SnapshotCell; 6] = [
+        |sr|::SnapshotCell {
+            prefix_key: 1u64,
+            element_index: 0u64,
+            is_scalar_u8: true,
+            scalar_value: 79u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 2u64,
+            element_index: 0u64,
+            is_scalar_u8: true,
+            scalar_value: 101u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 2u64,
+            element_index: 1u64,
+            is_scalar_u8: true,
+            scalar_value: 120u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 2u64,
+            element_index: 2u64,
+            is_scalar_u8: true,
+            scalar_value: 105u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 2u64,
+            element_index: 3u64,
+            is_scalar_u8: true,
+            scalar_value: 116u64,
+            byte_len: 1u64
+        },
+        |sr|::SnapshotCell {
+            prefix_key: 3u64,
+            element_index: 0u64,
+            is_scalar_u8: false,
+            scalar_value: 0u64,
+            byte_len: 12u64
+        }
+    ];
+    match |sr|::snapshot_is_strictly_ordered(@cells[..], 6u64) {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable extracted: [u8; 4];
+    let st: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 2u64, 4u64, @mutable extracted[..]);
+    match st == |sr|::SNAP_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match extracted[0u64] == 101u8 && extracted[1u64] == 120u8 && extracted[2u64] == 105u8 && extracted[3u64] == 116u8 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let st_missing: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 99u64, 2u64, @mutable extracted[..]);
+    match st_missing == |sr|::SNAP_ERR_MISSING_CELL {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let bud: |sr|::BudgetResult = |sr|::compute_snapshot_byte_budget(@cells[..], 6u64);
+    match bud.status == |sr|::SNAP_OK && bud.total_bytes == 17u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let ovf: |sr|::BudgetResult = |sr|::compute_widths_budget(|sr|::U64_MAX, 1u64, 0u64);
+    match ovf.status == |sr|::SNAP_ERR_OVERFLOW {
+        true -> {
+        },
+        false -> fail()
+    };
+}

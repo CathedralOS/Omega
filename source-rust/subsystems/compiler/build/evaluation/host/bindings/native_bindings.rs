@@ -203,12 +203,40 @@ struct ValueRef<'value> {
     values: &'value [TerminalBoundaryStorageValue],
     path: Vec<Path>,
 }
-impl ValueRef<'_> {
-    fn observation(&self) -> Result<TerminalStorageContents, String> {
+impl<'value> ValueRef<'value> {
+    fn observation(&self) -> Result<&'value TerminalStorageContents, String> {
         self.values
             .binary_search_by(|value| value.path.as_slice().cmp(self.path.as_slice()))
-            .map(|index| self.values[index].contents.clone())
+            .map(|index| &self.values[index].contents)
             .map_err(|_| "native locator snapshot omitted an actual semantic cell".to_owned())
+    }
+
+    fn decode_integer_contents(
+        shape: &TerminalBuildValueShape,
+        contents: &TerminalStorageContents,
+    ) -> Result<i128, String> {
+        let TerminalBuildValueShape::Scalar(expected) = shape else {
+            return Err(
+                "internal compiler error: native locator expected its checked integer type".into(),
+            );
+        };
+        let TerminalStorageContents::Scalar {
+            value: TerminalScalarValue::Integer { scalar_type, value },
+            stored_scalar,
+        } = contents
+        else {
+            return Err("native locator field did not observe an integer".into());
+        };
+        if *expected != semantic_vocabulary::ScalarType::Integer(*scalar_type)
+            || *stored_scalar != *expected
+        {
+            return Err("native locator integer carrier drifted from its checked type".into());
+        }
+        match *value {
+            IntegerValue::Signed(value) => Ok(value),
+            IntegerValue::Unsigned(value) => i128::try_from(value)
+                .map_err(|_| "native locator integer exceeds its semantic carrier".into()),
+        }
     }
 }
 impl NativeLocatorValue for ValueRef<'_> {
@@ -217,7 +245,7 @@ impl NativeLocatorValue for ValueRef<'_> {
         let TerminalBuildValueShape::Sum { cases } = shape else {
             return Err("native locator expected its checked sum shape".into());
         };
-        let TerminalStorageContents::Case(selected) = self.observation()? else {
+        let TerminalStorageContents::Case(selected) = *self.observation()? else {
             return Err("native locator has no observed selected case".into());
         };
         let case = cases.iter().find(|case| case.id == selected).ok_or(
@@ -229,7 +257,8 @@ impl NativeLocatorValue for ValueRef<'_> {
                 .fields
                 .iter()
                 .map(|field| {
-                    let mut path = self.path.clone();
+                    let mut path = Vec::with_capacity(self.path.len() + 2);
+                    path.extend_from_slice(&self.path);
                     path.push(Path::Case(selected));
                     path.push(Path::Field(field.id));
                     (
@@ -245,28 +274,7 @@ impl NativeLocatorValue for ValueRef<'_> {
         })
     }
     fn integer(&self) -> Result<i128, String> {
-        let TerminalBuildValueShape::Scalar(expected) = self.shape else {
-            return Err(
-                "internal compiler error: native locator expected its checked integer type".into(),
-            );
-        };
-        let TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::Integer { scalar_type, value },
-            stored_scalar,
-        } = self.observation()?
-        else {
-            return Err("native locator field did not observe an integer".into());
-        };
-        if *expected != semantic_vocabulary::ScalarType::Integer(scalar_type)
-            || stored_scalar != *expected
-        {
-            return Err("native locator integer carrier drifted from its checked type".into());
-        }
-        match value {
-            IntegerValue::Signed(value) => Ok(value),
-            IntegerValue::Unsigned(value) => i128::try_from(value)
-                .map_err(|_| "native locator integer exceeds its semantic carrier".into()),
-        }
+        Self::decode_integer_contents(self.shape, self.observation()?)
     }
     fn bytes(&self, width: u64, label: &str) -> Result<Vec<u8>, String> {
         let TerminalBuildValueShape::Array { length, element } = self.shape else {
@@ -283,23 +291,85 @@ impl NativeLocatorValue for ValueRef<'_> {
         }
         let count =
             usize::try_from(width).map_err(|_| format!("{label} does not fit host storage"))?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(count)
             .map_err(|_| format!("{label} allocation was refused"))?;
-        let mut child = Self {
-            shape: element,
-            values: self.values,
-            path: self.path.clone(),
-        };
+        let prefix_len = self.path.len();
+        let mut probe_path = Vec::with_capacity(prefix_len + 1);
+        probe_path.extend_from_slice(&self.path);
+        probe_path.push(Path::FixedIndex(0));
+        let first_pos = self
+            .values
+            .binary_search_by(|value| value.path.as_slice().cmp(probe_path.as_slice()))
+            .map_err(|_| "native locator snapshot omitted an actual semantic cell".to_owned())?;
         for index in 0..width {
-            child.path.push(Path::FixedIndex(index));
-            let value = child.integer()?;
-            child.path.pop();
+            let offset = index as usize;
+            let contents = match self.values.get(first_pos + offset) {
+                Some(cell)
+                    if cell.path.len() == prefix_len + 1
+                        && cell.path[..prefix_len] == self.path[..]
+                        && cell.path[prefix_len] == Path::FixedIndex(index) =>
+                {
+                    &cell.contents
+                }
+                _ => {
+                    probe_path[prefix_len] = Path::FixedIndex(index);
+                    let pos = self
+                        .values
+                        .binary_search_by(|value| value.path.as_slice().cmp(probe_path.as_slice()))
+                        .map_err(|_| {
+                            "native locator snapshot omitted an actual semantic cell".to_owned()
+                        })?;
+                    &self.values[pos].contents
+                }
+            };
+            let value = Self::decode_integer_contents(element, contents)?;
             bytes.push(
                 u8::try_from(value).map_err(|_| format!("{label} contains a value outside u8"))?,
             );
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerType, ScalarType, StructuralFieldId};
+
+    #[test]
+    fn bytes_extracts_contiguous_u8_array_from_sorted_snapshot() {
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let scalar = ScalarType::Integer(u8_ty);
+        let field = StructuralFieldId::new(1).unwrap();
+        let shape = TerminalBuildValueShape::Array {
+            length: 4,
+            element: std::sync::Arc::new(TerminalBuildValueShape::Scalar(scalar)),
+        };
+        let payload = b"exit";
+        let values: Vec<_> = payload
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| TerminalBoundaryStorageValue {
+                path: vec![Path::Field(field), Path::FixedIndex(i as u64)],
+                contents: TerminalStorageContents::Scalar {
+                    value: TerminalScalarValue::Integer {
+                        scalar_type: u8_ty,
+                        value: IntegerValue::Unsigned(u128::from(b)),
+                    },
+                    stored_scalar: scalar,
+                },
+            })
+            .collect();
+        let value_ref = ValueRef {
+            shape: &shape,
+            values: &values,
+            path: vec![Path::Field(field)],
+        };
+        assert_eq!(value_ref.bytes(4, "symbol").unwrap(), b"exit");
     }
 }
