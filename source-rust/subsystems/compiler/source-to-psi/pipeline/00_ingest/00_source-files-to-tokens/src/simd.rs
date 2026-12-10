@@ -306,10 +306,8 @@ pub(crate) fn drain_clean_chunk_compact(
             let k2 = resolve(window, p2, w2, b3.wrapping_sub(b2));
             let k3 = resolve(window, p3, w3, b4.wrapping_sub(b3));
 
-            let k_packed = (k0 as u32)
-                | ((k1 as u32) << 8)
-                | ((k2 as u32) << 16)
-                | ((k3 as u32) << 24);
+            let k_packed =
+                (k0 as u32) | ((k1 as u32) << 8) | ((k2 as u32) << 16) | ((k3 as u32) << 24);
             std::ptr::write_unaligned(kp.cast::<u32>(), k_packed);
 
             *sp = chunk_start.wrapping_add(p0 as u32);
@@ -448,6 +446,7 @@ pub(crate) fn set_len_u64(out: &mut Vec<u64>, len: usize) {
 ///
 /// Uses a single `pmull` (`vmull_p64`) instruction on AArch64 with `aes` (all Apple Silicon) and
 /// `_mm_clmulepi64_si128` on x86-64 with `pclmulqdq`, with a 6-op branchless shift-XOR fallback.
+#[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
 #[inline(always)]
 pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
     #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
@@ -487,6 +486,7 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
 /// the previous chunk was an unescaped `'\\'`), returns a 64-bit mask where bit `i` is `1` iff
 /// byte `i` is escaped by an immediately preceding odd run of backslashes, and updates
 /// `prev_escaped` for the next chunk.
+#[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
 #[inline(always)]
 pub(crate) fn find_escaped(bs_mask: u64, prev_escaped: &mut u64) -> u64 {
     const EVEN_BITS: u64 = 0x5555_5555_5555_5555;
@@ -762,17 +762,17 @@ mod aarch64_impl {
     use super::{
         AMP_BITS, ASCII_CLASS_HI, ASCII_CLASS_LO, CLS_COLON, CLS_FLOAT_ADJ, CLS_FLOAT_PUNCT,
         CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, COMPACT_SHUFFLE_LUT, ChunkMasks, DIGIT_BITS,
-        FastScanState, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE,
-        MAYBE_MULTI_BITS, POPCNT_LUT, SIMPLE_PUNCT_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
-        find_escaped, prefix_xor_u64,
+        FastScanState, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, LO2_TABLE, MAYBE_MULTI_BITS,
+        POPCNT_LUT, SIMPLE_PUNCT_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS, find_escaped,
+        prefix_xor_u64,
     };
     use crate::{KEYWORD_HASH_TABLE, fast_multi_slot};
     use std::arch::aarch64::{
-        uint8x16_t, uint8x16x4_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32,
-        vextq_u8, vget_high_u16, vget_low_u16, vgetq_lane_u8, vgetq_lane_u64, vld1_u8, vld1q_u8,
-        vmaxvq_u8, vminq_s8, vminq_u8, vminvq_s8, vminvq_u8, vmovl_u8, vmovl_u16, vorrq_u8,
-        vpaddq_u8, vqtbl1q_u8, vqtbl4q_u8, vreinterpretq_s8_u8, vreinterpretq_u64_u8, vshrq_n_u8,
-        vst1q_u32, vsubq_u8, vtstq_u8,
+        uint8x16_t, uint8x16x4_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32, vextq_u8,
+        vget_high_u16, vget_low_u16, vgetq_lane_u8, vgetq_lane_u64, vld1_u8, vld1q_u8, vmaxvq_u8,
+        vminq_s8, vminq_u8, vminvq_s8, vminvq_u8, vmovl_u8, vmovl_u16, vorrq_u8, vpaddq_u8,
+        vqtbl1q_u8, vqtbl4q_u8, vreinterpretq_s8_u8, vreinterpretq_u64_u8, vshrq_n_u8, vst1q_u32,
+        vsubq_u8, vtstq_u8,
     };
 
     const BIT_MASK: [u8; 16] = [
@@ -1096,8 +1096,7 @@ mod aarch64_impl {
             let p = pm.trailing_zeros() as usize;
             let abs = chunk_start + p;
             // SAFETY: `p <= 62` so `abs + 1 < chunk_start + 64 <= len`.
-            let w16 =
-                unsafe { std::ptr::read_unaligned(bytes_ptr.add(abs).cast::<u16>()).to_le() };
+            let w16 = unsafe { std::ptr::read_unaligned(bytes_ptr.add(abs).cast::<u16>()).to_le() };
             let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
             let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
             if is_op2 {
@@ -1117,8 +1116,7 @@ mod aarch64_impl {
             } else if w16 == u16::from_le_bytes(*b"<<") {
                 starts &= !(1u64 << (p + 1));
                 pm &= !(1u64 << (p + 1));
-                if abs + 2 < len
-                    && matches!(unsafe { *bytes_ptr.add(abs + 2) }, b'%' | b'|' | b'!')
+                if abs + 2 < len && matches!(unsafe { *bytes_ptr.add(abs + 2) }, b'%' | b'|' | b'!')
                 {
                     if p + 2 < 64 {
                         starts &= !(1u64 << (p + 2));
@@ -1277,13 +1275,9 @@ mod aarch64_impl {
                         break;
                     }
                     starts |= mm_pair_end;
-                    let Some(fixed) = fixup_mm_pairs_fast(
-                        bytes_ptr,
-                        len,
-                        chunk_start,
-                        mm_pair_end >> 1,
-                        starts,
-                    ) else {
+                    let Some(fixed) =
+                        fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair_end >> 1, starts)
+                    else {
                         break;
                     };
                     starts = fixed;
@@ -1308,7 +1302,8 @@ mod aarch64_impl {
                         } else {
                             0
                         });
-                        let e0 = vandq_u8(s0, vceqq_u8(vorrq_u8(vextq_u8::<15>(prev_v, v0), v20), v_e));
+                        let e0 =
+                            vandq_u8(s0, vceqq_u8(vorrq_u8(vextq_u8::<15>(prev_v, v0), v20), v_e));
                         let e1 = vandq_u8(s1, vceqq_u8(vorrq_u8(vextq_u8::<15>(v0, v1), v20), v_e));
                         let e2 = vandq_u8(s2, vceqq_u8(vorrq_u8(vextq_u8::<15>(v1, v2), v20), v_e));
                         let e3 = vandq_u8(s3, vceqq_u8(vorrq_u8(vextq_u8::<15>(v2, v3), v20), v_e));
@@ -1561,13 +1556,22 @@ mod aarch64_impl {
                         }
                     }
 
-                    let p_ws = if (active & 1) != 0 { (prev_last & CLS_WS) as u64 } else { 0 };
+                    let p_ws = if (active & 1) != 0 {
+                        (prev_last & CLS_WS) as u64
+                    } else {
+                        0
+                    };
                     let p_id = if (active & 1) != 0 { p_id_raw } else { 0 };
-                    let p_col = if (active & 1) != 0 { ((prev_last & CLS_COLON) >> 2) as u64 } else { 0 };
+                    let p_col = if (active & 1) != 0 {
+                        ((prev_last & CLS_COLON) >> 2) as u64
+                    } else {
+                        0
+                    };
 
                     let ws_starts = ws & !((ws << 1) | p_ws);
                     let id_starts = id & !((id << 1) | p_id);
-                    let mut starts = ((ws_starts | id_starts | !(ws | id)) & active) | string_starts;
+                    let mut starts =
+                        ((ws_starts | id_starts | !(ws | id)) & active) | string_starts;
 
                     let col_merged_0 = p_col & (col & 1);
                     starts &= !col_merged_0;
@@ -1784,9 +1788,21 @@ mod aarch64_impl {
                         }
                     }
 
-                    let p_ws = if (active & 1) != 0 { (prev_last & CLS_WS) as u64 } else { 0 };
-                    let p_id = if (active & 1) != 0 { ((prev_last & CLS_IDENT) >> 1) as u64 } else { 0 };
-                    let p_col = if (active & 1) != 0 { ((prev_last & CLS_COLON) >> 2) as u64 } else { 0 };
+                    let p_ws = if (active & 1) != 0 {
+                        (prev_last & CLS_WS) as u64
+                    } else {
+                        0
+                    };
+                    let p_id = if (active & 1) != 0 {
+                        ((prev_last & CLS_IDENT) >> 1) as u64
+                    } else {
+                        0
+                    };
+                    let p_col = if (active & 1) != 0 {
+                        ((prev_last & CLS_COLON) >> 2) as u64
+                    } else {
+                        0
+                    };
 
                     let ws_starts = ws & !((ws << 1) | p_ws);
                     let id_starts = id & !((id << 1) | p_id);
@@ -2175,9 +2191,9 @@ mod x86_64_impl {
                     << sh;
             }
 
-            let has_digit =
-                _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(any_c, dig_bits), zero)) as u16
-                    != u16::MAX;
+            let has_digit = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(any_c, dig_bits), zero))
+                as u16
+                != u16::MAX;
 
             SolChunkMasks {
                 ws,
@@ -2207,15 +2223,13 @@ mod x86_64_impl {
     }
 
     #[target_feature(enable = "ssse3")]
-    unsafe fn compact_mask64_raw_ssse3(
-        mask: u64,
-        chunk_base: u32,
-        mut out: *mut u32,
-    ) -> usize {
+    unsafe fn compact_mask64_raw_ssse3(mask: u64, chunk_base: u32, mut out: *mut u32) -> usize {
         unsafe {
             let start = out;
-            let expand_lo = _mm_set_epi8(-1, -1, -1, 3, -1, -1, -1, 2, -1, -1, -1, 1, -1, -1, -1, 0);
-            let expand_hi = _mm_set_epi8(-1, -1, -1, 7, -1, -1, -1, 6, -1, -1, -1, 5, -1, -1, -1, 4);
+            let expand_lo =
+                _mm_set_epi8(-1, -1, -1, 3, -1, -1, -1, 2, -1, -1, -1, 1, -1, -1, -1, 0);
+            let expand_hi =
+                _mm_set_epi8(-1, -1, -1, 7, -1, -1, -1, 6, -1, -1, -1, 5, -1, -1, -1, 4);
             let mut base = _mm_set1_epi32(chunk_base as i32);
             let step = _mm_set1_epi32(8);
             let bytes = mask.to_le_bytes();
@@ -2508,8 +2522,9 @@ pub(crate) mod scalar_impl {
                 b'(' | b')' | b',' | b';' | b'{' | b'}' | b'[' | b']' | b'@' | b'$' | b'^'
                 | b'~' | b'?' | b'\\' | b'\'' => {}
                 b':' => colon |= bit,
-                b'&' | b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<'
-                | b'.' => maybe_multi |= bit,
+                b'&' | b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<' | b'.' => {
+                    maybe_multi |= bit
+                }
                 _ => has_complex = true,
             }
         }
@@ -2529,10 +2544,41 @@ pub(crate) mod scalar_impl {
         let mut mask = 0u64;
         for (i, &b) in chunk.iter().enumerate() {
             match b {
-                b' ' | b'\t' | b'\r' | b'\n' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_'
-                | b'(' | b')' | b',' | b';' | b'{' | b'}' | b'[' | b']' | b'@' | b'$' | b'^'
-                | b'~' | b'?' | b'\\' | b'\'' | b':' | b'&' | b'=' | b'!' | b'>' | b'|' | b'+'
-                | b'-' | b'*' | b'%' | b'<' | b'.' => {}
+                b' '
+                | b'\t'
+                | b'\r'
+                | b'\n'
+                | b'0'..=b'9'
+                | b'a'..=b'z'
+                | b'A'..=b'Z'
+                | b'_'
+                | b'('
+                | b')'
+                | b','
+                | b';'
+                | b'{'
+                | b'}'
+                | b'['
+                | b']'
+                | b'@'
+                | b'$'
+                | b'^'
+                | b'~'
+                | b'?'
+                | b'\\'
+                | b'\''
+                | b':'
+                | b'&'
+                | b'='
+                | b'!'
+                | b'>'
+                | b'|'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'%'
+                | b'<'
+                | b'.' => {}
                 _ => mask |= 1u64 << i,
             }
         }

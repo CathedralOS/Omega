@@ -1,0 +1,8 @@
+use simd_masks_test.omg as smtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_lexer_simd_masks" };
+    _ = builder.tests.group::<|smtest|::SimdMasksTests::run, |smtest|::with_simd_masks_fixture>();
+}
