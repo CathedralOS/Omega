@@ -115,7 +115,12 @@ impl InstantiatedFieldTypes {
     /// Field identities are module-wide. One construction stores only the fields
     /// whose types depend on its witnesses, in canonical identity order.
     pub fn from_fields(mut fields: Vec<(StructuralFieldId, StructuralFieldType)>) -> Option<Self> {
-        fields.sort_unstable_by_key(|(id, _)| *id);
+        if fields.len() <= 1 {
+            return Some(Self(fields.into_boxed_slice()));
+        }
+        if !fields.is_sorted_by_key(|(id, _)| *id) {
+            fields.sort_unstable_by_key(|(id, _)| *id);
+        }
         if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return None;
         }

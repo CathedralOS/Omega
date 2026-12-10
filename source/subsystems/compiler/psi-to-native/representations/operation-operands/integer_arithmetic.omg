@@ -1,0 +1,136 @@
+// Fixed-width integer arithmetic and shift operand policies and obligation invariants.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/integer_arithmetic.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+// IntegerOverflowPolicy.
+public const OVERFLOW_WRAPPING: u8 = 0u8;
+public const OVERFLOW_EXACT: u8 = 1u8;
+public const OVERFLOW_SATURATING: u8 = 2u8;
+
+// IntegerArithmeticOperator.
+public const OP_ADD: u8 = 0u8;
+public const OP_SUBTRACT: u8 = 1u8;
+public const OP_MULTIPLY: u8 = 2u8;
+public const OP_DIVIDE: u8 = 3u8;
+public const OP_REMAINDER: u8 = 4u8;
+
+// IntegerShiftPolicy.
+public const SHIFT_POLICY_WRAPPING: u8 = 0u8;
+public const SHIFT_POLICY_EXACT: u8 = 1u8;
+
+// IntegerShiftDirection.
+public const SHIFT_LEFT: u8 = 0u8;
+public const SHIFT_RIGHT: u8 = 1u8;
+
+public data IntegerArithmetic [copy] {
+    policy: u8;
+    operator: u8;
+    has_obligation: bool;
+    obligation: u64;
+}
+
+public data OptIntegerArithmetic [copy] {
+    some: bool;
+    value: IntegerArithmetic;
+}
+
+public data IntegerShiftPolicy [copy] {
+    kind: u8;
+    obligation: u64;
+}
+
+public machine operator_is_division(
+    operator: u8
+) -> bool {
+    operator == OP_DIVIDE || operator == OP_REMAINDER
+}
+
+public machine arithmetic_requires_obligation(
+    policy: u8,
+    operator: u8
+) -> bool {
+    policy == OVERFLOW_EXACT || operator_is_division(operator)
+}
+
+public machine integer_arithmetic_new(
+    policy: u8,
+    operator: u8,
+    has_obligation: bool,
+    obligation: u64
+) -> OptIntegerArithmetic {
+    let valid_policy: bool = policy <= OVERFLOW_SATURATING;
+    let valid_op: bool = operator <= OP_REMAINDER;
+    let obligation_matches: bool = arithmetic_requires_obligation(policy, operator) == has_obligation;
+    match valid_policy && valid_op && obligation_matches {
+        true ->
+            OptIntegerArithmetic {
+                some: true,
+                value: IntegerArithmetic {
+                    policy: policy,
+                    operator: operator,
+                    has_obligation: has_obligation,
+                    obligation: match has_obligation {
+                        true -> obligation,
+                        _ -> 0u64
+                    }
+                }
+            },
+        _ ->
+            OptIntegerArithmetic {
+                some: false,
+                value: IntegerArithmetic {
+                    policy: OVERFLOW_WRAPPING,
+                    operator: OP_ADD,
+                    has_obligation: false,
+                    obligation: 0u64
+                }
+            }
+    }
+}
+
+public machine integer_arithmetic_is(
+    arith: IntegerArithmetic,
+    policy: u8,
+    operator: u8
+) -> bool {
+    arith.policy == policy && arith.operator == operator
+}
+
+public machine integer_arithmetic_obligation(
+    arith: IntegerArithmetic
+) -> |cb|::OptU64 {
+    match arith.has_obligation {
+        true -> |cb|::OptU64 { some: true, value: arith.obligation },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine shift_policy_wrapping(
+) -> IntegerShiftPolicy {
+    IntegerShiftPolicy { kind: SHIFT_POLICY_WRAPPING, obligation: 0u64 }
+}
+
+public machine shift_policy_exact(
+    obligation: u64
+) -> IntegerShiftPolicy {
+    IntegerShiftPolicy { kind: SHIFT_POLICY_EXACT, obligation: obligation }
+}
+
+public machine shift_policy_obligation(
+    policy: IntegerShiftPolicy
+) -> |cb|::OptU64 {
+    match policy.kind == SHIFT_POLICY_EXACT {
+        true -> |cb|::OptU64 { some: true, value: policy.obligation },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine shift_policy_overflow(
+    policy: IntegerShiftPolicy
+) -> u8 {
+    match policy.kind == SHIFT_POLICY_EXACT {
+        true -> OVERFLOW_EXACT,
+        _ -> OVERFLOW_WRAPPING
+    }
+}

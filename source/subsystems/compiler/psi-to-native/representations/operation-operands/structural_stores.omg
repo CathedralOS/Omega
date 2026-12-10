@@ -1,0 +1,204 @@
+// Structural scalar store destinations and canonical witness-instantiated field tables.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/structural_stores.rs` 1:1.
+// StructuralCopyPath kinds.
+public const COPY_PATH_ORDINARY: u8 = 0u8;
+public const COPY_PATH_CASE: u8 = 1u8;
+
+// StructuralAccess kinds (matching Psi).
+public const STRUCT_ACCESS_OWNED: u8 = 0u8;
+public const STRUCT_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCT_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+// StructuralScalarStoreDestination kinds.
+public const STORE_DEST_PARAMETER: u8 = 0u8;
+public const STORE_DEST_OWNED_RESULT: u8 = 1u8;
+public const STORE_DEST_OWNED_BLOCK_PARAM: u8 = 2u8;
+
+public data StructuralStoreDestination [copy] {
+    kind: u8;
+    place: u64;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+    producer_or_block: u64;
+}
+
+public data InstantiatedFieldEntry [copy] {
+    field_id: u64;
+    field_type_kind: u8;
+    field_type_ref: u64;
+}
+
+public data OptInstantiatedField [copy] {
+    some: bool;
+    entry: InstantiatedFieldEntry;
+}
+
+public machine store_dest_borrowed_parameter(
+    dest: StructuralStoreDestination
+) -> bool {
+    dest.kind == STORE_DEST_PARAMETER && dest.access != STRUCT_ACCESS_OWNED
+}
+
+machine fields_are_sorted(
+    entries: @[InstantiatedFieldEntry],
+    i: u64
+) -> bool
+    requires i <= entries.length
+    terminates?
+{
+    match entries.length <= 1u64 {
+        true -> true,
+        _ -> check_loop(entries, i)
+    }
+
+    machine check_loop(
+        entries: @[InstantiatedFieldEntry],
+        idx: u64
+    ) -> bool
+        requires entries.length >= 2u64
+        requires idx <= entries.length
+        terminates?
+    {
+        transition idx < entries.length - 1u64 {
+            true ->
+                match entries[idx].field_id <= entries[idx + 1u64].field_id {
+                    true -> check_loop(entries, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine sort_fields_insertion(
+    entries: @mutable [InstantiatedFieldEntry],
+    i: u64
+)
+    requires i <= entries.length
+    terminates?
+{
+    transition i < entries.length {
+        true -> {
+            sift_down(entries, i);
+            sort_fields_insertion(entries, i + 1u64)
+        },
+        _ -> done()
+    }
+
+    machine sift_down(
+        entries: @mutable [InstantiatedFieldEntry],
+        j: u64
+    )
+        requires j < entries.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true ->
+                match entries[j - 1u64].field_id > entries[j].field_id {
+                    true -> {
+                        let tmp: InstantiatedFieldEntry = entries[j - 1u64];
+                        entries[j - 1u64] = entries[j];
+                        entries[j] = tmp;
+                        sift_down(entries, j - 1u64)
+                    },
+                    _ -> done()
+                },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine fields_strictly_increasing(
+    entries: @[InstantiatedFieldEntry],
+    i: u64
+) -> bool
+    requires i <= entries.length
+    terminates?
+{
+    match entries.length <= 1u64 {
+        true -> true,
+        _ -> scan_loop(entries, i)
+    }
+
+    machine scan_loop(
+        entries: @[InstantiatedFieldEntry],
+        idx: u64
+    ) -> bool
+        requires entries.length >= 2u64
+        requires idx <= entries.length
+        terminates?
+    {
+        transition idx < entries.length - 1u64 {
+            true ->
+                match entries[idx].field_id < entries[idx + 1u64].field_id {
+                    true -> scan_loop(entries, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `InstantiatedFieldTypes::from_fields`: sorts into canonical `field_id` order
+// (skipping sort when already sorted) and rejects duplicate `field_id`s.
+public machine instantiated_fields_canonicalize(
+    entries: @mutable [InstantiatedFieldEntry]
+) -> bool
+    terminates?
+{
+    match entries.length <= 1u64 {
+        true -> true,
+        _ -> {
+            match fields_are_sorted(entries, 0u64) {
+                true -> {
+                },
+                _ -> sort_fields_insertion(entries, 1u64)
+            };
+            fields_strictly_increasing(entries, 0u64)
+        }
+    }
+}
+
+// Mirrors `InstantiatedFieldTypes::get`: binary search over canonical `field_id`-sorted entries.
+public machine instantiated_fields_get(
+    entries: @[InstantiatedFieldEntry],
+    field_id: u64
+) -> OptInstantiatedField
+    terminates?
+{
+    search(entries, field_id, 0u64, entries.length)
+
+    machine search(
+        entries: @[InstantiatedFieldEntry],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptInstantiatedField
+        requires lo <= hi
+        requires hi <= entries.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let key: u64 = entries[mid].field_id;
+                match key == target {
+                    true -> OptInstantiatedField { some: true, entry: entries[mid] },
+                    _ ->
+                        match key < target {
+                            true -> search(entries, target, mid + 1u64, hi),
+                            _ -> search(entries, target, lo, mid)
+                        }
+                }
+            },
+            _ -> OptInstantiatedField {
+                    some: false,
+                    entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
+                }
+        }
+    }
+}

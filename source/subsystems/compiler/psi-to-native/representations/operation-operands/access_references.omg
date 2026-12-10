@@ -1,0 +1,113 @@
+// Backing storage interpreted by a native placed descriptor.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/access_references.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const BACKING_ORDINARY_RAM: u8 = 0u8;
+public const BACKING_RESIDENT: u8 = 1u8;
+public const BACKING_BORROWED_EXTENT: u8 = 2u8;
+
+public data AccessReferenceBacking [copy] {
+    kind: u8;
+    owner: u64;
+    schema: u64;
+    carrier: u64;
+    base_field: u64;
+    length_field: u64;
+    granted_domain: u64;
+    placement_commitment: [u8; 32];
+}
+
+public machine backing_ordinary_ram(
+    schema: u64,
+    carrier: u64,
+    placement_commitment: [u8; 32]
+) -> AccessReferenceBacking {
+    AccessReferenceBacking {
+        kind: BACKING_ORDINARY_RAM,
+        owner: schema,
+        schema: schema,
+        carrier: carrier,
+        base_field: 0u64,
+        length_field: 0u64,
+        granted_domain: 0u64,
+        placement_commitment: placement_commitment
+    }
+}
+
+public machine backing_resident(
+    owner: u64,
+    schema: u64,
+    carrier: u64,
+    base_field: u64,
+    length_field: u64,
+    placement_commitment: [u8; 32]
+) -> AccessReferenceBacking {
+    AccessReferenceBacking {
+        kind: BACKING_RESIDENT,
+        owner: owner,
+        schema: schema,
+        carrier: carrier,
+        base_field: base_field,
+        length_field: length_field,
+        granted_domain: 0u64,
+        placement_commitment: placement_commitment
+    }
+}
+
+public machine backing_borrowed_extent(
+    owner: u64,
+    schema: u64,
+    carrier: u64,
+    base_field: u64,
+    length_field: u64,
+    granted_domain: u64,
+    placement_commitment: [u8; 32]
+) -> AccessReferenceBacking {
+    AccessReferenceBacking {
+        kind: BACKING_BORROWED_EXTENT,
+        owner: owner,
+        schema: schema,
+        carrier: carrier,
+        base_field: base_field,
+        length_field: length_field,
+        granted_domain: granted_domain,
+        placement_commitment: placement_commitment
+    }
+}
+
+public machine backing_source_type(
+    b: AccessReferenceBacking
+) -> u64 {
+    match b.kind == BACKING_ORDINARY_RAM {
+        true -> b.schema,
+        _ -> b.owner
+    }
+}
+
+public machine backing_schema(
+    b: AccessReferenceBacking
+) -> u64 {
+    b.schema
+}
+
+public machine backing_carrier(
+    b: AccessReferenceBacking
+) -> u64 {
+    b.carrier
+}
+
+public machine backing_resident_base_field(
+    b: AccessReferenceBacking
+) -> |cb|::OptU64 {
+    match b.kind == BACKING_RESIDENT {
+        true -> |cb|::OptU64 { some: true, value: b.base_field },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine backing_derives_address_from_source(
+    b: AccessReferenceBacking
+) -> bool {
+    b.kind != BACKING_BORROWED_EXTENT
+}

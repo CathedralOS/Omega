@@ -81,8 +81,13 @@ impl IntegerArithmetic {
         self.operator
     }
 
-    pub fn is(self, policy: IntegerOverflowPolicy, operator: IntegerArithmeticOperator) -> bool {
-        self.policy == policy && self.operator == operator
+    #[inline]
+    pub const fn is(
+        self,
+        policy: IntegerOverflowPolicy,
+        operator: IntegerArithmeticOperator,
+    ) -> bool {
+        self.policy as u8 == policy as u8 && self.operator as u8 == operator as u8
     }
 
     pub const fn obligation(self) -> Option<ObligationId> {

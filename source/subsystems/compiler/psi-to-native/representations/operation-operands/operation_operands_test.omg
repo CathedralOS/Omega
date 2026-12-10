@@ -1,0 +1,176 @@
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use values.omg as val;
+use calls.omg;
+use integer_arithmetic.omg as ia;
+use structural_stores.omg as ss;
+use access_references.omg as ar;
+use access_lifecycles.omg as al;
+
+public trait OperationOperandsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_values_calls_and_integer_arithmetic()
+    satisfies OperationOperandsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Values & function result accessors.
+    let res_scalar: |val|::AbstractFunctionResult = |val|::func_result_scalar(|val|::AbstractResult {
+        value: 7u64,
+        scalar_type: |sc|::ScalarTypeDesc {
+            kind: |sc|::SCALAR_TYPE_BOOLEAN,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            int_bits: 0u16,
+            float_format: 0u8,
+            callable_contract_id: 0u64
+        }
+    });
+    require_true(|val|::func_result_get_scalar(res_scalar).some && |val|::func_result_get_scalar(res_scalar).value.value == 7u64);
+    require_true(!|val|::func_result_get_scalar(|val|::func_result_unit()).some);
+    require_true(|val|::func_result_is_structural(|val|::func_result_structural(11u64, 1u8)));
+
+    // Call target canonical bytes (Machine = 9B tag 0, Callable = 17B tag 2).
+    mutable buf: [u8; 20];
+    let tm: |calls|::AbstractCallTarget = |calls|::call_target_machine(258u64);
+    require_true(|calls|::call_target_machine_id(tm).some && |calls|::call_target_machine_id(tm).value == 258u64);
+    require_true(!|calls|::call_target_operand_type(tm).some);
+    let rm: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tm, @mutable buf[..]);
+    require_true(rm.ok && rm.len == 9u64 && buf[0u64] == 0u8 && buf[1u64] == 2u8 && buf[2u64] == 1u8);
+
+    let tc: |calls|::AbstractCallTarget = |calls|::call_target_callable(5u64, 99u64);
+    require_true(|calls|::call_target_selector(tc).some && |calls|::call_target_selector(tc).value == 5u64);
+    require_true(|calls|::call_target_operand_type(tc).some && |calls|::call_target_operand_type(tc).value.callable_contract_id == 99u64);
+    let rc: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tc, @mutable buf[..]);
+    require_true(rc.ok && rc.len == 17u64 && buf[0u64] == 2u8 && buf[1u64] == 5u8 && buf[9u64] == 99u8);
+
+    // IntegerArithmetic obligation invariants.
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, false, 0u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, true, 1u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, false, 0u64).some);
+    let ex_add: |ia|::OptIntegerArithmetic = |ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, true, 42u64);
+    require_true(ex_add.some && |ia|::integer_arithmetic_is(ex_add.value, |ia|::OVERFLOW_EXACT, |ia|::OP_ADD));
+    require_true(|ia|::integer_arithmetic_obligation(ex_add.value).some && |ia|::integer_arithmetic_obligation(ex_add.value).value == 42u64);
+    // Division/remainder always require an obligation under every overflow policy.
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, false, 0u64).some);
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, true, 7u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, false, 0u64).some);
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, true, 8u64).some);
+    require_true(|ia|::shift_policy_overflow(|ia|::shift_policy_exact(9u64)) == |ia|::OVERFLOW_EXACT);
+    require_true(!|ia|::shift_policy_obligation(|ia|::shift_policy_wrapping()).some);
+}
+
+public machine test_stores_references_and_lifecycles()
+    satisfies OperationOperandsTests::run
+    crashes? Trap
+    terminates?
+{
+    // InstantiatedFieldTypes canonicalization + binary search + duplicate rejection.
+    mutable fields: [|ss|::InstantiatedFieldEntry; 3] = [
+        |ss|::InstantiatedFieldEntry {
+            field_id: 30u64,
+            field_type_kind: 1u8,
+            field_type_ref: 300u64
+        },
+        |ss|::InstantiatedFieldEntry {
+            field_id: 10u64,
+            field_type_kind: 2u8,
+            field_type_ref: 100u64
+        },
+        |ss|::InstantiatedFieldEntry {
+            field_id: 20u64,
+            field_type_kind: 3u8,
+            field_type_ref: 200u64
+        }
+    ];
+    require_true(|ss|::instantiated_fields_canonicalize(@mutable fields[..]));
+    require_true(fields[0u64].field_id == 10u64 && fields[1u64].field_id == 20u64 && fields[2u64].field_id == 30u64);
+    let hit: |ss|::OptInstantiatedField = |ss|::instantiated_fields_get(@fields[..], 20u64);
+    require_true(hit.some && hit.entry.field_type_ref == 200u64);
+    require_true(!|ss|::instantiated_fields_get(@fields[..], 25u64).some);
+
+    mutable dup_fields: [|ss|::InstantiatedFieldEntry; 2] = [
+        |ss|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 1u8, field_type_ref: 1u64 },
+        |ss|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 2u8, field_type_ref: 2u64 }
+    ];
+    require_true(!|ss|::instantiated_fields_canonicalize(@mutable dup_fields[..]));
+
+    // AccessReferenceBacking invariants.
+    let commit: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let b_ram: |ar|::AccessReferenceBacking = |ar|::backing_ordinary_ram(10u64, 20u64, commit);
+    require_true(|ar|::backing_source_type(b_ram) == 10u64 && !|ar|::backing_resident_base_field(b_ram).some && |ar|::backing_derives_address_from_source(b_ram));
+    let b_res: |ar|::AccessReferenceBacking = |ar|::backing_resident(1u64, 10u64, 20u64, 55u64, 56u64, commit);
+    require_true(|ar|::backing_source_type(b_res) == 1u64 && |ar|::backing_resident_base_field(b_res).some && |ar|::backing_resident_base_field(b_res).value == 55u64);
+    let b_ext: |ar|::AccessReferenceBacking = |ar|::backing_borrowed_extent(2u64, 10u64, 20u64, 55u64, 56u64, 9u64, commit);
+    require_true(|ar|::backing_source_type(b_ext) == 2u64 && !|ar|::backing_derives_address_from_source(b_ext));
+
+    // AccessLifecycleOperands ownership role checks (mirrors Rust tests).
+    let a1: |al|::StructuralArgRef = |al|::StructuralArgRef {
+        place: 1u64,
+        access: |ss|::STRUCT_ACCESS_OWNED,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let a2: |al|::StructuralArgRef = |al|::StructuralArgRef {
+        place: 2u64,
+        access: |ss|::STRUCT_ACCESS_OWNED,
+        path_start: 1u64,
+        path_len: 1u64
+    };
+    let a3: |al|::StructuralArgRef = |al|::StructuralArgRef {
+        place: 3u64,
+        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        path_start: 2u64,
+        path_len: 1u64
+    };
+    let a4: |al|::StructuralArgRef = |al|::StructuralArgRef {
+        place: 4u64,
+        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        path_start: 3u64,
+        path_len: 0u64
+    };
+    let a_mut: |al|::StructuralArgRef = |al|::StructuralArgRef {
+        place: 1u64,
+        access: |ss|::STRUCT_ACCESS_MUTABLE_BORROW,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+
+    let reloc_args: [|al|::StructuralArgRef; 4] = [a1, a2, a3, a4];
+    let r_reloc: |al|::LifecycleParseResult = |al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_RELOCATE, @reloc_args[..]);
+    require_true(r_reloc.ok && r_reloc.operands.arg_count == 4u8 && |al|::access_lifecycle_arg_at(r_reloc.operands, 3u8).place == 4u64);
+    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_RELOCATE, @reloc_args[0u64..3u64]).ok);
+
+    let init_args: [|al|::StructuralArgRef; 3] = [a1, a2, a3];
+    let r_init: |al|::LifecycleParseResult = |al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_INITIALIZE, @init_args[..]);
+    require_true(r_init.ok && r_init.operands.arg_count == 3u8);
+    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_MOVE_OUT, @init_args[..]).ok);
+
+    let move_args: [|al|::StructuralArgRef; 2] = [a1, a3];
+    require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_MOVE_OUT, @move_args[..]).ok);
+    require_true(!|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @move_args[..]).ok);
+
+    let view_args_mut: [|al|::StructuralArgRef; 2] = [a_mut, a3];
+    require_true(|al|::access_lifecycle_from_arguments(|al|::LIFECYCLE_VIEW, @view_args_mut[..]).ok);
+}

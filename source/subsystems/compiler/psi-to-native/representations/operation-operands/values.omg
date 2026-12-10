@@ -1,0 +1,115 @@
+// Scalar parameter, result, and successor-binding identities shared by native program forms.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/values.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+public const FUNC_RESULT_UNIT: u8 = 0u8;
+public const FUNC_RESULT_SCALAR: u8 = 1u8;
+public const FUNC_RESULT_STRUCTURAL: u8 = 2u8;
+
+public const ASM_MAT_INTEGER_IMMEDIATE: u8 = 0u8;
+
+public data AbstractParameter [copy] {
+    value: u64;
+    scalar_type: |sc|::ScalarTypeDesc;
+}
+
+public data AbstractResult [copy] {
+    value: u64;
+    scalar_type: |sc|::ScalarTypeDesc;
+}
+
+public data OptAbstractResult [copy] {
+    some: bool;
+    value: AbstractResult;
+}
+
+public data AbstractFunctionResult [copy] {
+    kind: u8;
+    scalar: AbstractResult;
+    structural_type: u64;
+    structural_multiplicity: u8;
+}
+
+public data ValueBinding [copy] {
+    parameter: u64;
+    argument: u64;
+    scalar_type: |sc|::ScalarTypeDesc;
+}
+
+public data AssemblyRegisterMaterialization [copy] {
+    kind: u8;
+    immediate_bits: u64;
+    immediate_signed: bool;
+}
+
+public data AssemblyRegisterVersion [copy] {
+    edge: u64;
+    view: u32;
+    operation: u64;
+    value: u64;
+    materialization: AssemblyRegisterMaterialization;
+}
+
+public machine abstract_result_empty(
+) -> AbstractResult {
+    AbstractResult {
+        value: 0u64,
+        scalar_type: |sc|::ScalarTypeDesc {
+            kind: |sc|::SCALAR_TYPE_BOOLEAN,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            int_bits: 0u16,
+            float_format: 0u8,
+            callable_contract_id: 0u64
+        }
+    }
+}
+
+public machine func_result_unit(
+) -> AbstractFunctionResult {
+    AbstractFunctionResult {
+        kind: FUNC_RESULT_UNIT,
+        scalar: abstract_result_empty(),
+        structural_type: 0u64,
+        structural_multiplicity: 0u8
+    }
+}
+
+public machine func_result_scalar(
+    res: AbstractResult
+) -> AbstractFunctionResult {
+    AbstractFunctionResult {
+        kind: FUNC_RESULT_SCALAR,
+        scalar: res,
+        structural_type: 0u64,
+        structural_multiplicity: 0u8
+    }
+}
+
+public machine func_result_structural(
+    structural_type: u64,
+    multiplicity: u8
+) -> AbstractFunctionResult {
+    AbstractFunctionResult {
+        kind: FUNC_RESULT_STRUCTURAL,
+        scalar: abstract_result_empty(),
+        structural_type: structural_type,
+        structural_multiplicity: multiplicity
+    }
+}
+
+public machine func_result_get_scalar(
+    res: AbstractFunctionResult
+) -> OptAbstractResult {
+    match res.kind == FUNC_RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, value: res.scalar },
+        _ -> OptAbstractResult { some: false, value: abstract_result_empty() }
+    }
+}
+
+public machine func_result_is_structural(
+    res: AbstractFunctionResult
+) -> bool {
+    res.kind == FUNC_RESULT_STRUCTURAL
+}
