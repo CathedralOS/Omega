@@ -109,18 +109,19 @@ impl<'text> Tokens<'text> {
         self.remaining.is_empty()
     }
 
-    pub(in crate::encoding::recovery) fn quoted(&mut self) -> Result<&'text [u8], Error> {
+    pub(in crate::encoding::recovery) fn quoted(&mut self) -> Result<(&'text [u8], usize), Error> {
         self.whitespace();
         if self.remaining.first() != Some(&b'"') {
             return Err(Error::InvalidValue);
         }
         let source = &self.remaining[1..];
         let mut index = 0;
+        let mut decoded_len = 0;
         loop {
             match source.get(index).copied().ok_or(Error::UnexpectedEnd)? {
                 b'"' => {
                     self.remaining = &source[index + 1..];
-                    return Ok(&source[..index]);
+                    return Ok((&source[..index], decoded_len));
                 }
                 b'\\' => {
                     index += 1;
@@ -133,8 +134,12 @@ impl<'text> Tokens<'text> {
                         }
                         _ => return Err(Error::InvalidValue),
                     }
+                    decoded_len += 1;
                 }
-                0x20..=0x7e => index += 1,
+                0x20..=0x7e => {
+                    index += 1;
+                    decoded_len += 1;
+                }
                 _ => return Err(Error::InvalidValue),
             }
         }
@@ -320,8 +325,7 @@ impl Reader<'_> {
                 self.append(&value.to_le_bytes())
             }
             "string" | "bytes" | "fixed" => {
-                let encoded = self.tokens.quoted()?;
-                let length = decoded(encoded).count();
+                let (encoded, length) = self.tokens.quoted()?;
                 if length > self.limits.maximum_field_bytes {
                     return Err(Error::FieldTooLarge);
                 }
@@ -329,7 +333,11 @@ impl Reader<'_> {
                     self.append(&(length as u64).to_le_bytes())?;
                 }
                 self.reserve(length)?;
-                self.output.extend(decoded(encoded));
+                if length == encoded.len() {
+                    self.output.extend_from_slice(encoded);
+                } else {
+                    self.output.extend(decoded(encoded));
+                }
                 Ok(())
             }
             "digest" => {

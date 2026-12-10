@@ -139,7 +139,7 @@ impl PackageReviewNominalIdentity {
     }
 
     pub(crate) fn matches_callable_declaration(&self, callable: &str) -> bool {
-        let mut nominal = String::new();
+        let mut nominal = String::with_capacity(96 + self.path.len());
         self.write_qualified_path(&mut nominal).is_ok()
             && application_identity::type_identity::callable_belongs_to_declaration(
                 callable, &nominal,
@@ -155,7 +155,7 @@ impl PackageReviewNominalIdentity {
         let PackageReviewNominalOwner::Package(package) = self.owner else {
             return Err("closed native application has no exact package owner");
         };
-        let mut nominal = String::new();
+        let mut nominal = String::with_capacity(96 + self.path.len());
         self.write_qualified_path(&mut nominal)
             .map_err(|_| "closed native application cannot retain its nominal method")?;
         let path = application_identity::type_identity::encoding::callable_declaration_path(
@@ -175,14 +175,19 @@ impl PackageReviewNominalIdentity {
     }
 
     fn write_qualified_path(&self, writer: &mut impl Write) -> std::fmt::Result {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         writer.write_str("nominal(")?;
         match self.owner {
             PackageReviewNominalOwner::Package(package) => {
                 let digest = package.digest();
-                write!(writer, "package-owner({}:", digest.len())?;
-                for byte in digest {
-                    write!(writer, "{byte:02x}")?;
+                let mut hex = [0u8; 64];
+                for (index, &byte) in digest.iter().enumerate() {
+                    hex[index * 2] = HEX[(byte >> 4) as usize];
+                    hex[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
                 }
+                writer.write_str("package-owner(32:")?;
+                let hex_str = std::str::from_utf8(&hex).map_err(|_| std::fmt::Error)?;
+                writer.write_str(hex_str)?;
                 writer.write_char(')')?;
             }
             PackageReviewNominalOwner::ToolchainSource(_) => writer.write_str("toolchain-owner")?,
@@ -209,11 +214,19 @@ struct EscapingWriter<'writer, W>(&'writer mut W);
 
 impl<W: Write> Write for EscapingWriter<'_, W> {
     fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        for character in value.chars() {
-            if matches!(character, '\\' | '(' | ')' | ',') {
+        let mut chunk_start = 0usize;
+        for (index, byte) in value.bytes().enumerate() {
+            if matches!(byte, b'\\' | b'(' | b')' | b',') {
+                if chunk_start < index {
+                    self.0.write_str(&value[chunk_start..index])?;
+                }
                 self.0.write_char('\\')?;
+                self.0.write_char(byte as char)?;
+                chunk_start = index + 1;
             }
-            self.0.write_char(character)?;
+        }
+        if chunk_start < value.len() {
+            self.0.write_str(&value[chunk_start..])?;
         }
         Ok(())
     }

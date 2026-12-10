@@ -9,6 +9,7 @@ use baseline_validation.omg as bv;
 use provider_and_boundary_validation.omg as pbv;
 use calling_and_representation.omg as cr;
 use public_and_callable_validation.omg as pcv;
+use framing_and_operator_policy.omg as fop;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -1141,4 +1142,236 @@ public machine test_public_data_domains_and_trait_requirement_surface(
     mutable scratch: [u64; 8];
     assert_true(|pcv|::validate_trait_requirement_surface(req_ok, @pos_ok[..], @borrows[..], @path_hashes_ok[..], @mutable scratch[..]) == |pcv|::PUB_OK);
     assert_true(|pcv|::validate_trait_requirement_surface(req_ok, @pos_ok[..], @borrows[..], @path_hashes_dup[..], @mutable scratch[..]) == |pcv|::PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID);
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length != b.length {
+        true -> false,
+        false -> step(a, b, 0u64)
+    }
+
+    machine step(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> bool
+        requires x.length == y.length && i <= x.length
+        terminates by x.length - i
+    {
+        transition i < x.length {
+            false -> true,
+            true ->
+                match x[i] != y[i] {
+                    true -> false,
+                    false -> step(x, y, i + 1u64)
+                }
+        }
+    }
+}
+
+public machine test_policy_reader_and_quoted_text_framing(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    let limits: |fop|::PolicyRecoveryLimits = |fop|::PolicyRecoveryLimits {
+        maximum_bytes: 100u64,
+        maximum_field_bytes: 32u64,
+        maximum_sequence_elements: 4u64,
+        maximum_owned_bytes: 64u64,
+        maximum_depth: 2u64
+    };
+    let too_big: |fop|::ReaderInitResult = |fop|::policy_reader_init(101u64, limits);
+    assert_true(too_big.status == |fop|::REC_ERR_INPUT_TOO_LARGE);
+
+    let init_ok: |fop|::ReaderInitResult = |fop|::policy_reader_init(16u64, limits);
+    assert_true(init_ok.status == |fop|::REC_OK);
+    mutable reader: |fop|::PolicyReader = init_ok.reader;
+    // Trailing bytes before pos reaches len.
+    assert_true(|fop|::policy_reader_finish(reader) == |fop|::REC_ERR_TRAILING_BYTES);
+
+    // Charge valid sequence: 2 elements, 4 encoded bytes each (8 <= 16), 16 owned bytes each (32 <= 64).
+    assert_true(|fop|::policy_reader_charge_sequence(@mutable reader, 2u64, 4u64, 16u64) == |fop|::REC_OK);
+    // Element limit exceeded (remaining_elements == 2 < 3).
+    assert_true(|fop|::policy_reader_charge_sequence(@mutable reader, 3u64, 1u64, 1u64) == |fop|::REC_ERR_ELEMENT_LIMIT);
+    // Unexpected end (2 * 9 = 18 > 16 remaining bytes).
+    assert_true(|fop|::policy_reader_charge_sequence(@mutable reader, 2u64, 9u64, 1u64) == |fop|::REC_ERR_UNEXPECTED_END);
+    // Alloc limit exceeded (2 * 20 = 40 > 32 remaining owned bytes).
+    assert_true(|fop|::policy_reader_charge_sequence(@mutable reader, 2u64, 1u64, 20u64) == |fop|::REC_ERR_ALLOC_LIMIT);
+
+    // Nesting limit checks (max depth = 2, remaining_elements = 2).
+    assert_true(|fop|::policy_reader_leave_nested(@mutable reader) == |fop|::REC_ERR_INVALID_VALUE);
+    assert_true(|fop|::policy_reader_enter_nested(@mutable reader) == |fop|::REC_OK);
+    assert_true(|fop|::policy_reader_enter_nested(@mutable reader) == |fop|::REC_OK);
+    assert_true(|fop|::policy_reader_enter_nested(@mutable reader) == |fop|::REC_ERR_NESTING_LIMIT);
+    assert_true(|fop|::policy_reader_leave_nested(@mutable reader) == |fop|::REC_OK);
+    assert_true(|fop|::policy_reader_leave_nested(@mutable reader) == |fop|::REC_OK);
+
+    reader.pos = 16u64;
+    assert_true(|fop|::policy_reader_finish(reader) == |fop|::REC_OK);
+
+    // Quoted field single-pass scan & decode: `  "a\"b\\c\x2ad"`.
+    // Bytes: ' ', ' ', '"', 'a', '\', '"', 'b', '\', '\', 'c', '\', 'x', '2', 'a', 'd', '"'
+    let quoted_in: [u8; 16] = [
+        32u8,
+        32u8,
+        34u8,
+        97u8,
+        92u8,
+        34u8,
+        98u8,
+        92u8,
+        92u8,
+        99u8,
+        92u8,
+        120u8,
+        50u8,
+        97u8,
+        100u8,
+        34u8
+    ];
+    let qres: |fop|::QuotedScanResult = |fop|::scan_quoted_field(@quoted_in[..], 0u64);
+    assert_true(qres.status == |fop|::REC_OK && qres.content_start == 3u64 && qres.content_end == 15u64 && qres.decoded_len == 7u64 && qres.next_offset == 16u64);
+    mutable decoded_out: [u8; 16];
+    let dlen: u64 = |fop|::decode_quoted_field(@quoted_in[3..15], @mutable decoded_out[..]);
+    assert_true(dlen == 7u64);
+    // Expected decoded: a " b \ c * d  (0x2a == 42 == '*')
+    let expected_dec: [u8; 7] = [97u8, 34u8, 98u8, 92u8, 99u8, 42u8, 100u8];
+    assert_true(bytes_eq(@decoded_out[0..7], @expected_dec[..]));
+
+    // Plain unescaped quoted string: `"hello"` -> decoded_len == encoded len (5).
+    let plain_in: [u8; 7] = [34u8, 104u8, 101u8, 108u8, 108u8, 111u8, 34u8];
+    let pres: |fop|::QuotedScanResult = |fop|::scan_quoted_field(@plain_in[..], 0u64);
+    assert_true(pres.status == |fop|::REC_OK && pres.decoded_len == 5u64 && pres.content_start <= pres.content_end && pres.content_end - pres.content_start == 5u64);
+
+    // Invalid escape `\n` rejected.
+    let bad_esc: [u8; 4] = [34u8, 92u8, 110u8, 34u8];
+    assert_true(|fop|::scan_quoted_field(@bad_esc[..], 0u64).status == |fop|::REC_ERR_INVALID_VALUE);
+
+    // Invalid hex `\x2G` rejected.
+    let bad_hex: [u8; 6] = [34u8, 92u8, 120u8, 50u8, 71u8, 34u8];
+    assert_true(|fop|::scan_quoted_field(@bad_hex[..], 0u64).status == |fop|::REC_ERR_INVALID_VALUE);
+
+    // Unterminated quote rejected.
+    let unterm: [u8; 3] = [34u8, 97u8, 98u8];
+    assert_true(|fop|::scan_quoted_field(@unterm[..], 0u64).status == |fop|::REC_ERR_UNEXPECTED_END);
+}
+
+public machine test_operator_policy_named_callable_matching(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Mirrors `operator_policy.rs::tests`: FLOAT_ADD (toolchain owner) and CLOCK_SLEEP (package owner).
+    let float_add: @[u8] = "named-callable(path(nominal\\(toolchain-owner\\,path\\(Float::add\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(f64\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(f64\\)\\)\\)),result-dispatch())";
+    let float_add_params: @[u8] = "parameter(mutable(no),const(no),named(name(f64))),parameter(mutable(no),const(no),named(name(f64)))";
+    let clock_sleep: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:a0fc4b8bb77397bb6cba1ab5d7153b87d64b2536369880f681fe4c78c70d6144\\)\\,path\\(Clock::sleep\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u32\\)\\)\\)),result-dispatch())";
+    let clock_sleep_params: @[u8] = "parameter(mutable(no),const(no),named(name(u32)))";
+    let stdlib_digest: [u8; 32] = [
+        0xa0u8,
+        0xfcu8,
+        0x4bu8,
+        0x8bu8,
+        0xb7u8,
+        0x73u8,
+        0x97u8,
+        0xbbu8,
+        0x6cu8,
+        0xbau8,
+        0x1au8,
+        0xb5u8,
+        0xd7u8,
+        0x15u8,
+        0x3bu8,
+        0x87u8,
+        0xd6u8,
+        0x4bu8,
+        0x25u8,
+        0x36u8,
+        0x36u8,
+        0x98u8,
+        0x80u8,
+        0xf6u8,
+        0x81u8,
+        0xfeu8,
+        0x4cu8,
+        0x78u8,
+        0xc7u8,
+        0x0du8,
+        0x61u8,
+        0x44u8
+    ];
+    mutable other_digest: [u8; 32] = stdlib_digest;
+    other_digest[31] = 0x45u8;
+    let empty_digest: [u8; 0] = [];
+    let empty_str: @[u8] = "";
+
+    // Positive matches.
+    assert_true(|fop|::match_named_callable_coordinate(float_add, |fop|::OWNER_TOOLCHAIN, @empty_digest[..], "Float::add", float_add_params, empty_str));
+    assert_true(|fop|::match_named_callable_coordinate(clock_sleep, |fop|::OWNER_PACKAGE, @stdlib_digest[..], "Clock::sleep", clock_sleep_params, empty_str));
+
+    // Rejections on owner, digest, path, parameters, and result_dispatch.
+    assert_true(!|fop|::match_named_callable_coordinate(float_add, |fop|::OWNER_PACKAGE, @stdlib_digest[..], "Float::add", float_add_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(clock_sleep, |fop|::OWNER_TOOLCHAIN, @empty_digest[..], "Clock::sleep", clock_sleep_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(float_add, |fop|::OWNER_UNRESOLVED, @empty_digest[..], "Float::add", float_add_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(clock_sleep, |fop|::OWNER_PACKAGE, @other_digest[..], "Clock::sleep", clock_sleep_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(float_add, |fop|::OWNER_TOOLCHAIN, @empty_digest[..], "Float::subtract", float_add_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(float_add, |fop|::OWNER_TOOLCHAIN, @empty_digest[..], "Float::add", clock_sleep_params, empty_str));
+    assert_true(!|fop|::match_named_callable_coordinate(
+        float_add,
+        |fop|::OWNER_TOOLCHAIN,
+        @empty_digest[..],
+        "Float::add",
+        float_add_params,
+        "named(name(f64))"
+    ));
+
+    // Extract empty result-dispatch.
+    mutable out_buf: [u8; 64];
+    let ex_empty: |fop|::ExtractDispatchResult = |fop|::extract_named_callable_result_dispatch(
+        clock_sleep,
+        |fop|::OWNER_PACKAGE,
+        @stdlib_digest[..],
+        "Clock::sleep",
+        clock_sleep_params,
+        @mutable out_buf[..]
+    );
+    assert_true(ex_empty.ok && ex_empty.len == 0u64);
+
+    // Extract escaped result-dispatch `declared:alpha,declared:beta(1)`.
+    let clock_sleep_with_disp: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:a0fc4b8bb77397bb6cba1ab5d7153b87d64b2536369880f681fe4c78c70d6144\\)\\,path\\(Clock::sleep\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u32\\)\\)\\)),result-dispatch(declared:alpha\\,declared:beta\\(1\\)))";
+    let ex_disp: |fop|::ExtractDispatchResult = |fop|::extract_named_callable_result_dispatch(
+        clock_sleep_with_disp,
+        |fop|::OWNER_PACKAGE,
+        @stdlib_digest[..],
+        "Clock::sleep",
+        clock_sleep_params,
+        @mutable out_buf[..]
+    );
+    let expected_disp: @[u8] = "declared:alpha,declared:beta(1)";
+    assert_true(ex_disp.ok && ex_disp.len == expected_disp.length);
+    assert_true(bytes_eq(@out_buf[0..31], expected_disp));
+
+    // Unescaped comma in result-dispatch rejected.
+    let clock_sleep_bad: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:a0fc4b8bb77397bb6cba1ab5d7153b87d64b2536369880f681fe4c78c70d6144\\)\\,path\\(Clock::sleep\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u32\\)\\)\\)),result-dispatch(declared:a,b))";
+    let ex_bad: |fop|::ExtractDispatchResult = |fop|::extract_named_callable_result_dispatch(
+        clock_sleep_bad,
+        |fop|::OWNER_PACKAGE,
+        @stdlib_digest[..],
+        "Clock::sleep",
+        clock_sleep_params,
+        @mutable out_buf[..]
+    );
+    assert_true(!ex_bad.ok);
 }
