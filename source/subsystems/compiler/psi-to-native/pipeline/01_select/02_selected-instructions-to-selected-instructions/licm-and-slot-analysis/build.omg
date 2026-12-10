@@ -1,0 +1,8 @@
+use licm_and_slot_analysis_test.omg as lsatest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "licm_and_slot_analysis" };
+    _ = builder.tests.group::<|lsatest|::LicmAndSlotAnalysisTests::run>();
+}

@@ -1,0 +1,420 @@
+// Stage 02 LICM flat dominator bitsets, natural-loop discovery, register-pressure
+// headroom calculation, and storage-class load-hoist safety checks.
+// Mirrors: `selected_rewrites/vector_promotion/licm.rs`
+public data Headroom [copy] {
+    vec_headroom: u64;
+    gpr_headroom: u64;
+}
+
+// PtrRootKind codes:
+// 0 = External, 1 = ReadOnlyStatic, 2 = StructuralSharedBorrow,
+// 3 = StructuralOwned, 4 = LocalSlot
+public data LoadHoistQuery [copy] {
+    root_kind: u8;
+    base_off: u32;
+    byte_offset: u32;
+    load_width: u32;
+    slot_size: u64;
+    has_unknown_write: bool;
+    is_written: bool;
+    is_escaped: bool;
+}
+
+machine bit_mask_u64(
+    bit_pos: u64
+) -> u64
+    requires bit_pos < 64u64
+{
+    1u64 << bit_pos
+}
+
+public machine dominates_flat(
+    dom_bits: @[u64],
+    a: u64,
+    b: u64
+) -> bool {
+    match a < 64u64 && b < dom_bits.length {
+        false -> false,
+        true -> (dom_bits[b] & bit_mask_u64(a)) != 0u64
+    }
+}
+
+public machine compute_dominators_64(
+    num_blocks: u64,
+    entry_idx: u64,
+    pred_starts: @[u64],
+    pred_ends: @[u64],
+    preds: @[u64],
+    reachable: @[bool],
+    dom_bits: @mutable [u64]
+) -> u64
+    requires num_blocks <= 64u64
+    terminates?
+{
+    let all_mask: u64 = match num_blocks == 0u64 {
+        true -> 0u64,
+        false -> 18446744073709551615u64 >>(64u64 - num_blocks)
+    };
+    init(num_blocks, entry_idx, all_mask, dom_bits, 0u64);
+    fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64)
+
+    machine init(
+        num_blocks: u64,
+        entry_idx: u64,
+        all_mask: u64,
+        dom_bits: @mutable [u64],
+        b: u64
+    )
+        terminates?
+    {
+        transition b < num_blocks && b < dom_bits.length {
+            false -> {
+            },
+            true -> {
+                match b == entry_idx && entry_idx < 64u64 {
+                    true -> {
+                        dom_bits[b] = bit_mask_u64(entry_idx);
+                    },
+                    false -> {
+                        dom_bits[b] = all_mask;
+                    }
+                };
+                init(num_blocks, entry_idx, all_mask, dom_bits, b + 1u64)
+            }
+        }
+    }
+
+    machine intersect_preds(
+        preds: @[u64],
+        reachable: @[bool],
+        dom_bits: @[u64],
+        p_idx: u64,
+        p_end: u64,
+        has_first: bool,
+        acc: u64
+    ) -> u64
+        terminates?
+    {
+        transition p_idx < p_end && p_idx < preds.length {
+            false -> acc,
+            true -> {
+                let p: u64 = preds[p_idx];
+                let p_reach: bool = match p < reachable.length && p < dom_bits.length {
+                    true -> reachable[p],
+                    false -> false
+                };
+                match p_reach && p < dom_bits.length {
+                    false -> intersect_preds(preds, reachable, dom_bits, p_idx + 1u64, p_end, has_first, acc),
+                    true -> {
+                        let p_dom: u64 = dom_bits[p];
+                        let next_acc: u64 = match has_first {
+                            true -> acc & p_dom,
+                            false -> p_dom
+                        };
+                        intersect_preds(preds, reachable, dom_bits, p_idx + 1u64, p_end, true, next_acc)
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_reachable_pred(
+        preds: @[u64],
+        reachable: @[bool],
+        p_idx: u64,
+        p_end: u64
+    ) -> bool
+        terminates?
+    {
+        transition p_idx < p_end && p_idx < preds.length {
+            false -> false,
+            true -> {
+                let p: u64 = preds[p_idx];
+                let ok: bool = match p < reachable.length {
+                    true -> reachable[p],
+                    false -> false
+                };
+                match ok {
+                    true -> true,
+                    false -> has_reachable_pred(preds, reachable, p_idx + 1u64, p_end)
+                }
+            }
+        }
+    }
+
+    machine sweep(
+        num_blocks: u64,
+        entry_idx: u64,
+        pred_starts: @[u64],
+        pred_ends: @[u64],
+        preds: @[u64],
+        reachable: @[bool],
+        dom_bits: @mutable [u64],
+        b: u64,
+        changed: bool
+    ) -> bool
+        terminates?
+    {
+        transition b < num_blocks && b < dom_bits.length && b < pred_starts.length && b < pred_ends.length && b < 64u64 {
+            false -> changed,
+            true -> {
+                let b_reach: bool = match b < reachable.length {
+                    true -> reachable[b],
+                    false -> false
+                };
+                match b == entry_idx || !b_reach {
+                    true -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, b + 1u64, changed),
+                    false -> {
+                        let ps: u64 = pred_starts[b];
+                        let pe: u64 = pred_ends[b];
+                        match has_reachable_pred(preds, reachable, ps, pe) {
+                            false -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, b + 1u64, changed),
+                            true -> {
+                                let inter: u64 = intersect_preds(preds, reachable, @dom_bits[..], ps, pe, false, 0u64);
+                                let new_dom: u64 = inter | bit_mask_u64(b);
+                                let old_dom: u64 = dom_bits[b];
+                                match new_dom != old_dom {
+                                    true -> {
+                                        dom_bits[b] = new_dom;
+                                        sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, b + 1u64, true)
+                                    },
+                                    false -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, b + 1u64, changed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        num_blocks: u64,
+        entry_idx: u64,
+        pred_starts: @[u64],
+        pred_ends: @[u64],
+        preds: @[u64],
+        reachable: @[bool],
+        dom_bits: @mutable [u64],
+        iters: u64
+    ) -> u64
+        terminates?
+    {
+        transition iters < 65u64 {
+            false -> iters,
+            true -> {
+                let changed: bool = sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, false);
+                match changed {
+                    false -> iters + 1u64,
+                    true -> fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, iters + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine mark_natural_loop(
+    header: u64,
+    num_blocks: u64,
+    dom_bits: @[u64],
+    pred_starts: @[u64],
+    pred_ends: @[u64],
+    preds: @[u64],
+    in_loop: @mutable [bool]
+) -> u64
+    terminates?
+{
+    match header < num_blocks && header < in_loop.length && header < pred_starts.length && header < pred_ends.length {
+        false -> 0u64,
+        true -> {
+            let seeded: u64 = seed_backedges(header, dom_bits, preds, pred_starts[header], pred_ends[header], in_loop, 0u64);
+            match seeded == 0u64 {
+                true -> 0u64,
+                false -> {
+                    in_loop[header] = true;
+                    expand(header, num_blocks, pred_starts, pred_ends, preds, in_loop, 0u64);
+                    count_true(@in_loop[..], num_blocks, 0u64, 0u64)
+                }
+            }
+        }
+    }
+
+    machine seed_backedges(
+        header: u64,
+        dom_bits: @[u64],
+        preds: @[u64],
+        p_idx: u64,
+        p_end: u64,
+        in_loop: @mutable [bool],
+        found: u64
+    ) -> u64
+        terminates?
+    {
+        transition p_idx < p_end && p_idx < preds.length {
+            false -> found,
+            true -> {
+                let p: u64 = preds[p_idx];
+                match dominates_flat(dom_bits, header, p) && p < in_loop.length {
+                    true -> {
+                        in_loop[p] = true;
+                        let next_f: u64 = match found < in_loop.length {
+                            true -> found + 1u64,
+                            false -> found
+                        };
+                        seed_backedges(header, dom_bits, preds, p_idx + 1u64, p_end, in_loop, next_f)
+                    },
+                    false -> seed_backedges(header, dom_bits, preds, p_idx + 1u64, p_end, in_loop, found)
+                }
+            }
+        }
+    }
+
+    machine mark_preds(
+        preds: @[u64],
+        p_idx: u64,
+        p_end: u64,
+        in_loop: @mutable [bool],
+        added: bool
+    ) -> bool
+        terminates?
+    {
+        transition p_idx < p_end && p_idx < preds.length {
+            false -> added,
+            true -> {
+                let p: u64 = preds[p_idx];
+                match p < in_loop.length {
+                    false -> mark_preds(preds, p_idx + 1u64, p_end, in_loop, added),
+                    true ->
+                        match in_loop[p] {
+                            true -> mark_preds(preds, p_idx + 1u64, p_end, in_loop, added),
+                            false -> {
+                                in_loop[p] = true;
+                                mark_preds(preds, p_idx + 1u64, p_end, in_loop, true)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine expand_pass(
+        header: u64,
+        num_blocks: u64,
+        pred_starts: @[u64],
+        pred_ends: @[u64],
+        preds: @[u64],
+        in_loop: @mutable [bool],
+        b: u64,
+        changed: bool
+    ) -> bool
+        terminates?
+    {
+        transition b < num_blocks && b < in_loop.length && b < pred_starts.length && b < pred_ends.length {
+            false -> changed,
+            true ->
+                match b != header && in_loop[b] {
+                    false -> expand_pass(header, num_blocks, pred_starts, pred_ends, preds, in_loop, b + 1u64, changed),
+                    true -> {
+                        let added: bool = mark_preds(preds, pred_starts[b], pred_ends[b], in_loop, false);
+                        expand_pass(header, num_blocks, pred_starts, pred_ends, preds, in_loop, b + 1u64, changed || added)
+                    }
+                }
+        }
+    }
+
+    machine expand(
+        header: u64,
+        num_blocks: u64,
+        pred_starts: @[u64],
+        pred_ends: @[u64],
+        preds: @[u64],
+        in_loop: @mutable [bool],
+        step: u64
+    )
+        terminates?
+    {
+        transition step < num_blocks {
+            false -> {
+            },
+            true ->
+                match expand_pass(header, num_blocks, pred_starts, pred_ends, preds, in_loop, 0u64, false) {
+                    false -> {
+                    },
+                    true -> expand(header, num_blocks, pred_starts, pred_ends, preds, in_loop, step + 1u64)
+                }
+        }
+    }
+
+    machine count_true(
+        flags: @[bool],
+        num_blocks: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        terminates?
+    {
+        transition idx < num_blocks && idx < flags.length {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match flags[idx] && acc < flags.length {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_true(flags, num_blocks, idx + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a > b {
+        true -> a - b,
+        false -> 0u64
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine compute_hoist_headroom(
+    allocatable_vecs: u64,
+    peak_live_vecs: u64,
+    allocatable_gprs: u64,
+    peak_live_gprs: u64
+) -> Headroom {
+    let vec_avail: u64 = sat_sub_u64(sat_sub_u64(allocatable_vecs, 4u64), peak_live_vecs);
+    let vec_headroom: u64 = min_u64(vec_avail, 16u64);
+    let gpr_avail: u64 = sat_sub_u64(sat_sub_u64(allocatable_gprs, 6u64), peak_live_gprs);
+    let gpr_cap: u64 = match allocatable_gprs >= 24u64 {
+        true -> 8u64,
+        false -> 6u64
+    };
+    let gpr_headroom: u64 = min_u64(gpr_avail, gpr_cap);
+    Headroom { vec_headroom: vec_headroom, gpr_headroom: gpr_headroom }
+}
+
+public machine load_hoist_is_safe(
+    q: LoadHoistQuery
+) -> bool {
+    let total_off: u64 = (q.base_off as u64) + (q.byte_offset as u64);
+    match q.root_kind {
+        1u8 -> total_off <= 4294967295u64,
+        2u8 -> !q.has_unknown_write && !q.is_written && total_off <= 4294967295u64,
+        3u8 -> !q.has_unknown_write && !q.is_escaped && !q.is_written && total_off <= 4294967295u64,
+        4u8 -> {
+            let end: u64 = total_off + (q.load_width as u64);
+            !q.has_unknown_write && !q.is_escaped && !q.is_written && total_off <= 4294967295u64 && end <= q.slot_size
+        },
+        _ -> false
+    }
+}

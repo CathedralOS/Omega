@@ -146,20 +146,25 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
     let Some(structural) = function.structural.as_ref() else {
         return places;
     };
-    let types = &structural.structural_types;
-    let is_borrowed_descriptor_type = |ty_id| {
-        types.iter().any(|decl| {
-            decl.id == ty_id
-                && matches!(
-                    decl.shape,
-                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-                        | StructuralTypeShape::ElementView {
-                            access: Some(_),
-                            ..
-                        }
-                )
-        })
-    };
+    let mut borrowed_types = Vec::new();
+    for decl in &structural.structural_types {
+        if matches!(
+            decl.shape,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+                | StructuralTypeShape::ElementView {
+                    access: Some(_),
+                    ..
+                }
+        ) {
+            borrowed_types.push(decl.id);
+        }
+    }
+    if borrowed_types.is_empty() {
+        return places;
+    }
+    borrowed_types.sort_unstable();
+    borrowed_types.dedup();
+    let is_borrowed_descriptor_type = |ty_id| borrowed_types.binary_search(&ty_id).is_ok();
 
     for param in &structural.parameters {
         if is_borrowed_descriptor_type(param.semantic.structural_type) {
@@ -278,14 +283,9 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    let mut vreg_origins: StampMap<VirtualRegisterOrigin> =
-        StampMap::with_capacity(function.virtual_registers.len());
-    for r in &function.virtual_registers {
-        vreg_origins.insert(r.id.0, r.origin);
-    }
-
     let mut origins: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
     let mut param_root_vreg: Vec<(PlaceId, VirtualRegisterId, Option<usize>)> = Vec::new();
+    let mut abi_transport_zero_place: StampMap<PlaceId> = StampMap::new();
     for r in &function.virtual_registers {
         match r.origin {
             VirtualRegisterOrigin::StructuralParameter { place, .. } => {
@@ -298,6 +298,13 @@ pub(super) fn build_pointer_origins(
             }
             VirtualRegisterOrigin::EntryParameter { .. } => {
                 origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
+            }
+            VirtualRegisterOrigin::AbiTransport {
+                place,
+                byte_offset: 0,
+                ..
+            } => {
+                abi_transport_zero_place.insert(r.id.0, place);
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::BlockParameter { .. }
@@ -312,65 +319,79 @@ pub(super) fn build_pointer_origins(
 
     let mut incoming_addr_vregs = StampSet::new();
     let mut any_incoming_addr = false;
+    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            if let SelectedInstructionKind::ImageAddress {
-                reference: SelectedImageAddressReference::ByteLiteral { operation, place },
-            } = inst.kind
-                && !inst.operands.is_empty()
-            {
-                let dst = inst.operands[0].virtual_register;
-                if !is_multi_def(dst) {
-                    origins.insert(dst, (LicmPtrRoot::ReadOnlyStatic { operation, place }, 0));
-                }
-                continue;
-            }
-            if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
-                && !inst.operands.is_empty()
-            {
-                let dst = inst.operands[0].virtual_register;
-                if is_multi_def(dst) {
-                    continue;
-                }
-                match slot {
-                    FrameStorageSlotId::Local(s) => {
-                        origins.insert(dst, (LicmPtrRoot::Local(s), byte_offset));
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Single pass collects pointer roots and CopyI64/AddressOffset propagation edges.
+            match inst.kind {
+                SelectedInstructionKind::ImageAddress {
+                    reference: SelectedImageAddressReference::ByteLiteral { operation, place },
+                } if !inst.operands.is_empty() => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst) {
+                        origins.insert(dst, (LicmPtrRoot::ReadOnlyStatic { operation, place }, 0));
                     }
-                    FrameStorageSlotId::Incoming {
-                        parameter_index,
-                        abi_stack_byte_offset,
-                    } => {
-                        if byte_offset == 0 {
-                            incoming_addr_vregs.insert(dst.0);
-                            any_incoming_addr = true;
-                        }
-                        if let Some(VirtualRegisterOrigin::AbiTransport {
-                            place,
-                            byte_offset: 0,
-                            ..
-                        }) = vreg_origins.get(dst.0).copied()
-                            && stack_by_value_places.contains(&place)
-                            && let Some(access) = lookup_place_access(&param_access_by_place, place)
-                        {
-                            origins.insert(
-                                dst,
-                                (LicmPtrRoot::StructuralParam { place, access }, byte_offset),
-                            );
-                        } else {
-                            origins.insert(
-                                dst,
-                                (
-                                    LicmPtrRoot::Incoming {
-                                        parameter_index,
-                                        abi_stack_byte_offset,
-                                    },
-                                    byte_offset,
-                                ),
-                            );
-                        }
-                    }
-                    FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {}
                 }
+                SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                    if !inst.operands.is_empty() =>
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if is_multi_def(dst) {
+                        continue;
+                    }
+                    match slot {
+                        FrameStorageSlotId::Local(s) => {
+                            origins.insert(dst, (LicmPtrRoot::Local(s), byte_offset));
+                        }
+                        FrameStorageSlotId::Incoming {
+                            parameter_index,
+                            abi_stack_byte_offset,
+                        } => {
+                            if byte_offset == 0 {
+                                incoming_addr_vregs.insert(dst.0);
+                                any_incoming_addr = true;
+                            }
+                            if let Some(&place) = abi_transport_zero_place.get(dst.0)
+                                && stack_by_value_places.contains(&place)
+                                && let Some(access) =
+                                    lookup_place_access(&param_access_by_place, place)
+                            {
+                                origins.insert(
+                                    dst,
+                                    (LicmPtrRoot::StructuralParam { place, access }, byte_offset),
+                                );
+                            } else {
+                                origins.insert(
+                                    dst,
+                                    (
+                                        LicmPtrRoot::Incoming {
+                                            parameter_index,
+                                            abi_stack_byte_offset,
+                                        },
+                                        byte_offset,
+                                    ),
+                                );
+                            }
+                        }
+                        FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {}
+                    }
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        prop_edges.push((inst.operands[0].virtual_register, dst, 0));
+                    }
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        prop_edges.push((inst.operands[0].virtual_register, dst, byte_offset));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -384,11 +405,7 @@ pub(super) fn build_pointer_origins(
                 {
                     let dst = inst.operands[1].virtual_register;
                     if !is_multi_def(dst)
-                        && let Some(VirtualRegisterOrigin::AbiTransport {
-                            place,
-                            byte_offset: 0,
-                            ..
-                        }) = vreg_origins.get(dst.0).copied()
+                        && let Some(&place) = abi_transport_zero_place.get(dst.0)
                         && !stack_by_value_places.contains(&place)
                         && let Some(access) = lookup_place_access(&param_access_by_place, place)
                     {
@@ -404,33 +421,15 @@ pub(super) fn build_pointer_origins(
 
     for _ in 0..4 {
         let prev_len = origins.len();
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Pointer-origin propagation tracks only CopyI64 and AddressOffset.
-                match inst.kind {
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&orig) = origins.get(&inst.operands[0].virtual_register)
-                        {
-                            origins.insert(dst, orig);
-                        }
-                    }
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst)
-                            && let Some(&(root, off)) =
-                                origins.get(&inst.operands[0].virtual_register)
-                            && let Some(sum) = off.checked_add(byte_offset)
-                        {
-                            origins.insert(dst, (root, sum));
-                        }
-                    }
-                    _ => {}
+        for &(src, dst, byte_offset) in &prop_edges {
+            if byte_offset == 0 {
+                if let Some(&orig) = origins.get(&src) {
+                    origins.insert(dst, orig);
                 }
+            } else if let Some(&(root, off)) = origins.get(&src)
+                && let Some(sum) = off.checked_add(byte_offset)
+            {
+                origins.insert(dst, (root, sum));
             }
         }
         if origins.len() == prev_len {
@@ -700,14 +699,14 @@ fn bit_count(bits: &[u64]) -> usize {
 }
 
 /// Computes the peak number of simultaneously live `class_vregs` virtual registers
-/// across all instructions in `ordered` using dense bitsets.
+/// across all instructions in `ordered` using flat dense bitsets.
 #[allow(clippy::too_many_arguments)]
 fn compute_loop_peak_class_live(
     function: &SelectedFunction,
     header: usize,
     in_loop: &[bool],
     ordered: &[usize],
-    doms: &[Vec<u64>],
+    doms: &Dominators,
     succs: &[Vec<usize>],
     block_index_by_id: &StampMap<usize>,
     class_vreg_ordinal: &StampMap<usize>,
@@ -725,10 +724,11 @@ fn compute_loop_peak_class_live(
         block_to_local[b] = loc;
     }
 
-    // Track where each vreg in `class_vreg_ordinal` is defined so outside-loop temporaries
-    // (defined in exit/tail blocks that do not dominate the loop) are not spuriously
-    // marked live-out of the loop.
-    let mut vreg_def_blocks: Vec<Vec<usize>> = vec![Vec::new(); num_class_vregs];
+    // Track whether each vreg in `class_vreg_ordinal` has any explicit definition, and
+    // whether any definition is inside the loop or dominates `header`. Outside-loop
+    // temporaries defined only in exit/tail blocks are excluded from live-out.
+    let mut has_any_def = vec![false; num_class_vregs];
+    let mut has_loop_or_dom_def = vec![false; num_class_vregs];
     for r in &function.virtual_registers {
         let Some(&ord) = class_vreg_ordinal.get(r.id.0) else {
             continue;
@@ -736,10 +736,14 @@ fn compute_loop_peak_class_live(
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
             && let Some(&b_idx) = block_index_by_id.get(block.0)
         {
-            vreg_def_blocks[ord].push(b_idx);
+            has_any_def[ord] = true;
+            if in_loop[b_idx] || doms.dominates(b_idx, header) {
+                has_loop_or_dom_def[ord] = true;
+            }
         }
     }
     for (b_idx, block) in function.blocks.iter().enumerate() {
+        let block_dom_or_in_loop = in_loop[b_idx] || doms.dominates(b_idx, header);
         for inst in &block.instructions {
             for op in &inst.operands {
                 if matches!(
@@ -747,18 +751,17 @@ fn compute_loop_peak_class_live(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    vreg_def_blocks[ord].push(b_idx);
+                    has_any_def[ord] = true;
+                    if block_dom_or_in_loop {
+                        has_loop_or_dom_def[ord] = true;
+                    }
                 }
             }
         }
     }
     let may_be_live_out = |ord: usize| -> bool {
-        let defs = &vreg_def_blocks[ord];
         // Entry/structural parameters with no explicit block def are live from entry.
-        defs.is_empty()
-            || defs
-                .iter()
-                .any(|&db| in_loop[db] || dominates(doms, db, header))
+        !has_any_def[ord] || has_loop_or_dom_def[ord]
     };
 
     // Only blocks reachable after exiting the loop can keep values live-out of the loop.
@@ -824,32 +827,38 @@ fn compute_loop_peak_class_live(
         }
     }
 
-    let mut block_params = vec![vec![0u64; words]; local_count];
+    let table_words = local_count * words;
+    let mut block_params = vec![0u64; table_words];
     for r in &function.virtual_registers {
         if let Some(&ord) = class_vreg_ordinal.get(r.id.0)
             && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
             && let Some(&b_idx) = block_index_by_id.get(block.0)
             && block_to_local[b_idx] != usize::MAX
         {
-            bit_set(&mut block_params[block_to_local[b_idx]], ord);
+            let loc = block_to_local[b_idx];
+            bit_set(&mut block_params[loc * words..(loc + 1) * words], ord);
         }
     }
 
-    let mut use_sets = vec![vec![0u64; words]; local_count];
-    let mut def_sets = vec![vec![0u64; words]; local_count];
+    let mut use_sets = vec![0u64; table_words];
+    let mut def_sets = vec![0u64; table_words];
     let mut has_exit_live = vec![false; local_count];
-    let mut edge_out_uses = vec![vec![0u64; words]; local_count];
+    let mut edge_out_uses = vec![0u64; table_words];
 
     for (loc, &b) in ordered.iter().enumerate() {
         let block = &function.blocks[b];
-        def_sets[loc].copy_from_slice(&block_params[loc]);
+        let range = loc * words..(loc + 1) * words;
+        def_sets[range.clone()].copy_from_slice(&block_params[range.clone()]);
+        let def_row = &mut def_sets[range.clone()];
+        let use_row = &mut use_sets[range.clone()];
+        let edge_row = &mut edge_out_uses[range];
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
                     && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
-                    && !bit_test(&def_sets[loc], ord)
+                    && !bit_test(def_row, ord)
                 {
-                    bit_set(&mut use_sets[loc], ord);
+                    bit_set(use_row, ord);
                 }
             }
             for op in &inst.operands {
@@ -858,16 +867,16 @@ fn compute_loop_peak_class_live(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
                 {
-                    bit_set(&mut def_sets[loc], ord);
+                    bit_set(def_row, ord);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
                 && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
-                && !bit_test(&def_sets[loc], ord)
+                && !bit_test(def_row, ord)
             {
-                bit_set(&mut use_sets[loc], ord);
+                bit_set(use_row, ord);
             }
         }
         let mut has_outside_succ = false;
@@ -881,9 +890,9 @@ fn compute_loop_peak_class_live(
                 if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
                     && let Some(&ord) = class_vreg_ordinal.get(reg.0)
                 {
-                    bit_set(&mut edge_out_uses[loc], ord);
-                    if !bit_test(&def_sets[loc], ord) {
-                        bit_set(&mut use_sets[loc], ord);
+                    bit_set(edge_row, ord);
+                    if !bit_test(def_row, ord) {
+                        bit_set(use_row, ord);
                     }
                 }
             });
@@ -893,11 +902,11 @@ fn compute_loop_peak_class_live(
         }
     }
 
-    let mut live_in = vec![vec![0u64; words]; local_count];
-    let mut live_out = vec![vec![0u64; words]; local_count];
-    for loc in 0..local_count {
-        if has_exit_live[loc] {
-            live_out[loc].copy_from_slice(&used_outside_loop);
+    let mut live_in = vec![0u64; table_words];
+    let mut live_out = vec![0u64; table_words];
+    for (loc, &exit_live) in has_exit_live.iter().enumerate() {
+        if exit_live {
+            live_out[loc * words..(loc + 1) * words].copy_from_slice(&used_outside_loop);
         }
     }
 
@@ -917,26 +926,25 @@ fn compute_loop_peak_class_live(
                 if s_loc == usize::MAX {
                     continue;
                 }
-                let s_in = &live_in[s_loc];
-                let s_params = &block_params[s_loc];
+                let s_base = s_loc * words;
                 for w in 0..words {
-                    scratch_out[w] |= s_in[w] & !s_params[w];
+                    scratch_out[w] |= live_in[s_base + w] & !block_params[s_base + w];
                 }
             }
-            let edge_u = &edge_out_uses[loc];
+            let loc_base = loc * words;
             for w in 0..words {
-                scratch_out[w] |= edge_u[w];
+                scratch_out[w] |= edge_out_uses[loc_base + w];
             }
 
-            let uses = &use_sets[loc];
-            let defs = &def_sets[loc];
             for w in 0..words {
-                scratch_in[w] = uses[w] | (scratch_out[w] & !defs[w]);
+                scratch_in[w] = use_sets[loc_base + w] | (scratch_out[w] & !def_sets[loc_base + w]);
             }
 
-            if scratch_out != live_out[loc] || scratch_in != live_in[loc] {
-                live_out[loc].copy_from_slice(&scratch_out);
-                live_in[loc].copy_from_slice(&scratch_in);
+            let out_row = &mut live_out[loc_base..loc_base + words];
+            let in_row = &mut live_in[loc_base..loc_base + words];
+            if scratch_out.as_slice() != out_row || scratch_in.as_slice() != in_row {
+                out_row.copy_from_slice(&scratch_out);
+                in_row.copy_from_slice(&scratch_in);
                 changed = true;
             }
         }
@@ -949,7 +957,7 @@ fn compute_loop_peak_class_live(
     let mut live = vec![0u64; words];
     for (loc, &b) in ordered.iter().enumerate() {
         let block = &function.blocks[b];
-        live.copy_from_slice(&live_out[loc]);
+        live.copy_from_slice(&live_out[loc * words..(loc + 1) * words]);
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
                 && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
@@ -987,13 +995,26 @@ fn compute_loop_peak_class_live(
     peak
 }
 
-/// Computes block dominator bitsets (`doms[b]` has bit `d` set iff `d` dominates `b`).
+/// Flat contiguous block dominator bitsets (`bit a` in row `b` is set iff `a` dominates `b`).
+struct Dominators {
+    words: usize,
+    bits: Vec<u64>,
+}
+
+impl Dominators {
+    #[inline]
+    fn dominates(&self, a: usize, b: usize) -> bool {
+        (self.bits[b * self.words + a / 64] & (1u64 << (a % 64))) != 0
+    }
+}
+
+/// Computes block dominator bitsets in a single flat contiguous buffer.
 fn compute_dominators(
     num_blocks: usize,
     entry_idx: usize,
     preds: &[Vec<usize>],
     succs: &[Vec<usize>],
-) -> Vec<Vec<u64>> {
+) -> Dominators {
     let words = num_blocks.div_ceil(64);
     let all_ones_tail = if num_blocks.is_multiple_of(64) {
         u64::MAX
@@ -1023,42 +1044,47 @@ fn compute_dominators(
     }
     rpo.reverse();
 
-    let mut doms: Vec<Vec<u64>> = (0..num_blocks)
-        .map(|b| {
+    let mut bits = vec![u64::MAX; num_blocks * words];
+    if words > 0 {
+        for b in 0..num_blocks {
             if b == entry_idx {
-                let mut v = vec![0u64; words];
-                v[entry_idx / 64] |= 1u64 << (entry_idx % 64);
-                v
+                bits[b * words..(b + 1) * words].fill(0);
+                bits[b * words + entry_idx / 64] = 1u64 << (entry_idx % 64);
             } else {
-                let mut v = vec![u64::MAX; words];
-                if let Some(last) = v.last_mut() {
-                    *last = all_ones_tail;
-                }
-                v
+                bits[(b + 1) * words - 1] = all_ones_tail;
             }
-        })
-        .collect();
+        }
+    }
 
+    let mut new_dom = vec![0u64; words];
     loop {
         let mut changed = false;
         for &b in &rpo {
             if b == entry_idx {
                 continue;
             }
-            let reachable_preds: Vec<usize> =
-                preds[b].iter().copied().filter(|&p| visited[p]).collect();
-            if reachable_preds.is_empty() {
-                continue;
-            }
-            let mut new_dom = doms[reachable_preds[0]].clone();
-            for &p in &reachable_preds[1..] {
-                for (w, &pw) in new_dom.iter_mut().zip(&doms[p]) {
-                    *w &= pw;
+            let mut first = true;
+            for &p in &preds[b] {
+                if !visited[p] {
+                    continue;
+                }
+                let p_row = &bits[p * words..(p + 1) * words];
+                if first {
+                    new_dom.copy_from_slice(p_row);
+                    first = false;
+                } else {
+                    for (w, &pw) in new_dom.iter_mut().zip(p_row) {
+                        *w &= pw;
+                    }
                 }
             }
+            if first {
+                continue;
+            }
             new_dom[b / 64] |= 1u64 << (b % 64);
-            if new_dom != doms[b] {
-                doms[b] = new_dom;
+            let b_row = &mut bits[b * words..(b + 1) * words];
+            if new_dom.as_slice() != b_row {
+                b_row.copy_from_slice(&new_dom);
                 changed = true;
             }
         }
@@ -1066,12 +1092,12 @@ fn compute_dominators(
             break;
         }
     }
-    doms
+    Dominators { words, bits }
 }
 
 #[inline]
-fn dominates(doms: &[Vec<u64>], a: usize, b: usize) -> bool {
-    (doms[b][a / 64] & (1u64 << (a % 64))) != 0
+fn dominates(doms: &Dominators, a: usize, b: usize) -> bool {
+    doms.dominates(a, b)
 }
 
 /// Stage 06 Loop-Invariant Code Motion (LICM):
@@ -1346,16 +1372,22 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        // Build loop-local pointer origin map incorporating invariant header params.
-        let mut loop_ptr_origins = ptr_info.origins.clone();
-        if !invariant_header_param_list.is_empty() {
+        // Build loop-local pointer origin map only when pass-through header params exist;
+        // otherwise borrow the function-wide map directly without cloning.
+        let owned_loop_ptr_origins;
+        let loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)> = if invariant_header_param_list
+            .is_empty()
+        {
+            &ptr_info.origins
+        } else {
+            let mut map = ptr_info.origins.clone();
             for &(param, outside) in &invariant_header_param_list {
                 if let Some(&orig) = ptr_info.origins.get(&outside) {
-                    loop_ptr_origins.insert(param, orig);
+                    map.insert(param, orig);
                 }
             }
             for _ in 0..3 {
-                let prev = loop_ptr_origins.len();
+                let prev = map.len();
                 for &b in &ordered_blocks {
                     for inst in &function.blocks[b].instructions {
                         #[allow(clippy::wildcard_enum_match_arm)]
@@ -1364,10 +1396,9 @@ pub(super) fn hoist_loop_invariants(
                             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                                 let dst = inst.operands[1].virtual_register;
                                 if !is_multi_def(dst)
-                                    && let Some(&orig) =
-                                        loop_ptr_origins.get(&inst.operands[0].virtual_register)
+                                    && let Some(&orig) = map.get(&inst.operands[0].virtual_register)
                                 {
-                                    loop_ptr_origins.insert(dst, orig);
+                                    map.insert(dst, orig);
                                 }
                             }
                             SelectedInstructionKind::AddressOffset { byte_offset }
@@ -1376,23 +1407,25 @@ pub(super) fn hoist_loop_invariants(
                                 let dst = inst.operands[1].virtual_register;
                                 if !is_multi_def(dst)
                                     && let Some(&(root, off)) =
-                                        loop_ptr_origins.get(&inst.operands[0].virtual_register)
+                                        map.get(&inst.operands[0].virtual_register)
                                     && let Some(sum) = off.checked_add(byte_offset)
                                 {
-                                    loop_ptr_origins.insert(dst, (root, sum));
+                                    map.insert(dst, (root, sum));
                                 }
                             }
                             _ => {}
                         }
                     }
                 }
-                if loop_ptr_origins.len() == prev {
+                if map.len() == prev {
                     break;
                 }
             }
-        }
+            owned_loop_ptr_origins = map;
+            &owned_loop_ptr_origins
+        };
 
-        let write_summary = analyze_loop_writes(function, &ordered_blocks, &loop_ptr_origins);
+        let write_summary = analyze_loop_writes(function, &ordered_blocks, loop_ptr_origins);
         let peak_live_vecs = compute_loop_peak_class_live(
             function,
             header,
