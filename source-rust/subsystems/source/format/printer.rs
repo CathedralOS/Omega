@@ -740,50 +740,55 @@ impl<'a> Printer<'a> {
             return;
         }
         // Wrap long `requires` / `ensures` clauses cleanly before top-level `&&` / `||`.
-        let cont_indent = indent + self.rules.indent_width;
-        let mut prev: Option<usize> = None;
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        while i < end {
-            let kind = self.tokens[i].kind;
-            let at_top = paren == 0 && bracket == 0 && brace == 0;
-            if at_top
-                && i > start
+        let continuation_indent = indent + self.rules.indent_width;
+        let mut previous_token_index: Option<usize> = None;
+        let mut token_index = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        while token_index < end {
+            let kind = self.tokens[token_index].kind;
+            let at_top_level = parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+            if at_top_level
+                && token_index > start
                 && matches!(
                     kind,
                     TokenKind::Punctuation(PunctuationKind::AndAnd | PunctuationKind::PipePipe)
                 )
             {
-                if let Some(p) = prev {
-                    self.emit_trailing_comment(p);
+                if let Some(previous_index) = previous_token_index {
+                    self.emit_trailing_comment(previous_index);
                 }
-                self.emit_leading_comments_and_blank(i, cont_indent, false);
-                self.start_line(cont_indent);
-                self.emit_token_text(i);
-                prev = Some(i);
-                i += 1;
+                self.emit_leading_comments_and_blank(token_index, continuation_indent, false);
+                self.start_line(continuation_indent);
+                self.emit_token_text(token_index);
+                previous_token_index = Some(token_index);
+                token_index += 1;
                 continue;
             }
             match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            self.emit_token_in_expr(i, prev, cont_indent, i == start);
-            prev = Some(i);
-            i += 1;
+            self.emit_token_in_expr(
+                token_index,
+                previous_token_index,
+                continuation_indent,
+                token_index == start,
+            );
+            previous_token_index = Some(token_index);
+            token_index += 1;
         }
     }
 
@@ -2618,27 +2623,31 @@ impl<'a> Printer<'a> {
 }
 
 #[inline]
-fn would_glue_punctuation(prev: TokenKind, cur: TokenKind) -> bool {
-    let (TokenKind::Punctuation(a), TokenKind::Punctuation(b)) = (prev, cur) else {
+fn would_glue_punctuation(previous_token_kind: TokenKind, current_token_kind: TokenKind) -> bool {
+    let (TokenKind::Punctuation(previous_punctuation), TokenKind::Punctuation(current_punctuation)) =
+        (previous_token_kind, current_token_kind)
+    else {
         return false;
     };
-    let b0 = b.lexeme().as_bytes()[0];
-    match a {
+    let current_first_byte = current_punctuation.lexeme().as_bytes()[0];
+    match previous_punctuation {
         PunctuationKind::Plus | PunctuationKind::Asterisk | PunctuationKind::Percent => {
-            matches!(b0, b'%' | b'|' | b'!' | b'=')
+            matches!(current_first_byte, b'%' | b'|' | b'!' | b'=')
         }
-        PunctuationKind::Minus => matches!(b0, b'%' | b'|' | b'!' | b'>' | b'='),
-        PunctuationKind::Slash => matches!(b0, b'%' | b'|' | b'!' | b'=' | b'/' | b'*'),
-        PunctuationKind::Less => matches!(b0, b'<' | b'='),
-        PunctuationKind::LessLess => matches!(b0, b'%' | b'|' | b'!'),
-        PunctuationKind::Colon => b0 == b':',
-        PunctuationKind::Dot => b0 == b'.',
+        PunctuationKind::Minus => matches!(current_first_byte, b'%' | b'|' | b'!' | b'>' | b'='),
+        PunctuationKind::Slash => {
+            matches!(current_first_byte, b'%' | b'|' | b'!' | b'=' | b'/' | b'*')
+        }
+        PunctuationKind::Less => matches!(current_first_byte, b'<' | b'='),
+        PunctuationKind::LessLess => matches!(current_first_byte, b'%' | b'|' | b'!'),
+        PunctuationKind::Colon => current_first_byte == b':',
+        PunctuationKind::Dot => current_first_byte == b'.',
         PunctuationKind::DotDot
         | PunctuationKind::Equal
         | PunctuationKind::Exclamation
-        | PunctuationKind::Greater => b0 == b'=',
-        PunctuationKind::Ampersand => b0 == b'&',
-        PunctuationKind::Pipe => b0 == b'|',
+        | PunctuationKind::Greater => current_first_byte == b'=',
+        PunctuationKind::Ampersand => current_first_byte == b'&',
+        PunctuationKind::Pipe => current_first_byte == b'|',
         _ => false,
     }
 }
