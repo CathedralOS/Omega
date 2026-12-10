@@ -63,7 +63,7 @@ fn drive<'a>(
         context,
         operation,
         budget,
-        &mut InferredTypes::under(context),
+        &mut InferredTypes::under_arena(arena, context),
     )
 }
 
@@ -96,12 +96,13 @@ pub(crate) fn infer_sort_cached_in(
     inferred_sort(arena, context, term, ty, budget)
 }
 
-pub(crate) fn check_cached_in(
+pub(crate) fn check_formed_cached_in(
     arena: &mut TermArena,
     context: &mut Context,
     stack: &mut JudgmentStack,
     term: TermHandle,
     expected: TermHandle,
+    expected_sort: Sort,
     budget: &mut Budget,
     inferred: &mut InferredTypes,
 ) -> Result<(), CoreError> {
@@ -109,7 +110,11 @@ pub(crate) fn check_cached_in(
         arena,
         context,
         &mut stack.0,
-        Operation::Check { term, expected },
+        Operation::CheckFormed {
+            term,
+            expected,
+            sort: Some(expected_sort),
+        },
         budget,
         inferred,
     )
@@ -124,7 +129,7 @@ pub(crate) fn check_certificate_context(
     expected: TermHandle,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    let mut inferred = InferredTypes::under(&context);
+    let mut inferred = InferredTypes::under_arena(arena, &context);
     check_certificate_context_with_cache(
         arena,
         context,
@@ -147,6 +152,8 @@ pub(crate) fn check_certificate_context_with_cache(
 ) -> Result<(), CoreError> {
     // Each binding and the final proof use the same checked signature.
     // The scope key distinguishes terms under different binder prefixes.
+    let checked_sig = context.signature().is_checked();
+    context.set_checked_environment(checked_sig);
     let mut pending = Vec::new();
     for &binding in bindings {
         let ty = drive_in_mut_context(
@@ -181,15 +188,20 @@ struct InferenceScope(usize);
 #[derive(Default)]
 pub(crate) struct InferredTypes {
     initial_bindings: usize,
+    base_len: u32,
     scopes: FastHashMap<(InferenceScope, TermHandle), InferenceScope>,
     active_bindings: Vec<(TermHandle, InferenceScope)>,
+    prefix_scope_zero: FastHashMap<TermHandle, TermHandle>,
     scope_zero: Vec<Option<(u32, TermHandle)>>,
     types: FastHashMap<(InferenceScope, TermHandle), TermHandle>,
 }
 
 impl InferredTypes {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn for_arena(arena: &TermArena) -> Self {
+        Self {
+            base_len: arena.base_len_u32(),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn clear_scoped(&mut self) {
@@ -199,6 +211,7 @@ impl InferredTypes {
         self.types.clear();
     }
 
+    #[cfg(test)]
     fn under(context: &Context) -> Self {
         Self {
             initial_bindings: context.len(),
@@ -206,12 +219,24 @@ impl InferredTypes {
         }
     }
 
+    fn under_arena(arena: &TermArena, context: &Context) -> Self {
+        Self {
+            initial_bindings: context.len(),
+            base_len: arena.base_len_u32(),
+            ..Self::default()
+        }
+    }
+
     #[inline]
     fn get(&self, scope: InferenceScope, term: TermHandle) -> Option<TermHandle> {
         if scope.0 == 0 {
+            let idx = term.arena_index();
+            if idx <= self.base_len {
+                return self.prefix_scope_zero.get(&term).copied();
+            }
             let (generation, ty) = self
                 .scope_zero
-                .get(term.arena_index() as usize)
+                .get((idx - self.base_len) as usize)
                 .copied()
                 .flatten()?;
             (generation == term.generation()).then_some(ty)
@@ -223,7 +248,12 @@ impl InferredTypes {
     #[inline]
     fn insert(&mut self, scope: InferenceScope, term: TermHandle, ty: TermHandle) {
         if scope.0 == 0 {
-            let slot = term.arena_index() as usize;
+            let idx = term.arena_index();
+            if idx <= self.base_len {
+                self.prefix_scope_zero.insert(term, ty);
+                return;
+            }
+            let slot = (idx - self.base_len) as usize;
             if slot >= self.scope_zero.len() {
                 self.scope_zero.resize(slot + 1, None);
             }
@@ -485,7 +515,11 @@ enum Pending<'a> {
     },
     CheckActual {
         expected: TermHandle,
-        expected_sort: Sort,
+        expected_sort: Option<Sort>,
+    },
+    CheckActualSort {
+        expected: TermHandle,
+        actual: TermHandle,
     },
     CheckPairSecond {
         first: TermHandle,

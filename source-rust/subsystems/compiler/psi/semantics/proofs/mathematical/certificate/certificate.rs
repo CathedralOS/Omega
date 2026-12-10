@@ -91,7 +91,7 @@ fn verify_shared_certificate_returning_signature(
     certificate: &MathematicalCertificate,
     budget: &mut Budget,
 ) -> Result<(Signature, InferredTypes), CoreError> {
-    let mut inferred = InferredTypes::new();
+    let mut inferred = InferredTypes::for_arena(arena);
     let signature = crate::signature::check_signature_with_cache(
         arena,
         &certificate.signature,

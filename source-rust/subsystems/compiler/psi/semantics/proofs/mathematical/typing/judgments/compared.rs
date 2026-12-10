@@ -77,9 +77,10 @@ pub(super) fn resume_compared<'a>(
                 endpoint: elimination.endpoint,
                 proof: elimination.proof,
             });
-            Ok(StepOutcome::Next(Operation::Check {
+            Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: elimination.base,
                 expected: base_type,
+                sort: None,
             }))
         }
         Compared::Motive {
@@ -146,9 +147,10 @@ pub(super) fn resume_compared<'a>(
                         one_branch,
                         scrutinee,
                     });
-                    Ok(StepOutcome::Next(Operation::Check {
+                    Ok(StepOutcome::Next(Operation::CheckFormed {
                         term: scrutinee,
                         expected: two,
+                        sort: Some(Sort::Type(crate::term::Level::Constant(0))),
                     }))
                 }
                 MotiveUse::Box {

@@ -631,7 +631,7 @@ pub fn abstract_judgment_type(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedType, CertificateAbstractionError> {
-    let mut inferred = InferredTypes::new();
+    let mut inferred = InferredTypes::for_arena(arena);
     let signature = crate::signature::check_signature_with_cache(
         arena,
         source.signature,

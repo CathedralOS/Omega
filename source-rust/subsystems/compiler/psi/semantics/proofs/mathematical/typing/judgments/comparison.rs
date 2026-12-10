@@ -830,6 +830,52 @@ fn enter_heads<'a>(
 }
 
 impl<'a> Work<'a> {
+    pub(super) fn start_non_strict(
+        arena: &mut TermArena,
+        context: &mut Context,
+        query: Query<'a>,
+        budget: &mut Budget,
+    ) -> Result<Step<'a>, CoreError> {
+        if arena.structurally_equal_dag(query.terms.left, query.terms.right) {
+            return Ok(Step::Complete(true));
+        }
+        // First reduce head beta/iota/projection redexes without
+        // unfolding definitions. That closes congruence redexes
+        // such as `(λx. int_mul a x) b == int_mul a b` in one step
+        // and avoids paying those reductions twice if full WHNF is
+        // needed later.
+        let left = head(arena, context, query.terms.left, budget, &retain_all)?;
+        let right = head(arena, context, query.terms.right, budget, &retain_all)?;
+        let reduced = Query {
+            terms: Terms { left, right },
+            ..query
+        };
+        if arena.structurally_equal_dag(left, right)
+            || try_delta_congruent(
+                arena,
+                context.signature(),
+                left,
+                right,
+                budget,
+                query.retained,
+            )?
+        {
+            Ok(Step::Complete(true))
+        } else if let Some((spine_head, remaining)) =
+            shared_unfoldable_spine(arena, context.signature(), left, right, query.retained)
+        {
+            Ok(infer(
+                spine_head,
+                Self::SpeculativeSpineType {
+                    fallback: reduced,
+                    remaining,
+                },
+            ))
+        } else {
+            normalize_and_enter(arena, context, reduced, budget)
+        }
+    }
+
     pub(super) fn resume(
         self,
         arena: &mut TermArena,
@@ -841,50 +887,10 @@ impl<'a> Work<'a> {
             Self::SharedSort(query) => {
                 let inferred = value.require_inferred();
                 let sort = inferred_sort(arena, context, query.shared_type, inferred, budget)?;
-                if sort.is_strict()
-                    || arena.structurally_equal_dag(query.terms.left, query.terms.right)
-                {
+                if sort.is_strict() {
                     Step::Complete(true)
                 } else {
-                    // First reduce head beta/iota/projection redexes without
-                    // unfolding definitions. That closes congruence redexes
-                    // such as `(λx. int_mul a x) b == int_mul a b` in one step
-                    // and avoids paying those reductions twice if full WHNF is
-                    // needed later.
-                    let left = head(arena, context, query.terms.left, budget, &retain_all)?;
-                    let right = head(arena, context, query.terms.right, budget, &retain_all)?;
-                    let reduced = Query {
-                        terms: Terms { left, right },
-                        ..query
-                    };
-                    if arena.structurally_equal_dag(left, right)
-                        || try_delta_congruent(
-                            arena,
-                            context.signature(),
-                            left,
-                            right,
-                            budget,
-                            query.retained,
-                        )?
-                    {
-                        Step::Complete(true)
-                    } else if let Some((spine_head, remaining)) = shared_unfoldable_spine(
-                        arena,
-                        context.signature(),
-                        left,
-                        right,
-                        query.retained,
-                    ) {
-                        infer(
-                            spine_head,
-                            Self::SpeculativeSpineType {
-                                fallback: reduced,
-                                remaining,
-                            },
-                        )
-                    } else {
-                        return normalize_and_enter(arena, context, reduced, budget);
-                    }
+                    return Self::start_non_strict(arena, context, query, budget);
                 }
             }
             Self::SpeculativeSpineType {

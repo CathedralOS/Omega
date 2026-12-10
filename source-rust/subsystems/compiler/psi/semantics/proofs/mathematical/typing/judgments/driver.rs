@@ -40,6 +40,43 @@ pub(super) fn drive_in_mut_context<'a>(
     result
 }
 
+/// Fast O(1) leaf inference that bypasses `InferredTypes` hashing,
+/// `Pending::RememberInference`, and `required_bindings` lookup for trivial
+/// leaf nodes whose types are directly available from the signature, context,
+/// or cached arena leaves. Returns `None` for any non-leaf or error/fallback
+/// case so `step_operation` handles it identically.
+#[inline]
+fn try_infer_trivial_leaf(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+) -> Option<TermHandle> {
+    match arena.node(term) {
+        Term::Constant {
+            declaration,
+            levels,
+        } if levels.is_empty() => {
+            let decl = context.signature().get(*declaration)?;
+            (decl.level_arity == 0).then_some(decl.ty)
+        }
+        &Term::Variable(index) => {
+            let distance = index.checked_add(1)?;
+            let position = context
+                .bindings
+                .len()
+                .checked_sub(usize::try_from(distance).ok()?)?;
+            let stored = context.bindings[position];
+            (arena.required_bindings(stored) == Some(0)).then_some(stored)
+        }
+        Term::TwoZero | Term::TwoOne => Some(arena.insert(Term::Two)),
+        Term::Two => Some(arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(0))))),
+        Term::Empty => {
+            Some(arena.insert(Term::Sort(Sort::Strict(crate::term::Level::Constant(0)))))
+        }
+        _ => None,
+    }
+}
+
 fn drive_loop<'a>(
     arena: &mut TermArena,
     context: &mut Context,
@@ -51,20 +88,24 @@ fn drive_loop<'a>(
     let mut current = operation;
     loop {
         let mut value = if let Operation::Infer(term) = current {
-            let scope = if arena.required_bindings(term) == Some(0) {
-                InferenceScope(0)
-            } else {
-                inferred_types.scope(context)
-            };
-            if let Some(ty) = inferred_types.get(scope, term) {
+            if let Some(ty) = try_infer_trivial_leaf(arena, context, term) {
                 JudgmentValue::Inferred(ty)
             } else {
-                pending.push(Pending::RememberInference { scope, term });
-                match step_operation(arena, context, pending, Operation::Infer(term), budget)? {
-                    StepOutcome::Value(value) => value,
-                    StepOutcome::Next(next) => {
-                        current = next;
-                        continue;
+                let scope = if arena.required_bindings(term) == Some(0) {
+                    InferenceScope(0)
+                } else {
+                    inferred_types.scope(context)
+                };
+                if let Some(ty) = inferred_types.get(scope, term) {
+                    JudgmentValue::Inferred(ty)
+                } else {
+                    pending.push(Pending::RememberInference { scope, term });
+                    match step_operation(arena, context, pending, Operation::Infer(term), budget)? {
+                        StepOutcome::Value(value) => value,
+                        StepOutcome::Next(next) => {
+                            current = next;
+                            continue;
+                        }
                     }
                 }
             }
@@ -198,10 +239,11 @@ fn drive_loop<'a>(
                 }
                 Some(Pending::IdentityLeft { ty, right, sort }) => {
                     value.require_checked();
-                    pending.push(Pending::IdentityRight { sort });
-                    current = Operation::Check {
+                    pending.push(Pending::IdentityRight { sort: sort.clone() });
+                    current = Operation::CheckFormed {
                         term: right,
                         expected: ty,
+                        sort: Some(sort),
                     };
                     break;
                 }
@@ -248,9 +290,10 @@ fn drive_loop<'a>(
                         one_branch,
                         scrutinee,
                     });
-                    current = Operation::Check {
+                    current = Operation::CheckFormed {
                         term: zero_branch,
                         expected: zero_type,
+                        sort: None,
                     };
                     break;
                 }
@@ -269,9 +312,10 @@ fn drive_loop<'a>(
                         function: motive,
                         argument: scrutinee,
                     });
-                    current = Operation::Check {
+                    current = Operation::CheckFormed {
                         term: one_branch,
                         expected: one_type,
+                        sort: None,
                     };
                     break;
                 }
