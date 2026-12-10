@@ -1,0 +1,158 @@
+// Incremental 64-bit FNV-1a hasher over caller-supplied bytes and framed fields.
+// Mirrors `source-rust/foundation/wire/src/fnv1a.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+use codec_bytes.omg as cb;
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64; // 0xcbf29ce484222325
+public const FNV1A_PRIME: u64 = 1099511628211u64; // 0x100000001b3
+
+public data Fnv1a [copy] {
+    state: u64;
+}
+
+public machine fnv1a_new(
+) -> Fnv1a {
+    Fnv1a { state: FNV1A_OFFSET_BASIS }
+}
+
+public machine fnv1a_resume(
+    state: u64
+) -> Fnv1a {
+    Fnv1a { state: state }
+}
+
+public machine fnv1a_byte(
+    hasher: @mutable Fnv1a,
+    byte: u8
+) {
+    let xored: u64 = hasher.state ^ (byte as u64);
+    let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
+    let pw: u64 in |numeric_policy|::Wrapping = FNV1A_PRIME as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = xw * pw;
+    hasher.state = prod as - |numeric_policy|::Wrapping;
+}
+
+public machine fnv1a_flag(
+    hasher: @mutable Fnv1a,
+    value: bool
+) {
+    let b: u8 = match value {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    fnv1a_byte(hasher, b);
+}
+
+public machine fnv1a_bytes(
+    hasher: @mutable Fnv1a,
+    bytes: @[u8]
+)
+    terminates?
+{
+    loop_bytes(hasher, bytes, 0)
+
+    machine loop_bytes(
+        hasher: @mutable Fnv1a,
+        bytes: @[u8],
+        i: u64
+    )
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                fnv1a_byte(hasher, bytes[i]);
+                loop_bytes(hasher, bytes, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine fnv1a_u16(
+    hasher: @mutable Fnv1a,
+    value: u16
+)
+    terminates?
+{
+    let enc: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    fnv1a_bytes(hasher, @enc[..]);
+}
+
+public machine fnv1a_u32(
+    hasher: @mutable Fnv1a,
+    value: u32
+)
+    terminates?
+{
+    let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    fnv1a_bytes(hasher, @enc[..]);
+}
+
+public machine fnv1a_u64(
+    hasher: @mutable Fnv1a,
+    value: u64
+)
+    terminates?
+{
+    let enc: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    fnv1a_bytes(hasher, @enc[..]);
+}
+
+public machine fnv1a_bytes_terminated(
+    hasher: @mutable Fnv1a,
+    bytes: @[u8],
+    terminator: u8
+)
+    terminates?
+{
+    fnv1a_bytes(hasher, bytes);
+    fnv1a_byte(hasher, terminator);
+}
+
+public machine fnv1a_bytes_framed(
+    hasher: @mutable Fnv1a,
+    bytes: @[u8]
+)
+    terminates?
+{
+    fnv1a_u64(hasher, bytes.length);
+    fnv1a_bytes(hasher, bytes);
+}
+
+public machine fnv1a_string_terminated(
+    hasher: @mutable Fnv1a,
+    value: @[u8]
+)
+    terminates?
+{
+    fnv1a_bytes(hasher, value);
+    fnv1a_byte(hasher, 0u8);
+}
+
+public machine fnv1a_string_framed(
+    hasher: @mutable Fnv1a,
+    value: @[u8]
+)
+    terminates?
+{
+    fnv1a_bytes_framed(hasher, value);
+}
+
+public machine fnv1a_finish(
+    hasher: Fnv1a
+) -> u64 {
+    hasher.state
+}
+
+public machine fnv1a_finish_or(
+    hasher: Fnv1a,
+    fallback: u64
+) -> u64 {
+    match hasher.state == 0 {
+        true -> fallback,
+        _ -> hasher.state
+    }
+}

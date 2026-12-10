@@ -1,0 +1,361 @@
+// Unit & parity tests for `source/foundation/wire/`.
+// Ports every unit test and doctest from `source-rust/foundation/wire/src/lib.rs`
+// and `source-rust/foundation/wire/src/crypto/tests.rs` including the 512-byte
+// SHA-MBLES collision vector.
+
+use codec.omg as legacy_codec;
+use codec_bytes.omg as cb;
+use cursor.omg as cur;
+use fnv1a.omg as fnv;
+use digest_encoder.omg as dde;
+use sha1_checked.omg as sha1;
+
+public data WireTestBufs {
+    buf: [u8; 640];
+    hex_out: [u8; 128];
+    dde_a: |dde|::DomainDigestEncoder;
+    dde_b: |dde|::DomainDigestEncoder;
+    sha: |sha1|::Sha1;
+}
+
+public trait WireTests {
+    machine run(
+        bufs: @mutable WireTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data WireTestFn = machine(bufs: @mutable WireTestBufs) crashes? Trap terminates?;
+
+public machine with_wire_bufs<const Test: WireTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: WireTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a_len <= a.length && a_len == b.length {
+        true -> loop_cmp(a, b, a_len, 0),
+        _ -> false
+    }
+    machine loop_cmp(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_cmp(a, b, len, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine hex_val(
+    c: u8
+) -> u8 {
+    match c >= 48u8 && c <= 57u8 {
+        true -> c - 48u8,
+        _ ->
+            match c >= 97u8 && c <= 102u8 {
+                true -> c - 87u8,
+                _ -> 0u8
+            }
+    }
+}
+
+machine decode_hex(
+    hex: @[u8],
+    out: @mutable [u8]
+) -> u64
+    terminates?
+{
+    loop_dec(hex, out, 0, 0)
+
+    machine loop_dec(
+        hex: @[u8],
+        out: @mutable [u8],
+        hi: u64,
+        oi: u64
+    ) -> u64
+        requires hi <= hex.length
+        requires oi <= out.length
+        terminates?
+    {
+        transition hi < hex.length && oi < out.length {
+            true -> dec_pair(hex, out, hi, oi),
+            _ -> oi
+        }
+    }
+
+    machine dec_pair(
+        hex: @[u8],
+        out: @mutable [u8],
+        hi: u64,
+        oi: u64
+    ) -> u64
+        requires hi < hex.length && oi < out.length
+        terminates?
+    {
+        let h1: u64 = hi + 1;
+        match h1 < hex.length {
+            true -> {
+                let hi_n: u8 = hex_val(hex[hi]) & 15u8;
+                let lo_n: u8 = hex_val(hex[h1]) & 15u8;
+                let b: u8 = (hi_n << 4u8) | lo_n;
+                out[oi] = b;
+                loop_dec(hex, out, h1 + 1, oi + 1)
+            },
+            _ -> oi
+        }
+    }
+}
+
+machine test_codec_header_and_cursor_roundtrip(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Legacy `codec.omg::u32_from_le_bytes` compatibility check
+    require_true(|legacy_codec|::u32_from_le_bytes(1u8, 2u8, 3u8, 4u8) == 67305985u32);
+
+    // Doctest from `wire/src/lib.rs`:
+    // encode_header("EXAMPLE\0", 1), push_count_u32(1), push_encoded(513u16)
+    let magic: [u8; 8] = [69u8, 88u8, 65u8, 77u8, 80u8, 76u8, 69u8, 0u8];
+    let w1: |cb|::WriteResult = |cb|::encode_header(@mutable bufs.buf[..], 0, @magic, 1u32);
+    require_true(w1.ok && w1.next_pos == 12);
+    let w2: |cb|::WriteResult = |cb|::push_count_u32(@mutable bufs.buf[..], w1.next_pos, 1);
+    require_true(w2.ok && w2.next_pos == 16);
+    let w3: |cb|::WriteResult = |cb|::write_u16(@mutable bufs.buf[..], w2.next_pos, 513u16);
+    require_true(w3.ok && w3.next_pos == 18);
+
+    mutable c: |cur|::Cursor = |cur|::cursor_new();
+    let hdr: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c, @magic, 1u32);
+    require_true(hdr.status == |cur|::HEADER_OK && hdr.found_version == 1u32);
+
+    let cnt: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..18], @mutable c, 2);
+    require_true(cnt.ok && cnt.value == 1);
+
+    let val: |cur|::ReadU16Result = |cur|::cursor_u16(@bufs.buf[0..18], @mutable c);
+    require_true(val.ok && val.value == 513u16);
+    require_true(|cur|::cursor_remaining(@bufs.buf[0..18], @c) == 0);
+
+    // Negative controls: wrong version and wrong magic
+    mutable c_bad_ver: |cur|::Cursor = |cur|::cursor_new();
+    let bad_ver: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c_bad_ver, @magic, 2u32);
+    require_true(bad_ver.status == |cur|::HEADER_UNSUPPORTED_VERSION && bad_ver.found_version == 1u32);
+
+    let other_magic: [u8; 8] = [66u8, 65u8, 68u8, 77u8, 65u8, 71u8, 73u8, 67u8];
+    mutable c_bad_mag: |cur|::Cursor = |cur|::cursor_new();
+    let bad_mag: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c_bad_mag, @other_magic, 1u32);
+    require_true(bad_mag.status == |cur|::HEADER_WRONG_MAGIC);
+}
+
+machine test_incomplete_read_does_not_consume_input(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    let data: [u8; 3] = [1u8, 2u8, 3u8];
+    mutable c: |cur|::Cursor = |cur|::cursor_new();
+
+    let b: |cur|::ReadU8Result = |cur|::cursor_byte(@data [..], @mutable c);
+    require_true(b.ok && b.value == 1u8);
+
+    let failed_u32: |cur|::ReadU32Result = |cur|::cursor_u32(@data [..], @mutable c);
+    require_true(!failed_u32.ok);
+    require_true(|cur|::cursor_remaining(@data [..], @c) == 2);
+
+    let ok_u16: |cur|::ReadU16Result = |cur|::cursor_u16(@data [..], @mutable c);
+    require_true(ok_u16.ok && ok_u16.value == 770u16); // 0x0302
+    require_true(|cur|::cursor_remaining(@data [..], @c) == 0);
+
+    // Negative signed roundtrip + option_u64
+    let neg_enc: [u8; 8] = |cb|::i64_to_le_bytes(-42i64);
+    let w_neg: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.buf[..], 0, @neg_enc[..]);
+    let w_opt1: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], w_neg.next_pos, true, 123456789u64);
+    let w_opt0: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], w_opt1.next_pos, false, 0u64);
+    require_true(w_opt0.ok && w_opt0.next_pos == 18);
+
+    mutable c2: |cur|::Cursor = |cur|::cursor_new();
+    let r_neg: |cur|::ReadI64Result = |cur|::cursor_i64(@bufs.buf[0..18], @mutable c2);
+    require_true(r_neg.ok && r_neg.value == -42i64);
+    let tag1: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..18], @mutable c2);
+    let val1: |cur|::ReadU64Result = |cur|::cursor_u64(@bufs.buf[0..18], @mutable c2);
+    let tag0: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..18], @mutable c2);
+    require_true(tag1.ok && tag1.value == 1u8 && val1.ok && val1.value == 123456789u64 && tag0.ok && tag0.value == 0u8);
+}
+
+machine test_fnv1a_vectors_and_framing(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_buf: [u8; 1] = [0u8];
+    let h0: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    require_true(|fnv|::fnv1a_finish(h0) == 14695981039346656037u64);
+
+    // Official FNV-1a 64-bit vector for "foobar": 0x85944171f73967e8
+    mutable h_foo: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let foobar: [u8; 6] = "foobar";
+    |fnv|::fnv1a_bytes(@mutable h_foo, @foobar[..]);
+    require_true(|fnv|::fnv1a_finish(h_foo) == 0x85944171f73967e8u64);
+
+    // Framed fields do not alias concatenated fields
+    mutable h_left: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let ab: [u8; 2] = "ab";
+    let c_ch: [u8; 1] = "c";
+    |fnv|::fnv1a_bytes_framed(@mutable h_left, @ab[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h_left, @c_ch[..]);
+
+    mutable h_right: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    let a_ch: [u8; 1] = "a";
+    let bc: [u8; 2] = "bc";
+    |fnv|::fnv1a_bytes_framed(@mutable h_right, @a_ch[..]);
+    |fnv|::fnv1a_bytes_framed(@mutable h_right, @bc[..]);
+    require_true(|fnv|::fnv1a_finish(h_left) != |fnv|::fnv1a_finish(h_right));
+
+    // `finish_or` replaces 0 with fallback
+    let zero_h: |fnv|::Fnv1a = |fnv|::fnv1a_resume(0u64);
+    require_true(|fnv|::fnv1a_finish_or(zero_h, 77u64) == 77u64);
+    require_true(|fnv|::fnv1a_finish_or(h_foo, 77u64) == 0x85944171f73967e8u64);
+
+    // Touch empty slice cleanly
+    mutable h_emp: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable h_emp, @empty_buf[0..0]);
+    require_true(|fnv|::fnv1a_finish(h_emp) == |fnv|::FNV1A_OFFSET_BASIS);
+    let r: |cb|::WriteResult = |cb|::write_u64(@mutable bufs.buf[..], 0, |fnv|::fnv1a_finish(h_foo));
+    require_true(r.ok);
+}
+
+machine test_domain_digest_encoder_blake3_and_framing(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_dom: [u8; 1] = [0u8];
+    let abc: [u8; 3] = "abc";
+    |dde|::dde_init(@mutable bufs.dde_a, @empty_dom[0..0]);
+    |dde|::dde_raw(@mutable bufs.dde_a, @abc[..]);
+    let d_abc: [u8; 32] = |dde|::dde_finish(@bufs.dde_a);
+
+    let hex_r: |dde|::HexEncodeResult = |dde|::hex_encode(@d_abc[..], @mutable bufs.hex_out[..]);
+    let exp_abc: [u8; 64] = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+    require_true(hex_r.ok && hex_r.out_len == 64);
+    require_true(bytes_eq(@bufs.hex_out[..], hex_r.out_len, @exp_abc[..]));
+
+    // `content_identity` matches `DomainDigestEncoder::new(b"") + raw`
+    let cid: [u8; 32] = |dde|::content_identity(@abc[..]);
+    require_true(bytes_eq(@cid[..], 32, @d_abc[..]));
+
+    // Framed fields do not alias concatenated fields
+    let dom: [u8; 7] = [114u8, 101u8, 99u8, 111u8, 114u8, 100u8, 0u8]; // "record\0"
+    let ab: [u8; 2] = "ab";
+    let c_ch: [u8; 1] = "c";
+    let a_ch: [u8; 1] = "a";
+    let bc: [u8; 2] = "bc";
+
+    |dde|::dde_init(@mutable bufs.dde_a, @dom[..]);
+    |dde|::dde_bytes(@mutable bufs.dde_a, @ab[..]);
+    |dde|::dde_bytes(@mutable bufs.dde_a, @c_ch[..]);
+    let left_d: [u8; 32] = |dde|::dde_finish(@bufs.dde_a);
+
+    |dde|::dde_init(@mutable bufs.dde_b, @dom[..]);
+    |dde|::dde_bytes(@mutable bufs.dde_b, @a_ch[..]);
+    |dde|::dde_bytes(@mutable bufs.dde_b, @bc[..]);
+    let right_d: [u8; 32] = |dde|::dde_finish(@bufs.dde_b);
+
+    require_true(!bytes_eq(@left_d[..], 32, @right_d[..]));
+}
+
+machine test_sha1_checked_fips_vectors_and_shambles_collision(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty input -> da39a3ee5e6b4b0d3255bfef95601890afd80709
+    let empty_buf: [u8; 1] = [0u8];
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @empty_buf[0..0]);
+    let r0: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r0.has_collision);
+    let h0: |dde|::HexEncodeResult = |dde|::hex_encode(@r0.digest[..], @mutable bufs.hex_out[..]);
+    let exp0: [u8; 40] = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+    require_true(h0.ok && bytes_eq(@bufs.hex_out[..], h0.out_len, @exp0[..]));
+
+    // "abc" -> a9993e364706816aba3e25717850c26c9cd0d89d
+    let abc: [u8; 3] = "abc";
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @abc[..]);
+    let r1: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r1.has_collision);
+    let h1: |dde|::HexEncodeResult = |dde|::hex_encode(@r1.digest[..], @mutable bufs.hex_out[..]);
+    let exp1: [u8; 40] = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    require_true(h1.ok && bytes_eq(@bufs.hex_out[..], h1.out_len, @exp1[..]));
+
+    // "hello world" streamed in two chunks -> 2aae6c35c94fcfb415dbe95f408b9ce91ee846ed
+    let p1: [u8; 6] = "hello ";
+    let p2: [u8; 5] = "world";
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @p1[..]);
+    |sha1|::sha1_update(@mutable bufs.sha, @p2[..]);
+    let r2: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!r2.has_collision);
+    let h2: |dde|::HexEncodeResult = |dde|::hex_encode(@r2.digest[..], @mutable bufs.hex_out[..]);
+    let exp2: [u8; 40] = "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed";
+    require_true(h2.ok && bytes_eq(@bufs.hex_out[..], h2.out_len, @exp2[..]));
+
+    // Real 640-byte SHA-MBLES collision vector (must be detected!)
+    let shambles_hex: [u8; 1280] = "99040d047fe81780012000ff4b65792069732070617274206f66206120636f6c6c6973696f6e212049742773206120747261702179c61af0afcc054515d9274e7307624b1dc7fb23988bb8de8b575dba7b9eab31c1674b6d974378a827732ff5851c76a2e60772b5a47ce1eac40bb993c12d8c70e24a4f8d5fcdedc1b32c9cf19e31af2429759d42e4dfdb31719f587623ee552939b6dcdc459fca53553b70f87ede30a247ea3af6c759a2f20b320d760db64ff479084fd3ccb3cdd48362d96a9c430617caff6c36c637e53fde28417f626fec54ed7943a46e5f5730f2bb38fb1df6e0090010d00e24ad78bf92641993608e8d158a789f34c46fe1e6027f35a4cbfb827076c50eca0e8b7cca69bb2c2b790259f9bf9570dd8d4437a3115faff7c3cac09ad25266055c27104755178eaeff825a2caa2acfb5de64ce7641dc59a541a9fc9c756756e2e23dc713c8c24c9790aa6b0e38a7f55f14452a1ca2850ddd9562fd9a18ad42496aa97008f74672f68ef461eb88b09933d626b4f918749cc027fddd6c425fc4216835d0134d15285bab2cb784a4f7cbb4fb514d4bf0f6237cf00a9e9f132b9a066e6fd17f6c42987478586ff651af96747fb426b9872b9a88e4063f59bb334cc00650f83a80c42751b71974d300fc2819a2e8f1e32c1b51cb18e6bfc4db9baef675d4aaf5b1574a047f8f6dd2ec153a93412293974d928f88ced9363cfef97ce2e742bf34c96b8ef3875676fea5cca8e5f7dea0bab2413d4de00ee71ee01f162bdb6d1eafd925e6aebaae6a354ef17cf205a404fbdb12fc454d41fdd95cf2459664a2ad032d1da60a73264075d7f1e0d6c1403ae7a0d861df3fe5707188dd5e07d1589b9f8b6630553f8fc352b3e0c27da80bddba4c64020d";
+    let decoded_len: u64 = decode_hex(@shambles_hex[..], @mutable bufs.buf[..]);
+    require_true(decoded_len == 640);
+
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[0..640]);
+    let r_col: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(r_col.has_collision);
+}

@@ -21,7 +21,7 @@ Omega and are not restricted to that subset.
 | --- | --- |
 | [application](application) | Hosted `omega` CLI, project loading, command dispatch and output. |
 | [foundation/source-text](foundation/source-text) | Byte-offset source spans, UTF-8 positions, shared byte ranges, and escaped literal formatting (`omega_source_text`). |
-| [foundation/wire](foundation/wire) | Shared little-endian wire decoding foundation. |
+| [foundation/wire](foundation/wire) | Little-endian wire codecs, bounded cursor, FNV-1a, BLAKE3 domain digest encoder, and collision-checked SHA-1DC (`wire`). |
 | [subsystems/source](subsystems/source) | Source lexer and lexical tests (`omega_source`). |
 | [subsystems/compiler/foundation](subsystems/compiler/foundation) | Shared compiler arenas and flat IR representations (`compiler_foundation`). |
 | [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | The [driver](subsystems/compiler/source-to-psi/driver/driver.omg) checks a source file or indexed project using the indexer, monomorphizer, lowerer and lowered-form checker (`compiler_source_to_psi`). |

@@ -83,17 +83,15 @@ impl DomainDigestEncoder {
 }
 
 pub fn content_identity(content: &[u8]) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"");
-    digest.raw(content);
-    digest.finish()
+    crate::crypto::blake3::hash(content).into()
 }
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push(DIGITS[(byte >> 4) as usize] as char);
-        text.push(DIGITS[(byte & 0xf) as usize] as char);
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize]);
+        out.push(DIGITS[(byte & 0xf) as usize]);
     }
-    text
+    String::from_utf8(out).expect("hex digest is valid ASCII")
 }
