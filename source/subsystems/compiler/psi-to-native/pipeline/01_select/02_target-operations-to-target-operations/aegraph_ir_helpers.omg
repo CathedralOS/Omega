@@ -1,0 +1,189 @@
+/*
+Stage 01_select/02_target-operations-to-target-operations — Greenfield v2-A + Wave 6
+Pure `FlatIR` scan and rewrite helpers shared by `aegraph_dp.omg` (0 `Unsafe`).
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+
+public machine inc_u32(
+    v: u32
+) -> u32 {
+    match v < 4294967295u32 {
+        true -> v + 1u32,
+        _ -> v
+    }
+}
+
+public machine pow2_log2_ae(
+    v: u64
+) -> u64 {
+    transition v == 0 || (v & (v - 1)) != 0 {
+        true -> 64,
+        _ -> l2(v, 0)
+    }
+
+    machine l2(
+        rem: u64,
+        k: u64
+    ) -> u64
+        requires k <= 64
+        terminates by (64 - k)
+    {
+        transition rem > 1 && k < 64 {
+            true -> l2(rem >> 1, k + 1),
+            _ -> k
+        }
+    }
+}
+
+// Count non-erased uses of `tv` across `ir.insts`.
+public machine ae_count_uses(
+    ir: @|fir|::FlatIR,
+    tv: u64
+) -> u32 {
+    walk(ir, tv, 1, 0u32)
+
+    machine walk(
+        ir: @|fir|::FlatIR,
+        tv: u64,
+        i: u64,
+        acc: u32
+    ) -> u32
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 1000u32 {
+            true -> {
+                let nacc: u32 = step(ir, tv, i, acc);
+                walk(ir, tv, i + 1, nacc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine step(
+        ir: @|fir|::FlatIR,
+        tv: u64,
+        i: u64,
+        acc: u32
+    ) -> u32
+        requires i < |fir|::MAX_INSTS, acc < 1000u32
+    {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let add: u32 = match erased {
+            true -> 0u32,
+            _ -> {
+                let c0: u32 = match ins.arg0 == tv {
+                    true -> 1u32,
+                    _ -> 0u32
+                };
+                let c1: u32 = match ins.arg1 == tv {
+                    true -> 1u32,
+                    _ -> 0u32
+                };
+                let c2: u32 = match ins.op == |fir|::OP_SELECT && ins.imm == tv {
+                    true -> 1u32,
+                    _ -> 0u32
+                };
+                c0 + c1 + c2
+            }
+        };
+        match add <= 3u32 {
+            true -> acc + add,
+            _ -> 1000u32
+        }
+    }
+}
+
+public machine ae_find_const_before(
+    ir: @|fir|::FlatIR,
+    limit: u64,
+    want: u64
+) -> u64 {
+    scan(ir, limit, want, 1)
+
+    machine scan(
+        ir: @|fir|::FlatIR,
+        limit: u64,
+        want: u64,
+        i: u64
+    ) -> u64
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
+        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                match !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+                    true -> ins.dst,
+                    _ -> scan(ir, limit, want, i + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+// Rewrite `x * 2^k -> x << k` in-place on `ir.insts[i]`, returning `true` if rewritten.
+public machine ae_rewrite_mul_to_shl(
+    ir: @mutable |fir|::FlatIR,
+    i: u64,
+    ins: |fir|::Inst,
+    x_val: u64,
+    k: u64
+) -> bool
+    requires i < |fir|::MAX_INSTS
+{
+    let c_val: u64 = match ins.arg0 == x_val {
+        true -> ins.arg1,
+        _ -> ins.arg0
+    };
+    let existing: u64 = ae_find_const_before(ir, i, k);
+    let uses: u32 = match existing > 0 {
+        true -> 0u32,
+        _ -> ae_count_uses(ir, c_val)
+    };
+    let c_di: u64 = match c_val > 0 && c_val < |fir|::MAX_VALS {
+        true -> ir.vals[c_val].def_inst,
+        _ -> 0
+    };
+    let can_reuse_slot: bool = existing == 0 && uses == 1u32 && c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS && ir.insts[c_di].op == |fir|::OP_CONST_INT;
+    transition {
+        existing > 0 -> {
+            ir.insts[i] = |fir|::Inst {
+                op: |fir|::OP_SHL,
+                type_id: ins.type_id,
+                dst: ins.dst,
+                arg0: x_val,
+                arg1: existing,
+                imm: 0,
+                src_tok: ins.src_tok
+            };
+            true
+        },
+        can_reuse_slot && c_di < |fir|::MAX_INSTS -> {
+            ir.insts[c_di] = |fir|::Inst {
+                op: |fir|::OP_CONST_INT,
+                type_id: |fir|::TY_U64,
+                dst: c_val,
+                arg0: 0,
+                arg1: 0,
+                imm: k,
+                src_tok: ir.insts[c_di].src_tok
+            };
+            ir.insts[i] = |fir|::Inst {
+                op: |fir|::OP_SHL,
+                type_id: ins.type_id,
+                dst: ins.dst,
+                arg0: x_val,
+                arg1: c_val,
+                imm: 0,
+                src_tok: ins.src_tok
+            };
+            true
+        },
+        _ -> false
+    }
+}

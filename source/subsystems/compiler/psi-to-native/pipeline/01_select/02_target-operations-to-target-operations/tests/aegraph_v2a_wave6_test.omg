@@ -1,0 +1,454 @@
+// Positive and negative twin tests for Greenfield v2-A (#10814) + Wave 6 (#10850):
+//   1. Empirically calibrated M4 / Zen4 cost tables & dual GPR/Vec128 Sethi-Ullman DP
+//   2. Select (csel/cmov), shifted-ALU, msub, and x86-64 lea displacement folding
+//   3. 128-bit SIMD vector e-nodes (mla.8h, mls.8h, sqshrun.8b, xor-self -> zero)
+//   4. Range-proven SIMD width narrowing (i32x4 -> i16x8) positive + negative twins
+// Verified with `omega build --compare-tests` (Psi == native `macos_arm64`).
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_cost.omg as aec;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg as aedp;
+
+public trait AegraphV2aWave6Tests {
+    machine run(
+        ir: @mutable |fir|::FlatIR,
+        ae: @mutable |aedp|::AeGraph,
+        ranges: @mutable |vr|::MachineValueRanges
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AegraphTestFn = machine(ir: @mutable |fir|::FlatIR, ae: @mutable |aedp|::AeGraph, ranges: @mutable |vr|::MachineValueRanges) crashes? Trap terminates?;
+
+public machine with_ae_arenas<const Test: AegraphTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable ir: |fir|::FlatIR;
+    mutable ae: |aedp|::AeGraph;
+    mutable ranges: |vr|::MachineValueRanges;
+    Test(@mutable ir, @mutable ae, @mutable ranges);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine caps_arm64(
+) -> |tp|::SelectTargetCaps {
+    |tp|::SelectTargetCaps {
+        arch: |tp|::ARCH_AARCH64,
+        has_madd: true,
+        has_msub: true,
+        has_shifted_add: true,
+        gp_reg_budget: 24u8
+    }
+}
+
+machine caps_x64(
+) -> |tp|::SelectTargetCaps {
+    |tp|::SelectTargetCaps {
+        arch: |tp|::ARCH_X86_64,
+        has_madd: false,
+        has_msub: false,
+        has_shifted_add: true,
+        gp_reg_budget: 12u8
+    }
+}
+
+machine add_param(
+    ir: @mutable |fir|::FlatIR,
+    ty: u16
+) -> u64
+    terminates?
+{
+    |fir|::push_place(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_PARAM,
+            mutable_flag: 0u8,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: ty,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    )
+}
+
+machine emit_val(
+    ir: @mutable |fir|::FlatIR,
+    op: u8,
+    ty: u16,
+    arg0: u64,
+    arg1: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 0
+    };
+    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0 }, 0);
+    let id: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 }, 0);
+    match id > 0 && id < |fir|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[id] = 0u8;
+        },
+        _ -> {
+        }
+    };
+    v
+}
+
+machine close_block(
+    ir: @mutable |fir|::FlatIR
+)
+    terminates?
+{
+    ir.block_count = 1;
+    ir.blocks[1] = |fir|::Block {
+        first_inst: 1,
+        inst_count: ir.inst_count,
+        term_inst: ir.inst_count
+    };
+}
+
+// Test 1: Empirically calibrated M4 / Zen4 cost tables + independent GPR/Vec128 Sethi-Ullman DP.
+machine t1_calibrated_m4_zen4_cost_tables_and_dual_su_dp(
+    ir: @mutable |fir|::FlatIR,
+    ae: @mutable |aedp|::AeGraph,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies AegraphV2aWave6Tests::run
+    crashes? Trap
+    terminates?
+{
+    |vr|::machine_ranges_init(ranges);
+    let m4: |aec|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_AARCH64);
+    let zen4: |aec|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_X86_64);
+
+    let m4_ok: bool = m4.gpr_reg_budget == 24u8 && m4.vec_reg_budget == 24u8 && m4.gpr_spill_penalty_per_reg == 6u16 && m4.vec_spill_penalty_per_reg == 7u16
+        && m4.mul.latency == 3u16 && m4.mul.recip_throughput_q4 == 2u16 && m4.madd.latency == 3u16 && m4.madd.recip_throughput_q4 == 2u16 && m4.msub.latency == 3u16
+        && m4.msub.recip_throughput_q4 == 2u16 && m4.vec_int_alu.latency == 2u16 && m4.vec_int_alu.recip_throughput_q4 == 1u16 && m4.vec_fp_fma.latency == 3u16
+        && m4.vec_fp_fma.recip_throughput_q4 == 2u16 && m4.select.latency == 1u16 && m4.select.recip_throughput_q4 == 2u16;
+
+    let zen4_ok: bool = zen4.gpr_reg_budget == 12u8 && zen4.vec_reg_budget == 14u8 && zen4.gpr_spill_penalty_per_reg == 6u16 && zen4.vec_spill_penalty_per_reg == 7u16
+        && zen4.lea_3op.latency == 1u16 && zen4.lea_3op.recip_throughput_q4 == 2u16 && zen4.select.latency == 2u16 && zen4.select.recip_throughput_q4 == 2u16;
+
+    // Build a block with both an independent GPR tree (needs 3 GPR, 0 Vec) and a
+    // Vec128 tree (needs 0 GPR, 3 Vec) to verify independent register-file tracking.
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let p0: u64 = add_param(ir, |fir|::TY_U64);
+    let p1: u64 = add_param(ir, |fir|::TY_U64);
+    let p2: u64 = add_param(ir, |fir|::TY_U64);
+    let p3: u64 = add_param(ir, |fir|::TY_U64);
+    let ga: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p0, 0, 0);
+    let gb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p1, 0, 0);
+    let gc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p2, 0, 0);
+    let gd: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p3, 0, 0);
+    let g_l: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, ga, gb, 0);
+    let g_r: u64 = emit_val(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, gc, gd, 0);
+    let g_top: u64 = emit_val(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U64, g_l, g_r, 0);
+
+    let pv0: u64 = add_param(ir, |fir|::TY_U64);
+    let pv1: u64 = add_param(ir, |fir|::TY_U64);
+    let pv2: u64 = add_param(ir, |fir|::TY_U64);
+    let pv3: u64 = add_param(ir, |fir|::TY_U64);
+    let va: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pv0, 0, 0);
+    let vb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pv1, 0, 0);
+    let vc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pv2, 0, 0);
+    let vd: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pv3, 0, 0);
+    let v_l: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, vb, |fir|::SIMD_PK_VPADDW);
+    let v_r: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vc, vd, |fir|::SIMD_PK_VPADDW);
+    let v_top: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, v_l, v_r, |fir|::SIMD_PK_VPMULLW);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: g_top, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    _ = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    let gec: u64 = match g_top < 1024 {
+        true -> ae.val_to_ec[g_top] as u64,
+        _ -> 0
+    };
+    let vec_ec: u64 = match v_top < 1024 {
+        true -> ae.val_to_ec[v_top] as u64,
+        _ -> 0
+    };
+    let gpr_ok: bool = gec > 0 && gec < |tp|::AE_MAX_ECLASSES && ae.eclasses[gec].best_gpr_regs == 3u8 && ae.eclasses[gec].best_vec_regs == 0u8
+        && ae.eclasses[gec].best_cycles == 5u16; // 1 + 1 + 3
+    let vec_ok: bool = vec_ec > 0 && vec_ec < |tp|::AE_MAX_ECLASSES && ae.eclasses[vec_ec].best_gpr_regs == 0u8 && ae.eclasses[vec_ec].best_vec_regs == 3u8
+        && ae.eclasses[vec_ec].best_cycles == 7u16; // 2 + 2 + 3
+
+    require_true(m4_ok && zen4_ok && gpr_ok && vec_ok);
+}
+
+// Test 2: Select (csel/cmov) identities & hull ranges, AArch64 msub/shifted-ALU, and x86-64 lea folding.
+machine t2_select_shifted_alu_msub_and_x64_lea_rewrites(
+    ir: @mutable |fir|::FlatIR,
+    ae: @mutable |aedp|::AeGraph,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies AegraphV2aWave6Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let pa: u64 = add_param(ir, |fir|::TY_U64);
+    let pb: u64 = add_param(ir, |fir|::TY_U64);
+    let pc: u64 = add_param(ir, |fir|::TY_U64);
+    let va: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pa, 0, 0);
+    let vb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pb, 0, 0);
+    let vc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pc, 0, 0);
+
+    // Positive select twins: `select(vc, va, va) -> va`, `select(1, va, vb) -> va`, `select(0, va, vb) -> vb`
+    let c1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
+    let c0: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
+    let _s_same: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_U64, vc, va, va);
+    let s_same_i: u64 = ir.inst_count;
+    let _s_true: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_U64, c1, va, vb);
+    let s_true_i: u64 = ir.inst_count;
+    let _s_false: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_U64, c0, va, vb);
+    let s_false_i: u64 = ir.inst_count;
+    // Negative select twin: unknown condition with distinct arms MUST stay OP_SELECT!
+    let s_unk: u64 = emit_val(ir, |fir|::OP_SELECT, |fir|::TY_U64, vc, va, vb);
+    let s_unk_i: u64 = ir.inst_count;
+
+    // AArch64 `msub` + shifted-ALU: `vc - (va * vb)` and `va - (vb << 3)`
+    let prod: u64 = emit_val(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U64, va, vb, 0);
+    let _msub_v: u64 = emit_val(ir, |fir|::OP_SUB_TRAP, |fir|::TY_U64, vc, prod, 0);
+    let c3: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 3);
+    let sh3: u64 = emit_val(ir, |fir|::OP_SHL, |fir|::TY_U64, vb, c3, 0);
+    let _sh_sub: u64 = emit_val(ir, |fir|::OP_SUB_TRAP, |fir|::TY_U64, va, sh3, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: s_unk, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    |vr|::machine_ranges_init(ranges);
+    _ = |vr|::machine_ranges_push_param(ranges, pa, |vr|::ValueRange { min: |vr|::i128_from_i64(10i64), max: |vr|::i128_from_i64(20i64) });
+    _ = |vr|::machine_ranges_push_param(ranges, pb, |vr|::ValueRange { min: |vr|::i128_from_i64(30i64), max: |vr|::i128_from_i64(50i64) });
+    |vr|::machine_ranges_sort_params(ranges);
+
+    let res_arm: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
+    let s_unk_ec: u64 = match s_unk < 1024 {
+        true -> ae.val_to_ec[s_unk] as u64,
+        _ -> 0
+    };
+    let hull_ok: bool = s_unk_ec > 0 && s_unk_ec < |tp|::AE_MAX_ECLASSES && ae.eclasses[s_unk_ec].range.valid && ae.eclasses[s_unk_ec].range.min == 10i64
+        && ae.eclasses[s_unk_ec].range.max == 50i64;
+    let sel_ok: bool = res_arm.select_folded == 3u32 && res_arm.madd_matched >= 1u32 && res_arm.lea_folded >= 1u32 && s_same_i < 1024 && ir.insts[s_same_i].op == |fir|::OP_CAST
+        && ir.insts[s_same_i].arg0 == va && s_true_i < 1024 && ir.insts[s_true_i].op == |fir|::OP_CAST && ir.insts[s_true_i].arg0 == va && s_false_i < 1024
+        && ir.insts[s_false_i].op == |fir|::OP_CAST && ir.insts[s_false_i].arg0 == vb && s_unk_i < 1024 && ir.insts[s_unk_i].op == |fir|::OP_SELECT
+        && hull_ok;
+
+    // x86-64 `lea` displacement folding: `(x + 16) + 24 -> AddImm(x, 40)`
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let px: u64 = add_param(ir, |fir|::TY_U64);
+    let vx: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, px, 0, 0);
+    let c16: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 16);
+    let c24: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 24);
+    let x16: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, vx, c16, 0);
+    let x40: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, x16, c24, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: x40, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_x64(), ae, false);
+    let x40_ec: u64 = match x40 < 1024 {
+        true -> ae.val_to_ec[x40] as u64,
+        _ -> 0
+    };
+    let bn: u64 = match x40_ec > 0 && x40_ec < |tp|::AE_MAX_ECLASSES {
+        true -> ae.eclasses[x40_ec].best_node as u64,
+        _ -> 0
+    };
+    let lea_ok: bool = res_x64.lea_folded >= 2u32 && bn > 0 && bn < |tp|::AE_MAX_NODES && ae.nodes[bn].kind == |aec|::AE_ADD_IMM && ae.nodes[bn].imm == 40u64;
+
+    require_true(sel_ok && lea_ok);
+}
+
+// Test 3: 128-bit SIMD vector e-nodes (`mla.8h`, `mls.8h`, `sqshrun.8b`, `xor-self -> zero`).
+machine t3_simd_vector_enodes_mla_mls_sqshrun_xor_zero(
+    ir: @mutable |fir|::FlatIR,
+    ae: @mutable |aedp|::AeGraph,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies AegraphV2aWave6Tests::run
+    crashes? Trap
+    terminates?
+{
+    |vr|::machine_ranges_init(ranges);
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let pa: u64 = add_param(ir, |fir|::TY_U64);
+    let pb: u64 = add_param(ir, |fir|::TY_U64);
+    let pc: u64 = add_param(ir, |fir|::TY_U64);
+    let va: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pa, 0, 0);
+    let vb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pb, 0, 0);
+    let vc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pc, 0, 0);
+
+    // 1. `mla.8h`: `vpaddw(vpmullw(va, vb), vc) -> SIMD_PK_VPMULADDW`
+    let m1: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, vb, |fir|::SIMD_PK_VPMULLW);
+    let _mla: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, m1, vc, |fir|::SIMD_PK_VPADDW);
+    let mla_i: u64 = ir.inst_count;
+
+    // 2. `mls.8h`: `vpsubw(vc, vpmullw(va, vb)) -> SIMD_PK_VPMULSUBW`
+    let m2: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, vb, |fir|::SIMD_PK_VPMULLW);
+    let _mls: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vc, m2, |fir|::SIMD_PK_VPSUBW);
+    let mls_i: u64 = ir.inst_count;
+
+    // 3. `sqshrun.8b`: `vpackuswb(vpsraw(va, 4)) -> SIMD_PK_SQSHRUN_LOW8`
+    let sh: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, 0, (4u64 << 8u64) | |fir|::SIMD_PK_VPSRAW);
+    let _sq: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, sh, 0, |fir|::SIMD_PK_VPACKUSWB);
+    let sq_i: u64 = ir.inst_count;
+
+    // 4. `xor(va, va) -> AE_VEC_ZERO`
+    let xz: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, va, |fir|::SIMD_PK_VPXOR);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: xz, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    // Negative twin first on x86-64: AArch64-only `mla.8h`/`mls.8h`/`sqshrun.8b` must NOT fire!
+    let res_x64: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_x64(), ae, false);
+    let x64_no_neon: bool = mla_i < 1024 && (ir.insts[mla_i].imm & 255u64) == |fir|::SIMD_PK_VPADDW && mls_i < 1024 && (ir.insts[mls_i].imm & 255u64) == |fir|::SIMD_PK_VPSUBW
+        && sq_i < 1024 && (ir.insts[sq_i].imm & 255u64) == |fir|::SIMD_PK_VPACKUSWB && res_x64.simd_fused == 1u32; // only xor-self -> zero
+
+    // Positive twin on AArch64: all 4 fuse!
+    let res_arm: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    let xz_ec: u64 = match xz < 1024 {
+        true -> ae.val_to_ec[xz] as u64,
+        _ -> 0
+    };
+    let arm_ok: bool = res_arm.simd_fused == 4u32 && mla_i < 1024 && (ir.insts[mla_i].imm & 255u64) == |fir|::SIMD_PK_VPMULADDW && mls_i < 1024
+        && (ir.insts[mls_i].imm & 255u64) == |fir|::SIMD_PK_VPMULSUBW && sq_i < 1024 && (ir.insts[sq_i].imm & 255u64) == |fir|::SIMD_PK_SQSHRUN_LOW8
+        && (ir.insts[sq_i].imm >> 8u64) == 4u64 && xz_ec > 0 && xz_ec < |tp|::AE_MAX_ECLASSES && ae.eclasses[xz_ec].is_vec_zero;
+
+    require_true(x64_no_neon && arm_ok);
+}
+
+// Test 4: Wave 6 (#10850) range-proven SIMD width narrowing (`i32x4 -> i16x8`) positive & negative twins.
+machine t4_range_proven_simd_narrowing_positive_and_negative_twins(
+    ir: @mutable |fir|::FlatIR,
+    ae: @mutable |aedp|::AeGraph,
+    ranges: @mutable |vr|::MachineValueRanges
+)
+    satisfies AegraphV2aWave6Tests::run
+    crashes? Trap
+    terminates?
+{
+    // --- Positive twin 1: [0, 127] * [0, 127] = [0, 16129] <= 32767 -> single `vpmullw` ---
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let pa: u64 = add_param(ir, |fir|::TY_U64);
+    let pb: u64 = add_param(ir, |fir|::TY_U64);
+    let va: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pa, 0, 0);
+    let vb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pb, 0, 0);
+    let a_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let a_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, va, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let b_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vb, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let b_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vb, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let p_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, a_lo, b_lo, |fir|::SIMD_PK_VPMULLD);
+    let p_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, a_hi, b_hi, |fir|::SIMD_PK_VPMULLD);
+    let pk: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, p_lo, p_hi, |fir|::SIMD_PK_VPACKSSDW_I16X8);
+    let pk_i: u64 = ir.inst_count;
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: pk, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    |vr|::machine_ranges_init(ranges);
+    _ = |vr|::machine_ranges_push_param(ranges, pa, |vr|::ValueRange { min: |vr|::i128_from_i64(0i64), max: |vr|::i128_from_i64(127i64) });
+    _ = |vr|::machine_ranges_push_param(ranges, pb, |vr|::ValueRange { min: |vr|::i128_from_i64(0i64), max: |vr|::i128_from_i64(127i64) });
+    |vr|::machine_ranges_sort_params(ranges);
+
+    let res_pos: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
+    let pos_mul_ok: bool = res_pos.simd_narrowed == 1u32 && pk_i < 1024 && (ir.insts[pk_i].imm & 255u64) == |fir|::SIMD_PK_VPMULLW && ir.insts[pk_i].arg0 == va
+        && ir.insts[pk_i].arg1 == vb;
+
+    // --- Negative twin: [0, 255] * [0, 255] = [0, 65025] > 32767 -> MUST NOT narrow! ---
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let pna: u64 = add_param(ir, |fir|::TY_U64);
+    let pnb: u64 = add_param(ir, |fir|::TY_U64);
+    let raw_a: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pna, 0, 0);
+    let raw_b: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pnb, 0, 0);
+    // `SIMD_PK_VPMOVZXBW` proves [0, 255] automatically; 255*255 = 65025 > 32767!
+    let wa: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, raw_a, 0, |fir|::SIMD_PK_VPMOVZXBW);
+    let wb: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, raw_b, 0, |fir|::SIMD_PK_VPMOVZXBW);
+    let na_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, wa, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let na_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, wa, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let nb_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, wb, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let nb_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, wb, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let np_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, na_lo, nb_lo, |fir|::SIMD_PK_VPMULLD);
+    let np_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, na_hi, nb_hi, |fir|::SIMD_PK_VPMULLD);
+    let npk: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, np_lo, np_hi, |fir|::SIMD_PK_VPACKSSDW_I16X8);
+    let npk_i: u64 = ir.inst_count;
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: npk, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    let res_neg: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp(ir, caps_arm64(), ae, false);
+    let neg_mul_ok: bool = res_neg.simd_narrowed == 0u32 && npk_i < 1024 && (ir.insts[npk_i].imm & 255u64) == |fir|::SIMD_PK_VPACKSSDW_I16X8;
+
+    // --- Positive twin 2: 11-op `widen + mul + add + pack` with [-100,100]*[-100,100]+[-1000,1000] -> `mla.8h`! ---
+    |fir|::reset_flat_ir(ir);
+    ir.ok = true;
+    ir.ret_type = |fir|::TY_U64;
+    let pma: u64 = add_param(ir, |fir|::TY_U64);
+    let pmb: u64 = add_param(ir, |fir|::TY_U64);
+    let pmc: u64 = add_param(ir, |fir|::TY_U64);
+    let vma: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pma, 0, 0);
+    let vmb: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pmb, 0, 0);
+    let vmc: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, pmc, 0, 0);
+    let ma_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vma, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let ma_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vma, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let mb_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vmb, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let mb_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vmb, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let mc_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vmc, 0, |fir|::SIMD_PK_VWIDEN_LOW_I16X8);
+    let mc_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, vmc, 0, |fir|::SIMD_PK_VWIDEN_HIGH_I16X8);
+    let mp_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, ma_lo, mb_lo, |fir|::SIMD_PK_VPMULLD);
+    let mp_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, ma_hi, mb_hi, |fir|::SIMD_PK_VPMULLD);
+    let ms_lo: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, mp_lo, mc_lo, |fir|::SIMD_PK_VPADDD_I32);
+    let ms_hi: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, mp_hi, mc_hi, |fir|::SIMD_PK_VPADDD_I32);
+    let mpk: u64 = emit_val(ir, |fir|::OP_SIMD_PACKED, |fir|::TY_U64, ms_lo, ms_hi, |fir|::SIMD_PK_VPACKSSDW_I16X8);
+    let mpk_i: u64 = ir.inst_count;
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: mpk, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    close_block(ir);
+
+    |vr|::machine_ranges_init(ranges);
+    _ = |vr|::machine_ranges_push_param(ranges, pma, |vr|::ValueRange { min: |vr|::i128_from_i64(-100i64), max: |vr|::i128_from_i64(100i64) });
+    _ = |vr|::machine_ranges_push_param(ranges, pmb, |vr|::ValueRange { min: |vr|::i128_from_i64(-100i64), max: |vr|::i128_from_i64(100i64) });
+    _ = |vr|::machine_ranges_push_param(ranges, pmc, |vr|::ValueRange { min: |vr|::i128_from_i64(-1000i64), max: |vr|::i128_from_i64(1000i64) });
+    |vr|::machine_ranges_sort_params(ranges);
+
+    let res_mla: |aedp|::AeDpResult = |aedp|::optimize_aegraph_dp_with_ranges(ir, caps_arm64(), ranges, ae, false);
+    let pos_mla_ok: bool = res_mla.simd_narrowed == 1u32 && mpk_i < 1024 && (ir.insts[mpk_i].imm & 255u64) == |fir|::SIMD_PK_VPMULADDW && ir.insts[mpk_i].arg0 == vma
+        && ir.insts[mpk_i].arg1 == vmb && (ir.insts[mpk_i].imm >> 8u64) == vmc;
+
+    require_true(pos_mul_ok && neg_mul_ok && pos_mla_ok);
+}

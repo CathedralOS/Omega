@@ -1,38 +1,40 @@
 /*
-Stage 01_select/02_target-operations-to-target-operations — Wave 2
-Arena-backed Acyclic E-Graph (`AeGraph`) + Sethi-Ullman `(cycles, regs_needed)` DP.
+Stage 01_select/02_target-operations-to-target-operations — Greenfield v2-A (#10814) + Wave 6 (#10850)
+Arena-backed Acyclic E-Graph (`AeGraph`) + Empirically Calibrated Dual GPR/Vec128
+Sethi-Ullman DP + 128-bit SIMD E-Nodes + Range-Proven SIMD Width Narrowing (`i32x4 -> i16x8`).
 
 Pure proof-checked Omega (zero `Unsafe`, zero heap allocations):
-- Flat POD arena (`AeGraph`) maps pure SSA arithmetic/bitwise values within
-  each basic block into acyclic e-classes.
-- Algebraic saturation inserts equivalent e-nodes for:
-  1. Identities & absorbing elements (`x + 0`, `x - 0`, `x - x`, `x * 1`,
-     `x * 0`, `x << 0`, `x >> 0`, `x & 0`, `x | 0`, `x ^ 0`, `x ^ x`,
-     `x & x`, `x | x`).
-  2. Power-of-2 and small-constant multiplication strength reduction
-     (`x * 2^k -> x << k`; `x * {3,5,9} -> (x << k) + x`;
-     `x * {7,15} -> (x << k) - x`).
-  3. Fused multiply-add / multiply-sub (`(a * b) + c -> madd`,
-     `c - (a * b) -> msub`) gated by `SelectTargetCaps.{has_madd,has_msub}`.
-- Bottom-up topological Sethi-Ullman DP computes `(best_cycles, best_regs)`
-  for every e-class (incorporating `caps.gp_reg_budget` spill penalty) and
-  selects the minimum-cost e-node.
-- Materializes winning algebraic rewrites in-place on `FlatIR` and reorders
-  independent heavier-register subtrees first to minimize peak register pressure.
+- Empirically calibrated `IsaCostTable` presets (`AARCH64_M4_NEOVERSE`, `X86_64_ZEN4_SKYLAKE`)
+  in `aegraph_cost.omg` with independent `gpr_regs_needed` and `vec_regs_needed` DP tracking.
+- Expanded algebraic & ISA rewrite catalog:
+  1. Scalar identities, constant folding, strength reduction, AArch64 `madd`/`msub`
+     (including constant-factor `a - b*C -> madd(b, -C, a)`) and shifted-ALU,
+     and x86-64 `lea` displacement folding/reassociation.
+  2. `Select` (`csel`/`cmov`) identities (`select(c, x, x) -> x`, constant-condition
+     folding, and hull `AeRange` propagation across arms).
+  3. 128-bit SIMD vector e-nodes: `mla.8h`, `mls.8h`, `mla.4s`, `sqshrun.8b`,
+     `xor-self -> zero`, `u8->i16` widen `[0, 255]` range seeding, and non-overflowing
+     saturating `i16x8` add/sub elision.
+  4. Range-proven SIMD width narrowing: collapses `Pack(op32(WidenLow, ...), op32(WidenHigh, ...))`
+     to 2x-throughput `i16x8` (`add`/`sub`/`mul`/`mla`/`sra`) strictly when proved
+     ranges guarantee all operands and results stay inside `[-32768, 32767]`.
 */
 
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
-use representations/ir_introspect.omg as intr;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/01_select/02_target-operations-to-target-operations/aegraph_cost.omg as aec;
+use pipeline/01_select/02_target-operations-to-target-operations/aegraph_ranges.omg as aer;
+use pipeline/01_select/02_target-operations-to-target-operations/aegraph_ir_helpers.omg as aeir;
 
 public data AeNode [copy] {
-    kind: u8;       // tp::AE_*
-    op_flags: u8;   // bit 0 = wrapping, bit 1 = signed
-    lhs: u16;       // child EClassId (or 0)
-    rhs: u16;       // child EClassId (or 0)
-    aux: u16;       // 3rd child EClassId for AE_MADD / AE_MSUB (or 0)
-    imm: u64;       // constant payload for AE_CONST
-    orig_val: u16;  // original FlatIR ValId (for AE_OPAQUE / rewrite target)
+    kind: u8; // tp::AE_* (1..=12) or aec::AE_* (13..=46)
+    op_flags: u8; // bit 0 = wrapping, bit 1 = signed; shifted-ALU / vec sub-variant flags
+    lhs: u16; // 1st child EClassId (or 0)
+    rhs: u16; // 2nd child EClassId (or 0)
+    aux: u16; // 3rd child EClassId (madd/msub/select/mla/mls/fma) (or 0)
+    imm: u64; // constant / shift count / lea displacement / SIMD_PK_* payload
+    orig_val: u16; // original FlatIR ValId (for opaque / rewrite target)
     orig_inst: u16; // original FlatIR InstId (or 0 if synthetic)
 }
 
@@ -40,10 +42,16 @@ public data AeEClass [copy] {
     first_node: u16;
     node_count: u8;
     best_node: u16;
+    best_total_cost: u32;
     best_cycles: u16;
+    best_throughput_q4: u16;
     best_regs: u8;
+    best_gpr_regs: u8;
+    best_vec_regs: u8;
     orig_val: u16;
     orig_inst: u16;
+    range: |aer|::AeRange;
+    is_vec_zero: bool;
 }
 
 public data AeGraph {
@@ -53,530 +61,1236 @@ public data AeGraph {
     node_next: [u16; 256];
     eclasses: [AeEClass; 128];
     val_to_ec: [u16; 1024];
+    val_ranges: [|aer|::AeRange; 1024];
 }
 
 public data AeDpResult [copy] {
     rewrites: u32;
     reordered: u32;
     madd_matched: u32;
+    simd_narrowed: u32;
+    simd_fused: u32;
+    select_folded: u32;
+    lea_folded: u32;
 }
 
-public machine ae_init(g: @mutable AeGraph) terminates? {
+public machine ae_init(
+    g: @mutable AeGraph
+) {
     g.node_count = 0;
     g.eclass_count = 0;
     clear_v(g, 0);
 
-    machine clear_v(g: @mutable AeGraph, i: u64) terminates? {
+    machine clear_v(
+        g: @mutable AeGraph,
+        i: u64
+    )
+        requires i <= 1024
+        terminates by (1024 - i)
+    {
         transition i < 1024 {
-            true -> do_cv(g, i),
-            _ -> {}
+            true -> {
+                g.val_to_ec[i] = 0u16;
+                g.val_ranges[i] = |aer|::ae_range_none();
+                clear_v(g, i + 1)
+            },
+            _ -> {
+            }
         }
-    }
-    machine do_cv(g: @mutable AeGraph, i: u64)
-    requires i < 1024 terminates? {
-        g.val_to_ec[i] = 0u16;
-        transition { _ -> clear_v(g, i + 1) }
     }
 }
 
-machine ae_new_eclass(g: @mutable AeGraph, orig_v: u16, orig_i: u16) -> u16 terminates? {
+public machine ae_set_val_range(
+    g: @mutable AeGraph,
+    vid: u64,
+    r: |aer|::AeRange
+) {
+    transition vid > 0 && vid < 1024 {
+        true -> do_set_vr(g, vid, r),
+        _ -> {
+        }
+    }
+    machine do_set_vr(
+        g: @mutable AeGraph,
+        vid: u64,
+        r: |aer|::AeRange
+    )
+        requires vid < 1024
+    {
+        g.val_ranges[vid] = r;
+    }
+}
+
+machine ae_get_val_range(
+    g: @AeGraph,
+    vid: u64
+) -> |aer|::AeRange {
+    transition vid > 0 && vid < 1024 {
+        true -> do_get_vr(g, vid),
+        _ -> |aer|::ae_range_none()
+    }
+    machine do_get_vr(
+        g: @AeGraph,
+        vid: u64
+    ) -> |aer|::AeRange
+        requires vid < 1024
+    {
+        g.val_ranges[vid]
+    }
+}
+
+machine ae_ec_range(
+    g: @AeGraph,
+    ec_id: u16
+) -> |aer|::AeRange {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> g.eclasses[ec].range,
+        _ -> |aer|::ae_range_none()
+    }
+}
+
+machine ae_ec_orig_val(
+    g: @AeGraph,
+    ec_id: u16
+) -> u16 {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> g.eclasses[ec].orig_val,
+        _ -> 0u16
+    }
+}
+
+machine ae_ec_is_vec_zero(
+    g: @AeGraph,
+    ec_id: u16
+) -> bool {
+    let ec: u64 = ec_id as u64;
+    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> g.eclasses[ec].is_vec_zero,
+        _ -> false
+    }
+}
+
+machine ae_ec_tighten_range(
+    g: @mutable AeGraph,
+    ec_id: u16,
+    r: |aer|::AeRange
+) {
+    let ec: u64 = ec_id as u64;
+    transition r.valid && ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
+        true -> do_tr(g, ec, r),
+        _ -> {
+        }
+    }
+    machine do_tr(
+        g: @mutable AeGraph,
+        ec: u64,
+        r: |aer|::AeRange
+    )
+        requires ec < |tp|::AE_MAX_ECLASSES
+    {
+        let cur: |aer|::AeRange = g.eclasses[ec].range;
+        let next_r: |aer|::AeRange = match cur.valid {
+            true -> {
+                let inter: |aer|::AeRange = |aer|::ae_range_intersect(cur, r);
+                match inter.valid {
+                    true -> inter,
+                    _ -> cur
+                }
+            },
+            _ -> r
+        };
+        g.eclasses[ec].range = next_r;
+        let ov: u64 = g.eclasses[ec].orig_val as u64;
+        match ov > 0 && ov < 1024 {
+            true -> {
+                g.val_ranges[ov] = next_r;
+            },
+            _ -> {
+            }
+        };
+    }
+}
+
+machine ae_new_eclass(
+    g: @mutable AeGraph,
+    orig_v: u16,
+    orig_i: u16
+) -> u16 {
     transition g.eclass_count < |tp|::AE_MAX_ECLASSES - 1 {
         true -> do_new_ec(g, orig_v, orig_i),
         _ -> 0u16
     }
 
-    machine do_new_ec(g: @mutable AeGraph, orig_v: u16, orig_i: u16) -> u16
-    requires g.eclass_count < |tp|::AE_MAX_ECLASSES - 1 terminates? {
+    machine do_new_ec(
+        g: @mutable AeGraph,
+        orig_v: u16,
+        orig_i: u16
+    ) -> u16
+        requires g.eclass_count < |tp|::AE_MAX_ECLASSES - 1
+    {
         let id: u64 = g.eclass_count + 1;
         g.eclass_count = id;
+        let seeded: |aer|::AeRange = ae_get_val_range(g, orig_v as u64);
         g.eclasses[id] = AeEClass {
             first_node: 0u16,
             node_count: 0u8,
             best_node: 0u16,
+            best_total_cost: 4000000000u32,
             best_cycles: 65535u16,
+            best_throughput_q4: 65535u16,
             best_regs: 255u8,
+            best_gpr_regs: 255u8,
+            best_vec_regs: 255u8,
             orig_val: orig_v,
-            orig_inst: orig_i
+            orig_inst: orig_i,
+            range: seeded,
+            is_vec_zero: false
         };
         match (orig_v as u64) > 0 && (orig_v as u64) < 1024 {
-            true -> { g.val_to_ec[orig_v as u64] = id as u16; },
-            _ -> {}
+            true -> {
+                g.val_to_ec[orig_v as u64] = id as u16;
+            },
+            _ -> {
+            }
         };
         id as u16
     }
 }
 
-machine ae_add_node(g: @mutable AeGraph, ec_id: u16, node: AeNode) -> u16 terminates? {
+machine ae_add_node(
+    g: @mutable AeGraph,
+    ec_id: u16,
+    node: AeNode
+) -> u16 {
     let ec: u64 = ec_id as u64;
     transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES && g.node_count < |tp|::AE_MAX_NODES - 1 {
         true -> do_add(g, ec, node),
         _ -> 0u16
     }
 
-    machine do_add(g: @mutable AeGraph, ec: u64, node: AeNode) -> u16
-    requires ec < |tp|::AE_MAX_ECLASSES, g.node_count < |tp|::AE_MAX_NODES - 1 terminates? {
+    machine do_add(
+        g: @mutable AeGraph,
+        ec: u64,
+        node: AeNode
+    ) -> u16
+        requires ec < |tp|::AE_MAX_ECLASSES, g.node_count < |tp|::AE_MAX_NODES - 1
+    {
         let nid: u64 = g.node_count + 1;
         g.node_count = nid;
         g.nodes[nid] = node;
         g.node_next[nid] = g.eclasses[ec].first_node;
         g.eclasses[ec].first_node = nid as u16;
         let nc: u8 = g.eclasses[ec].node_count;
-        g.eclasses[ec].node_count = match nc < 255u8 { true -> nc + 1u8, _ -> nc };
+        g.eclasses[ec].node_count = match nc < 255u8 {
+            true -> nc + 1u8,
+            _ -> nc
+        };
+        match node.kind == |aec|::AE_VEC_ZERO {
+            true -> {
+                g.eclasses[ec].is_vec_zero = true;
+                ae_ec_tighten_range(g, ec as u16, |aer|::ae_range_const(0i64));
+            },
+            _ -> {
+            }
+        };
         nid as u16
     }
 }
 
-machine ae_get_or_opaque(g: @mutable AeGraph, vid: u64) -> u16 terminates? {
+machine ae_push_node(
+    g: @mutable AeGraph,
+    ec_id: u16,
+    kind: u8,
+    op_flags: u8,
+    lhs: u16,
+    rhs: u16,
+    aux: u16,
+    imm: u64,
+    orig_val: u16,
+    orig_inst: u16
+) -> u16 {
+    ae_add_node(g, ec_id, AeNode { kind: kind, op_flags: op_flags, lhs: lhs, rhs: rhs, aux: aux, imm: imm, orig_val: orig_val, orig_inst: orig_inst })
+}
+
+machine ae_get_or_opaque(
+    g: @mutable AeGraph,
+    vid: u64
+) -> u16 {
+    ae_get_or_opaque_kind(g, vid, |tp|::AE_OPAQUE)
+}
+
+machine ae_get_or_vec_opaque(
+    g: @mutable AeGraph,
+    vid: u64
+) -> u16 {
+    ae_get_or_opaque_kind(g, vid, |aec|::AE_VEC_OPAQUE)
+}
+
+machine ae_get_or_opaque_kind(
+    g: @mutable AeGraph,
+    vid: u64,
+    op_kind: u8
+) -> u16 {
     transition vid > 0 && vid < 1024 {
-        true -> chk_ec(g, vid),
+        true -> chk_ec(g, vid, op_kind),
         _ -> 0u16
     }
 
-    machine chk_ec(g: @mutable AeGraph, vid: u64) -> u16
-    requires vid < 1024 terminates? {
+    machine chk_ec(
+        g: @mutable AeGraph,
+        vid: u64,
+        op_kind: u8
+    ) -> u16
+        requires vid < 1024
+    {
         let existing: u16 = g.val_to_ec[vid];
         transition existing > 0u16 {
             true -> existing,
             _ -> {
                 let ec: u16 = ae_new_eclass(g, vid as u16, 0u16);
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_OPAQUE,
-                    op_flags: 0u8,
-                    lhs: 0u16, rhs: 0u16, aux: 0u16,
-                    imm: 0,
-                    orig_val: vid as u16,
-                    orig_inst: 0u16
-                });
+                _ = ae_add_node(g, ec, AeNode { kind: op_kind, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: vid as u16, orig_inst: 0u16 });
                 ec
             }
         }
     }
 }
 
-machine ae_new_const_ec(g: @mutable AeGraph, val: u64) -> u16 terminates? {
+machine ae_new_const_ec(
+    g: @mutable AeGraph,
+    val: u64
+) -> u16 {
     let ec: u16 = ae_new_eclass(g, 0u16, 0u16);
-    _ = ae_add_node(g, ec, AeNode {
-        kind: |tp|::AE_CONST,
-        op_flags: 0u8,
-        lhs: 0u16, rhs: 0u16, aux: 0u16,
-        imm: val,
-        orig_val: 0u16,
-        orig_inst: 0u16
-    });
+    _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: val, orig_val: 0u16, orig_inst: 0u16 });
+    match val <= 9223372036854775807u64 {
+        true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(val as i64)),
+        _ -> {
+        }
+    };
     ec
 }
 
-// Check if e-class `ec_id` contains an `AE_CONST` node; if so, return its node id, else 0.
-machine ec_find_const_node(g: @AeGraph, ec_id: u16) -> u16 terminates? {
+// Generic helper: find the first node of `want_kind` in e-class `ec_id`, else 0.
+machine ec_find_kind(
+    g: @AeGraph,
+    ec_id: u16,
+    want_kind: u8
+) -> u16 {
     let ec: u64 = ec_id as u64;
     transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
-        true -> walk_cn(g, g.eclasses[ec].first_node, 0u8),
+        true -> walk_fk(g, g.eclasses[ec].first_node, want_kind, 0u8),
         _ -> 0u16
     }
 
-    machine walk_cn(g: @AeGraph, cur: u16, steps: u8) -> u16
-    requires steps <= 32u8 terminates? {
+    machine walk_fk(
+        g: @AeGraph,
+        cur: u16,
+        want_kind: u8,
+        steps: u8
+    ) -> u16
+        requires steps <= 32u8
+        terminates by (32u8 - steps)
+    {
         let idx: u64 = cur as u64;
         transition idx > 0 && idx < |tp|::AE_MAX_NODES && steps < 32u8 {
-            true -> step_cn(g, idx, steps),
+            true ->
+                match g.nodes[idx].kind == want_kind {
+                    true -> idx as u16,
+                    _ -> walk_fk(g, g.node_next[idx], want_kind, steps + 1u8)
+                },
             _ -> 0u16
-        }
-    }
-
-    machine step_cn(g: @AeGraph, idx: u64, steps: u8) -> u16
-    requires idx < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
-        transition g.nodes[idx].kind == |tp|::AE_CONST {
-            true -> idx as u16,
-            _ -> walk_cn(g, g.node_next[idx], steps + 1u8)
         }
     }
 }
 
-// Check if e-class `ec_id` contains an `AE_MUL` node; if so, return its node id, else 0.
-machine ec_find_mul_node(g: @AeGraph, ec_id: u16) -> u16 terminates? {
-    let ec: u64 = ec_id as u64;
-    transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
-        true -> walk_mn(g, g.eclasses[ec].first_node, 0u8),
-        _ -> 0u16
-    }
-
-    machine walk_mn(g: @AeGraph, cur: u16, steps: u8) -> u16
-    requires steps <= 32u8 terminates? {
-        let idx: u64 = cur as u64;
-        transition idx > 0 && idx < |tp|::AE_MAX_NODES && steps < 32u8 {
-            true -> step_mn(g, idx, steps),
-            _ -> 0u16
-        }
-    }
-
-    machine step_mn(g: @AeGraph, idx: u64, steps: u8) -> u16
-    requires idx < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
-        transition g.nodes[idx].kind == |tp|::AE_MUL {
-            true -> idx as u16,
-            _ -> walk_mn(g, g.node_next[idx], steps + 1u8)
-        }
-    }
+machine ec_find_const_node(
+    g: @AeGraph,
+    ec_id: u16
+) -> u16 {
+    ec_find_kind(g, ec_id, |tp|::AE_CONST)
 }
 
-machine pow2_log2_ae(v: u64) -> u64 terminates? {
-    transition v == 0 || (v & (v - 1)) != 0 {
-        true -> 64,
-        _ -> l2(v, 0)
-    }
-    machine l2(rem: u64, k: u64) -> u64
-    requires k <= 64 terminates? {
-        transition rem > 1 && k < 64 {
-            true -> l2(rem >> 1, k + 1),
-            _ -> k
-        }
-    }
+machine ec_find_mul_node(
+    g: @AeGraph,
+    ec_id: u16
+) -> u16 {
+    ec_find_kind(g, ec_id, |tp|::AE_MUL)
 }
 
 // Sethi-Ullman register demand for a binary operation on children `(ra, rb)`:
 // if `ra == rb`, needs `ra + 1`; otherwise `max(ra, rb)` (heavier child first).
-public machine sethi_ullman_bin_regs(ra: u8, rb: u8) -> u8 terminates? {
-    transition {
-        ra == rb -> match ra < 254u8 { true -> ra + 1u8, _ -> ra },
-        ra > rb -> ra,
-        _ -> rb
-    }
+public machine sethi_ullman_bin_regs(
+    ra: u8,
+    rb: u8
+) -> u8 {
+    |aec|::sethi_ullman_k3_regs(ra, rb, 0u8, 2u8)
 }
 
-// Bottom-up topological Sethi-Ullman `(cycles, regs_needed)` DP over `g`.
-// Runs 3 relaxation passes so synthetic child e-classes allocated during
-// algebraic saturation (up to depth 2, e.g. `(x << k) + x`) converge cleanly.
+// Bottom-up topological Sethi-Ullman DP over `g` with empirically calibrated
+// `TargetCostModel` and independent GPR / Vec128 register file pressure tracking.
 public machine sethi_ullman_solve(
     g: @mutable AeGraph,
     caps: |tp|::SelectTargetCaps
-) terminates? {
-    solve_ec(g, caps, 1);
-    solve_ec(g, caps, 1);
-    solve_ec(g, caps, 1);
+) {
+    let model: |aec|::TargetCostModel = |aec|::cost_model_for_arch(caps.arch);
+    sethi_ullman_solve_with_model(g, model);
+}
 
-    machine solve_ec(g: @mutable AeGraph, caps: |tp|::SelectTargetCaps, ec: u64) terminates? {
+public machine sethi_ullman_solve_with_model(
+    g: @mutable AeGraph,
+    model: |aec|::TargetCostModel
+) {
+    solve_ec(g, model, 1);
+    solve_ec(g, model, 1);
+    solve_ec(g, model, 1);
+
+    machine solve_ec(
+        g: @mutable AeGraph,
+        model: |aec|::TargetCostModel,
+        ec: u64
+    )
+        requires ec <= |tp|::AE_MAX_ECLASSES
+        terminates by (|tp|::AE_MAX_ECLASSES - ec)
+    {
         transition ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
-            true -> step_ec(g, caps, ec),
-            _ -> {}
+            true -> {
+                let first: u16 = g.eclasses[ec].first_node;
+                eval_nodes(g, model, ec, first, 0u8);
+                solve_ec(g, model, ec + 1)
+            },
+            _ -> {
+            }
         }
-    }
-
-    machine step_ec(g: @mutable AeGraph, caps: |tp|::SelectTargetCaps, ec: u64)
-    requires ec < |tp|::AE_MAX_ECLASSES terminates? {
-        let first: u16 = g.eclasses[ec].first_node;
-        eval_nodes(g, caps, ec, first, 0u8);
-        transition { _ -> solve_ec(g, caps, ec + 1) }
     }
 
     machine eval_nodes(
         g: @mutable AeGraph,
-        caps: |tp|::SelectTargetCaps,
+        model: |aec|::TargetCostModel,
         ec: u64,
         cur: u16,
         steps: u8
     )
-    requires ec < |tp|::AE_MAX_ECLASSES, steps <= 32u8 terminates? {
+        requires ec < |tp|::AE_MAX_ECLASSES, steps <= 32u8
+        terminates by (32u8 - steps)
+    {
         let nid: u64 = cur as u64;
         transition nid > 0 && nid < |tp|::AE_MAX_NODES && steps < 32u8 {
-            true -> eval_one(g, caps, ec, nid, steps),
-            _ -> {}
+            true -> {
+                let next_n: u16 = eval_one(g, model, ec, nid);
+                eval_nodes(g, model, ec, next_n, steps + 1u8)
+            },
+            _ -> {
+            }
         }
     }
 
-    machine ec_cycles(g: @AeGraph, ec_id: u16) -> u16 terminates? {
+    machine ec_cycles(
+        g: @AeGraph,
+        ec_id: u16
+    ) -> u16 {
         let idx: u64 = ec_id as u64;
         transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true -> g.eclasses[idx].best_cycles,
+            true ->
+                match g.eclasses[idx].best_cycles >= 65000u16 {
+                    true -> 0u16,
+                    _ -> g.eclasses[idx].best_cycles
+                },
             _ -> 0u16
         }
     }
 
-    machine ec_regs(g: @AeGraph, ec_id: u16) -> u8 terminates? {
+    machine ec_q4(
+        g: @AeGraph,
+        ec_id: u16
+    ) -> u16 {
         let idx: u64 = ec_id as u64;
         transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
-            true -> g.eclasses[idx].best_regs,
-            _ -> 1u8
+            true ->
+                match g.eclasses[idx].best_throughput_q4 >= 65000u16 {
+                    true -> 0u16,
+                    _ -> g.eclasses[idx].best_throughput_q4
+                },
+            _ -> 0u16
         }
     }
 
-    machine sat_add_u16(a: u16, b: u16) -> u16 terminates? {
+    machine ec_gpr_regs(
+        g: @AeGraph,
+        ec_id: u16
+    ) -> u8 {
+        let idx: u64 = ec_id as u64;
+        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
+            true ->
+                match g.eclasses[idx].best_gpr_regs == 255u8 {
+                    true -> 0u8,
+                    _ -> g.eclasses[idx].best_gpr_regs
+                },
+            _ -> 0u8
+        }
+    }
+
+    machine ec_vec_regs(
+        g: @AeGraph,
+        ec_id: u16
+    ) -> u8 {
+        let idx: u64 = ec_id as u64;
+        transition idx > 0 && idx <= g.eclass_count && idx < |tp|::AE_MAX_ECLASSES {
+            true ->
+                match g.eclasses[idx].best_vec_regs == 255u8 {
+                    true -> 0u8,
+                    _ -> g.eclasses[idx].best_vec_regs
+                },
+            _ -> 0u8
+        }
+    }
+
+    machine sat_add_u16(
+        a: u16,
+        b: u16
+    ) -> u16 {
         let sum: u32 = (a as u32) + (b as u32);
-        match sum > 65000u32 { true -> 65000u16, _ -> sum as u16 }
+        match sum > 65000u32 {
+            true -> 65000u16,
+            _ -> sum as u16
+        }
+    }
+
+    machine max3_u8(
+        a: u8,
+        b: u8,
+        c: u8
+    ) -> u8 {
+        let m0: u8 = match a >= b {
+            true -> a,
+            _ -> b
+        };
+        match m0 >= c {
+            true -> m0,
+            _ -> c
+        }
+    }
+
+    machine is_better_dp(
+        total: u32,
+        cyc: u16,
+        q4: u16,
+        own_regs: u8,
+        rank: u8,
+        cur: AeEClass,
+        cur_rank: u8
+    ) -> bool {
+        transition {
+            total < cur.best_total_cost -> true,
+            total > cur.best_total_cost -> false,
+            cyc < cur.best_cycles -> true,
+            cyc > cur.best_cycles -> false,
+            q4 < cur.best_throughput_q4 -> true,
+            q4 > cur.best_throughput_q4 -> false,
+            own_regs < cur.best_regs -> true,
+            own_regs > cur.best_regs -> false,
+            _ -> (rank < cur_rank)
+        }
     }
 
     machine eval_one(
         g: @mutable AeGraph,
-        caps: |tp|::SelectTargetCaps,
+        model: |aec|::TargetCostModel,
         ec: u64,
-        nid: u64,
-        steps: u8
-    )
-    requires ec < |tp|::AE_MAX_ECLASSES, nid < |tp|::AE_MAX_NODES, steps < 32u8 terminates? {
+        nid: u64
+    ) -> u16
+        requires ec < |tp|::AE_MAX_ECLASSES, nid < |tp|::AE_MAX_NODES
+    {
         let n: AeNode = g.nodes[nid];
-        let cyc: u16 = node_cycles(g, caps, n);
-        let reg: u8 = node_regs(g, n);
-        let better: bool = cyc < g.eclasses[ec].best_cycles
-            || (cyc == g.eclasses[ec].best_cycles && reg < g.eclasses[ec].best_regs);
+        let op: |aec|::OpCost = |aec|::node_op_cost(model, n.kind, n.imm);
+        let is_leaf: bool = n.kind == |tp|::AE_OPAQUE || n.kind == |tp|::AE_CONST || n.kind == |aec|::AE_VEC_OPAQUE || n.kind == |aec|::AE_VEC_ZERO;
+
+        // Deduplicate child e-classes (up to 3 children) so shared subexpressions
+        // are counted once in cycles, throughput, and Ershov register demand.
+        let c0: u16 = match is_leaf {
+            true -> 0u16,
+            _ -> n.lhs
+        };
+        let c1_raw: u16 = match is_leaf {
+            true -> 0u16,
+            _ -> n.rhs
+        };
+        let c1: u16 = match c1_raw > 0u16 && c1_raw != c0 {
+            true -> c1_raw,
+            _ -> 0u16
+        };
+        let c2_raw: u16 = match is_leaf {
+            true -> 0u16,
+            _ -> n.aux
+        };
+        let c2: u16 = match c2_raw > 0u16 && c2_raw != c0 && c2_raw != c1 {
+            true -> c2_raw,
+            _ -> 0u16
+        };
+
+        let ar0: u8 = match c0 > 0u16 {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let ar1: u8 = match c1 > 0u16 {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let ar2: u8 = match c2 > 0u16 {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let arity: u8 = ar0 + ar1 + ar2;
+
+        // Pack active children contiguously for k-ary Ershov calculation.
+        let g0: u8 = match c0 > 0u16 {
+            true -> ec_gpr_regs(g, c0),
+            _ -> 0u8
+        };
+        let g1: u8 = match c1 > 0u16 {
+            true -> ec_gpr_regs(g, c1),
+            _ -> 0u8
+        };
+        let g2: u8 = match c2 > 0u16 {
+            true -> ec_gpr_regs(g, c2),
+            _ -> 0u8
+        };
+        let v0: u8 = match c0 > 0u16 {
+            true -> ec_vec_regs(g, c0),
+            _ -> 0u8
+        };
+        let v1: u8 = match c1 > 0u16 {
+            true -> ec_vec_regs(g, c1),
+            _ -> 0u8
+        };
+        let v2: u8 = match c2 > 0u16 {
+            true -> ec_vec_regs(g, c2),
+            _ -> 0u8
+        };
+
+        let reg_cls: u8 = |aec|::node_reg_class(n.kind);
+        let gpr_regs: u8 = match reg_cls == |aec|::REG_CLASS_GPR {
+            true -> |aec|::sethi_ullman_k3_regs(g0, g1, g2, arity),
+            _ -> max3_u8(g0, g1, g2)
+        };
+        let vec_regs: u8 = match reg_cls == |aec|::REG_CLASS_VEC128 {
+            true -> |aec|::sethi_ullman_k3_regs(v0, v1, v2, arity),
+            _ -> max3_u8(v0, v1, v2)
+        };
+        let own_regs: u8 = match reg_cls == |aec|::REG_CLASS_GPR {
+            true -> gpr_regs,
+            _ -> vec_regs
+        };
+
+        let cyc_children: u16 = sat_add_u16(
+            sat_add_u16(
+                match c0 > 0u16 {
+                    true -> ec_cycles(g, c0),
+                    _ -> 0u16
+                },
+                match c1 > 0u16 {
+                    true -> ec_cycles(g, c1),
+                    _ -> 0u16
+                }
+            ),
+            match c2 > 0u16 {
+                true -> ec_cycles(g, c2),
+                _ -> 0u16
+            }
+        );
+        let cyc: u16 = sat_add_u16(op.latency, cyc_children);
+
+        let q4_children: u16 = sat_add_u16(
+            sat_add_u16(
+                match c0 > 0u16 {
+                    true -> ec_q4(g, c0),
+                    _ -> 0u16
+                },
+                match c1 > 0u16 {
+                    true -> ec_q4(g, c1),
+                    _ -> 0u16
+                }
+            ),
+            match c2 > 0u16 {
+                true -> ec_q4(g, c2),
+                _ -> 0u16
+            }
+        );
+        let q4: u16 = sat_add_u16(op.recip_throughput_q4, q4_children);
+
+        let gpr_excess: u32 = match gpr_regs > model.target_reg_budget {
+            true -> (gpr_regs - model.target_reg_budget) as u32,
+            _ -> 0u32
+        };
+        let vec_excess: u32 = match vec_regs > model.target_vec_reg_budget {
+            true -> (vec_regs - model.target_vec_reg_budget) as u32,
+            _ -> 0u32
+        };
+        let spill_pen: u32 = gpr_excess * (model.spill_penalty_per_reg as u32) + vec_excess * (model.vec_spill_penalty_per_reg as u32);
+        let total: u32 = (cyc as u32) + spill_pen;
+
+        let cur: AeEClass = g.eclasses[ec];
+        let cur_bn: u64 = cur.best_node as u64;
+        let cur_rank: u8 = match cur_bn > 0 && cur_bn < |tp|::AE_MAX_NODES {
+            true -> |aec|::node_tie_rank(g.nodes[cur_bn].kind),
+            _ -> 255u8
+        };
+        let better: bool = is_better_dp(total, cyc, q4, own_regs, |aec|::node_tie_rank(n.kind), cur, cur_rank);
         match better {
             true -> {
                 g.eclasses[ec].best_node = nid as u16;
+                g.eclasses[ec].best_total_cost = total;
                 g.eclasses[ec].best_cycles = cyc;
-                g.eclasses[ec].best_regs = reg;
+                g.eclasses[ec].best_throughput_q4 = q4;
+                g.eclasses[ec].best_regs = own_regs;
+                g.eclasses[ec].best_gpr_regs = gpr_regs;
+                g.eclasses[ec].best_vec_regs = vec_regs;
             },
-            _ -> {}
-        };
-        let next_n: u16 = g.node_next[nid];
-        transition { _ -> eval_nodes(g, caps, ec, next_n, steps + 1u8) }
-    }
-
-    machine node_regs(g: @AeGraph, n: AeNode) -> u8 terminates? {
-        transition n.kind {
-            1 -> 1u8,
-            2 -> 1u8,
-            11 -> {
-                let rab: u8 = sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs));
-                sethi_ullman_bin_regs(rab, ec_regs(g, n.aux))
-            },
-            12 -> {
-                let rab: u8 = sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs));
-                sethi_ullman_bin_regs(rab, ec_regs(g, n.aux))
-            },
-            _ -> sethi_ullman_bin_regs(ec_regs(g, n.lhs), ec_regs(g, n.rhs))
-        }
-    }
-
-    machine node_cycles(g: @AeGraph, caps: |tp|::SelectTargetCaps, n: AeNode) -> u16 terminates? {
-        let reg: u8 = node_regs(g, n);
-        let spill: u16 = match reg > caps.gp_reg_budget { true -> 4u16, _ -> 0u16 };
-        transition n.kind {
-            1 -> 0u16,
-            2 -> 1u16,
-            5 -> sat_add_u16(sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)), sat_add_u16(3u16, spill)),
-            11 -> sat_add_u16(
-                sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)),
-                sat_add_u16(ec_cycles(g, n.aux), sat_add_u16(3u16, spill))
-            ),
-            12 -> sat_add_u16(
-                sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)),
-                sat_add_u16(ec_cycles(g, n.aux), sat_add_u16(3u16, spill))
-            ),
-            _ -> sat_add_u16(sat_add_u16(ec_cycles(g, n.lhs), ec_cycles(g, n.rhs)), sat_add_u16(1u16, spill))
-        }
-    }
-}
-
-// Helper: count non-erased uses of `tv` across `ir.insts`.
-machine ae_count_uses(ir: @|fir|::FlatIR, tv: u64) -> u32 terminates? {
-    walk(ir, tv, 1, 0u32)
-
-    machine walk(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32 terminates? {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 1000u32 {
-            true -> step(ir, tv, i, acc),
-            _ -> acc
-        }
-    }
-    machine step(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32
-    requires i < |fir|::MAX_INSTS, acc < 1000u32 terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        let add: u32 = match erased {
-            true -> 0u32,
             _ -> {
-                let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
-                let c0: u32 = match ops.val_count >= 1 && (ops.vals[0] as u64) == tv { true -> 1u32, _ -> 0u32 };
-                let c1: u32 = match ops.val_count >= 2 && (ops.vals[1] as u64) == tv { true -> 1u32, _ -> 0u32 };
-                let c2: u32 = match ops.val_count >= 3 && (ops.vals[2] as u64) == tv { true -> 1u32, _ -> 0u32 };
-                let c3: u32 = match ops.val_count >= 4 && (ops.vals[3] as u64) == tv { true -> 1u32, _ -> 0u32 };
-                c0 + c1 + c2 + c3
             }
         };
-        let nacc: u32 = match acc + add < 1000u32 { true -> acc + add, _ -> 1000u32 };
-        transition { _ -> walk(ir, tv, i + 1, nacc) }
+        g.node_next[nid]
     }
 }
 
-machine ae_find_const_before(ir: @|fir|::FlatIR, limit: u64, want: u64) -> u64 terminates? {
-    scan(ir, limit, want, 1)
-
-    machine scan(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64 terminates? {
-        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
-            true -> step(ir, limit, want, i),
-            _ -> 0
-        }
-    }
-    machine step(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        transition !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
-            true -> ins.dst,
-            _ -> scan(ir, limit, want, i + 1)
-        }
-    }
-}
-
-// Run Wave 2 acyclic e-graph + Sethi-Ullman `(cycles, regs_needed)` DP over
-// all basic blocks of `ir`, using caller-supplied `g` scratch arena.
+// Backward-compatible entry point (without explicit `MachineValueRanges`).
+// Still seeds `SIMD_PK_VPMOVZXBW` `[0, 255]` and `OP_SIMD_SPLAT` ranges automatically.
 public machine optimize_aegraph_dp(
     ir: @mutable |fir|::FlatIR,
     caps: |tp|::SelectTargetCaps,
     g: @mutable AeGraph,
     disable_opt: bool
-) -> AeDpResult terminates? {
-    let zero_r: AeDpResult = AeDpResult { rewrites: 0u32, reordered: 0u32, madd_matched: 0u32 };
+) -> AeDpResult {
+    let zero_r: AeDpResult = AeDpResult {
+        rewrites: 0u32,
+        reordered: 0u32,
+        madd_matched: 0u32,
+        simd_narrowed: 0u32,
+        simd_fused: 0u32,
+        select_folded: 0u32,
+        lea_folded: 0u32
+    };
     transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS || ir.inst_count >= |fir|::MAX_INSTS {
         true -> zero_r,
-        _ -> walk_blocks(ir, caps, g, 1, zero_r)
+        _ -> walk_blocks_no_vr(ir, caps, g, 1, zero_r)
     }
 
-    machine walk_blocks(
-        ir: @mutable |fir|::FlatIR,
-        caps: |tp|::SelectTargetCaps,
-        g: @mutable AeGraph,
-        bi: u64,
-        acc: AeDpResult
-    ) -> AeDpResult terminates? {
-        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
-            true -> step_blk(ir, caps, g, bi, acc),
-            _ -> acc
-        }
-    }
-
-    machine step_blk(
+    machine walk_blocks_no_vr(
         ir: @mutable |fir|::FlatIR,
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         bi: u64,
         acc: AeDpResult
     ) -> AeDpResult
-    requires bi < |fir|::MAX_BLOCKS terminates? {
-        let b: |fir|::Block = ir.blocks[bi];
-        let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS
-            && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
-            true -> b.first_inst + b.inst_count,
-            _ -> 0
-        };
-        let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && end_excl > b.first_inst {
-            true -> opt_block(ir, caps, g, b.first_inst, end_excl, acc),
+        requires bi <= |fir|::MAX_BLOCKS
+        terminates by (|fir|::MAX_BLOCKS - bi)
+    {
+        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+            true -> {
+                let b: |fir|::Block = ir.blocks[bi];
+                let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
+                    true -> b.first_inst + b.inst_count,
+                    _ -> 0
+                };
+                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |fir|::MAX_INSTS && end_excl > b.first_inst {
+                    true -> {
+                        ae_init(g);
+                        seed_ir_only(ir, g, 1);
+                        ae_opt_block_core(ir, caps, g, b.first_inst, end_excl, acc)
+                    },
+                    _ -> acc
+                };
+                walk_blocks_no_vr(ir, caps, g, bi + 1, next_acc)
+            },
             _ -> acc
-        };
-        transition { _ -> walk_blocks(ir, caps, g, bi + 1, next_acc) }
+        }
     }
 
-    machine opt_block(
+    machine seed_ir_only(
+        ir: @|fir|::FlatIR,
+        g: @mutable AeGraph,
+        i: u64
+    )
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                match !erased && ins.dst > 0 && ins.dst < 1024 {
+                    true ->
+                        match ins.op {
+                            98u8 -> {
+                                let sr: |aer|::AeRange = ae_get_val_range(g, ins.arg0);
+                                match sr.valid {
+                                    true -> ae_set_val_range(g, ins.dst, sr),
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            105u8 ->
+                                match (ins.imm & 255u64) == |fir|::SIMD_PK_VPMOVZXBW {
+                                    true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
+                                    _ -> {
+                                    }
+                                },
+                            _ -> {
+                            }
+                        },
+                    _ -> {
+                    }
+                };
+                seed_ir_only(ir, g, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Full Greenfield v2-A + Wave 6 entry point with `MachineValueRanges` propagation
+// and range-proven SIMD width narrowing (`i32x4 -> i16x8`).
+public machine optimize_aegraph_dp_with_ranges(
+    ir: @mutable |fir|::FlatIR,
+    caps: |tp|::SelectTargetCaps,
+    ranges: @|vr|::MachineValueRanges,
+    g: @mutable AeGraph,
+    disable_opt: bool
+) -> AeDpResult {
+    let zero_r: AeDpResult = AeDpResult {
+        rewrites: 0u32,
+        reordered: 0u32,
+        madd_matched: 0u32,
+        simd_narrowed: 0u32,
+        simd_fused: 0u32,
+        select_folded: 0u32,
+        lea_folded: 0u32
+    };
+    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |fir|::MAX_BLOCKS || ir.inst_count >= |fir|::MAX_INSTS {
+        true -> zero_r,
+        _ -> walk_blocks(ir, caps, ranges, g, 1, zero_r)
+    }
+
+    machine walk_blocks(
         ir: @mutable |fir|::FlatIR,
         caps: |tp|::SelectTargetCaps,
+        ranges: @|vr|::MachineValueRanges,
         g: @mutable AeGraph,
-        start_i: u64,
-        end_excl: u64,
+        bi: u64,
         acc: AeDpResult
-    ) -> AeDpResult terminates? {
-        ae_init(g);
-        ingest_block(ir, caps, g, start_i, end_excl);
-        sethi_ullman_solve(g, caps);
-        let acc1: AeDpResult = apply_extracted(ir, g, start_i, end_excl, acc);
-        reorder_block_su(ir, g, start_i, end_excl, acc1)
+    ) -> AeDpResult
+        requires bi <= |fir|::MAX_BLOCKS
+        terminates by (|fir|::MAX_BLOCKS - bi)
+    {
+        transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
+            true -> {
+                let b: |fir|::Block = ir.blocks[bi];
+                let end_excl: u64 = match b.first_inst <= |fir|::MAX_INSTS && b.inst_count <= |fir|::MAX_INSTS && b.first_inst + b.inst_count <= |fir|::MAX_INSTS {
+                    true -> b.first_inst + b.inst_count,
+                    _ -> 0
+                };
+                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |fir|::MAX_INSTS && end_excl > b.first_inst {
+                    true -> {
+                        ae_init(g);
+                        seed_ranges_from_ir(ir, ranges, g, 1);
+                        ae_opt_block_core(ir, caps, g, b.first_inst, end_excl, acc)
+                    },
+                    _ -> acc
+                };
+                walk_blocks(ir, caps, ranges, g, bi + 1, next_acc)
+            },
+            _ -> acc
+        }
     }
 
-    // Ingest pure arithmetic/bitwise ops of one block into `AeGraph` and
-    // saturate each new e-class with algebraic equivalences.
+    // Seed `g.val_ranges` from `MachineValueRanges` across `OP_READ` (param -> val),
+    // `OP_SIMD_SPLAT` (scalar -> vec), and `SIMD_PK_VPMOVZXBW` (u8x8 -> i16x8 [0, 255])
+    // so cross-barrier / cross-block SSA definitions preserve proved intervals.
+    machine seed_ranges_from_ir(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        g: @mutable AeGraph,
+        i: u64
+    )
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                match !erased && ins.dst > 0 && ins.dst < 1024 {
+                    true -> {
+                        let direct: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.dst);
+                        match direct.valid {
+                            true -> ae_set_val_range(g, ins.dst, direct),
+                            _ -> {
+                            }
+                        };
+                        match ins.op {
+                            2u8 -> {
+                                let pr: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.arg0);
+                                match pr.valid {
+                                    true -> ae_set_val_range(g, ins.dst, pr),
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            98u8 -> {
+                                let sr: |aer|::AeRange = ae_get_val_range(g, ins.arg0);
+                                match sr.valid {
+                                    true -> ae_set_val_range(g, ins.dst, sr),
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            105u8 -> {
+                                let sub: u64 = ins.imm & 255u64;
+                                match sub == |fir|::SIMD_PK_VPMOVZXBW {
+                                    true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                seed_ranges_from_ir(ir, ranges, g, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Core per-block AeGraph ingest + saturate + dual GPR/Vec128 Sethi-Ullman DP + materialize + reorder.
+machine ae_opt_block_core(
+    ir: @mutable |fir|::FlatIR,
+    caps: |tp|::SelectTargetCaps,
+    g: @mutable AeGraph,
+    start_i: u64,
+    end_excl: u64,
+    acc: AeDpResult
+) -> AeDpResult
+    requires start_i <= |fir|::MAX_INSTS
+{
+    ingest_block(ir, caps, g, start_i, end_excl);
+    sethi_ullman_solve(g, caps);
+    let acc1: AeDpResult = apply_extracted(ir, g, start_i, end_excl, acc);
+    reorder_block_su(ir, g, start_i, end_excl, acc1)
+
+    // Ingest pure scalar, select, and 128-bit SIMD ops of one block into `AeGraph`.
     machine ingest_block(
         ir: @|fir|::FlatIR,
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
         end_excl: u64
-    ) terminates? {
+    )
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
         transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
-            true -> step_ingest(ir, caps, g, i, end_excl),
-            _ -> {}
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                match !erased && ins.dst > 0 && ins.dst < 1024 {
+                    true ->
+                        match ins.op {
+                            25u8 -> ingest_select(caps, g, i, ins),
+                            105u8 -> ingest_simd_packed(caps, g, i, ins),
+                            _ -> ingest_scalar(caps, g, i, ins)
+                        },
+                    _ -> {
+                    }
+                };
+                ingest_block(ir, caps, g, i + 1, end_excl)
+            },
+            _ -> {
+            }
         }
     }
 
-    machine step_ingest(
-        ir: @|fir|::FlatIR,
-        caps: |tp|::SelectTargetCaps,
-        g: @mutable AeGraph,
-        i: u64,
-        end_excl: u64
-    )
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        match !erased && ins.dst > 0 && ins.dst < 1024 {
-            true -> ingest_one(ir, caps, g, i, ins),
-            _ -> {}
-        };
-        transition { _ -> ingest_block(ir, caps, g, i + 1, end_excl) }
-    }
-
-    machine ingest_one(
-        ir: @|fir|::FlatIR,
+    machine ingest_select(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         i: u64,
         ins: |fir|::Inst
     )
-    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+    {
         let dv: u16 = ins.dst as u16;
         let di: u16 = i as u16;
-        let kind: u8 = match ins.op {
-            1  -> |tp|::AE_CONST,
-            4  -> |tp|::AE_ADD,
-            33 -> |tp|::AE_ADD,
-            5  -> |tp|::AE_SUB,
-            34 -> |tp|::AE_SUB,
-            19 -> |tp|::AE_MUL,
-            26 -> |tp|::AE_SHL,
-            27 -> |tp|::AE_SHR,
-            22 -> |tp|::AE_AND,
-            23 -> |tp|::AE_OR,
-            41 -> |tp|::AE_XOR,
-            _  -> |tp|::AE_NONE
+        let cec: u16 = ae_get_or_opaque(g, ins.arg0);
+        let tec: u16 = ae_get_or_opaque(g, ins.arg1);
+        let fec: u16 = ae_get_or_opaque(g, ins.imm);
+        let ec: u16 = ae_new_eclass(g, dv, di);
+        _ = ae_add_node(g, ec, AeNode { kind: |aec|::AE_SELECT, op_flags: 0u8, lhs: cec, rhs: tec, aux: fec, imm: 0, orig_val: dv, orig_inst: di });
+        // Hull range propagation across select arms:
+        let rt: |aer|::AeRange = ae_ec_range(g, tec);
+        let rf: |aer|::AeRange = ae_ec_range(g, fec);
+        ae_ec_tighten_range(g, ec, |aer|::ae_range_union(rt, rf));
+
+        let tv: u16 = match ins.arg1 < 1024 {
+            true -> ins.arg1 as u16,
+            _ -> 0u16
         };
-        let pol_ok: bool = match ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP
-            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_SHL || ins.op == |fir|::OP_SHR {
+        let fv: u16 = match ins.imm < 1024 {
+            true -> ins.imm as u16,
+            _ -> 0u16
+        };
+        // `select(c, x, x) -> x`
+        match tec > 0u16 && tec == fec {
+            true -> {
+                _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: tec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: tv, orig_inst: di });
+            },
+            _ -> {
+            }
+        };
+        // Constant-condition select: `select(1, a, b) -> a`, `select(0, a, b) -> b`
+        let cn: u16 = ec_find_const_node(g, cec);
+        match cn > 0u16 && (cn as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let cval: u64 = g.nodes[cn as u64].imm;
+                let chosen_ec: u16 = match cval != 0u64 {
+                    true -> tec,
+                    _ -> fec
+                };
+                let chosen_v: u16 = match cval != 0u64 {
+                    true -> tv,
+                    _ -> fv
+                };
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |tp|::AE_OPAQUE,
+                        op_flags: 0u8,
+                        lhs: chosen_ec,
+                        rhs: 0u16,
+                        aux: 0u16,
+                        imm: 0,
+                        orig_val: chosen_v,
+                        orig_inst: di
+                    }
+                );
+            },
+            _ -> {
+            }
+        };
+        let _u: u8 = caps.arch;
+    }
+
+    machine ingest_scalar(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        i: u64,
+        ins: |fir|::Inst
+    )
+        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+    {
+        let dv: u16 = ins.dst as u16;
+        let di: u16 = i as u16;
+        let kind: u8 = |aec|::scalar_op_to_ae_kind(ins.op);
+        let pol_ok: bool = match ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_SHL
+                || ins.op == |fir|::OP_SHR {
             true -> ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP,
             _ -> true
         };
         transition kind != |tp|::AE_NONE && pol_ok {
-            true -> match kind == |tp|::AE_CONST {
-                true -> {
-                    let ec: u16 = ae_new_eclass(g, dv, di);
-                    _ = ae_add_node(g, ec, AeNode {
-                        kind: |tp|::AE_CONST,
-                        op_flags: 0u8,
-                        lhs: 0u16, rhs: 0u16, aux: 0u16,
-                        imm: ins.imm,
-                        orig_val: dv,
-                        orig_inst: di
-                    });
+            true ->
+                match kind == |tp|::AE_CONST {
+                    true -> {
+                        let ec: u16 = ae_new_eclass(g, dv, di);
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |tp|::AE_CONST,
+                                op_flags: 0u8,
+                                lhs: 0u16,
+                                rhs: 0u16,
+                                aux: 0u16,
+                                imm: ins.imm,
+                                orig_val: dv,
+                                orig_inst: di
+                            }
+                        );
+                        match ins.imm <= 9223372036854775807u64 {
+                            true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(ins.imm as i64)),
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ ->
+                        match kind == |aec|::AE_NOT {
+                            true -> {
+                                let lec: u16 = ae_get_or_opaque(g, ins.arg0);
+                                let ec: u16 = ae_new_eclass(g, dv, di);
+                                _ = ae_add_node(
+                                    g,
+                                    ec,
+                                    AeNode {
+                                        kind: |aec|::AE_NOT,
+                                        op_flags: 0u8,
+                                        lhs: lec,
+                                        rhs: 0u16,
+                                        aux: 0u16,
+                                        imm: 0,
+                                        orig_val: dv,
+                                        orig_inst: di
+                                    }
+                                );
+                                // Double negation: `~(~x) -> x`
+                                let inner_not: u16 = ec_find_kind(g, lec, |aec|::AE_NOT);
+                                match inner_not > 0u16 && (inner_not as u64) < |tp|::AE_MAX_NODES {
+                                    true -> {
+                                        let in_ec: u16 = g.nodes[inner_not as u64].lhs;
+                                        let in_v: u16 = ae_ec_orig_val(g, in_ec);
+                                        _ = ae_add_node(
+                                            g,
+                                            ec,
+                                            AeNode {
+                                                kind: |tp|::AE_OPAQUE,
+                                                op_flags: 0u8,
+                                                lhs: in_ec,
+                                                rhs: 0u16,
+                                                aux: 0u16,
+                                                imm: 0,
+                                                orig_val: in_v,
+                                                orig_inst: di
+                                            }
+                                        );
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                                let lec: u16 = ae_get_or_opaque(g, ins.arg0);
+                                let rec: u16 = ae_get_or_opaque(g, ins.arg1);
+                                let ec: u16 = ae_new_eclass(g, dv, di);
+                                let flags: u8 = match ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP || ins.imm == |fir|::ARITH_WRAP {
+                                    true -> 1u8,
+                                    _ -> 0u8
+                                };
+                                _ = ae_add_node(
+                                    g,
+                                    ec,
+                                    AeNode {
+                                        kind: kind,
+                                        op_flags: flags,
+                                        lhs: lec,
+                                        rhs: rec,
+                                        aux: 0u16,
+                                        imm: 0,
+                                        orig_val: dv,
+                                        orig_inst: di
+                                    }
+                                );
+                                let lv: u16 = match ins.arg0 < 1024 {
+                                    true -> ins.arg0 as u16,
+                                    _ -> 0u16
+                                };
+                                let rv: u16 = match ins.arg1 < 1024 {
+                                    true -> ins.arg1 as u16,
+                                    _ -> 0u16
+                                };
+                                saturate_scalar(caps, g, ec, kind, flags, lec, rec, lv, rv, di);
+                            }
+                        }
                 },
-                _ -> {
-                    let lec: u16 = ae_get_or_opaque(g, ins.arg0);
-                    let rec: u16 = ae_get_or_opaque(g, ins.arg1);
-                    let ec: u16 = ae_new_eclass(g, dv, di);
-                    let flags: u8 = match ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_SUB_WRAP || ins.imm == |fir|::ARITH_WRAP {
-                        true -> 1u8,
-                        _ -> 0u8
-                    };
-                    _ = ae_add_node(g, ec, AeNode {
-                        kind: kind,
-                        op_flags: flags,
-                        lhs: lec, rhs: rec, aux: 0u16,
-                        imm: 0,
-                        orig_val: dv,
-                        orig_inst: di
-                    });
-                    let lv: u16 = match ins.arg0 < 1024 { true -> ins.arg0 as u16, _ -> 0u16 };
-                    let rv: u16 = match ins.arg1 < 1024 { true -> ins.arg1 as u16, _ -> 0u16 };
-                    saturate_eclass(caps, g, ec, kind, flags, lec, rec, lv, rv, di);
-                }
-            },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine saturate_eclass(
+    machine ingest_simd_packed(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        i: u64,
+        ins: |fir|::Inst
+    )
+        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+    {
+        let dv: u16 = ins.dst as u16;
+        let di: u16 = i as u16;
+        let sub: u64 = ins.imm & 255u64;
+        let aux_imm: u64 = ins.imm >> 8u64;
+        let kind: u8 = |aec|::simd_sub_to_ae_kind(sub);
+        transition kind != |tp|::AE_NONE {
+            true -> do_ingest_vec(caps, g, dv, di, kind, sub, aux_imm, ins),
+            _ -> {
+            }
+        }
+    }
+
+    machine do_ingest_vec(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        dv: u16,
+        di: u16,
+        kind: u8,
+        sub: u64,
+        aux_imm: u64,
+        ins: |fir|::Inst
+    ) {
+        let is_ternary: bool = kind == |aec|::AE_VEC_MLA_I32X4 || kind == |aec|::AE_VEC_MLA_I16X8 || kind == |aec|::AE_VEC_MLS_I16X8 || kind == |aec|::AE_VEC_FP_FMA;
+        let is_unary: bool = kind == |aec|::AE_VEC_WIDEN_U8_I16 || kind == |aec|::AE_VEC_WIDEN_LOW_I16_I32 || kind == |aec|::AE_VEC_WIDEN_HIGH_I16_I32
+            || kind == |aec|::AE_VEC_NARROW_I16_U8_SAT || kind == |aec|::AE_VEC_SQSHRUN_I16_U8 || kind == |aec|::AE_VEC_SRA_I16X8 || kind == |aec|::AE_VEC_SRA_I32X4;
+
+        let lec: u16 = ae_get_or_vec_opaque(g, ins.arg0);
+        let rec: u16 = match is_unary {
+            true -> 0u16,
+            _ -> ae_get_or_vec_opaque(g, ins.arg1)
+        };
+        let aec_id: u16 = match is_ternary {
+            true -> ae_get_or_vec_opaque(g, aux_imm),
+            _ -> 0u16
+        };
+        let ec: u16 = ae_new_eclass(g, dv, di);
+        let flags: u8 = match sub == |fir|::SIMD_PK_VPXOR_U32X4 {
+            true -> 4u8,
+            _ -> 0u8
+        };
+        _ = ae_add_node(g, ec, AeNode { kind: kind, op_flags: flags, lhs: lec, rhs: rec, aux: aec_id, imm: aux_imm, orig_val: dv, orig_inst: di });
+        propagate_vec_range(g, ec, kind, lec, rec, aec_id, aux_imm);
+        saturate_vec(caps, g, ec, kind, lec, rec, aec_id, aux_imm, di);
+    }
+
+    machine propagate_vec_range(
+        g: @mutable AeGraph,
+        ec: u16,
+        kind: u8,
+        lec: u16,
+        rec: u16,
+        aec_id: u16,
+        aux_imm: u64
+    ) {
+        let rl: |aer|::AeRange = ae_ec_range(g, lec);
+        let rr: |aer|::AeRange = ae_ec_range(g, rec);
+        let ra: |aer|::AeRange = ae_ec_range(g, aec_id);
+        let derived: |aer|::AeRange = match kind {
+            35u8 -> |aer|::ae_range_u8_widen(), // AE_VEC_WIDEN_U8_I16
+            36u8 -> |aer|::ae_range_widen_i16_to_i32(rl), // AE_VEC_WIDEN_LOW_I16_I32
+            37u8 -> |aer|::ae_range_widen_i16_to_i32(rl), // AE_VEC_WIDEN_HIGH_I16_I32
+            38u8 -> |aer|::ae_range_pack_i32_to_i16_sat(rl, rr), // AE_VEC_PACK_I32_I16_SAT
+            30u8 -> |aer|::ae_range_add_i32(rl, rr), // AE_VEC_ADD_I32X4
+            31u8 -> |aer|::ae_range_sub_i32(rl, rr), // AE_VEC_SUB_I32X4
+            32u8 -> |aer|::ae_range_mul_i32(rl, rr), // AE_VEC_MUL_I32X4
+            33u8 -> |aer|::ae_range_mla_i32(rl, rr, ra), // AE_VEC_MLA_I32X4
+            34u8 -> |aer|::ae_range_sra_i32(rl, aux_imm), // AE_VEC_SRA_I32X4
+            _ -> |aer|::ae_range_none()
+        };
+        ae_ec_tighten_range(g, ec, derived);
+    }
+
+    machine saturate_scalar(
         caps: |tp|::SelectTargetCaps,
         g: @mutable AeGraph,
         ec: u16,
@@ -587,122 +1301,534 @@ public machine optimize_aegraph_dp(
         lv: u16,
         rv: u16,
         di: u16
-    ) terminates? {
+    ) {
         let lc_n: u16 = ec_find_const_node(g, lec);
         let rc_n: u16 = ec_find_const_node(g, rec);
         let has_lc: bool = lc_n > 0u16 && (lc_n as u64) < |tp|::AE_MAX_NODES;
         let has_rc: bool = rc_n > 0u16 && (rc_n as u64) < |tp|::AE_MAX_NODES;
-        let lc_val: u64 = match has_lc { true -> g.nodes[lc_n as u64].imm, _ -> 0 };
-        let rc_val: u64 = match has_rc { true -> g.nodes[rc_n as u64].imm, _ -> 0 };
+        let lc_val: u64 = match has_lc {
+            true -> g.nodes[lc_n as u64].imm,
+            _ -> 0
+        };
+        let rc_val: u64 = match has_rc {
+            true -> g.nodes[rc_n as u64].imm,
+            _ -> 0
+        };
         let same_child: bool = lec > 0u16 && lec == rec;
+        let is_x64: bool = caps.arch == |tp|::ARCH_X86_64;
+        let is_arm64: bool = caps.arch == |tp|::ARCH_AARCH64;
+        let max_sh: u64 = match is_arm64 {
+            true -> 63u64,
+            _ ->
+                match is_x64 {
+                    true -> 3u64,
+                    _ -> 0u64
+                }
+        };
 
-        // 1. Identities & absorbing elements:
         match kind {
-            3 -> {
-                // AE_ADD: x + 0 -> x; 0 + x -> x; (a*b) + c -> madd
+            3u8 -> {
+                // AE_ADD: constant folding, x+0, 0+x, madd, shifted-add/ALU, x86-64 lea folding
+                match has_lc && has_rc {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val +% rc_val, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
                 match has_rc && rc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
                 };
                 match has_lc && lc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
-                    _ -> {}
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
                 };
                 match caps.has_madd {
                     true -> try_add_madd(g, ec, lec, rec, flags, di),
-                    _ -> {}
+                    _ -> {
+                    }
                 };
-            },
-            4 -> {
-                // AE_SUB: x - 0 -> x; x - x -> 0; c - (a*b) -> msub
-                match has_rc && rc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match same_child {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
-                    _ -> {}
-                };
-                match caps.has_msub {
-                    true -> try_add_msub(g, ec, lec, rec, flags, di),
-                    _ -> {}
-                };
-            },
-            5 -> {
-                // AE_MUL: x*0 -> 0; x*1 -> x; x*2^k -> x<<k; x*{3,5,9} -> (x<<k)+x; x*{7,15} -> (x<<k)-x
-                match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
-                    _ -> {}
-                };
-                match has_rc && rc_val == 1 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match has_lc && lc_val == 1 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match has_rc && rc_val > 1 {
-                    true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, lv, di),
-                    _ -> match has_lc && lc_val > 1 {
-                        true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, rv, di),
-                        _ -> {}
+                try_add_shifted_left(g, ec, lec, rec, max_sh, flags, di);
+                try_add_shifted_left(g, ec, rec, lec, max_sh, flags, di);
+                match is_x64 {
+                    true -> try_x64_lea_add(g, ec, lec, rec, has_lc, lc_val, has_rc, rc_val, flags, di),
+                    _ -> {
                     }
                 };
             },
-            6 -> {
-                // AE_SHL: x << 0 -> x
+            4u8 -> {
+                // AE_SUB: constant folding, x-0, x-x, msub, shifted-sub, lea
+                match has_lc && has_rc {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val -% rc_val, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
                 match has_rc && rc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match same_child {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match caps.has_msub {
+                    true -> try_add_msub(g, ec, lec, rec, flags, di),
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> try_sub_shifted_alu(g, ec, lec, rec, flags, di),
+                    _ -> {
+                    }
+                };
+                match is_x64 && has_rc {
+                    true -> try_x64_lea_sub(g, ec, lec, rc_val, flags, di),
+                    _ -> {
+                    }
                 };
             },
-            7 -> {
-                // AE_SHR: x >> 0 -> x
-                match has_rc && rc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
+            5u8 -> {
+                // AE_MUL: constant folding, x*0, x*1, pow2 -> shl, small const -> shifted-add/sub
+                match has_lc && has_rc {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val *% rc_val, 0u16, di);
+                    },
+                    _ -> {
+                    }
                 };
-            },
-            8 -> {
-                // AE_AND: x & 0 -> 0; x & x -> x
                 match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
-                    _ -> {}
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
                 };
-                match same_child {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
+                match has_rc && rc_val == 1 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match has_lc && lc_val == 1 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match has_rc && rc_val > 1 {
+                    true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, lv, di),
+                    _ ->
+                        match has_lc && lc_val > 1 {
+                            true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, rv, di),
+                            _ -> {
+                            }
+                        }
                 };
             },
-            9 -> {
-                // AE_OR: x | 0 -> x; 0 | x -> x; x | x -> x
-                match (has_rc && rc_val == 0) || same_child {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match has_lc && lc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
-                    _ -> {}
-                };
-            },
-            10 -> {
-                // AE_XOR: x ^ 0 -> x; 0 ^ x -> x; x ^ x -> 0
+            6u8 -> {
                 match has_rc && rc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: lec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: lv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match has_lc && lc_val == 0 {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: rec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: rv, orig_inst: di }); },
-                    _ -> {}
-                };
-                match same_child {
-                    true -> { _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di }); },
-                    _ -> {}
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            7u8 -> {
+                match has_rc && rc_val == 0 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            8u8 -> {
+                match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match same_child {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> {
+                        try_bitwise_shifted_alu(g, ec, lec, rec, 2u8, di);
+                        try_bitwise_shifted_alu(g, ec, rec, lec, 2u8, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            9u8 -> {
+                match (has_rc && rc_val == 0) || same_child {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match has_lc && lc_val == 0 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> {
+                        try_bitwise_shifted_alu(g, ec, lec, rec, 3u8, di);
+                        try_bitwise_shifted_alu(g, ec, rec, lec, 3u8, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            10u8 -> {
+                match has_rc && rc_val == 0 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match has_lc && lc_val == 0 {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match same_child {
+                    true -> {
+                        _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> {
+                        try_bitwise_shifted_alu(g, ec, lec, rec, 4u8, di);
+                        try_bitwise_shifted_alu(g, ec, rec, lec, 4u8, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
         }
+    }
+
+    machine try_add_shifted_left(
+        g: @mutable AeGraph,
+        ec: u16,
+        base_ec: u16,
+        sh_ec: u16,
+        max_sh: u64,
+        flags: u8,
+        di: u16
+    ) {
+        let sn: u16 = ec_find_kind(g, sh_ec, |tp|::AE_SHL);
+        transition max_sh >= 1u64 && sn > 0u16 && (sn as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let snode: AeNode = g.nodes[sn as u64];
+                let kc: u16 = ec_find_const_node(g, snode.rhs);
+                let k: u64 = match kc > 0u16 && (kc as u64) < |tp|::AE_MAX_NODES {
+                    true -> g.nodes[kc as u64].imm,
+                    _ -> snode.imm
+                };
+                match k >= 1u64 && k <= max_sh {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_ADD_SHIFTED_LEFT,
+                                op_flags: flags,
+                                lhs: base_ec,
+                                rhs: snode.lhs,
+                                aux: 0u16,
+                                imm: k,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                        // x86-64 `lea` reassociation: `(a + disp) + (b << k) -> AddImm(AddShiftedLeft(a, b, k), disp)`
+                        let ai: u16 = ec_find_kind(g, base_ec, |aec|::AE_ADD_IMM);
+                        match ai > 0u16 && (ai as u64) < |tp|::AE_MAX_NODES {
+                            true -> {
+                                let ain: AeNode = g.nodes[ai as u64];
+                                let scaled_ec: u16 = ae_new_eclass(g, 0u16, 0u16);
+                                _ = ae_add_node(
+                                    g,
+                                    scaled_ec,
+                                    AeNode {
+                                        kind: |aec|::AE_ADD_SHIFTED_LEFT,
+                                        op_flags: flags,
+                                        lhs: ain.lhs,
+                                        rhs: snode.lhs,
+                                        aux: 0u16,
+                                        imm: k,
+                                        orig_val: 0u16,
+                                        orig_inst: 0u16
+                                    }
+                                );
+                                _ = ae_add_node(
+                                    g,
+                                    ec,
+                                    AeNode {
+                                        kind: |aec|::AE_ADD_IMM,
+                                        op_flags: flags,
+                                        lhs: scaled_ec,
+                                        rhs: 0u16,
+                                        aux: 0u16,
+                                        imm: ain.imm,
+                                        orig_val: 0u16,
+                                        orig_inst: di
+                                    }
+                                );
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine try_x64_lea_add(
+        g: @mutable AeGraph,
+        ec: u16,
+        lec: u16,
+        rec: u16,
+        has_lc: bool,
+        lc_val: u64,
+        has_rc: bool,
+        rc_val: u64,
+        flags: u8,
+        di: u16
+    ) {
+        // `var + c -> AddImm(var, c)` and `(x + c1) + c2 -> AddImm(x, c1 + c2)`
+        match has_rc {
+            true -> add_lea_disp(g, ec, lec, rc_val, flags, di),
+            _ -> {
+            }
+        };
+        match has_lc {
+            true -> add_lea_disp(g, ec, rec, lc_val, flags, di),
+            _ -> {
+            }
+        };
+    }
+
+    machine add_lea_disp(
+        g: @mutable AeGraph,
+        ec: u16,
+        var_ec: u16,
+        cval: u64,
+        flags: u8,
+        di: u16
+    ) {
+        let fits_i32: bool = cval <= 2147483647u64 || cval >= 18446744071562067968u64;
+        transition fits_i32 && cval != 0u64 {
+            true -> {
+                let var_ov: u16 = ae_ec_orig_val(g, var_ec);
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |aec|::AE_ADD_IMM,
+                        op_flags: flags,
+                        lhs: var_ec,
+                        rhs: 0u16,
+                        aux: 0u16,
+                        imm: cval,
+                        orig_val: var_ov,
+                        orig_inst: di
+                    }
+                );
+                let inner_ai: u16 = ec_find_kind(g, var_ec, |aec|::AE_ADD_IMM);
+                match inner_ai > 0u16 && (inner_ai as u64) < |tp|::AE_MAX_NODES {
+                    true -> {
+                        let ain: AeNode = g.nodes[inner_ai as u64];
+                        let sum: u64 = ain.imm +% cval;
+                        let sum_ok: bool = sum <= 2147483647u64 || sum >= 18446744071562067968u64;
+                        match sum_ok {
+                            true -> {
+                                let in_ov: u16 = ae_ec_orig_val(g, ain.lhs);
+                                _ = ae_add_node(
+                                    g,
+                                    ec,
+                                    AeNode {
+                                        kind: |aec|::AE_ADD_IMM,
+                                        op_flags: flags,
+                                        lhs: ain.lhs,
+                                        rhs: 0u16,
+                                        aux: 0u16,
+                                        imm: sum,
+                                        orig_val: in_ov,
+                                        orig_inst: di
+                                    }
+                                );
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine try_x64_lea_sub(
+        g: @mutable AeGraph,
+        ec: u16,
+        lhs_ec: u16,
+        cval: u64,
+        flags: u8,
+        di: u16
+    ) {
+        let neg: u64 = 0u64 -% cval;
+        add_lea_disp(g, ec, lhs_ec, neg, flags, di);
+    }
+
+    machine try_sub_shifted_alu(
+        g: @mutable AeGraph,
+        ec: u16,
+        lhs_ec: u16,
+        rhs_ec: u16,
+        flags: u8,
+        di: u16
+    ) {
+        let shl_n: u16 = ec_find_kind(g, rhs_ec, |tp|::AE_SHL);
+        let shr_n: u16 = ec_find_kind(g, rhs_ec, |tp|::AE_SHR);
+        let sn: u16 = match shl_n > 0u16 {
+            true -> shl_n,
+            _ -> shr_n
+        };
+        let dir: u8 = match shl_n > 0u16 {
+            true -> 0u8,
+            _ -> 1u8
+        };
+        match sn > 0u16 && (sn as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let snode: AeNode = g.nodes[sn as u64];
+                let kc: u16 = ec_find_const_node(g, snode.rhs);
+                let k: u64 = match kc > 0u16 && (kc as u64) < |tp|::AE_MAX_NODES {
+                    true -> g.nodes[kc as u64].imm,
+                    _ -> snode.imm
+                };
+                match k >= 1u64 && k <= 63u64 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_SHIFTED_ALU,
+                                op_flags: 4u8 | dir, // op=1(sub) << 2 | dir
+                                lhs: lhs_ec,
+                                rhs: snode.lhs,
+                                aux: 0u16,
+                                imm: k,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        let _f: u8 = flags;
+    }
+
+    machine try_bitwise_shifted_alu(
+        g: @mutable AeGraph,
+        ec: u16,
+        lhs_ec: u16,
+        rhs_ec: u16,
+        op_code: u8,
+        di: u16
+    ) {
+        let shl_n: u16 = ec_find_kind(g, rhs_ec, |tp|::AE_SHL);
+        let shr_n: u16 = ec_find_kind(g, rhs_ec, |tp|::AE_SHR);
+        let sn: u16 = match shl_n > 0u16 {
+            true -> shl_n,
+            _ -> shr_n
+        };
+        let dir: u8 = match shl_n > 0u16 {
+            true -> 0u8,
+            _ -> 1u8
+        };
+        match sn > 0u16 && (sn as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let snode: AeNode = g.nodes[sn as u64];
+                let kc: u16 = ec_find_const_node(g, snode.rhs);
+                let k: u64 = match kc > 0u16 && (kc as u64) < |tp|::AE_MAX_NODES {
+                    true -> g.nodes[kc as u64].imm,
+                    _ -> snode.imm
+                };
+                match k >= 1u64 && k <= 63u64 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_SHIFTED_ALU,
+                                op_flags: ((op_code & 31u8) << 2u8) | dir,
+                                lhs: lhs_ec,
+                                rhs: snode.lhs,
+                                aux: 0u16,
+                                imm: k,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
     }
 
     machine sat_mul_const(
@@ -714,113 +1840,700 @@ public machine optimize_aegraph_dp(
         flags: u8,
         xv: u16,
         di: u16
-    ) terminates? {
-        let k: u64 = pow2_log2_ae(cval);
+    ) {
+        let k: u64 = |aeir|::pow2_log2_ae(cval);
         transition {
             k >= 1 && k < 64 -> {
                 let sh_c: u16 = ae_new_const_ec(g, k);
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_SHL,
-                    op_flags: flags,
-                    lhs: x_ec, rhs: sh_c, aux: 0u16,
-                    imm: k,
-                    orig_val: xv,
-                    orig_inst: di
-                });
+                _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_SHL, op_flags: flags, lhs: x_ec, rhs: sh_c, aux: 0u16, imm: k, orig_val: xv, orig_inst: di });
             },
             caps.has_shifted_add && (cval == 3 || cval == 5 || cval == 9) -> {
-                let sh: u64 = match cval { 3 -> 1, 5 -> 2, _ -> 3 };
-                let sh_c: u16 = ae_new_const_ec(g, sh);
-                let sh_ec: u16 = ae_new_eclass(g, 0u16, 0u16);
-                _ = ae_add_node(g, sh_ec, AeNode {
-                    kind: |tp|::AE_SHL,
-                    op_flags: flags,
-                    lhs: x_ec, rhs: sh_c, aux: 0u16,
-                    imm: sh,
-                    orig_val: xv,
-                    orig_inst: 0u16
-                });
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_ADD,
-                    op_flags: flags,
-                    lhs: sh_ec, rhs: x_ec, aux: 0u16,
-                    imm: cval,
-                    orig_val: xv,
-                    orig_inst: di
-                });
+                let sh: u64 = match cval {
+                    3 -> 1,
+                    5 -> 2,
+                    _ -> 3
+                };
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |aec|::AE_ADD_SHIFTED_LEFT,
+                        op_flags: flags,
+                        lhs: x_ec,
+                        rhs: x_ec,
+                        aux: 0u16,
+                        imm: sh,
+                        orig_val: xv,
+                        orig_inst: di
+                    }
+                );
             },
             caps.has_shifted_add && (cval == 7 || cval == 15) -> {
-                let sh: u64 = match cval { 7 -> 3, _ -> 4 };
+                let sh: u64 = match cval {
+                    7 -> 3,
+                    _ -> 4
+                };
                 let sh_c: u16 = ae_new_const_ec(g, sh);
                 let sh_ec: u16 = ae_new_eclass(g, 0u16, 0u16);
-                _ = ae_add_node(g, sh_ec, AeNode {
-                    kind: |tp|::AE_SHL,
-                    op_flags: flags,
-                    lhs: x_ec, rhs: sh_c, aux: 0u16,
-                    imm: sh,
-                    orig_val: xv,
-                    orig_inst: 0u16
-                });
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_SUB,
-                    op_flags: flags,
-                    lhs: sh_ec, rhs: x_ec, aux: 0u16,
-                    imm: cval,
-                    orig_val: xv,
-                    orig_inst: di
-                });
+                _ = ae_add_node(
+                    g,
+                    sh_ec,
+                    AeNode {
+                        kind: |tp|::AE_SHL,
+                        op_flags: flags,
+                        lhs: x_ec,
+                        rhs: sh_c,
+                        aux: 0u16,
+                        imm: sh,
+                        orig_val: xv,
+                        orig_inst: 0u16
+                    }
+                );
+                _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_SUB, op_flags: flags, lhs: sh_ec, rhs: x_ec, aux: 0u16, imm: cval, orig_val: xv, orig_inst: di });
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine try_add_madd(g: @mutable AeGraph, ec: u16, lec: u16, rec: u16, flags: u8, di: u16) terminates? {
+    machine try_add_madd(
+        g: @mutable AeGraph,
+        ec: u16,
+        lec: u16,
+        rec: u16,
+        flags: u8,
+        di: u16
+    ) {
         let lm: u16 = ec_find_mul_node(g, lec);
         let rm: u16 = ec_find_mul_node(g, rec);
         match lm > 0u16 && (lm as u64) < |tp|::AE_MAX_NODES {
             true -> {
                 let mn: AeNode = g.nodes[lm as u64];
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_MADD,
-                    op_flags: flags,
-                    lhs: mn.lhs, rhs: mn.rhs, aux: rec,
-                    imm: 0,
-                    orig_val: 0u16,
-                    orig_inst: di
-                });
-            },
-            _ -> match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
-                true -> {
-                    let mn: AeNode = g.nodes[rm as u64];
-                    _ = ae_add_node(g, ec, AeNode {
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
                         kind: |tp|::AE_MADD,
                         op_flags: flags,
-                        lhs: mn.lhs, rhs: mn.rhs, aux: lec,
+                        lhs: mn.lhs,
+                        rhs: mn.rhs,
+                        aux: rec,
                         imm: 0,
                         orig_val: 0u16,
                         orig_inst: di
-                    });
-                },
-                _ -> {}
-            }
+                    }
+                );
+            },
+            _ ->
+                match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
+                    true -> {
+                        let mn: AeNode = g.nodes[rm as u64];
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |tp|::AE_MADD,
+                                op_flags: flags,
+                                lhs: mn.lhs,
+                                rhs: mn.rhs,
+                                aux: lec,
+                                imm: 0,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                }
         }
     }
 
-    machine try_add_msub(g: @mutable AeGraph, ec: u16, lec: u16, rec: u16, flags: u8, di: u16) terminates? {
+    machine try_add_msub(
+        g: @mutable AeGraph,
+        ec: u16,
+        lec: u16,
+        rec: u16,
+        flags: u8,
+        di: u16
+    ) {
         let rm: u16 = ec_find_mul_node(g, rec);
         match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
             true -> {
                 let mn: AeNode = g.nodes[rm as u64];
-                _ = ae_add_node(g, ec, AeNode {
-                    kind: |tp|::AE_MSUB,
-                    op_flags: flags,
-                    lhs: mn.lhs, rhs: mn.rhs, aux: lec,
-                    imm: 0,
-                    orig_val: 0u16,
-                    orig_inst: di
-                });
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |tp|::AE_MSUB,
+                        op_flags: flags,
+                        lhs: mn.lhs,
+                        rhs: mn.rhs,
+                        aux: lec,
+                        imm: 0,
+                        orig_val: 0u16,
+                        orig_inst: di
+                    }
+                );
             },
-            _ -> {}
+            _ -> {
+            }
+        }
+    }
+
+    // 128-bit SIMD algebraic saturation + Wave 6 range-proven `i32x4 -> i16x8` narrowing.
+    machine saturate_vec(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        ec: u16,
+        kind: u8,
+        lec: u16,
+        rec: u16,
+        aec_id: u16,
+        aux_imm: u64,
+        di: u16
+    ) {
+        let is_arm64: bool = caps.arch == |tp|::ARCH_AARCH64;
+        let same_lr: bool = lec > 0u16 && lec == rec;
+        let lz: bool = ae_ec_is_vec_zero(g, lec);
+        let rz: bool = ae_ec_is_vec_zero(g, rec);
+        let lv: u16 = ae_ec_orig_val(g, lec);
+        let rv: u16 = ae_ec_orig_val(g, rec);
+
+        match kind {
+            22u8 -> {
+                match lz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> try_vec_mla(g, ec, lec, rec, |aec|::AE_VEC_MUL_I16X8, |aec|::AE_VEC_MLA_I16X8, di),
+                    _ -> {
+                    }
+                };
+            },
+            23u8 -> {
+                match same_lr {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> {
+                        let rm: u16 = ec_find_kind(g, rec, |aec|::AE_VEC_MUL_I16X8);
+                        match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
+                            true -> {
+                                let mn: AeNode = g.nodes[rm as u64];
+                                _ = ae_push_node(g, ec, |aec|::AE_VEC_MLS_I16X8, 0u8, mn.lhs, mn.rhs, lec, 0, 0u16, di);
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            24u8 -> {
+                match lz || rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            28u8 -> {
+                match lz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> {
+                        let sn: u16 = ec_find_kind(g, lec, |aec|::AE_VEC_SRA_I16X8);
+                        match sn > 0u16 && (sn as u64) < |tp|::AE_MAX_NODES {
+                            true -> {
+                                let snode: AeNode = g.nodes[sn as u64];
+                                match snode.imm >= 1u64 && snode.imm <= 8u64 {
+                                    true -> {
+                                        _ = ae_push_node(g, ec, |aec|::AE_VEC_SQSHRUN_I16_U8, 0u8, snode.lhs, 0u16, 0u16, snode.imm, 0u16, di);
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            30u8 -> {
+                match lz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match is_arm64 {
+                    true -> try_vec_mla(g, ec, lec, rec, |aec|::AE_VEC_MUL_I32X4, |aec|::AE_VEC_MLA_I32X4, di),
+                    _ -> {
+                    }
+                };
+            },
+            31u8 -> {
+                match same_lr {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            32u8 -> {
+                match lz || rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            39u8 -> {
+                match same_lr {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match lz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            40u8 -> {
+                match same_lr {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match lz || rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            41u8 -> {
+                match same_lr || rz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
+                    },
+                    _ -> {
+                    }
+                };
+                match lz {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            45u8 -> {
+                match |aer|::ae_range_add_fits_i16(ae_ec_range(g, lec), ae_ec_range(g, rec)) {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_ADD_I16X8, 0u8, lec, rec, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            46u8 -> {
+                match |aer|::ae_range_sub_fits_i16(ae_ec_range(g, lec), ae_ec_range(g, rec)) {
+                    true -> {
+                        _ = ae_push_node(g, ec, |aec|::AE_VEC_SUB_I16X8, 0u8, lec, rec, 0u16, 0, 0u16, di);
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            38u8 -> {
+                saturate_vec_pack_narrow(caps, g, ec, lec, rec, di);
+            },
+            _ -> {
+            }
+        };
+        let _ua: u16 = aec_id;
+        let _ui: u64 = aux_imm;
+    }
+
+    machine try_vec_mla(
+        g: @mutable AeGraph,
+        ec: u16,
+        lec: u16,
+        rec: u16,
+        mul_kind: u8,
+        mla_kind: u8,
+        di: u16
+    ) {
+        let lm: u16 = ec_find_kind(g, lec, mul_kind);
+        let rm: u16 = ec_find_kind(g, rec, mul_kind);
+        match lm > 0u16 && (lm as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let mn: AeNode = g.nodes[lm as u64];
+                _ = ae_add_node(g, ec, AeNode { kind: mla_kind, op_flags: 0u8, lhs: mn.lhs, rhs: mn.rhs, aux: rec, imm: 0, orig_val: 0u16, orig_inst: di });
+            },
+            _ ->
+                match rm > 0u16 && (rm as u64) < |tp|::AE_MAX_NODES {
+                    true -> {
+                        let mn: AeNode = g.nodes[rm as u64];
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: mla_kind,
+                                op_flags: 0u8,
+                                lhs: mn.lhs,
+                                rhs: mn.rhs,
+                                aux: lec,
+                                imm: 0,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                }
+        }
+    }
+
+    // Returns `x_ec` (> 0) iff `lo_ec` contains `WidenLow(x)` and `hi_ec` contains `WidenHigh(x)`.
+    machine match_widen_pair(
+        g: @AeGraph,
+        lo_ec: u16,
+        hi_ec: u16
+    ) -> u16 {
+        let ln: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_WIDEN_LOW_I16_I32);
+        let hn: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_WIDEN_HIGH_I16_I32);
+        transition ln > 0u16 && (ln as u64) < |tp|::AE_MAX_NODES && hn > 0u16 && (hn as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let lx: u16 = g.nodes[ln as u64].lhs;
+                let hx: u16 = g.nodes[hn as u64].lhs;
+                match lx > 0u16 && lx == hx {
+                    true -> lx,
+                    _ -> 0u16
+                }
+            },
+            _ -> 0u16
+        }
+    }
+
+    // Wave 6 (#10850): Range-proven SIMD width narrowing (`i32x4 -> i16x8`).
+    // Fires STRICTLY when `ae_range_fits_i16(range(lo)) && ae_range_fits_i16(range(hi))`.
+    machine saturate_vec_pack_narrow(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        ec: u16,
+        lo_ec: u16,
+        hi_ec: u16,
+        di: u16
+    ) {
+        let lz: bool = ae_ec_is_vec_zero(g, lo_ec);
+        let hz: bool = ae_ec_is_vec_zero(g, hi_ec);
+        let id_x: u16 = match_widen_pair(g, lo_ec, hi_ec);
+        let both_fit: bool = |aer|::ae_range_fits_i16(ae_ec_range(g, lo_ec)) && |aer|::ae_range_fits_i16(ae_ec_range(g, hi_ec));
+        transition {
+            lz && hz -> {
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |aec|::AE_VEC_ZERO,
+                        op_flags: 0u8,
+                        lhs: 0u16,
+                        rhs: 0u16,
+                        aux: 0u16,
+                        imm: 0,
+                        orig_val: 0u16,
+                        orig_inst: di
+                    }
+                );
+            },
+            id_x > 0u16 -> {
+                let id_v: u16 = ae_ec_orig_val(g, id_x);
+                _ = ae_add_node(
+                    g,
+                    ec,
+                    AeNode {
+                        kind: |aec|::AE_VEC_OPAQUE,
+                        op_flags: 0u8,
+                        lhs: id_x,
+                        rhs: 0u16,
+                        aux: 0u16,
+                        imm: 0,
+                        orig_val: id_v,
+                        orig_inst: di
+                    }
+                );
+            },
+            both_fit -> try_narrow_pairs(caps, g, ec, lo_ec, hi_ec, di),
+            _ -> {
+            }
+        }
+    }
+
+    machine try_narrow_pairs(
+        caps: |tp|::SelectTargetCaps,
+        g: @mutable AeGraph,
+        ec: u16,
+        lo_ec: u16,
+        hi_ec: u16,
+        di: u16
+    ) {
+        let is_arm64: bool = caps.arch == |tp|::ARCH_AARCH64;
+
+        // 1. `Pack(Add32(WidenLow(a), WidenLow(b)), Add32(WidenHigh(a), WidenHigh(b))) -> Add16(a, b)`
+        let la: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_ADD_I32X4);
+        let ha: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_ADD_I32X4);
+        match la > 0u16 && (la as u64) < |tp|::AE_MAX_NODES && ha > 0u16 && (ha as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let ln: AeNode = g.nodes[la as u64];
+                let hn: AeNode = g.nodes[ha as u64];
+                try_narrow_comm_bin(g, ec, ln, hn, |aec|::AE_VEC_ADD_I16X8, di);
+            },
+            _ -> {
+            }
+        };
+
+        // 2. `Pack(Sub32(WidenLow(a), WidenLow(b)), Sub32(WidenHigh(a), WidenHigh(b))) -> Sub16(a, b)`
+        let ls: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_SUB_I32X4);
+        let hs: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_SUB_I32X4);
+        match ls > 0u16 && (ls as u64) < |tp|::AE_MAX_NODES && hs > 0u16 && (hs as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let ln: AeNode = g.nodes[ls as u64];
+                let hn: AeNode = g.nodes[hs as u64];
+                let a16: u16 = match_widen_pair(g, ln.lhs, hn.lhs);
+                let b16: u16 = match_widen_pair(g, ln.rhs, hn.rhs);
+                match a16 > 0u16 && b16 > 0u16 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_VEC_SUB_I16X8,
+                                op_flags: 0u8,
+                                lhs: a16,
+                                rhs: b16,
+                                aux: 0u16,
+                                imm: 0,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+
+        // 3. `Pack(Mul32(WidenLow(a), WidenLow(b)), Mul32(WidenHigh(a), WidenHigh(b))) -> Mul16(a, b)`
+        let lm: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_MUL_I32X4);
+        let hm: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_MUL_I32X4);
+        match lm > 0u16 && (lm as u64) < |tp|::AE_MAX_NODES && hm > 0u16 && (hm as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let ln: AeNode = g.nodes[lm as u64];
+                let hn: AeNode = g.nodes[hm as u64];
+                try_narrow_comm_bin(g, ec, ln, hn, |aec|::AE_VEC_MUL_I16X8, di);
+            },
+            _ -> {
+            }
+        };
+
+        // 4. `Pack(Mla32(WidenLow(a), WidenLow(b), WidenLow(c)), Mla32(WidenHigh(a), WidenHigh(b), WidenHigh(c))) -> Mla16(a, b, c)`
+        let lmla: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_MLA_I32X4);
+        let hmla: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_MLA_I32X4);
+        match is_arm64 && lmla > 0u16 && (lmla as u64) < |tp|::AE_MAX_NODES && hmla > 0u16 && (hmla as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let ln: AeNode = g.nodes[lmla as u64];
+                let hn: AeNode = g.nodes[hmla as u64];
+                let c16: u16 = match_widen_pair(g, ln.aux, hn.aux);
+                let a16_d: u16 = match_widen_pair(g, ln.lhs, hn.lhs);
+                let b16_d: u16 = match_widen_pair(g, ln.rhs, hn.rhs);
+                let a16_s: u16 = match_widen_pair(g, ln.lhs, hn.rhs);
+                let b16_s: u16 = match_widen_pair(g, ln.rhs, hn.lhs);
+                match c16 > 0u16 && a16_d > 0u16 && b16_d > 0u16 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_VEC_MLA_I16X8,
+                                op_flags: 0u8,
+                                lhs: a16_d,
+                                rhs: b16_d,
+                                aux: c16,
+                                imm: 0,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ ->
+                        match c16 > 0u16 && a16_s > 0u16 && b16_s > 0u16 {
+                            true -> {
+                                _ = ae_add_node(
+                                    g,
+                                    ec,
+                                    AeNode {
+                                        kind: |aec|::AE_VEC_MLA_I16X8,
+                                        op_flags: 0u8,
+                                        lhs: a16_s,
+                                        rhs: b16_s,
+                                        aux: c16,
+                                        imm: 0,
+                                        orig_val: 0u16,
+                                        orig_inst: di
+                                    }
+                                );
+                            },
+                            _ -> {
+                            }
+                        }
+                };
+            },
+            _ -> {
+            }
+        };
+
+        // 5. `Pack(Sra32(WidenLow(a), k), Sra32(WidenHigh(a), k)) -> Sra16(a, k)` (1 <= k <= 15)
+        let lsh: u16 = ec_find_kind(g, lo_ec, |aec|::AE_VEC_SRA_I32X4);
+        let hsh: u16 = ec_find_kind(g, hi_ec, |aec|::AE_VEC_SRA_I32X4);
+        match lsh > 0u16 && (lsh as u64) < |tp|::AE_MAX_NODES && hsh > 0u16 && (hsh as u64) < |tp|::AE_MAX_NODES {
+            true -> {
+                let ln: AeNode = g.nodes[lsh as u64];
+                let hn: AeNode = g.nodes[hsh as u64];
+                let a16: u16 = match_widen_pair(g, ln.lhs, hn.lhs);
+                match a16 > 0u16 && ln.imm == hn.imm && ln.imm >= 1u64 && ln.imm <= 15u64 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: |aec|::AE_VEC_SRA_I16X8,
+                                op_flags: 0u8,
+                                lhs: a16,
+                                rhs: 0u16,
+                                aux: 0u16,
+                                imm: ln.imm,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine try_narrow_comm_bin(
+        g: @mutable AeGraph,
+        ec: u16,
+        ln: AeNode,
+        hn: AeNode,
+        out_kind: u8,
+        di: u16
+    ) {
+        let a16_d: u16 = match_widen_pair(g, ln.lhs, hn.lhs);
+        let b16_d: u16 = match_widen_pair(g, ln.rhs, hn.rhs);
+        let a16_s: u16 = match_widen_pair(g, ln.lhs, hn.rhs);
+        let b16_s: u16 = match_widen_pair(g, ln.rhs, hn.lhs);
+        match a16_d > 0u16 && b16_d > 0u16 {
+            true -> {
+                _ = ae_add_node(g, ec, AeNode { kind: out_kind, op_flags: 0u8, lhs: a16_d, rhs: b16_d, aux: 0u16, imm: 0, orig_val: 0u16, orig_inst: di });
+            },
+            _ ->
+                match a16_s > 0u16 && b16_s > 0u16 {
+                    true -> {
+                        _ = ae_add_node(
+                            g,
+                            ec,
+                            AeNode {
+                                kind: out_kind,
+                                op_flags: 0u8,
+                                lhs: a16_s,
+                                rhs: b16_s,
+                                aux: 0u16,
+                                imm: 0,
+                                orig_val: 0u16,
+                                orig_inst: di
+                            }
+                        );
+                    },
+                    _ -> {
+                    }
+                }
         }
     }
 
@@ -831,28 +2544,22 @@ public machine optimize_aegraph_dp(
         i: u64,
         end_excl: u64,
         acc: AeDpResult
-    ) -> AeDpResult terminates? {
+    ) -> AeDpResult
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
         transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
-            true -> step_ext(ir, g, i, end_excl, acc),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
+                    true -> apply_one(ir, g, i, ins, acc),
+                    _ -> acc
+                };
+                apply_extracted(ir, g, i + 1, end_excl, next_acc)
+            },
             _ -> acc
         }
-    }
-
-    machine step_ext(
-        ir: @mutable |fir|::FlatIR,
-        g: @AeGraph,
-        i: u64,
-        end_excl: u64,
-        acc: AeDpResult
-    ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        let next_acc: AeDpResult = match !erased && ins.dst > 0 && ins.dst < 1024 {
-            true -> apply_one(ir, g, i, ins, acc),
-            _ -> acc
-        };
-        transition { _ -> apply_extracted(ir, g, i + 1, end_excl, next_acc) }
     }
 
     machine apply_one(
@@ -862,7 +2569,8 @@ public machine optimize_aegraph_dp(
         ins: |fir|::Inst,
         acc: AeDpResult
     ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024 terminates? {
+        requires i < |fir|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
+    {
         let ec: u64 = g.val_to_ec[ins.dst] as u64;
         transition ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
             true -> chk_best(ir, g, i, ins, ec, acc),
@@ -878,12 +2586,19 @@ public machine optimize_aegraph_dp(
         ec: u64,
         acc: AeDpResult
     ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS, ec < |tp|::AE_MAX_ECLASSES terminates? {
+        requires i < |fir|::MAX_INSTS, ec < |tp|::AE_MAX_ECLASSES
+    {
         let bn: u64 = g.eclasses[ec].best_node as u64;
         transition bn > 0 && bn <= g.node_count && bn < |tp|::AE_MAX_NODES {
             true -> materialize_best(ir, g, i, ins, g.nodes[bn], acc),
             _ -> acc
         }
+    }
+
+    machine inc_u32(
+        v: u32
+    ) -> u32 {
+        |aeir|::inc_u32(v)
     }
 
     machine materialize_best(
@@ -894,12 +2609,30 @@ public machine optimize_aegraph_dp(
         best: AeNode,
         acc: AeDpResult
     ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS terminates? {
-        let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
-        let nm: u32 = match acc.madd_matched < 4294967295u32 { true -> acc.madd_matched + 1u32, _ -> acc.madd_matched };
+        requires i < |fir|::MAX_INSTS
+    {
+        transition best.kind >= |aec|::AE_VEC_ZERO {
+            true -> materialize_vec_best(ir, g, i, ins, best, acc),
+            _ -> materialize_scalar_best(ir, g, i, ins, best, acc)
+        }
+    }
+
+    machine materialize_scalar_best(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        best: AeNode,
+        acc: AeDpResult
+    ) -> AeDpResult
+        requires i < |fir|::MAX_INSTS
+    {
+        let nr: u32 = inc_u32(acc.rewrites);
+        let sub: u64 = ins.imm & 255u64;
+        let is_pack_i32_to_i16: bool = ins.op == |fir|::OP_SIMD_PACKED && sub == |fir|::SIMD_PK_VPACKSSDW_I16X8;
         transition {
-            // Identity rewrite (`x + 0 -> x`, `x * 1 -> x`, `x | 0 -> x`, etc.)
-            best.kind == |tp|::AE_OPAQUE && best.orig_val > 0u16 && (best.orig_val as u64) != ins.dst && ins.op != |fir|::OP_CAST -> {
+            (best.kind == |tp|::AE_OPAQUE || best.kind == |aec|::AE_VEC_OPAQUE) && best.orig_val > 0u16 && (best.orig_val as u64) != ins.dst && ins.op != |fir|::OP_CAST -> {
+                let was_sel: bool = ins.op == |fir|::OP_SELECT;
                 ir.insts[i] = |fir|::Inst {
                     op: |fir|::OP_CAST,
                     type_id: ins.type_id,
@@ -909,9 +2642,22 @@ public machine optimize_aegraph_dp(
                     imm: 0,
                     src_tok: ins.src_tok
                 };
-                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+                AeDpResult {
+                    rewrites: nr,
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: match is_pack_i32_to_i16 {
+                        true -> inc_u32(acc.simd_narrowed),
+                        _ -> acc.simd_narrowed
+                    },
+                    simd_fused: acc.simd_fused,
+                    select_folded: match was_sel {
+                        true -> inc_u32(acc.select_folded),
+                        _ -> acc.select_folded
+                    },
+                    lea_folded: acc.lea_folded
+                }
             },
-            // Absorbing / zero rewrite (`x * 0 -> 0`, `x - x -> 0`, `x ^ x -> 0`, `x & 0 -> 0`)
             best.kind == |tp|::AE_CONST && ins.op != |fir|::OP_CONST_INT -> {
                 ir.insts[i] = |fir|::Inst {
                     op: |fir|::OP_CONST_INT,
@@ -922,14 +2668,218 @@ public machine optimize_aegraph_dp(
                     imm: best.imm,
                     src_tok: ins.src_tok
                 };
-                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
+                AeDpResult {
+                    rewrites: nr,
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: acc.simd_fused,
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                }
             },
-            // Power-of-two `mul -> shl` (`x * 2^k -> x << k`)
             best.kind == |tp|::AE_SHL && ins.op == |fir|::OP_MUL_TRAP && best.imm >= 1 && best.imm < 64 && best.orig_val > 0u16 ->
                 rewrite_mul_to_shl(ir, i, ins, best.orig_val as u64, best.imm, acc),
-            // Fused `madd` / `msub` matched by Sethi-Ullman DP (3 cycles vs 4)
             best.kind == |tp|::AE_MADD || best.kind == |tp|::AE_MSUB ->
-                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: nm },
+                AeDpResult {
+                    rewrites: nr,
+                    reordered: acc.reordered,
+                    madd_matched: inc_u32(acc.madd_matched),
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: acc.simd_fused,
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                },
+            best.kind == |aec|::AE_ADD_IMM || best.kind == |aec|::AE_ADD_SHIFTED_LEFT || best.kind == |aec|::AE_SHIFTED_ALU ->
+                AeDpResult {
+                    rewrites: nr,
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: acc.simd_fused,
+                    select_folded: acc.select_folded,
+                    lea_folded: inc_u32(acc.lea_folded)
+                },
+            _ -> acc
+        }
+    }
+
+    machine materialize_vec_best(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        best: AeNode,
+        acc: AeDpResult
+    ) -> AeDpResult
+        requires i < |fir|::MAX_INSTS
+    {
+        let nr: u32 = inc_u32(acc.rewrites);
+        let sub: u64 = ins.imm & 255u64;
+        let is_pack_i32_to_i16: bool = ins.op == |fir|::OP_SIMD_PACKED && sub == |fir|::SIMD_PK_VPACKSSDW_I16X8;
+        transition {
+            best.kind == |aec|::AE_VEC_ADD_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPADDW ->
+                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPADDW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_SUB_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPSUBW ->
+                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPSUBW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_MUL_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULLW ->
+                materialize_vec_bin(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULLW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_SRA_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPSRAW && best.imm <= 15u64 -> {
+                let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
+                match lv > 0 {
+                    true -> {
+                        ir.insts[i] = |fir|::Inst {
+                            op: |fir|::OP_SIMD_PACKED,
+                            type_id: ins.type_id,
+                            dst: ins.dst,
+                            arg0: lv,
+                            arg1: 0,
+                            imm: (best.imm << 8u64) | |fir|::SIMD_PK_VPSRAW,
+                            src_tok: ins.src_tok
+                        };
+                        AeDpResult {
+                            rewrites: nr,
+                            reordered: acc.reordered,
+                            madd_matched: acc.madd_matched,
+                            simd_narrowed: inc_u32(acc.simd_narrowed),
+                            simd_fused: acc.simd_fused,
+                            select_folded: acc.select_folded,
+                            lea_folded: acc.lea_folded
+                        }
+                    },
+                    _ -> acc
+                }
+            },
+            best.kind == |aec|::AE_VEC_MLA_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULADDW ->
+                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULADDW, is_pack_i32_to_i16, acc),
+            best.kind == |aec|::AE_VEC_MLS_I16X8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_VPMULSUBW ->
+                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_VPMULSUBW, false, acc),
+            best.kind == |aec|::AE_VEC_MLA_I32X4 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_MLA_I32 ->
+                materialize_vec_tern(ir, g, i, ins, best, |fir|::SIMD_PK_MLA_I32, false, acc),
+            best.kind == |aec|::AE_VEC_SQSHRUN_I16_U8 && ins.op == |fir|::OP_SIMD_PACKED && sub != |fir|::SIMD_PK_SQSHRUN_LOW8 && best.imm <= 8u64 -> {
+                let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
+                match lv > 0 {
+                    true -> {
+                        ir.insts[i] = |fir|::Inst {
+                            op: |fir|::OP_SIMD_PACKED,
+                            type_id: ins.type_id,
+                            dst: ins.dst,
+                            arg0: lv,
+                            arg1: 0,
+                            imm: (best.imm << 8u64) | |fir|::SIMD_PK_SQSHRUN_LOW8,
+                            src_tok: ins.src_tok
+                        };
+                        AeDpResult {
+                            rewrites: nr,
+                            reordered: acc.reordered,
+                            madd_matched: acc.madd_matched,
+                            simd_narrowed: acc.simd_narrowed,
+                            simd_fused: inc_u32(acc.simd_fused),
+                            select_folded: acc.select_folded,
+                            lea_folded: acc.lea_folded
+                        }
+                    },
+                    _ -> acc
+                }
+            },
+            best.kind == |aec|::AE_VEC_ZERO && ins.op == |fir|::OP_SIMD_PACKED ->
+                AeDpResult {
+                    rewrites: nr,
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: inc_u32(acc.simd_fused),
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                },
+            _ -> acc
+        }
+    }
+
+    machine materialize_vec_bin(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        best: AeNode,
+        pk_op: u64,
+        is_narrow: bool,
+        acc: AeDpResult
+    ) -> AeDpResult
+        requires i < |fir|::MAX_INSTS
+    {
+        let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
+        let rv: u64 = ae_ec_orig_val(g, best.rhs) as u64;
+        transition lv > 0 && rv > 0 {
+            true -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_SIMD_PACKED,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: lv,
+                    arg1: rv,
+                    imm: pk_op,
+                    src_tok: ins.src_tok
+                };
+                AeDpResult {
+                    rewrites: inc_u32(acc.rewrites),
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: match is_narrow {
+                        true -> inc_u32(acc.simd_narrowed),
+                        _ -> acc.simd_narrowed
+                    },
+                    simd_fused: match !is_narrow {
+                        true -> inc_u32(acc.simd_fused),
+                        _ -> acc.simd_fused
+                    },
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                }
+            },
+            _ -> acc
+        }
+    }
+
+    machine materialize_vec_tern(
+        ir: @mutable |fir|::FlatIR,
+        g: @AeGraph,
+        i: u64,
+        ins: |fir|::Inst,
+        best: AeNode,
+        pk_op: u64,
+        is_narrow: bool,
+        acc: AeDpResult
+    ) -> AeDpResult
+        requires i < |fir|::MAX_INSTS
+    {
+        let lv: u64 = ae_ec_orig_val(g, best.lhs) as u64;
+        let rv: u64 = ae_ec_orig_val(g, best.rhs) as u64;
+        let av: u64 = ae_ec_orig_val(g, best.aux) as u64;
+        transition lv > 0 && rv > 0 && av > 0 {
+            true -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_SIMD_PACKED,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: lv,
+                    arg1: rv,
+                    imm: (av << 8u64) | pk_op,
+                    src_tok: ins.src_tok
+                };
+                AeDpResult {
+                    rewrites: inc_u32(acc.rewrites),
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: match is_narrow {
+                        true -> inc_u32(acc.simd_narrowed),
+                        _ -> acc.simd_narrowed
+                    },
+                    simd_fused: inc_u32(acc.simd_fused),
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                }
+            },
             _ -> acc
         }
     }
@@ -942,88 +2892,51 @@ public machine optimize_aegraph_dp(
         k: u64,
         acc: AeDpResult
     ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS terminates? {
-        let c_val: u64 = match ins.arg0 == x_val { true -> ins.arg1, _ -> ins.arg0 };
-        let existing: u64 = ae_find_const_before(ir, i, k);
-        let uses: u32 = match existing > 0 { true -> 0u32, _ -> ae_count_uses(ir, c_val) };
-        let c_di: u64 = match c_val > 0 && c_val < |fir|::MAX_VALS { true -> ir.vals[c_val].def_inst, _ -> 0 };
-        let can_reuse_slot: bool = existing == 0 && uses == 1u32 && c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS
-            && ir.insts[c_di].op == |fir|::OP_CONST_INT;
-        transition {
-            existing > 0 -> {
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_SHL,
-                    type_id: ins.type_id,
-                    dst: ins.dst,
-                    arg0: x_val,
-                    arg1: existing,
-                    imm: 0,
-                    src_tok: ins.src_tok
-                };
-                let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
-                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
-            },
-            can_reuse_slot && c_di < |fir|::MAX_INSTS -> {
-                ir.insts[c_di] = |fir|::Inst {
-                    op: |fir|::OP_CONST_INT,
-                    type_id: |fir|::TY_U64,
-                    dst: c_val,
-                    arg0: 0,
-                    arg1: 0,
-                    imm: k,
-                    src_tok: ir.insts[c_di].src_tok
-                };
-                ir.insts[i] = |fir|::Inst {
-                    op: |fir|::OP_SHL,
-                    type_id: ins.type_id,
-                    dst: ins.dst,
-                    arg0: x_val,
-                    arg1: c_val,
-                    imm: 0,
-                    src_tok: ins.src_tok
-                };
-                let nr: u32 = match acc.rewrites < 4294967295u32 { true -> acc.rewrites + 1u32, _ -> acc.rewrites };
-                AeDpResult { rewrites: nr, reordered: acc.reordered, madd_matched: acc.madd_matched }
-            },
+        requires i < |fir|::MAX_INSTS
+    {
+        transition |aeir|::ae_rewrite_mul_to_shl(ir, i, ins, x_val, k) {
+            true ->
+                AeDpResult {
+                    rewrites: |aeir|::inc_u32(acc.rewrites),
+                    reordered: acc.reordered,
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: acc.simd_fused,
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                },
             _ -> acc
         }
     }
 
-    // Sethi-Ullman register-pressure-aware ordering:
-    // For commutative binary ops `op(lhs, rhs)` where `best_regs(rhs) > best_regs(lhs)`,
-    // canonicalize operand order to `(rhs, lhs)` so the heavier-register child is
-    // evaluated first, and swap adjacent independent pure definitions when safe.
+    // Sethi-Ullman register-pressure-aware ordering in the parent's register file class.
     machine reorder_block_su(
         ir: @mutable |fir|::FlatIR,
         g: @AeGraph,
         i: u64,
         end_excl: u64,
         acc: AeDpResult
-    ) -> AeDpResult terminates? {
+    ) -> AeDpResult
+        requires i <= |fir|::MAX_INSTS
+        terminates by (|fir|::MAX_INSTS - i)
+    {
         transition i < end_excl && i <= ir.inst_count && i < |fir|::MAX_INSTS {
-            true -> step_su(ir, g, i, end_excl, acc),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+                let ins: |fir|::Inst = ir.insts[i];
+                let sub: u64 = ins.imm & 255u64;
+                let is_comm_gpr: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_BIT_AND
+                    || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR;
+                let is_comm_vec: bool = ins.op == |fir|::OP_SIMD_PACKED && (sub == |fir|::SIMD_PK_VPADDW || sub == |fir|::SIMD_PK_VPMULLW || sub == |fir|::SIMD_PK_VPADDD_I32
+                    || sub == |fir|::SIMD_PK_VPMULLD || sub == |fir|::SIMD_PK_VPXOR || sub == |fir|::SIMD_PK_VPAND || sub == |fir|::SIMD_PK_VPOR);
+                let next_acc: AeDpResult = match !erased && (is_comm_gpr || is_comm_vec) && ins.arg0 > 0 && ins.arg0 < 1024 && ins.arg1 > 0 && ins.arg1 < 1024 {
+                    true -> try_swap_comm(ir, g, i, ins, is_comm_vec, acc),
+                    _ -> acc
+                };
+                reorder_block_su(ir, g, i + 1, end_excl, next_acc)
+            },
             _ -> acc
         }
-    }
-
-    machine step_su(
-        ir: @mutable |fir|::FlatIR,
-        g: @AeGraph,
-        i: u64,
-        end_excl: u64,
-        acc: AeDpResult
-    ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS terminates? {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
-        let is_comm: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP
-            || ins.op == |fir|::OP_MUL_TRAP || ins.op == |fir|::OP_BIT_AND
-            || ins.op == |fir|::OP_BIT_OR || ins.op == |fir|::OP_BIT_XOR;
-        let next_acc: AeDpResult = match !erased && is_comm && ins.arg0 > 0 && ins.arg0 < 1024 && ins.arg1 > 0 && ins.arg1 < 1024 {
-            true -> try_swap_comm(ir, g, i, ins, acc),
-            _ -> acc
-        };
-        transition { _ -> reorder_block_su(ir, g, i + 1, end_excl, next_acc) }
     }
 
     machine try_swap_comm(
@@ -1031,13 +2944,29 @@ public machine optimize_aegraph_dp(
         g: @AeGraph,
         i: u64,
         ins: |fir|::Inst,
+        use_vec: bool,
         acc: AeDpResult
     ) -> AeDpResult
-    requires i < |fir|::MAX_INSTS, ins.arg0 < 1024, ins.arg1 < 1024 terminates? {
+        requires i < |fir|::MAX_INSTS, ins.arg0 < 1024, ins.arg1 < 1024
+    {
         let lec: u64 = g.val_to_ec[ins.arg0] as u64;
         let rec: u64 = g.val_to_ec[ins.arg1] as u64;
-        let rl: u8 = match lec > 0 && lec < |tp|::AE_MAX_ECLASSES { true -> g.eclasses[lec].best_regs, _ -> 1u8 };
-        let rr: u8 = match rec > 0 && rec < |tp|::AE_MAX_ECLASSES { true -> g.eclasses[rec].best_regs, _ -> 1u8 };
+        let rl: u8 = match lec > 0 && lec < |tp|::AE_MAX_ECLASSES {
+            true ->
+                match use_vec {
+                    true -> g.eclasses[lec].best_vec_regs,
+                    _ -> g.eclasses[lec].best_gpr_regs
+                },
+            _ -> 1u8
+        };
+        let rr: u8 = match rec > 0 && rec < |tp|::AE_MAX_ECLASSES {
+            true ->
+                match use_vec {
+                    true -> g.eclasses[rec].best_vec_regs,
+                    _ -> g.eclasses[rec].best_gpr_regs
+                },
+            _ -> 1u8
+        };
         transition rr > rl {
             true -> {
                 ir.insts[i] = |fir|::Inst {
@@ -1049,8 +2978,15 @@ public machine optimize_aegraph_dp(
                     imm: ins.imm,
                     src_tok: ins.src_tok
                 };
-                let no: u32 = match acc.reordered < 4294967295u32 { true -> acc.reordered + 1u32, _ -> acc.reordered };
-                AeDpResult { rewrites: acc.rewrites, reordered: no, madd_matched: acc.madd_matched }
+                AeDpResult {
+                    rewrites: acc.rewrites,
+                    reordered: inc_u32(acc.reordered),
+                    madd_matched: acc.madd_matched,
+                    simd_narrowed: acc.simd_narrowed,
+                    simd_fused: acc.simd_fused,
+                    select_folded: acc.select_folded,
+                    lea_folded: acc.lea_folded
+                }
             },
             _ -> acc
         }
