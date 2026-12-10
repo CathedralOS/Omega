@@ -160,7 +160,7 @@ pub(super) fn recover_over(
     source: RuntimeSpillSource,
     home_reuse: FunctionHomeReuse,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    let (rewrite, initial_facts, recorded) = {
+    let (rewrite, initial_facts, recorded, fixed_changed) = {
         let resolved = source.resolve();
         let environment = resolved.environment;
         let availability = resolved.availability;
@@ -168,6 +168,11 @@ pub(super) fn recover_over(
         let rewrite = materialize_selected_fixed_occurrences(&resolved.base, environment, budget)
             .map(RuntimeSpillStepRewrite::FixedOccurrences)
             .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
+        let fixed_changed = !std::ptr::eq(
+            resolved.base.selected_plan(),
+            rewrite.selected().selected_plan(),
+        ) && resolved.base.selected_plan().functions
+            != rewrite.selected().selected_plan().functions;
         let anchor_legality = resolved
             .legality
             .expect("recover_over requires legality-backed spill source");
@@ -186,8 +191,12 @@ pub(super) fn recover_over(
             )
         }?;
         let recorded = vec![rewrite.transformation()];
-        (rewrite, initial_facts, recorded)
+        (rewrite, initial_facts, recorded, fixed_changed)
     };
+    let mut home_reuse = home_reuse;
+    if fixed_changed {
+        home_reuse.clear_all();
+    }
     recover_over_unsealed(source, rewrite, initial_facts, home_reuse, recorded)
 }
 
@@ -214,44 +223,39 @@ fn recover_over_unsealed(
         let selected_ref = rewrite.selected();
         let selected_plan = selected_ref.selected_plan();
         let physical = environment.physical();
-        let check_one = |index: usize| {
+        let ipra_ctx = (selected_plan.functions.len() == count)
+            .then(|| {
+                crate::allocation::assignment::home_assignment::compute::ipra::IpraContext::with_availability(
+                    environment,
+                    availability,
+                )
+            })
+            .flatten();
+        let call_order = if ipra_ctx.is_some() {
+            crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder::compute(
+                selected_plan,
+            )
+        } else {
+            crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder {
+                entries: (0..count).map(|idx| (idx, false)).collect(),
+            }
+        };
+        let env_id = environment.identity();
+        let mut failing = Vec::new();
+        for (index, ipra_eligible) in call_order.entries {
             let legality = &legality_functions[index];
             let ranges = &range_functions[index];
             if legality.machine != ranges.machine {
-                return (
-                    index,
-                    Err(crate::allocation::RegisterHomeError::FunctionMismatch { function: index }),
-                    Vec::new(),
-                );
+                return Err(RuntimeSpillAllocationError::Homes(
+                    crate::allocation::RegisterHomeError::FunctionMismatch { function: index },
+                ));
             }
-            let mut local_pressure = Vec::new();
-            let res = crate::allocation::assignment::home_assignment::compute::compute_function(
-                0,
-                legality,
-                ranges,
-                selected_plan.functions.get(index),
-                physical,
-                Some(&mut local_pressure),
-            );
-            (index, res, local_pressure)
-        };
-        let env_id = environment.identity();
-        let mut pending_indices = Vec::new();
-        let mut failing = Vec::new();
-        for index in 0..count {
-            let legality = &legality_functions[index];
-            let ranges = &range_functions[index];
             if home_reuse.has_matching(env_id, index, legality, ranges) {
                 continue;
             }
             if let Some((err, mut local_pressure)) =
                 home_reuse.take_matching_failure(env_id, index, legality, ranges)
             {
-                if legality.machine != ranges.machine {
-                    return Err(RuntimeSpillAllocationError::Homes(
-                        crate::allocation::RegisterHomeError::FunctionMismatch { function: index },
-                    ));
-                }
                 let remapped_err = remap_home_error_function(err, 0);
                 for item in &mut local_pressure {
                     *item = remap_home_error_function(item.clone(), 0);
@@ -261,36 +265,40 @@ fn recover_over_unsealed(
                 failing.push((index, remapped_err, local_pressure));
                 continue;
             }
-            pending_indices.push(index);
-        }
-        let initial_results: Vec<_> =
-            if worker_budget::current_workers() > 1 && pending_indices.len() >= 2 {
-                use worker_budget::prelude::*;
-                let mut jobs: Vec<(usize, usize)> = pending_indices
-                    .into_iter()
-                    .map(|idx| (idx, range_functions[idx].virtual_registers.len()))
-                    .collect();
-                jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
-                    (b_len, a_idx).cmp(&(a_len, b_idx))
-                });
-                let mut done: Vec<_> = jobs
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(|(idx, _)| check_one(idx))
-                    .collect();
-                done.sort_unstable_by_key(|(idx, _, _)| *idx);
-                done
-            } else {
-                pending_indices.into_iter().map(check_one).collect()
-            };
-        for (index, res, mut local_pressure) in initial_results {
-            match res {
+            let selected = selected_plan.functions.get(index);
+            let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
+                crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
+                    sel,
+                    legality,
+                    ranges,
+                    physical,
+                    ctx,
+                    home_reuse.ipra(),
+                )
+            });
+            let effective_legality = refined.as_deref().unwrap_or(legality.as_ref());
+            let mut local_pressure = Vec::new();
+            match crate::allocation::assignment::home_assignment::compute::compute_function(
+                0,
+                effective_legality,
+                ranges,
+                selected,
+                physical,
+                Some(&mut local_pressure),
+            ) {
                 Ok(homes) => {
+                    if ipra_eligible
+                        && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                    {
+                        home_reuse
+                            .ipra_mut()
+                            .record_function(sel, &homes, physical, ctx);
+                    }
                     home_reuse.insert_cached(
                         env_id,
                         index,
-                        std::sync::Arc::clone(&legality_functions[index]),
-                        std::sync::Arc::clone(&range_functions[index]),
+                        std::sync::Arc::clone(legality),
+                        std::sync::Arc::clone(ranges),
                         homes,
                     );
                 }
