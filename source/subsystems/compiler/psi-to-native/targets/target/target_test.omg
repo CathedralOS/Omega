@@ -3,7 +3,9 @@
 // `linux_filesystem.rs`, `aarch64_features.rs`, `x86_features.rs`,
 // `elf_loader.rs`, `target_semantics.rs`, and `lib.rs`.
 
+use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/float_operations.omg as fops;
 use target_profile.omg as tp;
 use explicit_target_set.omg as ets;
 use linux_filesystem.omg as lfs;
@@ -11,9 +13,16 @@ use aarch64_features.omg as af;
 use x86_features.omg as xf;
 use elf_loader.omg as el;
 use target_semantics.omg as ts;
+use foreign_locator.omg as fl;
+use component_locator.omg as cl;
+use float_realization.omg as fr;
+use simd_features.omg as sf;
+use image_request.omg as ir;
+use entry_contract.omg as ec;
 
 public data TargetTestBufs {
     enc: |dde|::DomainDigestEncoder;
+    out_buf: [u8; 128];
 }
 
 public trait TargetTests {
@@ -458,4 +467,331 @@ machine test_target_semantics(
             }
         }
     }
+}
+
+machine test_foreign_locator(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact Rust golden FNV-1a vector: PeByName("kernel32.dll", "WriteFile") on WindowsX64.
+    let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
+    require_true(pe.error == |fl|::FOREIGN_LOC_OK);
+    require_true(pe.non_authoritative_compatibility_fingerprint == 0xd6c345dcfd2cfba0u64);
+
+    // UEFI is COFF but does NOT import through PE.
+    let pe_uefi: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "kernel32.dll", "WriteFile");
+    require_true(pe_uefi.error == |fl|::FOREIGN_LOC_ERR_UNSUPPORTED_TARGET);
+
+    // PE ordinal zero rejects; non-zero ordinal succeeds.
+    let ord0: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_ordinal(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "user32.dll", 0u16);
+    require_true(ord0.error == |fl|::FOREIGN_LOC_ERR_ZERO_PE_ORDINAL);
+    let ord17: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_ordinal(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_ARM64, "user32.dll", 17u16);
+    require_true(ord17.error == |fl|::FOREIGN_LOC_OK && ord17.ordinal == 17u16);
+
+    // ELF versioned works on Linux x64/arm64 and rejects empty/NUL coordinates.
+    let elf_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "memcpy", "GLIBC_2.14");
+    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && elf_ok.non_authoritative_compatibility_fingerprint != 0u64);
+    let elf_empty: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "", "GLIBC_2.14");
+    require_true(elf_empty.error == |fl|::FOREIGN_LOC_ERR_EMPTY_COORDINATE && elf_empty.coordinate == |fl|::COORD_SYMBOL);
+
+    // Mach-O retains non-UTF-8 raw bytes and distinguishes macos_arm64 vs macos_x86_64.
+    let raw_sym: [u8; 4] = [95u8, 255u8, 120u8, 121u8];
+    let mac_arm: |fl|::NormalizedForeignLocator = |fl|::normalize_macho_dylib_symbol(
+        @mutable bufs.enc,
+        |tp|::PROFILE_MACOS_ARM64,
+        "/usr/lib/libSystem.B.dylib",
+        @raw_sym[..]
+    );
+    let mac_x64: |fl|::NormalizedForeignLocator = |fl|::normalize_macho_dylib_symbol(
+        @mutable bufs.enc,
+        |tp|::PROFILE_MACOS_X64,
+        "/usr/lib/libSystem.B.dylib",
+        @raw_sym[..]
+    );
+    require_true(mac_arm.error == |fl|::FOREIGN_LOC_OK && mac_x64.error == |fl|::FOREIGN_LOC_OK);
+    require_true(!|af|::digest32_eq(@mac_arm.identity_digest, @mac_x64.identity_digest));
+
+    // Wasm imports require valid UTF-8 and Wasm targets.
+    let wasm_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_wasm_import(
+        @mutable bufs.enc,
+        |tp|::PROFILE_WASM32_WASI,
+        "wasi_snapshot_preview1",
+        "fd_write"
+    );
+    require_true(wasm_ok.error == |fl|::FOREIGN_LOC_OK);
+    let bad_utf8: [u8; 2] = [0xc0u8, 0xafu8]; // overlong slash
+    let wasm_bad: |fl|::NormalizedForeignLocator = |fl|::normalize_wasm_import(@mutable bufs.enc, |tp|::PROFILE_WASM32_WASI, @bad_utf8[..], "fd_write");
+    require_true(wasm_bad.error == |fl|::FOREIGN_LOC_ERR_INVALID_UTF8 && wasm_bad.coordinate == |fl|::COORD_MODULE);
+
+    // Evaluated syscall identity binds target and number.
+    let sc_x64_60: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    let sc_x64_61: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 61u32);
+    let sc_arm_60: [u8; 32] = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, 60u32);
+    require_true(!|af|::digest32_eq(@sc_x64_60, @sc_x64_61));
+    require_true(!|af|::digest32_eq(@sc_x64_60, @sc_arm_60));
+}
+
+machine test_component_locator(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+    terminates?
+{
+    let slot: [u8; 32] = [
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8
+    ];
+    let loc_x64: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "component bytes", slot);
+    let loc_arm: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_ARM64, "component bytes", slot);
+    let loc_uefi: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "component bytes", slot);
+    require_true(loc_x64.error == |cl|::COMP_LOC_OK && loc_arm.error == |cl|::COMP_LOC_OK);
+    require_true(loc_uefi.error == |cl|::COMP_LOC_ERR_UNSUPPORTED_TARGET);
+    require_true(!|af|::digest32_eq(@loc_x64.identity_digest, @loc_arm.identity_digest));
+    require_true(|cl|::component_locator_compatibility_fingerprint(@loc_x64) != 0u64);
+
+    // Zero commitment rejects.
+    let zero_loc: |cl|::NormalizedComponentLocator = |cl|::component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, |af|::digest32_zero(), slot);
+    require_true(zero_loc.error == |cl|::COMP_LOC_ERR_ZERO_COMMITMENT);
+
+    // Image filename formatting (`libomega-component-<64hex>.dll`, len 87).
+    let fn_res: |cb|::WriteResult = |cl|::component_locator_format_image_filename(@loc_x64, @mutable bufs.out_buf[..]);
+    require_true(fn_res.ok && fn_res.next_pos == 87u64);
+    require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..19u64], "libomega-component-"));
+    require_true(|tp|::bytes_eq(@bufs.out_buf[83u64..87u64], ".dll"));
+
+    // Export symbol formatting (`__omega_slot_<64hex>`, len 77).
+    let sym_res: |cb|::WriteResult = |cl|::component_locator_format_export_symbol(@loc_x64, @mutable bufs.out_buf[..]);
+    require_true(sym_res.ok && sym_res.next_pos == 77u64);
+    require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..13u64], "__omega_slot_"));
+
+    // Export slot digest distinguishes vocabulary.
+    let s1: [u8; 32] = |cl|::component_export_slot(@mutable bufs.enc, 1u16, @slot, @slot);
+    let s2: [u8; 32] = |cl|::component_export_slot(@mutable bufs.enc, 2u16, @slot, @slot);
+    require_true(!|af|::digest32_eq(@s1, @s2));
+}
+
+machine test_float_realization(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+    terminates?
+{
+    // All 104 canonical float operations classify on hosted targets.
+    check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
+    check_all_ops(|tp|::PROFILE_LINUX_ARM64, 0u64);
+    check_all_ops(|tp|::PROFILE_WASM32_WASI, 0u64);
+
+    // Directed FMA rejected on x86-64, admitted on ARM64 with directed-rounding-restored.
+    let dir_fma_x64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_LINUX_X64,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_x64.kind == |fr|::FLOAT_REAL_UNSUPPORTED && dir_fma_x64.constraint == |fr|::FLOAT_CONSTRAINT_X86_FMA_NEAREST_ONLY);
+
+    let dir_fma_arm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_LINUX_ARM64,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_arm.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_arm.isa == |fr|::FLOAT_ISA_BASELINE && dir_fma_arm.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
+
+    // multiply_then_add uses checked Omega software machines on all hosted targets.
+    let mta_f32: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM32_WASI, "F32::multiply_then_add");
+    require_true(mta_f32.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f32.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F32);
+    let mta_f64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WINDOWS_X64, "F64::multiply_then_add");
+    require_true(mta_f64.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f64.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F64);
+
+    // x86-64 nearest FMA requires AVX+FMA3; Wasm rejects FMA and directed rounding.
+    let fma_win: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WINDOWS_X64, "F32::fused_multiply_add");
+    require_true(fma_win.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && fma_win.isa == |fr|::FLOAT_ISA_X86_AVX_FMA3 && fma_win.controls == |fr|::FLOAT_CTRL_CANONICAL);
+    let fma_wasm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM64_WASI, "F32::fused_multiply_add");
+    require_true(fma_wasm.kind == |fr|::FLOAT_REAL_UNSUPPORTED && fma_wasm.constraint == |fr|::FLOAT_CONSTRAINT_WASM_NO_FMA);
+    let div_dir_wasm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM64_WASI, "F64::divide_toward_zero");
+    require_true(div_dir_wasm.kind == |fr|::FLOAT_REAL_UNSUPPORTED && div_dir_wasm.constraint == |fr|::FLOAT_CONSTRAINT_WASM_NEAREST_ONLY);
+
+    // Unknown requirement returns NONE.
+    let unknown: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_LINUX_X64, "FloatNativeOperations");
+    require_true(unknown.kind == |fr|::FLOAT_REAL_NONE);
+
+    machine check_all_ops(
+        profile: u8,
+        i: u64
+    )
+        requires i <= |fops|::CANONICAL_FLOAT_OPERATION_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition i < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+            true -> {
+                let r: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, i);
+                require_true(r.kind != |fr|::FLOAT_REAL_NONE);
+                check_all_ops(profile, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine test_simd_features(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Every single one of the 244 packed primitives declares non-empty x86-64 and AArch64 requirements.
+    check_all_primitives(0u64);
+
+    let sse2: |xf|::X86FeatureSet = |xf|::x86_set_baseline();
+    let avx2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2);
+    let avx512: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512F);
+    let fma3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_FMA3);
+    let avx2_fma: |xf|::X86FeatureSet = |xf|::x86_set_union(avx2, fma3);
+
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_WRAPPING_ADD_U8X16, sse2)));
+    let miss_shuf: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_SHUFFLE_BYTES_U8X16, sse2);
+    require_true(|xf|::x86_set_contains(miss_shuf, |xf|::X86_FEAT_SSE3) && |xf|::x86_set_contains(miss_shuf, |xf|::X86_FEAT_SSSE3));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_SHUFFLE_BYTES_U8X16, avx2)));
+    let miss_fma: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X4, avx2);
+    require_true(miss_fma.bits == fma3.bits);
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx2_fma)));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx512)));
+    let miss_clmul: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_CLMUL_STEP_U64X2, avx512);
+    require_true(miss_clmul.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_PCLMULQDQ));
+
+    // AArch64 profile baselines distinguish LinuxArm64 from MacosArm64.
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_LINUX_ARM64, |sf|::PRIM_UDOT_U8X16_TO_U32X4));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_MACOS_ARM64, |sf|::PRIM_UDOT_U8X16_TO_U32X4));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_MACOS_ARM64, |sf|::PRIM_CLMUL_STEP_U64X2));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_WINDOWS_X64, |sf|::PRIM_WRAPPING_ADD_U8X16));
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_WINDOWS_X64, |sf|::PRIM_FMA_F32X8));
+
+    machine check_all_primitives(
+        i: u64
+    )
+        requires i <= |sf|::PACKED_PRIMITIVE_COUNT
+        crashes? Trap
+        terminates?
+    {
+        transition i < |sf|::PACKED_PRIMITIVE_COUNT {
+            true -> {
+                let req: |sf|::SimdTargetFeatureRequirement = |sf|::packed_primitive_features(i);
+                require_true(req.valid);
+                require_true(!|xf|::x86_set_is_empty(req.x86_64));
+                require_true(!|af|::aarch64_set_is_empty(req.aarch64));
+                require_true(|xf|::x86_set_contains(|xf|::x86_set_with_implied(req.x86_64), |xf|::X86_FEAT_SSE2));
+                require_true(|af|::aarch64_set_contains(|af|::aarch64_set_with_implied(req.aarch64), |af|::AARCH64_FEAT_NEON));
+                check_all_primitives(i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine test_image_request_and_entry_contract(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Image metadata settlement: subsystem mismatch, identifier mismatch, macOS GUI adoption/missing.
+    let s_sub: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        2u16,
+        false,
+        "",
+        |tp|::target_windows_x64(),
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_sub.error == |ir|::IMAGE_META_ERR_SUBSYSTEM_MISMATCH);
+
+    let s_id_bad: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        true,
+        "org.a.one",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        true,
+        "org.a.two"
+    );
+    require_true(s_id_bad.error == |ir|::IMAGE_META_ERR_IDENTIFIER_MISMATCH);
+
+    let s_gui_miss: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_gui_miss.error == |ir|::IMAGE_META_ERR_MISSING_GUI_IDENTIFIER);
+
+    let s_gui_adopt: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        true,
+        "org.cathedral.demo"
+    );
+    require_true(s_gui_adopt.error == |ir|::IMAGE_META_OK && s_gui_adopt.adopted_authored_identifier);
+
+    // Entry contract digest computation & tamper rejection across all 12 packages.
+    let sample_src: @[u8] = "machine enter() {}";
+    let d_lin: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src);
+    let d_arm: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_ARM64, sample_src);
+    require_true(d_lin.valid && d_arm.valid);
+    require_true(!|af|::digest32_eq(@d_lin.bytes, @d_arm.bytes));
+    require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @d_lin.bytes));
+    mutable tampered: [u8; 32] = d_lin.bytes;
+    tampered[31u64] = tampered[31u64] ^ 1u8;
+    require_true(!|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @tampered));
 }

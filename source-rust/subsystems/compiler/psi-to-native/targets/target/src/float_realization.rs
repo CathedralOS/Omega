@@ -132,30 +132,28 @@ impl TargetProfile {
     pub fn numeric_source_capabilities(
         self,
     ) -> language_core::float_operations::NumericTargetCapabilities {
+        let mut operations = Vec::with_capacity(CANONICAL_FLOAT_OPERATIONS.len());
+        for operation in CANONICAL_FLOAT_OPERATIONS {
+            if let Some(realization) = self.classify_canonical_float_operation(operation) {
+                operations.push((
+                    operation,
+                    match realization {
+                        CanonicalFloatRealization::CatalogIntrinsic { .. } => {
+                            NumericOperationSupport::CatalogIntrinsic
+                        }
+                        CanonicalFloatRealization::CheckedMachine { machine, .. } => {
+                            NumericOperationSupport::CheckedMachine(machine)
+                        }
+                        CanonicalFloatRealization::Unsupported { constraint } => {
+                            NumericOperationSupport::Unsupported(constraint)
+                        }
+                    },
+                ));
+            }
+        }
         language_core::float_operations::NumericTargetCapabilities {
             target: self.target_name(),
-            operations: CANONICAL_FLOAT_OPERATIONS
-                .iter()
-                .filter_map(|operation| {
-                    self.canonical_float_realization(operation)
-                        .map(|realization| {
-                            (
-                                *operation,
-                                match realization {
-                                    CanonicalFloatRealization::CatalogIntrinsic { .. } => {
-                                        NumericOperationSupport::CatalogIntrinsic
-                                    }
-                                    CanonicalFloatRealization::CheckedMachine {
-                                        machine, ..
-                                    } => NumericOperationSupport::CheckedMachine(machine),
-                                    CanonicalFloatRealization::Unsupported { constraint } => {
-                                        NumericOperationSupport::Unsupported(constraint)
-                                    }
-                                },
-                            )
-                        })
-                })
-                .collect(),
+            operations,
         }
     }
 
@@ -165,7 +163,14 @@ impl TargetProfile {
         requirement: &str,
     ) -> Option<CanonicalFloatRealization> {
         let operation = canonical_float_operation_name(requirement)?;
-        let (_, name) = operation.split_once("::")?;
+        self.classify_canonical_float_operation(operation)
+    }
+
+    fn classify_canonical_float_operation(
+        self,
+        operation: &'static str,
+    ) -> Option<CanonicalFloatRealization> {
+        let (owner, name) = operation.split_once("::")?;
         let directed = name.contains("_toward_");
         let fused = name.starts_with("fused_multiply_add");
         let controls = if directed {
@@ -195,7 +200,7 @@ impl TargetProfile {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the WebAssembly scalar float provider does not admit fused multiply-add",
             }
-        } else if operation == "F32::multiply_then_add" {
+        } else if name == "multiply_then_add" && owner == "F32" {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,
@@ -204,7 +209,7 @@ impl TargetProfile {
                 isa: FloatIsaAdmission::Baseline,
                 controls: FloatControlObligation::CanonicalControls,
             }
-        } else if operation == "F64::multiply_then_add" {
+        } else if name == "multiply_then_add" && owner == "F64" {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,

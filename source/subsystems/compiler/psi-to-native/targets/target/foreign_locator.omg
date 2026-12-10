@@ -1,0 +1,590 @@
+// Validate and seal evaluated foreign binding locators (`NormalizedForeignLocator`)
+// against their exact selected `TargetProfile`, computing both length-framed FNV-1a
+// compatibility fingerprints and domain-separated BLAKE3 identity digests.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/foreign_locator.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use target_profile.omg as tp;
+use compatibility_fingerprint.omg as cf;
+use aarch64_features.omg as af;
+
+// ForeignLocatorCandidate tags (1..=5 matching wire/hash tags).
+public const FOREIGN_LOC_PE_BY_NAME: u8 = 1u8;
+public const FOREIGN_LOC_PE_BY_ORDINAL: u8 = 2u8;
+public const FOREIGN_LOC_ELF_VERSIONED: u8 = 3u8;
+public const FOREIGN_LOC_MACHO_DYLIB_SYMBOL: u8 = 4u8;
+public const FOREIGN_LOC_WASM_IMPORT: u8 = 5u8;
+
+// ForeignLocatorValidationError codes.
+public const FOREIGN_LOC_OK: u8 = 0u8;
+public const FOREIGN_LOC_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const FOREIGN_LOC_ERR_EMPTY_COORDINATE: u8 = 2u8;
+public const FOREIGN_LOC_ERR_FORBIDDEN_NUL: u8 = 3u8;
+public const FOREIGN_LOC_ERR_INVALID_UTF8: u8 = 4u8;
+public const FOREIGN_LOC_ERR_ZERO_PE_ORDINAL: u8 = 5u8;
+
+// Coordinate identifiers for error attribution.
+public const COORD_NONE: u8 = 0u8;
+public const COORD_LIBRARY: u8 = 1u8;
+public const COORD_EXPORT: u8 = 2u8;
+public const COORD_OBJECT: u8 = 3u8;
+public const COORD_SYMBOL: u8 = 4u8;
+public const COORD_VERSION: u8 = 5u8;
+public const COORD_INSTALL_NAME: u8 = 6u8;
+public const COORD_MODULE: u8 = 7u8;
+public const COORD_NAME: u8 = 8u8;
+
+public data NormalizedForeignLocator [copy] {
+    error: u8;
+    coordinate: u8;
+    nul_offset: u64;
+    kind: u8;
+    target: u8;
+    ordinal: u16;
+    non_authoritative_compatibility_fingerprint: u64;
+    identity_digest: [u8; 32];
+}
+
+// Computes the BLAKE3 identity digest for an evaluated syscall binding.
+public machine evaluated_syscall_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    number: u32
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 42] = "omega.evaluated-syscall-binding.blake3.v1\0";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_bytes(enc, |tp|::profile_target_name(target));
+    |dde|::dde_u32(enc, number);
+    |dde|::dde_finish(enc)
+}
+
+machine find_nul(
+    bytes: @[u8],
+    i: u64
+) -> u64
+    requires i <= bytes.length
+    terminates?
+{
+    transition i < bytes.length {
+        true -> {
+            transition bytes[i] == 0u8 {
+                true -> i,
+                _ -> find_nul(bytes, i + 1u64)
+            }
+        },
+        _ -> bytes.length
+    }
+}
+
+// Strict RFC 3629 UTF-8 validation matching Rust `std::str::from_utf8`.
+public machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    walk(bytes, 0u64)
+
+    machine is_cont(
+        b: u8
+    ) -> bool {
+        (b & 192u8) == 128u8
+    }
+
+    machine walk(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                let b0: u8 = bytes[i];
+                let i1: u64 = i + 1u64;
+                transition b0 < 128u8 {
+                    true -> walk(bytes, i1),
+                    _ -> {
+                        transition b0 >= 194u8 && b0 <= 223u8 {
+                            true -> {
+                                transition i1 < bytes.length {
+                                    true -> {
+                                        transition is_cont(bytes[i1]) {
+                                            true -> walk(bytes, i1 + 1u64),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                transition b0 >= 224u8 && b0 <= 239u8 {
+                                    true -> check_3byte(bytes, i1, b0),
+                                    _ -> {
+                                        transition b0 >= 240u8 && b0 <= 244u8 {
+                                            true -> check_4byte(bytes, i1, b0),
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_3byte(
+        bytes: @[u8],
+        i1: u64,
+        b0: u8
+    ) -> bool
+        requires i1 <= bytes.length
+        terminates?
+    {
+        transition i1 < bytes.length {
+            true -> {
+                let b1: u8 = bytes[i1];
+                let i2: u64 = i1 + 1u64;
+                transition i2 < bytes.length {
+                    true -> {
+                        let b2: u8 = bytes[i2];
+                        let ok1: bool = match b0 {
+                            224u8 -> b1 >= 160u8 && b1 <= 191u8,
+                            237u8 -> b1 >= 128u8 && b1 <= 159u8,
+                            _ -> is_cont(b1)
+                        };
+                        transition ok1 && is_cont(b2) {
+                            true -> walk(bytes, i2 + 1u64),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_4byte(
+        bytes: @[u8],
+        i1: u64,
+        b0: u8
+    ) -> bool
+        requires i1 <= bytes.length
+        terminates?
+    {
+        transition i1 < bytes.length {
+            true -> {
+                let b1: u8 = bytes[i1];
+                let i2: u64 = i1 + 1u64;
+                transition i2 < bytes.length {
+                    true -> {
+                        let b2: u8 = bytes[i2];
+                        let i3: u64 = i2 + 1u64;
+                        transition i3 < bytes.length {
+                            true -> {
+                                let b3: u8 = bytes[i3];
+                                let ok1: bool = match b0 {
+                                    240u8 -> b1 >= 144u8 && b1 <= 191u8,
+                                    244u8 -> b1 >= 128u8 && b1 <= 143u8,
+                                    _ -> is_cont(b1)
+                                };
+                                transition ok1 && is_cont(b2) && is_cont(b3) {
+                                    true -> walk(bytes, i3 + 1u64),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine err_locator(
+    error: u8,
+    coordinate: u8,
+    nul_offset: u64,
+    kind: u8,
+    target: u8
+) -> NormalizedForeignLocator {
+    NormalizedForeignLocator {
+        error: error,
+        coordinate: coordinate,
+        nul_offset: nul_offset,
+        kind: kind,
+        target: target,
+        ordinal: 0u16,
+        non_authoritative_compatibility_fingerprint: 0u64,
+        identity_digest: |af|::digest32_zero()
+    }
+}
+
+machine target_supports_kind(
+    kind: u8,
+    target: u8
+) -> bool {
+    match kind {
+        1u8 -> |tp|::profile_imports_through_pe(target),
+        2u8 -> |tp|::profile_imports_through_pe(target),
+        3u8 -> target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_LINUX_X64,
+        4u8 -> target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64,
+        5u8 -> |tp|::profile_is_wasm(target),
+        _ -> false
+    }
+}
+
+public machine normalize_pe_by_name(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    library: @[u8],
+    export_name: @[u8]
+) -> NormalizedForeignLocator
+    terminates?
+{
+    transition !target_supports_kind(FOREIGN_LOC_PE_BY_NAME, target) {
+        true -> err_locator(FOREIGN_LOC_ERR_UNSUPPORTED_TARGET, COORD_NONE, 0u64, FOREIGN_LOC_PE_BY_NAME, target),
+        _ -> {
+            transition library.length == 0u64 {
+                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_LIBRARY, 0u64, FOREIGN_LOC_PE_BY_NAME, target),
+                _ -> {
+                    let lib_nul: u64 = find_nul(library, 0u64);
+                    transition lib_nul < library.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_LIBRARY, lib_nul, FOREIGN_LOC_PE_BY_NAME, target),
+                        _ -> {
+                            transition export_name.length == 0u64 {
+                                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_EXPORT, 0u64, FOREIGN_LOC_PE_BY_NAME, target),
+                                _ -> {
+                                    let exp_nul: u64 = find_nul(export_name, 0u64);
+                                    transition exp_nul < export_name.length {
+                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_EXPORT, exp_nul, FOREIGN_LOC_PE_BY_NAME, target),
+                                        _ -> {
+                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
+                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
+                                            |cf|::cf_bytes(@mutable hash, tname);
+                                            |cf|::cf_byte(@mutable hash, 1u8);
+                                            |cf|::cf_bytes(@mutable hash, library);
+                                            |cf|::cf_bytes(@mutable hash, export_name);
+                                            let fp: u64 = |cf|::cf_finish(hash);
+
+                                            let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+                                            |dde|::dde_init(enc, @domain[..]);
+                                            |dde|::dde_bytes(enc, tname);
+                                            |dde|::dde_byte(enc, 1u8);
+                                            |dde|::dde_bytes(enc, library);
+                                            |dde|::dde_bytes(enc, export_name);
+                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+
+                                            NormalizedForeignLocator {
+                                                error: FOREIGN_LOC_OK,
+                                                coordinate: COORD_NONE,
+                                                nul_offset: 0u64,
+                                                kind: FOREIGN_LOC_PE_BY_NAME,
+                                                target: target,
+                                                ordinal: 0u16,
+                                                non_authoritative_compatibility_fingerprint: fp,
+                                                identity_digest: dig
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_pe_by_ordinal(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    library: @[u8],
+    ordinal: u16
+) -> NormalizedForeignLocator
+    terminates?
+{
+    transition !target_supports_kind(FOREIGN_LOC_PE_BY_ORDINAL, target) {
+        true -> err_locator(FOREIGN_LOC_ERR_UNSUPPORTED_TARGET, COORD_NONE, 0u64, FOREIGN_LOC_PE_BY_ORDINAL, target),
+        _ -> {
+            transition library.length == 0u64 {
+                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_LIBRARY, 0u64, FOREIGN_LOC_PE_BY_ORDINAL, target),
+                _ -> {
+                    let lib_nul: u64 = find_nul(library, 0u64);
+                    transition lib_nul < library.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_LIBRARY, lib_nul, FOREIGN_LOC_PE_BY_ORDINAL, target),
+                        _ -> {
+                            transition ordinal == 0u16 {
+                                true -> err_locator(FOREIGN_LOC_ERR_ZERO_PE_ORDINAL, COORD_NONE, 0u64, FOREIGN_LOC_PE_BY_ORDINAL, target),
+                                _ -> {
+                                    let tname: @[u8] = |tp|::profile_target_name(target);
+                                    let ord_bytes: [u8; 2] = |cb|::u16_to_le_bytes(ordinal);
+                                    mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
+                                    |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
+                                    |cf|::cf_bytes(@mutable hash, tname);
+                                    |cf|::cf_byte(@mutable hash, 2u8);
+                                    |cf|::cf_bytes(@mutable hash, library);
+                                    |cf|::cf_bytes(@mutable hash, @ord_bytes[..]);
+                                    let fp: u64 = |cf|::cf_finish(hash);
+
+                                    let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+                                    |dde|::dde_init(enc, @domain[..]);
+                                    |dde|::dde_bytes(enc, tname);
+                                    |dde|::dde_byte(enc, 2u8);
+                                    |dde|::dde_bytes(enc, library);
+                                    |dde|::dde_bytes(enc, @ord_bytes[..]);
+                                    let dig: [u8; 32] = |dde|::dde_finish(enc);
+
+                                    NormalizedForeignLocator {
+                                        error: FOREIGN_LOC_OK,
+                                        coordinate: COORD_NONE,
+                                        nul_offset: 0u64,
+                                        kind: FOREIGN_LOC_PE_BY_ORDINAL,
+                                        target: target,
+                                        ordinal: ordinal,
+                                        non_authoritative_compatibility_fingerprint: fp,
+                                        identity_digest: dig
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_elf_versioned(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> NormalizedForeignLocator
+    terminates?
+{
+    transition !target_supports_kind(FOREIGN_LOC_ELF_VERSIONED, target) {
+        true -> err_locator(FOREIGN_LOC_ERR_UNSUPPORTED_TARGET, COORD_NONE, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
+        _ -> {
+            transition object.length == 0u64 {
+                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_OBJECT, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
+                _ -> {
+                    let obj_nul: u64 = find_nul(object, 0u64);
+                    transition obj_nul < object.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_OBJECT, obj_nul, FOREIGN_LOC_ELF_VERSIONED, target),
+                        _ -> {
+                            transition symbol.length == 0u64 {
+                                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_SYMBOL, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
+                                _ -> {
+                                    let sym_nul: u64 = find_nul(symbol, 0u64);
+                                    transition sym_nul < symbol.length {
+                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, sym_nul, FOREIGN_LOC_ELF_VERSIONED, target),
+                                        _ -> {
+                                            transition version.length == 0u64 {
+                                                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_VERSION, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
+                                                _ -> {
+                                                    let ver_nul: u64 = find_nul(version, 0u64);
+                                                    transition ver_nul < version.length {
+                                                        true ->
+                                                            err_locator(
+                                                                FOREIGN_LOC_ERR_FORBIDDEN_NUL,
+                                                                COORD_VERSION,
+                                                                ver_nul,
+                                                                FOREIGN_LOC_ELF_VERSIONED,
+                                                                target
+                                                            ),
+                                                        _ -> {
+                                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
+                                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
+                                                            |cf|::cf_bytes(@mutable hash, tname);
+                                                            |cf|::cf_byte(@mutable hash, 3u8);
+                                                            |cf|::cf_bytes(@mutable hash, object);
+                                                            |cf|::cf_bytes(@mutable hash, symbol);
+                                                            |cf|::cf_bytes(@mutable hash, version);
+                                                            let fp: u64 = |cf|::cf_finish(hash);
+
+                                                            let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+                                                            |dde|::dde_init(enc, @domain[..]);
+                                                            |dde|::dde_bytes(enc, tname);
+                                                            |dde|::dde_byte(enc, 3u8);
+                                                            |dde|::dde_bytes(enc, object);
+                                                            |dde|::dde_bytes(enc, symbol);
+                                                            |dde|::dde_bytes(enc, version);
+                                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+
+                                                            NormalizedForeignLocator {
+                                                                error: FOREIGN_LOC_OK,
+                                                                coordinate: COORD_NONE,
+                                                                nul_offset: 0u64,
+                                                                kind: FOREIGN_LOC_ELF_VERSIONED,
+                                                                target: target,
+                                                                ordinal: 0u16,
+                                                                non_authoritative_compatibility_fingerprint: fp,
+                                                                identity_digest: dig
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_macho_dylib_symbol(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    install_name: @[u8],
+    symbol: @[u8]
+) -> NormalizedForeignLocator
+    terminates?
+{
+    transition !target_supports_kind(FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target) {
+        true -> err_locator(FOREIGN_LOC_ERR_UNSUPPORTED_TARGET, COORD_NONE, 0u64, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+        _ -> {
+            transition install_name.length == 0u64 {
+                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_INSTALL_NAME, 0u64, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                _ -> {
+                    let inst_nul: u64 = find_nul(install_name, 0u64);
+                    transition inst_nul < install_name.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_INSTALL_NAME, inst_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                        _ -> {
+                            transition symbol.length == 0u64 {
+                                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_SYMBOL, 0u64, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                                _ -> {
+                                    let sym_nul: u64 = find_nul(symbol, 0u64);
+                                    transition sym_nul < symbol.length {
+                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, sym_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                                        _ -> {
+                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
+                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
+                                            |cf|::cf_bytes(@mutable hash, tname);
+                                            |cf|::cf_byte(@mutable hash, 4u8);
+                                            |cf|::cf_bytes(@mutable hash, install_name);
+                                            |cf|::cf_bytes(@mutable hash, symbol);
+                                            let fp: u64 = |cf|::cf_finish(hash);
+
+                                            let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+                                            |dde|::dde_init(enc, @domain[..]);
+                                            |dde|::dde_bytes(enc, tname);
+                                            |dde|::dde_byte(enc, 4u8);
+                                            |dde|::dde_bytes(enc, install_name);
+                                            |dde|::dde_bytes(enc, symbol);
+                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+
+                                            NormalizedForeignLocator {
+                                                error: FOREIGN_LOC_OK,
+                                                coordinate: COORD_NONE,
+                                                nul_offset: 0u64,
+                                                kind: FOREIGN_LOC_MACHO_DYLIB_SYMBOL,
+                                                target: target,
+                                                ordinal: 0u16,
+                                                non_authoritative_compatibility_fingerprint: fp,
+                                                identity_digest: dig
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_wasm_import(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    module_name: @[u8],
+    import_name: @[u8]
+) -> NormalizedForeignLocator
+    terminates?
+{
+    transition !target_supports_kind(FOREIGN_LOC_WASM_IMPORT, target) {
+        true -> err_locator(FOREIGN_LOC_ERR_UNSUPPORTED_TARGET, COORD_NONE, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
+        _ -> {
+            transition module_name.length == 0u64 {
+                true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_MODULE, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
+                _ -> {
+                    let mod_nul: u64 = find_nul(module_name, 0u64);
+                    transition mod_nul < module_name.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_MODULE, mod_nul, FOREIGN_LOC_WASM_IMPORT, target),
+                        _ -> {
+                            transition !is_valid_utf8(module_name) {
+                                true -> err_locator(FOREIGN_LOC_ERR_INVALID_UTF8, COORD_MODULE, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
+                                _ -> {
+                                    transition import_name.length == 0u64 {
+                                        true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_NAME, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
+                                        _ -> {
+                                            let name_nul: u64 = find_nul(import_name, 0u64);
+                                            transition name_nul < import_name.length {
+                                                true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_NAME, name_nul, FOREIGN_LOC_WASM_IMPORT, target),
+                                                _ -> {
+                                                    transition !is_valid_utf8(import_name) {
+                                                        true -> err_locator(FOREIGN_LOC_ERR_INVALID_UTF8, COORD_NAME, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
+                                                        _ -> {
+                                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
+                                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
+                                                            |cf|::cf_bytes(@mutable hash, tname);
+                                                            |cf|::cf_byte(@mutable hash, 5u8);
+                                                            |cf|::cf_bytes(@mutable hash, module_name);
+                                                            |cf|::cf_bytes(@mutable hash, import_name);
+                                                            let fp: u64 = |cf|::cf_finish(hash);
+
+                                                            let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
+                                                            |dde|::dde_init(enc, @domain[..]);
+                                                            |dde|::dde_bytes(enc, tname);
+                                                            |dde|::dde_byte(enc, 5u8);
+                                                            |dde|::dde_bytes(enc, module_name);
+                                                            |dde|::dde_bytes(enc, import_name);
+                                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+
+                                                            NormalizedForeignLocator {
+                                                                error: FOREIGN_LOC_OK,
+                                                                coordinate: COORD_NONE,
+                                                                nul_offset: 0u64,
+                                                                kind: FOREIGN_LOC_WASM_IMPORT,
+                                                                target: target,
+                                                                ordinal: 0u16,
+                                                                non_authoritative_compatibility_fingerprint: fp,
+                                                                identity_digest: dig
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
