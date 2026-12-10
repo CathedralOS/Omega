@@ -1,0 +1,398 @@
+// Stage 02 boolean branch folding, dead compare/cset elimination, and interval coverage.
+// Mirrors: `selected_rewrites/vector_promotion/cleanup.rs`
+// BoolOpKind codes:
+// 0 = Other, 1 = MaterializeEqual, 2 = MaterializeU64Lt, 3 = MaterializeI64Lt,
+// 4 = MaterializeU64Le, 5 = MaterializeI64Le,
+// 6 = CompareI64, 7 = CompareI64Zero, 8 = CompareI64Imm
+// BoolBranchPlan kind codes:
+// 0 = None, 1 = KeepEqual, 2 = LessThanU64, 3 = LessThanI64
+public data CleanupInst [copy] {
+    id: u32;
+    kind: u8;
+    dst: u32;
+    uses_flags: bool;
+    clobbers_flags: bool;
+    has_obligations_or_edges: bool;
+    has_work: bool;
+}
+
+public data BoolBranchPlan [copy] {
+    kind: u8;
+    swap_cmp_operands: bool;
+    has_bump_imm: bool;
+    bumped_imm: u64;
+    invert_branch: bool;
+}
+
+public data ByteInterval [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine is_materialize_bool(
+    kind: u8
+) -> bool {
+    kind >= 1u8 && kind <= 5u8
+}
+
+public machine is_scalar_cmp(
+    kind: u8
+) -> bool {
+    kind >= 6u8 && kind <= 8u8
+}
+
+public machine can_invert_fallthrough(
+    block_id: u32,
+    entry_block: u32,
+    old_nonzero: u32,
+    old_zero: u32,
+    fallthrough_pred_counts: @[u32],
+    fallthrough_has_next: @[bool],
+    fallthrough_next: @[u32],
+    fallthrough_next_count: u64
+) -> bool
+    terminates?
+{
+    let nz_idx: u64 = old_nonzero as u64;
+    let pred_count: u32 = match nz_idx < fallthrough_pred_counts.length {
+        true -> fallthrough_pred_counts[nz_idx],
+        false -> 0u32
+    };
+    match old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_count != 0u32 {
+        true -> false,
+        false -> walk(block_id, old_nonzero, fallthrough_has_next, fallthrough_next, 0u64, fallthrough_next_count)
+    }
+
+    machine walk(
+        block_id: u32,
+        cursor: u32,
+        fallthrough_has_next: @[bool],
+        fallthrough_next: @[u32],
+        step: u64,
+        limit: u64
+    ) -> bool
+        terminates?
+    {
+        transition step < limit || step == limit {
+            false -> false,
+            true ->
+                match cursor == block_id {
+                    true -> false,
+                    false -> {
+                        let c_idx: u64 = cursor as u64;
+                        match c_idx < fallthrough_has_next.length && c_idx < fallthrough_next.length {
+                            false -> true,
+                            true ->
+                                match fallthrough_has_next[c_idx] {
+                                    false -> true,
+                                    true ->
+                                        match step < limit {
+                                            true -> walk(block_id, fallthrough_next[c_idx], fallthrough_has_next, fallthrough_next, step + 1u64, limit),
+                                            false -> false
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine plan_lt(
+    plan_kind: u8,
+    true_is_when_zero: bool,
+    can_invert: bool
+) -> BoolBranchPlan {
+    match !true_is_when_zero {
+        true -> BoolBranchPlan {
+                kind: plan_kind,
+                swap_cmp_operands: false,
+                has_bump_imm: false,
+                bumped_imm: 0u64,
+                invert_branch: false
+            },
+        false ->
+            match can_invert {
+                true -> BoolBranchPlan {
+                        kind: plan_kind,
+                        swap_cmp_operands: false,
+                        has_bump_imm: false,
+                        bumped_imm: 0u64,
+                        invert_branch: true
+                    },
+                false -> BoolBranchPlan {
+                        kind: 0u8,
+                        swap_cmp_operands: false,
+                        has_bump_imm: false,
+                        bumped_imm: 0u64,
+                        invert_branch: false
+                    }
+            }
+    }
+}
+
+machine plan_le(
+    plan_kind: u8,
+    cmp_kind: u8,
+    cmp_is_swappable_reg_cmp: bool,
+    cmp_imm: u64,
+    max_scalar_imm: u64,
+    true_is_when_zero: bool,
+    can_invert: bool
+) -> BoolBranchPlan {
+    let none: BoolBranchPlan = BoolBranchPlan {
+        kind: 0u8,
+        swap_cmp_operands: false,
+        has_bump_imm: false,
+        bumped_imm: 0u64,
+        invert_branch: false
+    };
+    match cmp_kind == 6u8 && cmp_is_swappable_reg_cmp {
+        true ->
+            match true_is_when_zero {
+                true -> BoolBranchPlan {
+                        kind: plan_kind,
+                        swap_cmp_operands: true,
+                        has_bump_imm: false,
+                        bumped_imm: 0u64,
+                        invert_branch: false
+                    },
+                false ->
+                    match can_invert {
+                        true -> BoolBranchPlan {
+                                kind: plan_kind,
+                                swap_cmp_operands: true,
+                                has_bump_imm: false,
+                                bumped_imm: 0u64,
+                                invert_branch: true
+                            },
+                        false -> none
+                    }
+            },
+        false ->
+            match cmp_kind == 8u8 && cmp_imm < max_scalar_imm {
+                false -> none,
+                true -> {
+                    let bumped: u64 = cmp_imm + 1u64;
+                    match !true_is_when_zero {
+                        true -> BoolBranchPlan {
+                                kind: plan_kind,
+                                swap_cmp_operands: false,
+                                has_bump_imm: true,
+                                bumped_imm: bumped,
+                                invert_branch: false
+                            },
+                        false ->
+                            match can_invert {
+                                true ->
+                                    BoolBranchPlan {
+                                        kind: plan_kind,
+                                        swap_cmp_operands: false,
+                                        has_bump_imm: true,
+                                        bumped_imm: bumped,
+                                        invert_branch: true
+                                    },
+                                false -> none
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine plan_boolean_branch_fold(
+    cset_kind: u8,
+    cmp_kind: u8,
+    cmp_is_swappable_reg_cmp: bool,
+    cmp_imm: u64,
+    max_scalar_imm: u64,
+    true_is_when_zero: bool,
+    can_invert: bool
+) -> BoolBranchPlan {
+    let none: BoolBranchPlan = BoolBranchPlan {
+        kind: 0u8,
+        swap_cmp_operands: false,
+        has_bump_imm: false,
+        bumped_imm: 0u64,
+        invert_branch: false
+    };
+    match cset_kind {
+        1u8 ->
+            match true_is_when_zero {
+                true -> BoolBranchPlan {
+                        kind: 1u8,
+                        swap_cmp_operands: false,
+                        has_bump_imm: false,
+                        bumped_imm: 0u64,
+                        invert_branch: false
+                    },
+                false ->
+                    match can_invert {
+                        true -> BoolBranchPlan {
+                                kind: 1u8,
+                                swap_cmp_operands: false,
+                                has_bump_imm: false,
+                                bumped_imm: 0u64,
+                                invert_branch: true
+                            },
+                        false -> none
+                    }
+            },
+        2u8 -> plan_lt(2u8, true_is_when_zero, can_invert),
+        3u8 -> plan_lt(3u8, true_is_when_zero, can_invert),
+        4u8 -> plan_le(2u8, cmp_kind, cmp_is_swappable_reg_cmp, cmp_imm, max_scalar_imm, true_is_when_zero, can_invert),
+        5u8 -> plan_le(3u8, cmp_kind, cmp_is_swappable_reg_cmp, cmp_imm, max_scalar_imm, true_is_when_zero, can_invert),
+        _ -> none
+    }
+}
+
+public machine mark_dead_booleans_and_compares(
+    insts: @[CleanupInst],
+    use_counts: @[u32],
+    multi_def: @[bool],
+    protected_origin: @[bool],
+    term_reads_flags: bool,
+    can_transfer_to_term: bool,
+    removed: @mutable [bool]
+) -> u64
+    terminates?
+{
+    walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
+
+    machine walk(
+        insts: @[CleanupInst],
+        use_counts: @[u32],
+        multi_def: @[bool],
+        protected_origin: @[bool],
+        can_transfer_to_term: bool,
+        removed: @mutable [bool],
+        remaining: u64,
+        nzcv_live: bool,
+        removed_count: u64
+    ) -> u64
+        requires remaining <= insts.length
+        terminates?
+    {
+        transition remaining > 0u64 {
+            false -> removed_count,
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                match idx < insts.length && idx < removed.length {
+                    false -> removed_count,
+                    true -> {
+                        let inst: CleanupInst = insts[idx];
+                        let id_idx: u64 = inst.id as u64;
+                        let is_prot: bool = match id_idx < protected_origin.length {
+                            true -> protected_origin[id_idx],
+                            false -> false
+                        };
+                        let prov_ok: bool = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
+                        let inc_removed: u64 = match removed_count < insts.length {
+                            true -> removed_count + 1u64,
+                            false -> removed_count
+                        };
+                        match is_materialize_bool(inst.kind) {
+                            true -> {
+                                let dst_idx: u64 = inst.dst as u64;
+                                let uses: u32 = match dst_idx < use_counts.length {
+                                    true -> use_counts[dst_idx],
+                                    false -> 0u32
+                                };
+                                let is_md: bool = match dst_idx < multi_def.length {
+                                    true -> multi_def[dst_idx],
+                                    false -> false
+                                };
+                                match uses == 0u32 && !is_md && !is_prot && prov_ok {
+                                    true -> {
+                                        removed[idx] = true;
+                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
+                                    },
+                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, true, removed_count)
+                                }
+                            },
+                            false ->
+                                match is_scalar_cmp(inst.kind) {
+                                    true ->
+                                        match !nzcv_live && !is_prot && prov_ok {
+                                            true -> {
+                                                removed[idx] = true;
+                                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
+                                            },
+                                            false ->
+                                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, false, removed_count)
+                                        },
+                                    false -> {
+                                        let next_live: bool = match inst.uses_flags {
+                                            true -> true,
+                                            false ->
+                                                match inst.clobbers_flags {
+                                                    true -> false,
+                                                    false -> nzcv_live
+                                                }
+                                        };
+                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, next_live, removed_count)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intervals_cover_range(
+    intervals: @[ByteInterval],
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match start < end {
+        false -> false,
+        true -> advance(intervals, start, end, 0u64)
+    }
+
+    machine advance(
+        intervals: @[ByteInterval],
+        covered: u64,
+        end: u64,
+        steps: u64
+    ) -> bool
+        terminates?
+    {
+        transition covered < end && steps < intervals.length {
+            false -> {
+                covered >= end
+            },
+            true -> {
+                let next_covered: u64 = extend_once(intervals, covered, 0u64, covered);
+                match next_covered > covered {
+                    true -> advance(intervals, next_covered, end, steps + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine extend_once(
+        intervals: @[ByteInterval],
+        covered: u64,
+        idx: u64,
+        best: u64
+    ) -> u64
+        terminates?
+    {
+        transition idx < intervals.length {
+            false -> best,
+            true -> {
+                let iv: ByteInterval = intervals[idx];
+                let next_best: u64 = match iv.start <= covered && iv.end > best {
+                    true -> iv.end,
+                    false -> best
+                };
+                extend_once(intervals, covered, idx + 1u64, next_best)
+            }
+        }
+    }
+}

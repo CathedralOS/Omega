@@ -71,22 +71,26 @@ pub(super) fn merge_provenance_into(
     source: SelectedInstructionProvenance,
 ) {
     let source = source.into_data();
-    let mut ops = source.operations;
-    for op in std::mem::take(&mut target.operations) {
-        if !ops.contains(&op) {
-            ops.push(op);
+    if !source.operations.is_empty() {
+        let mut ops = source.operations;
+        for op in std::mem::take(&mut target.operations) {
+            if !ops.contains(&op) {
+                ops.push(op);
+            }
         }
+        target.operations = ops;
     }
-    target.operations = ops;
-    let mut work = source.work;
-    for item in std::mem::take(&mut target.work) {
-        if let Some(existing) = work.iter_mut().find(|w| w.site == item.site) {
-            existing.units = existing.units.saturating_add(item.units);
-        } else {
-            work.push(item);
+    if !source.work.is_empty() {
+        let mut work = source.work;
+        for item in std::mem::take(&mut target.work) {
+            if let Some(existing) = work.iter_mut().find(|w| w.site == item.site) {
+                existing.units = existing.units.saturating_add(item.units);
+            } else {
+                work.push(item);
+            }
         }
+        target.work = work;
     }
-    target.work = work;
     if !source.obligations.is_empty() {
         let mut obligations = source.obligations;
         obligations.extend(std::mem::take(&mut target.obligations));
@@ -134,11 +138,36 @@ pub(super) fn fold_boolean_branches(
     environment: &ValidatedTargetRegisterEnvironment,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
+    let mut has_bool_or_cmp = false;
+    let mut has_cond_branch = false;
+    for block in &function.blocks {
+        if matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+        ) {
+            has_cond_branch = true;
+        }
+        if !has_bool_or_cmp
+            && block
+                .instructions
+                .iter()
+                .any(|inst| is_materialize_boolean(&inst.kind) || is_scalar_compare(&inst.kind))
+        {
+            has_bool_or_cmp = true;
+        }
+        if has_bool_or_cmp && has_cond_branch {
+            break;
+        }
+    }
+    if !has_bool_or_cmp {
+        return false;
+    }
+
     let mut changed = false;
 
     // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
     // provenance onto the block terminator so work/operation accounting is preserved).
-    let use_counts = collect_vreg_use_counts(function);
+    let mut use_counts = collect_vreg_use_counts(function);
     let mut protected_origin_insts = StampSet::new();
     for r in &function.virtual_registers {
         if use_counts.contains_key(r.id.0)
@@ -214,10 +243,16 @@ pub(super) fn fold_boolean_branches(
         }
     }
 
+    if !has_cond_branch {
+        return changed;
+    }
+
     // Pass 2: Fuse `[Compare, MaterializeBoolean, (CompareZero, MaterializeBooleanEqual)*,
     // CompareZero|CompareImmediate(1)] + ConditionalBranch` directly into
     // `[Compare] + ConditionalBranch*`.
-    let use_counts = collect_vreg_use_counts(function);
+    if changed {
+        collect_vreg_use_counts_into(function, &mut use_counts);
+    }
     let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
     let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
     let mut fallthrough_next_count = 0usize;
@@ -652,11 +687,13 @@ pub(super) fn fold_boolean_branches(
     changed
 }
 
-fn collect_const_u64(
+fn collect_const_u64_into(
     function: &SelectedFunction,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-) -> StampMap<usize> {
-    let mut table = StampMap::new();
+    table: &mut StampMap<usize>,
+) {
+    table.clear();
+    table.prepare_len(function.virtual_registers.len());
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
@@ -670,7 +707,6 @@ fn collect_const_u64(
             }
         }
     }
-    table
 }
 
 pub(super) fn eliminate_dead_local_stores_cfg(
@@ -721,8 +757,9 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         })
         .collect();
 
-    let mut live_in = vec![vec![false; total_bytes]; n];
-    let mut live_out = vec![vec![false; total_bytes]; n];
+    let mut live_in = vec![false; n * total_bytes];
+    let mut live_out = vec![false; n * total_bytes];
+    let mut cur = vec![false; total_bytes];
     let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
     let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
@@ -837,9 +874,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     loop {
         let mut changed = false;
         for b_idx in (0..n).rev() {
-            let mut cur = vec![false; total_bytes];
+            cur.fill(false);
             for &succ in &succs[b_idx] {
-                for (dst, &src) in cur.iter_mut().zip(live_in[succ].iter()) {
+                let succ_in = &live_in[succ * total_bytes..(succ + 1) * total_bytes];
+                for (dst, &src) in cur.iter_mut().zip(succ_in.iter()) {
                     *dst |= src;
                 }
             }
@@ -850,12 +888,14 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                     }
                 }
             }
-            live_out[b_idx].copy_from_slice(&cur);
+            let block_range = b_idx * total_bytes..(b_idx + 1) * total_bytes;
+            live_out[block_range.clone()].copy_from_slice(&cur);
             for inst in function.blocks[b_idx].instructions.iter().rev() {
                 apply_inst_backward(inst, &mut cur);
             }
-            if cur != live_in[b_idx] {
-                live_in[b_idx] = cur;
+            let block_in = &mut live_in[block_range];
+            if cur.as_slice() != block_in {
+                block_in.copy_from_slice(&cur);
                 changed = true;
             }
         }
@@ -865,6 +905,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     }
 
     let mut any_removed = false;
+    let mut removed: Vec<bool> = Vec::new();
     for b_idx in 0..n {
         let can_transfer_to_term = !matches!(
             function.blocks[b_idx].terminator,
@@ -893,8 +934,9 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             });
         let can_transfer_work = can_transfer_to_term || has_transfer_host;
         let insts = &mut function.blocks[b_idx].instructions;
-        let mut live = live_out[b_idx].clone();
-        let mut removed = vec![false; insts.len()];
+        cur.copy_from_slice(&live_out[b_idx * total_bytes..(b_idx + 1) * total_bytes]);
+        removed.clear();
+        removed.resize(insts.len(), false);
 
         for (idx, inst) in insts.iter().enumerate().rev() {
             let write_loc = match direct_frame_access(&inst.kind) {
@@ -922,7 +964,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             if let Some((s, off, width)) = write_loc {
                 let (base, sz) = slot_base[&s];
                 if off + width <= sz {
-                    let slice = &mut live[base + off..base + off + width];
+                    let slice = &mut cur[base + off..base + off + width];
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
                             && inst.provenance.obligations.is_empty()
@@ -933,7 +975,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                     }
                 }
             }
-            apply_inst_backward(inst, &mut live);
+            apply_inst_backward(inst, &mut cur);
         }
 
         if removed.iter().any(|&r| r) {
@@ -1551,6 +1593,47 @@ pub(super) fn dce_and_copy_prop_with_policy(
     let mut cached_bva: Vec<((VirtualRegisterId, VirtualRegisterId), VirtualRegisterId)> =
         Vec::new();
     let mut protected_origin_insts = StampSet::new();
+    let mut last_use_in_block: StampMap<usize> = StampMap::new();
+    let mut defined_in_block = StampSet::new();
+    let mut used = StampSet::new();
+    let mut const_u64: StampMap<usize> = StampMap::new();
+
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|b| b.id.0 as usize)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut block_id_to_idx = vec![usize::MAX; max_block_id];
+    for (i, b) in function.blocks.iter().enumerate() {
+        block_id_to_idx[b.id.0 as usize] = i;
+    }
+    let mut protected_ids: Vec<VirtualRegisterId> = Vec::new();
+    let mut vreg_to_prot_slot = vec![usize::MAX; max_vreg];
+    for (vid, (&fe, &hf)) in fixed_entry_vregs
+        .iter()
+        .zip(hard_fixed_vregs.iter())
+        .enumerate()
+    {
+        if fe && !hf {
+            vreg_to_prot_slot[vid] = protected_ids.len();
+            protected_ids.push(VirtualRegisterId(vid as u32));
+        }
+    }
+    let prot_words = protected_ids.len().div_ceil(64);
+    let num_blocks = function.blocks.len();
+    let prot_table_len = num_blocks * prot_words;
+    let mut block_params = vec![0u64; prot_table_len];
+    let mut protected_use_before_def = vec![0u64; prot_table_len];
+    let mut protected_def = vec![0u64; prot_table_len];
+    let mut protected_live_in = vec![0u64; prot_table_len];
+    let mut protected_live_out = vec![0u64; prot_table_len];
+    let mut block_edge_args: Vec<Vec<(usize, Vec<usize>)>> = if prot_words > 0 {
+        vec![Vec::new(); num_blocks]
+    } else {
+        Vec::new()
+    };
 
     loop {
         let mut changed = false;
@@ -1723,67 +1806,47 @@ pub(super) fn dce_and_copy_prop_with_policy(
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
         // already live at or past every use of `tmp` in the same block (zero live-range
         // extension, so no `SameHomeComponent` or clobber conflict can ever be introduced).
-        let max_block_id = function
-            .blocks
-            .iter()
-            .map(|b| b.id.0 as usize)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let mut block_id_to_idx = vec![usize::MAX; max_block_id];
-        for (i, b) in function.blocks.iter().enumerate() {
-            block_id_to_idx[b.id.0 as usize] = i;
-        }
-        let mut protected_ids: Vec<VirtualRegisterId> = Vec::new();
-        let mut vreg_to_prot_slot = vec![usize::MAX; max_vreg];
-        for (vid, (&fe, &hf)) in fixed_entry_vregs
-            .iter()
-            .zip(hard_fixed_vregs.iter())
-            .enumerate()
-        {
-            if fe && !hf {
-                vreg_to_prot_slot[vid] = protected_ids.len();
-                protected_ids.push(VirtualRegisterId(vid as u32));
-            }
-        }
-        let prot_words = protected_ids.len().div_ceil(64);
-        let num_blocks = function.blocks.len();
-        let mut block_params = vec![vec![0u64; prot_words]; num_blocks];
-        let mut block_edge_args: Vec<Vec<(usize, Vec<usize>)>> = vec![Vec::new(); num_blocks];
-        for (b_idx, block) in function.blocks.iter().enumerate() {
-            for succ in terminator_successors(&block.terminator) {
-                let t_idx = block_id_to_idx
-                    .get(succ.block.0 as usize)
-                    .copied()
-                    .unwrap_or(usize::MAX);
-                if t_idx == usize::MAX {
-                    continue;
-                }
-                let mut args = Vec::new();
-                successor_registers(succ, |role, register| {
-                    let slot = vreg_to_prot_slot
-                        .get(register.0 as usize)
+        if prot_words > 0 {
+            block_params.fill(0);
+            protected_use_before_def.fill(0);
+            protected_def.fill(0);
+            protected_live_in.fill(0);
+            protected_live_out.fill(0);
+            for (b_idx, block) in function.blocks.iter().enumerate() {
+                block_edge_args[b_idx].clear();
+                for succ in terminator_successors(&block.terminator) {
+                    let t_idx = block_id_to_idx
+                        .get(succ.block.0 as usize)
                         .copied()
                         .unwrap_or(usize::MAX);
-                    if slot == usize::MAX {
-                        return;
+                    if t_idx == usize::MAX {
+                        continue;
                     }
-                    match role {
-                        EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                            block_params[t_idx][slot / 64] |= 1u64 << (slot % 64);
+                    let mut args = Vec::new();
+                    successor_registers(succ, |role, register| {
+                        let slot = vreg_to_prot_slot
+                            .get(register.0 as usize)
+                            .copied()
+                            .unwrap_or(usize::MAX);
+                        if slot == usize::MAX {
+                            return;
                         }
-                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
-                            args.push(slot);
+                        match role {
+                            EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
+                                block_params[t_idx * prot_words + slot / 64] |= 1u64 << (slot % 64);
+                            }
+                            EdgeRegister::Argument
+                            | EdgeRegister::Structural
+                            | EdgeRegister::Case => {
+                                args.push(slot);
+                            }
                         }
-                    }
-                });
-                block_edge_args[b_idx].push((t_idx, args));
+                    });
+                    block_edge_args[b_idx].push((t_idx, args));
+                }
             }
-        }
-        let mut protected_use_before_def = vec![vec![0u64; prot_words]; num_blocks];
-        let mut protected_def = vec![vec![0u64; prot_words]; num_blocks];
-        if prot_words > 0 {
             for (b_idx, block) in function.blocks.iter().enumerate() {
+                let row = b_idx * prot_words;
                 for inst in &block.instructions {
                     for op in &inst.operands {
                         if matches!(
@@ -1795,9 +1858,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 .copied()
                                 .unwrap_or(usize::MAX);
                             if slot != usize::MAX
-                                && (protected_def[b_idx][slot / 64] & (1u64 << (slot % 64))) == 0
+                                && (protected_def[row + slot / 64] & (1u64 << (slot % 64))) == 0
                             {
-                                protected_use_before_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                                protected_use_before_def[row + slot / 64] |= 1u64 << (slot % 64);
                             }
                         }
                     }
@@ -1811,7 +1874,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 .copied()
                                 .unwrap_or(usize::MAX);
                             if slot != usize::MAX {
-                                protected_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                                protected_def[row + slot / 64] |= 1u64 << (slot % 64);
                             }
                         }
                     }
@@ -1827,43 +1890,41 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             .copied()
                             .unwrap_or(usize::MAX);
                         if slot != usize::MAX
-                            && (protected_def[b_idx][slot / 64] & (1u64 << (slot % 64))) == 0
+                            && (protected_def[row + slot / 64] & (1u64 << (slot % 64))) == 0
                         {
-                            protected_use_before_def[b_idx][slot / 64] |= 1u64 << (slot % 64);
+                            protected_use_before_def[row + slot / 64] |= 1u64 << (slot % 64);
                         }
                     }
                 }
             }
-        }
-        let mut protected_live_in = vec![vec![0u64; prot_words]; num_blocks];
-        let mut protected_live_out = vec![vec![0u64; prot_words]; num_blocks];
-        if prot_words > 0 {
             loop {
                 let mut liveness_changed = false;
                 for b_idx in (0..num_blocks).rev() {
+                    let b_row = b_idx * prot_words;
                     for (t_idx, args) in &block_edge_args[b_idx] {
                         for &slot in args {
                             let bit = 1u64 << (slot % 64);
-                            if (protected_live_out[b_idx][slot / 64] & bit) == 0 {
-                                protected_live_out[b_idx][slot / 64] |= bit;
+                            if (protected_live_out[b_row + slot / 64] & bit) == 0 {
+                                protected_live_out[b_row + slot / 64] |= bit;
                                 liveness_changed = true;
                             }
                         }
+                        let t_row = *t_idx * prot_words;
                         for w in 0..prot_words {
-                            let incoming = protected_live_in[*t_idx][w] & !block_params[*t_idx][w];
-                            let prev = protected_live_out[b_idx][w];
+                            let incoming = protected_live_in[t_row + w] & !block_params[t_row + w];
+                            let prev = protected_live_out[b_row + w];
                             if (prev | incoming) != prev {
-                                protected_live_out[b_idx][w] = prev | incoming;
+                                protected_live_out[b_row + w] = prev | incoming;
                                 liveness_changed = true;
                             }
                         }
                     }
                     for w in 0..prot_words {
-                        let next_in = protected_use_before_def[b_idx][w]
-                            | (protected_live_out[b_idx][w] & !protected_def[b_idx][w]);
-                        let prev = protected_live_in[b_idx][w];
+                        let next_in = protected_use_before_def[b_row + w]
+                            | (protected_live_out[b_row + w] & !protected_def[b_row + w]);
+                        let prev = protected_live_in[b_row + w];
                         if (prev | next_in) != prev {
-                            protected_live_in[b_idx][w] = prev | next_in;
+                            protected_live_in[b_row + w] = prev | next_in;
                             liveness_changed = true;
                         }
                     }
@@ -1877,26 +1938,24 @@ pub(super) fn dce_and_copy_prop_with_policy(
         // Propagate CopyI64, CSE identical Load64/PackedLoad128/PackedLoad256, and forward
         // same-block PackedStore256 -> PackedLoad256 on FrameAddress slots.
         cse_removable_loads.clear();
-        let mut last_use_in_block = vec![None::<usize>; max_vreg];
-        let mut defined_in_block = vec![false; max_vreg];
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-            last_use_in_block.fill(None);
-            defined_in_block.fill(false);
+            last_use_in_block.clear();
+            defined_in_block.clear();
             for (inst_idx, inst) in block.instructions.iter().enumerate() {
                 for op in &inst.operands {
-                    let vid = op.virtual_register.0 as usize;
-                    if vid < max_vreg {
+                    let vid = op.virtual_register.0;
+                    if (vid as usize) < max_vreg {
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         ) {
-                            last_use_in_block[vid] = Some(inst_idx);
+                            last_use_in_block.insert(vid, inst_idx);
                         }
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            defined_in_block[vid] = true;
+                            defined_in_block.insert(vid);
                         }
                     }
                 }
@@ -1906,14 +1965,17 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && let Some(slot) = last_use_in_block.get_mut(op.virtual_register.0 as usize)
+                ) && (op.virtual_register.0 as usize) < max_vreg
                 {
-                    *slot = Some(usize::MAX);
+                    last_use_in_block.insert(op.virtual_register.0, usize::MAX);
                 }
             }
-            for (slot, &v) in protected_ids.iter().enumerate() {
-                if (protected_live_out[b_idx][slot / 64] & (1u64 << (slot % 64))) != 0 {
-                    last_use_in_block[v.0 as usize] = Some(usize::MAX);
+            if prot_words > 0 {
+                let b_row = b_idx * prot_words;
+                for (slot, &v) in protected_ids.iter().enumerate() {
+                    if (protected_live_out[b_row + slot / 64] & (1u64 << (slot % 64))) != 0 {
+                        last_use_in_block.insert(v.0, usize::MAX);
+                    }
                 }
             }
             copy_map.clear();
@@ -2045,21 +2107,13 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     let root = copy_map.get(src.0).copied().unwrap_or(src);
                     let root_safe = !is_fixed_entry(root)
                         || (!is_hard_fixed(root)
-                            && !defined_in_block
-                                .get(root.0 as usize)
-                                .copied()
-                                .unwrap_or(false)
-                            && last_use_in_block
-                                .get(dst.0 as usize)
-                                .copied()
-                                .flatten()
-                                .is_some_and(|du| {
-                                    last_use_in_block
-                                        .get(root.0 as usize)
-                                        .copied()
-                                        .flatten()
-                                        .is_some_and(|ru| du <= ru)
-                                }));
+                            && !defined_in_block.contains(root.0)
+                            && last_use_in_block.get(dst.0).copied().is_some_and(|du| {
+                                last_use_in_block
+                                    .get(root.0)
+                                    .copied()
+                                    .is_some_and(|ru| du <= ru)
+                            }));
                     if src != dst
                         && root != dst
                         && !is_multi_def(src)
@@ -2402,16 +2456,28 @@ pub(super) fn dce_and_copy_prop_with_policy(
             if has_copy || has_ext {
                 for inst in &mut block.instructions {
                     if has_copy {
-                        let tied_sources: Vec<usize> = inst
-                            .operands
-                            .iter()
-                            .filter_map(|o| o.tied_to.map(usize::from))
-                            .collect();
+                        let mut tied_mask = 0u64;
+                        let mut high_tied: Vec<usize> = Vec::new();
+                        for o in &inst.operands {
+                            if let Some(tied) = o.tied_to {
+                                let pos = usize::from(tied);
+                                if pos < 64 {
+                                    tied_mask |= 1u64 << pos;
+                                } else {
+                                    high_tied.push(pos);
+                                }
+                            }
+                        }
                         for (op_pos, op) in inst.operands.iter_mut().enumerate() {
+                            let is_tied_source = if op_pos < 64 {
+                                (tied_mask & (1u64 << op_pos)) != 0
+                            } else {
+                                high_tied.contains(&op_pos)
+                            };
                             if matches!(op.access, RegisterOperandAccess::Use)
                                 && op.fixed_view.is_none()
                                 && op.tied_to.is_none()
-                                && !tied_sources.contains(&op_pos)
+                                && !is_tied_source
                                 && let Some(&rep) = copy_map.get(op.virtual_register.0)
                             {
                                 op.virtual_register = rep;
@@ -2470,7 +2536,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
         }
 
         // Compute global Use set across all instructions, terminators, and successor transports.
-        let used = collect_used_vregs(function);
+        collect_used_vregs_into(function, &mut used);
         // Protect origin instructions of still-used virtual registers so
         // `prune_dead_metadata` never drops a live register whose origin
         // instruction was removed. Once a register is unused, its defining
@@ -2712,7 +2778,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 changed = true;
             }
         }
-        let const_u64 = collect_const_u64(function, &is_multi_def);
+        collect_const_u64_into(function, &is_multi_def, &mut const_u64);
         if eliminate_dead_local_stores_cfg(
             function,
             slot_sizes,
@@ -2748,8 +2814,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
     }
 }
 
-pub(super) fn collect_used_vregs(function: &SelectedFunction) -> StampSet {
-    let mut used = StampSet::new();
+pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {
+    used.clear();
+    used.prepare_len(function.virtual_registers.len());
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -2773,6 +2840,11 @@ pub(super) fn collect_used_vregs(function: &SelectedFunction) -> StampSet {
             });
         }
     }
+}
+
+pub(super) fn collect_used_vregs(function: &SelectedFunction) -> StampSet {
+    let mut used = StampSet::new();
+    collect_used_vregs_into(function, &mut used);
     used
 }
 

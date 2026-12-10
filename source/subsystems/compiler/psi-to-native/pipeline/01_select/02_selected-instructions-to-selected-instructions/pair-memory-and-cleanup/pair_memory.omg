@@ -1,0 +1,507 @@
+// Stage 02 AArch64 adjacent load/store pairing (`ldp`/`stp`) and O(1) remap tables.
+// Mirrors: `selected_rewrites/vector_promotion/pair_memory.rs`
+// PairInst kind codes:
+// 0 = None, 1 = Load64, 2 = Store64, 3 = PackedLoad128, 4 = PackedStore128,
+// 5 = Load64Pair, 6 = Store64Pair, 7 = PackedLoad128Pair, 8 = PackedStore128Pair,
+// 9 = PureAlu, 10 = BarrierOrTrap
+public data PairInst [copy] {
+    id: u32;
+    kind: u8;
+    base: u32;
+    val_or_dst: u32;
+    byte_offset: u32;
+    mem_bytes: u32;
+    writes_mem: bool;
+    reads_mem: bool;
+    protected: bool;
+    writes_val_or_dst: bool;
+    touches_vreg: u32;
+    writes_vreg: u32;
+}
+
+public data OriginRemap [copy] {
+    active: bool;
+    to_inst: u32;
+    moved_vreg: u32;
+    new_operand: u32;
+}
+
+public data MemRemap [copy] {
+    active: bool;
+    target_is_read: bool;
+    surviving_inst: u32;
+}
+
+public data PairOutcome [copy] {
+    paired_count: u64;
+    changed: bool;
+}
+
+data MatchResult [copy] {
+    found: bool;
+    i2: u64;
+    low_off: u32;
+    rt1: u32;
+    rt2: u32;
+    first_is_low: bool;
+}
+
+public machine is_pair_candidate_kind(
+    kind: u8
+) -> bool {
+    kind == 1u8 || kind == 2u8 || kind == 3u8 || kind == 4u8
+}
+
+public machine pair_kind_is_load(
+    kind: u8
+) -> bool {
+    kind == 1u8 || kind == 3u8
+}
+
+public machine pair_kind_stride(
+    kind: u8
+) -> u32 {
+    match kind == 1u8 || kind == 2u8 {
+        true -> 8u32,
+        false ->
+            match kind == 3u8 || kind == 4u8 {
+                true -> 16u32,
+                false -> 0u32
+            }
+    }
+}
+
+public machine pair_kind_max_offset(
+    kind: u8
+) -> u32 {
+    match kind == 1u8 || kind == 2u8 {
+        true -> 504u32,
+        false ->
+            match kind == 3u8 || kind == 4u8 {
+                true -> 1008u32,
+                false -> 0u32
+            }
+    }
+}
+
+public machine paired_result_kind(
+    kind: u8
+) -> u8 {
+    match kind {
+        1u8 -> 5u8,
+        2u8 -> 6u8,
+        3u8 -> 7u8,
+        4u8 -> 8u8,
+        _ -> kind
+    }
+}
+
+public machine intervals_disjoint(
+    a_off: u32,
+    a_len: u32,
+    b_off: u32,
+    b_len: u32
+) -> bool {
+    let a_lo: u64 = a_off as u64;
+    let a_hi: u64 = a_lo + (a_len as u64);
+    let b_lo: u64 = b_off as u64;
+    let b_hi: u64 = b_lo + (b_len as u64);
+    a_hi <= b_lo || b_hi <= a_lo
+}
+
+machine is_disjoint_from_ptr_access(
+    mid: PairInst,
+    base: u32,
+    byte_offset: u32,
+    stride: u32
+) -> bool {
+    match !mid.reads_mem && !mid.writes_mem {
+        true -> true,
+        false ->
+            match mid.base == base && mid.mem_bytes > 0u32 {
+                true -> intervals_disjoint(mid.byte_offset, mid.mem_bytes, byte_offset, stride),
+                false -> false
+            }
+    }
+}
+
+machine inst_writes_vreg(
+    inst: PairInst,
+    vreg: u32
+) -> bool {
+    (inst.writes_val_or_dst && inst.val_or_dst == vreg) || inst.writes_vreg == vreg
+}
+
+machine inst_touches_vreg(
+    inst: PairInst,
+    vreg: u32
+) -> bool {
+    inst.base == vreg || inst.val_or_dst == vreg || inst.touches_vreg == vreg || inst.writes_vreg == vreg
+}
+
+machine check_window_safe(
+    insts: @[PairInst],
+    removed: @[bool],
+    i1: u64,
+    i2: u64,
+    c1: PairInst,
+    c2: PairInst,
+    stride: u32
+) -> bool
+    terminates?
+{
+    let is_load: bool = pair_kind_is_load(c1.kind);
+    let start_k: u64 = match i1 < i2 {
+        true -> i1 + 1u64,
+        false -> i2
+    };
+    walk(insts, removed, start_k, i2, c1, c2, stride, is_load)
+
+    machine walk(
+        insts: @[PairInst],
+        removed: @[bool],
+        k: u64,
+        i2: u64,
+        c1: PairInst,
+        c2: PairInst,
+        stride: u32,
+        is_load: bool
+    ) -> bool
+        terminates?
+    {
+        transition k < i2 && k < insts.length && k < removed.length {
+            false -> true,
+            true ->
+                match removed[k] {
+                    true -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load),
+                    false -> {
+                        let mid: PairInst = insts[k];
+                        let base_broken: bool = mid.kind == 10u8 || inst_writes_vreg(mid, c1.base);
+                        match base_broken {
+                            true -> false,
+                            false ->
+                                match is_load {
+                                    true -> {
+                                        let v_clash: bool = inst_touches_vreg(mid, c2.val_or_dst);
+                                        let mem_clash: bool = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
+                                        match v_clash || mem_clash {
+                                            true -> false,
+                                            false -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load)
+                                        }
+                                    },
+                                    false -> {
+                                        let v_clash: bool = inst_writes_vreg(mid, c1.val_or_dst);
+                                        let mem_clash: bool = (mid.reads_mem || mid.writes_mem) && !is_disjoint_from_ptr_access(
+                                            mid,
+                                            c1.base,
+                                            c1.byte_offset,
+                                            stride
+                                        );
+                                        match v_clash || mem_clash {
+                                            true -> false,
+                                            false -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine find_pair_partner(
+    insts: @[PairInst],
+    removed: @[bool],
+    i1: u64,
+    c1: PairInst,
+    stride: u32,
+    max_off: u32
+) -> MatchResult
+    requires i1 < insts.length
+    terminates?
+{
+    let remaining: u64 = insts.length - i1;
+    let limit: u64 = match remaining > 17u64 {
+        true -> i1 + 17u64,
+        false -> insts.length
+    };
+    let is_load: bool = pair_kind_is_load(c1.kind);
+    walk(insts, removed, i1, i1 + 1u64, limit, c1, stride, max_off, is_load)
+
+    machine walk(
+        insts: @[PairInst],
+        removed: @[bool],
+        i1: u64,
+        i2: u64,
+        limit: u64,
+        c1: PairInst,
+        stride: u32,
+        max_off: u32,
+        is_load: bool
+    ) -> MatchResult
+        terminates?
+    {
+        let none: MatchResult = MatchResult {
+            found: false,
+            i2: 0u64,
+            low_off: 0u32,
+            rt1: 0u32,
+            rt2: 0u32,
+            first_is_low: false
+        };
+        transition i2 < limit && i2 < insts.length && i2 < removed.length {
+            false -> none,
+            true ->
+                match removed[i2] {
+                    true -> walk(insts, removed, i1, i2 + 1u64, limit, c1, stride, max_off, is_load),
+                    false -> {
+                        let c2: PairInst = insts[i2];
+                        let cand_match: bool = !c2.protected && c2.kind == c1.kind && c2.base == c1.base;
+                        let c1_off64: u64 = c1.byte_offset as u64;
+                        let c2_off64: u64 = c2.byte_offset as u64;
+                        let stride64: u64 = stride as u64;
+                        let asc: bool = cand_match && c2_off64 == c1_off64 + stride64;
+                        let desc: bool = cand_match && c1_off64 == c2_off64 + stride64;
+                        let adj_ok: bool = asc || desc;
+                        let low_off: u32 = match asc {
+                            true -> c1.byte_offset,
+                            false -> c2.byte_offset
+                        };
+                        let rt1: u32 = match asc {
+                            true -> c1.val_or_dst,
+                            false -> c2.val_or_dst
+                        };
+                        let rt2: u32 = match asc {
+                            true -> c2.val_or_dst,
+                            false -> c1.val_or_dst
+                        };
+                        let aligned_ok: bool = match stride > 0u32 {
+                            true -> low_off <= max_off && (low_off % stride) == 0u32,
+                            false -> false
+                        };
+                        let reg_ok: bool = !is_load || rt1 != rt2;
+                        match adj_ok && aligned_ok && reg_ok && check_window_safe(insts, removed, i1, i2, c1, c2, stride) {
+                            true -> MatchResult {
+                                    found: true,
+                                    i2: i2,
+                                    low_off: low_off,
+                                    rt1: rt1,
+                                    rt2: rt2,
+                                    first_is_low: asc
+                                },
+                            false -> {
+                                let stop_base: bool = c2.kind == 10u8 || inst_writes_vreg(c2, c1.base);
+                                let stop_val: bool = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
+                                let stop_mem: bool = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
+                                    c2,
+                                    c1.base,
+                                    c1.byte_offset,
+                                    stride
+                                );
+                                match stop_base || stop_val || stop_mem {
+                                    true -> none,
+                                    false -> walk(insts, removed, i1, i2 + 1u64, limit, c1, stride, max_off, is_load)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine pair_adjacent_block_instructions(
+    insts: @mutable [PairInst],
+    removed: @mutable [bool],
+    origin_remaps: @mutable [OriginRemap],
+    mem_remaps: @mutable [MemRemap]
+) -> PairOutcome
+    terminates?
+{
+    walk(insts, removed, origin_remaps, mem_remaps, 0u64, 0u64)
+
+    machine walk(
+        insts: @mutable [PairInst],
+        removed: @mutable [bool],
+        origin_remaps: @mutable [OriginRemap],
+        mem_remaps: @mutable [MemRemap],
+        i1: u64,
+        paired_count: u64
+    ) -> PairOutcome
+        requires paired_count <= i1
+        terminates?
+    {
+        transition i1 < insts.length && i1 < removed.length {
+            false -> PairOutcome { paired_count: paired_count, changed: paired_count > 0u64 },
+            true ->
+                match removed[i1] {
+                    true -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                    false -> {
+                        let c1: PairInst = insts[i1];
+                        let is_load: bool = pair_kind_is_load(c1.kind);
+                        let eligible: bool = !c1.protected && is_pair_candidate_kind(c1.kind) && (!is_load || c1.val_or_dst != c1.base);
+                        match eligible {
+                            false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                            true -> {
+                                let stride: u32 = pair_kind_stride(c1.kind);
+                                let max_off: u32 = pair_kind_max_offset(c1.kind);
+                                let found: MatchResult = find_pair_partner(@insts[..], @removed[..], i1, c1, stride, max_off);
+                                match found.found && found.i2 < insts.length && found.i2 < removed.length {
+                                    false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                                    true -> {
+                                        let i2: u64 = found.i2;
+                                        let c2: PairInst = insts[i2];
+                                        let new_kind: u8 = paired_result_kind(c1.kind);
+                                        let new_bytes: u32 = match stride <= 16u32 {
+                                            true -> stride + stride,
+                                            false -> 0u32
+                                        };
+                                        match is_load {
+                                            true -> {
+                                                let surviving_id: u32 = c1.id;
+                                                let deleted_id: u32 = c2.id;
+                                                let deleted_op: u32 = match found.first_is_low {
+                                                    true -> 2u32,
+                                                    false -> 1u32
+                                                };
+                                                insts[i1] = PairInst {
+                                                    id: surviving_id,
+                                                    kind: new_kind,
+                                                    base: c1.base,
+                                                    val_or_dst: found.rt1,
+                                                    byte_offset: found.low_off,
+                                                    mem_bytes: new_bytes,
+                                                    writes_mem: false,
+                                                    reads_mem: true,
+                                                    protected: c1.protected,
+                                                    writes_val_or_dst: true,
+                                                    touches_vreg: found.rt2,
+                                                    writes_vreg: found.rt2
+                                                };
+                                                removed[i2] = true;
+                                                let del_idx: u64 = deleted_id as u64;
+                                                match del_idx < origin_remaps.length {
+                                                    true -> {
+                                                        origin_remaps[del_idx] = OriginRemap {
+                                                            active: true,
+                                                            to_inst: surviving_id,
+                                                            moved_vreg: c2.val_or_dst,
+                                                            new_operand: deleted_op
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                                match del_idx < mem_remaps.length {
+                                                    true -> {
+                                                        mem_remaps[del_idx] = MemRemap {
+                                                            active: true,
+                                                            target_is_read: true,
+                                                            surviving_inst: surviving_id
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                            },
+                                            false -> {
+                                                let deleted_id: u32 = c1.id;
+                                                let surviving_id: u32 = c2.id;
+                                                let deleted_op: u32 = match found.first_is_low {
+                                                    true -> 1u32,
+                                                    false -> 2u32
+                                                };
+                                                insts[i2] = PairInst {
+                                                    id: surviving_id,
+                                                    kind: new_kind,
+                                                    base: c1.base,
+                                                    val_or_dst: found.rt1,
+                                                    byte_offset: found.low_off,
+                                                    mem_bytes: new_bytes,
+                                                    writes_mem: true,
+                                                    reads_mem: false,
+                                                    protected: c2.protected,
+                                                    writes_val_or_dst: false,
+                                                    touches_vreg: found.rt2,
+                                                    writes_vreg: 0u32
+                                                };
+                                                removed[i1] = true;
+                                                let del_idx: u64 = deleted_id as u64;
+                                                match del_idx < origin_remaps.length {
+                                                    true -> {
+                                                        origin_remaps[del_idx] = OriginRemap {
+                                                            active: true,
+                                                            to_inst: surviving_id,
+                                                            moved_vreg: c1.val_or_dst,
+                                                            new_operand: deleted_op
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                                match del_idx < mem_remaps.length {
+                                                    true -> {
+                                                        mem_remaps[del_idx] = MemRemap {
+                                                            active: true,
+                                                            target_is_read: false,
+                                                            surviving_inst: surviving_id
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                            }
+                                        };
+                                        walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine apply_mem_remaps(
+    access_insts: @mutable [u32],
+    access_is_write: @[bool],
+    mem_remaps: @[MemRemap]
+) -> u64
+    terminates?
+{
+    walk(access_insts, access_is_write, mem_remaps, 0u64, 0u64)
+
+    machine walk(
+        access_insts: @mutable [u32],
+        access_is_write: @[bool],
+        mem_remaps: @[MemRemap],
+        idx: u64,
+        updated: u64
+    ) -> u64
+        requires updated <= idx
+        terminates?
+    {
+        transition idx < access_insts.length && idx < access_is_write.length {
+            false -> updated,
+            true -> {
+                let inst_id: u64 = access_insts[idx] as u64;
+                let is_write: bool = access_is_write[idx];
+                match inst_id < mem_remaps.length {
+                    true -> {
+                        let remap: MemRemap = mem_remaps[inst_id];
+                        match remap.active && remap.target_is_read != is_write {
+                            true -> {
+                                access_insts[idx] = remap.surviving_inst;
+                                walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated + 1u64)
+                            },
+                            false -> walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated)
+                        }
+                    },
+                    false -> walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated)
+                }
+            }
+        }
+    }
+}
