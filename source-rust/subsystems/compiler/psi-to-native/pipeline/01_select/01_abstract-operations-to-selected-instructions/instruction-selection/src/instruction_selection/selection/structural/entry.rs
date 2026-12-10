@@ -84,7 +84,19 @@ pub(crate) fn entry(
         {
             return Err(invalid());
         }
-        if parameter.semantic.access == StructuralAccess::Owned
+        let descriptor = matches!(
+            parameter.semantic.access,
+            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+        ) && parameter.target.placement.shape
+            == calling_conventions::ValueShape::integer(16, 8)
+            && source
+                .geometry()
+                .declaration(parameter.semantic.structural_type)
+                .is_ok_and(|ty| ty.shape.is_borrowed_view_byte_sequence());
+        if descriptor {
+            builder.transport.parameter_homes[parameter_index] = true;
+        }
+        if (parameter.semantic.access == StructuralAccess::Owned || descriptor)
             && inline_argument_fragments(&parameter.target.placement)
         {
             if let Some(ValueLocation::Stack {

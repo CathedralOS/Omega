@@ -8,20 +8,31 @@ use register_model::{
     find_register_constraint,
 };
 
+// Extend the existing row families without renumbering standard ABI keys.
+fn with_private_inputs(
+    mut keys: Vec<RegisterConstraintKey>,
+    darwin: bool,
+    family: u16,
+) -> Vec<RegisterConstraintKey> {
+    let first = 41000 + u16::from(darwin) * 168 + family * 56;
+    keys.extend(call_constraint_keys(first..first + 56));
+    keys
+}
+
 pub fn aarch64_vector128_unit_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
     let first = if darwin { 5000 } else { 4000 };
-    call_constraint_keys(first..first + 72)
+    with_private_inputs(call_constraint_keys(first..first + 72), darwin, 0)
 }
 
 pub fn aarch64_vector128_scalar_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
     let first = if darwin { 5100 } else { 4100 };
-    call_constraint_keys(first..first + 144)
+    with_private_inputs(call_constraint_keys(first..first + 144), darwin, 1)
 }
 
 pub fn aarch64_vector128_aggregate_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
     let first = if darwin { 5300 } else { 4300 };
     // 72 (x0) + 72 (x0,x1) + 153 (q0) + 72 (x8 indirect) = 369
-    call_constraint_keys(first..first + 369)
+    with_private_inputs(call_constraint_keys(first..first + 369), darwin, 2)
 }
 
 pub fn aarch64_vector128_return_key(darwin: bool) -> RegisterConstraintKey {
@@ -52,10 +63,13 @@ pub(super) fn append_constraints(
     constraints: &mut Vec<RegisterInstructionConstraint>,
     model: &ValidatedPhysicalRegisterModel,
 ) {
-    const X_NAMES: [&str; 8] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+    const X_NAMES: [&str; 15] = [
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x9", "x10", "x11", "x12", "x13", "x14",
+        "x15",
+    ];
     const Q_NAMES: [&str; 8] = ["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"];
     let physical = model.model();
-    let mut x_views = Vec::with_capacity(8);
+    let mut x_views = Vec::with_capacity(X_NAMES.len());
     for name in X_NAMES {
         let Some(view) = physical.view_named(name) else {
             return;
@@ -95,7 +109,7 @@ pub(super) fn append_constraints(
         let unit_start = constraints.len();
         let unit_keys = aarch64_vector128_unit_call_keys(darwin);
         let mut unit_iter = unit_keys.iter().copied();
-        for general_count in 0..=8 {
+        for general_count in 0..=x_views.len() {
             for vector_count in 1..=8 {
                 let mut row = base.clone();
                 let Some(key) = unit_iter.next() else {
@@ -197,6 +211,27 @@ pub(super) fn append_constraints(
                 RegisterOperandAccess::Use,
                 x8,
             ));
+            constraints.push(row);
+        }
+
+        // The private families support unit and single integer results.
+        // Aggregate call operations with an integer result use the same x0 def.
+        for offset in 72..unit_keys.len() {
+            let input = &constraints[unit_start + offset];
+            let mut row = input.clone();
+            row.operands.push(RegisterOperandConstraint::fixed(
+                row.operands.len() as u16,
+                RegisterOperandAccess::Def,
+                x0,
+            ));
+            row.clobbers.retain(|unit| !x0.write_units.contains(unit));
+            row.key = scalar_iter
+                .next()
+                .expect("one private scalar row per input");
+            constraints.push(row.clone());
+            row.key = agg_iter
+                .next()
+                .expect("one private aggregate row per input");
             constraints.push(row);
         }
 

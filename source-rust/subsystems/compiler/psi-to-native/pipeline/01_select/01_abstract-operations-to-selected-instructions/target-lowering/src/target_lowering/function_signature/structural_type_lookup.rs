@@ -46,6 +46,15 @@ impl<'a> StructuralTypeLookup<'a> {
         })
     }
 
+    pub(crate) fn permits_extended_arguments(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> bool {
+        self.verified.is_some_and(|facts| {
+            facts.permits_extended_arguments(machine) && facts.assembly_call_plan(machine).is_none()
+        })
+    }
+
     pub(crate) fn borrowed_layout(
         &self,
         root: StructuralTypeId,

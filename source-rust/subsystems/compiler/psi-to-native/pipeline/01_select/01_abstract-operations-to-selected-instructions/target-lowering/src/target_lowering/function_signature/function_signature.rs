@@ -125,12 +125,14 @@ pub(crate) fn prepare_function_signature(
         structural_types,
         policy,
     )?;
-    let parameter_shapes = signature.structural_shapes().to_vec();
     let call_plan = match scalar_abi {
         Some(abi) => signature.bind_scalar_plan(&abi.call_plan, target).ok_or(
             LoweringError::UnitScalarCallTargetAbiMismatch(function.machine),
         )?,
-        None => signature.plan(target)?,
+        None => signature.plan(
+            target,
+            structural_types.permits_extended_arguments(function.machine),
+        )?,
     };
     let expected_parameter_count = function.parameters.len() + function.structural_parameters.len();
     if call_plan.parameters.len() != expected_parameter_count {
@@ -160,7 +162,7 @@ pub(crate) fn prepare_function_signature(
     let parameters = function
         .structural_parameters
         .iter()
-        .zip(parameter_shapes.iter().copied())
+        .zip(signature.structural_shapes().iter().copied())
         .zip(call_plan.parameters.iter().skip(function.parameters.len()))
         .map(
             |((parameter, shape), placement)| TargetStructuralParameter {

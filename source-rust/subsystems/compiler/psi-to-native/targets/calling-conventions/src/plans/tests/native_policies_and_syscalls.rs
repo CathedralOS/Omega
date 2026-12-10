@@ -318,3 +318,59 @@ fn direct_only_integer_bank_skips_x8_and_stacks_the_sixteenth_argument() {
         }
     }
 }
+
+#[test]
+fn private_aarch64_plans_place_pairs_and_simd_arguments_in_independent_banks() {
+    let word = ValueShape::integer(8, 8);
+    let vector = ValueShape::vector128(16);
+    for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
+        let pair = if policy == CallingPolicy::DarwinAapcs64 {
+            ValueShape::integer_aggregate(16, 8)
+        } else {
+            ValueShape::integer(16, 8)
+        };
+        for (parameters, stack_words) in [
+            ([&[pair; 3][..], &[word; 6]].concat(), 4),
+            ([&[word; 9][..], &[vector, word, vector]].concat(), 2),
+        ] {
+            let signature = call_signature(parameters, Some(word));
+            let ordinary = evaluate_call_plan(policy, &signature).unwrap();
+            assert_eq!(
+                ordinary
+                    .parameters
+                    .iter()
+                    .flat_map(|p| &p.locations)
+                    .filter(|loc| matches!(loc, ValueLocation::Stack { .. }))
+                    .count(),
+                stack_words
+            );
+            let private = crate::evaluate_direct_only_call_plan(policy, &signature).unwrap();
+            let mut integers = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12].into_iter();
+            let mut vectors = 0..2;
+            for placement in private.parameters {
+                if placement.shape == vector {
+                    assert_eq!(
+                        placement.locations,
+                        [ValueLocation::register(
+                            MachineRegister::Aarch64V(vectors.next().unwrap()),
+                            0,
+                            16
+                        )]
+                    );
+                } else {
+                    let expected: Vec<_> = (0..placement.shape.byte_size)
+                        .step_by(8)
+                        .map(|offset| {
+                            ValueLocation::register(
+                                MachineRegister::Aarch64X(integers.next().unwrap()),
+                                offset,
+                                8,
+                            )
+                        })
+                        .collect();
+                    assert_eq!(placement.locations, expected);
+                }
+            }
+        }
+    }
+}

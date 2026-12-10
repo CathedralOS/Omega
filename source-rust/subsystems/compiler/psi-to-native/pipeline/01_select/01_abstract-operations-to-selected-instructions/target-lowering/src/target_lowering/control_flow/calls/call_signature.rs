@@ -82,7 +82,10 @@ pub(crate) fn prepare(
                 LoweringError::UnitScalarCallTargetAbiMismatch(callee.machine),
             )?
         }
-        _ => signature.plan(target)?,
+        (AbstractCallSignature::Machine(callee), None) => {
+            signature.plan(target, types.permits_extended_arguments(callee.machine))?
+        }
+        (AbstractCallSignature::Callable(_), _) => signature.plan(target, false)?,
     };
     let shapes = [scalar_shapes.as_slice(), signature.structural_shapes()].concat();
     if call_plan.parameters.len() != shapes.len() {

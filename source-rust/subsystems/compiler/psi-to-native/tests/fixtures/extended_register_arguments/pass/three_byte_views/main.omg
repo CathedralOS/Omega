@@ -1,0 +1,21 @@
+machine accumulate(src: @[u8], more: @[u8], dst: @mutable [u8],
+                   a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64
+requires src.length > 0u64 && more.length > 0u64 && dst.length > 0u64 {
+    dst[0] = src[0] +% more[0];
+    (dst[0] as u64) +% a +% b +% c +% d +% e +% f
+}
+
+machine main() crashes? Trap {
+    mutable src: [u8; 1];
+    mutable more: [u8; 2];
+    mutable dst: [u8; 3];
+    src[0] = 5;
+    more[0] = 7;
+    let value: u64 = accumulate(@src[..], @more[..], @mutable dst[..],
+                                1u64, 2u64, 3u64, 4u64, 5u64, 6u64);
+    transition value == 33u64 && dst[0] == 12 {
+        true -> {},
+        false -> bad()
+    }
+    machine bad() crashes Trap { crash Trap; }
+}
