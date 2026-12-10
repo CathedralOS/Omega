@@ -454,6 +454,9 @@ fn walk_assumption_closure(
     root_decls: &[u32],
     mut on_assumption: impl FnMut(u32),
 ) {
+    if declarations.is_empty() {
+        return;
+    }
     let mut seen_terms = vec![0u64; (arena.len() + 65) / 64];
     let mut visited_decls = vec![0u64; declarations.len().div_ceil(64)];
     let mut term_stack = Vec::new();
@@ -471,10 +474,10 @@ fn walk_assumption_closure(
                        visited_decls: &mut Vec<u64>,
                        decl_stack: &mut Vec<u32>| {
         while let Some(term) = term_stack.pop() {
-            let node = arena.node(term);
             if !mark_bitset(seen_terms, term.arena_index() as usize) {
                 continue;
             }
+            let node = arena.node(term);
             if let Term::Constant { declaration, .. } = node {
                 let index = *declaration;
                 if (index as usize) < declarations.len()
@@ -483,7 +486,7 @@ fn walk_assumption_closure(
                     decl_stack.push(index);
                 }
             } else {
-                term_stack.extend(node.subterms().iter().rev().map(|(child, _)| child));
+                term_stack.extend(node.children());
             }
         }
     };
@@ -548,6 +551,9 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
     prefix_terms: u32,
     prefix_decls: usize,
 ) -> usize {
+    if declarations.len() <= prefix_decls {
+        return 0;
+    }
     let mut seen_terms = vec![0u64; (arena.delta_len() + 65) / 64];
     let mut visited_decls =
         vec![0u64; declarations.len().saturating_sub(prefix_decls).div_ceil(64)];
@@ -577,7 +583,7 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
                     decl_stack.push(*declaration);
                 }
             } else {
-                term_stack.extend(node.subterms().iter().rev().map(|(child, _)| child));
+                term_stack.extend(node.children());
             }
         }
     };
