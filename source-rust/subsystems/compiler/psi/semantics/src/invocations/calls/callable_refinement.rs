@@ -277,7 +277,7 @@ fn callable_result_refinements(
             .structural()
             .ok_or_else(|| refuse(Some(body.id), "runtime value has no structural body result"))?;
         let contents = analysis.result_contents(module, body.id).ok_or_else(|| {
-            match analysis.flow(body.id) {
+            match analysis.flow_arc(body.id) {
                 Err(error) => CallableResultRefinementError {
                     machine: Some(body.id),
                     detail: error.in_module(module),

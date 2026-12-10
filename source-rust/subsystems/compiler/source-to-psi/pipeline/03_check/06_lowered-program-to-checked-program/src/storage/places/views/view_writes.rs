@@ -391,10 +391,10 @@ impl<'a> Storage<'a> {
     ) -> Checked<BTreeMap<DescriptorPosition, Vec<Lineage>>> {
         let concerns = Construct::Machine;
         let flow = references
-            .flow(self.machine)
+            .flow_arc(self.machine)
             .map_err(|error| self.foreign(concerns, &error.in_module(self.module)))?;
         let mut predecessors = BTreeMap::<_, Vec<_>>::new();
-        for (position, step) in &flow {
+        for (position, step) in flow.as_ref() {
             for edge in &step.successors {
                 predecessors.entry(edge.target).or_default().push(*position);
             }
@@ -472,7 +472,7 @@ impl<'a> Storage<'a> {
             .collect::<Vec<_>>();
         invocations.sort_by_key(|(operation, _, _)| *operation);
         let mut exposed = BTreeMap::<Lineage, Vec<DescriptorPosition>>::new();
-        for (at, step) in &flow {
+        for (at, step) in flow.as_ref() {
             if !step.may_escape || !relevant.contains(at) {
                 continue;
             }
