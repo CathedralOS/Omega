@@ -109,6 +109,13 @@ comparison. The runner writes the list derived from the reference's selected
 sources to `hosted-imports.sources` before comparing it with the capture's
 pinned list.
 
+Removing only the first Build's `dependency::add(builder, system)` call
+from a copy of this frozen tree left the application, Product edges and
+optimizer mask unchanged. The Build-scope instance of
+`installed/system/time_host.omg` disappeared. Its Product-scope instance
+remained because `product.omg` registered that supplier separately and
+used a deferred service designator.
+
 The planner here came from the Rust compiler. The seed-origin route must
 still emit and run the hosted CLI using its platform providers, then use
 that executable to reproduce the selected optimized Product.
@@ -135,6 +142,32 @@ begin. The CLI also binds its entry to hosted targets and uses filesystem,
 argument and clock services. Executing a CLI built through the bootstrap chain
 requires an appropriate target and providers. The source inventory check alone
 establishes neither build admission nor a hosted compiler executable.
+
+### Run a captured same-package Build successor on Epsilon
+
+The Epsilon constructor follows literal `BuildProduct::InterpretedBuild`
+entries in a dependency-free application. Each preparing file contains
+one checked Build entry that assigns the next package-relative file. The
+constructor consumes every supplied Build row and runs the final entry
+with a fresh plan. Additional preparing operations, external Build inputs,
+generated roots and directory grants require further evaluator support.
+
+```sh
+python3 tests/bootstrap/independent/process_domain.py "$work/staged" \
+  --deployment current-package-successor --evaluator "$epsilon_evaluator"
+python3 tests/bootstrap/independent/service_reach.py "$work/stage-controls" \
+  --evaluator "$epsilon_evaluator" --case build-nested-successor-chain \
+  --case build-successor-missing --case build-successor-cycle
+```
+
+The same 2,785-byte deployment returned guest exit 2 at source-arena byte
+1,926 before successor handling. The seed-built Linux Epsilon evaluator
+then emitted the same 23-byte tape as the original single-stage Build
+(SHA-256 `a67b9f0651b3964be32d422560bea768c40f95b3280feb2d67f91abff3889921`).
+The Alpha reference halted at `0xfffffeff` and the stamped Linux process
+exited 255, both with empty output. The ordinary Rust Build planner
+separately selected the same application and followed an additional
+`config/prepare.omg` stage when supplied.
 
 ## Linux construction image size
 
