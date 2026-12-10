@@ -1,0 +1,8 @@
+use invocation_test.omg as it;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "published_source_invocation" };
+    _ = builder.tests.group::<|it|::PublishedSourceInvocationTests::run, |it|::with_invocation_bufs>();
+}

@@ -63,11 +63,11 @@ impl LoweredSourcePublication {
         Self { program, source }
     }
 
-    pub fn program(&self) -> &TerminalCompilation {
+    pub const fn program(&self) -> &TerminalCompilation {
         &self.program
     }
 
-    pub fn source(&self) -> &PublicationSource {
+    pub const fn source(&self) -> &PublicationSource {
         &self.source
     }
 }

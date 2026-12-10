@@ -1,0 +1,8 @@
+use lowered_source_publication_test.omg as lspt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lowered_source_publication" };
+    _ = builder.tests.group::<|lspt|::LoweredSourcePublicationTests::run, |lspt|::with_lsp_bufs>();
+}

@@ -75,7 +75,7 @@ impl SourceNormalizationInputs {
             choices: &self.providers,
         })
     }
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.providers.is_empty()
             && self.calling.applications.is_empty()
             && self.calling.entries.is_empty()

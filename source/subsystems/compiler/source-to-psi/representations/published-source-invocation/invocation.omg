@@ -1,0 +1,95 @@
+// The source call and executable authenticated together by the Psi publisher.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation/invocation.rs` 1:1.
+
+public const INV_OK: u32 = 0u32;
+public const INV_ERR_OTHER_INVOCATION: u32 = 1u32;
+
+public data PublicationIssuer [copy] {
+    token: u32;
+}
+
+public const PSI_PUBLICATION_ISSUER: PublicationIssuer = PublicationIssuer { token: 1u32 };
+
+/// Source facts captured for a generated invocation and its accepted lowering.
+public data SourceInvocationSite [copy] {
+    source_identity: u64;
+    entry_machine_id: u32;
+    request_source_identity: u64;
+    machine_symbol: u32;
+    requester_symbol: u32;
+    call_expression: u32;
+}
+
+public data CheckedSourceCall [copy] {
+    entry_machine_id: u32;
+    source_identity: u64;
+    request_source_identity: u64;
+    requester_symbol: u32;
+    machine_symbol: u32;
+    caller_symbol: u32;
+    call_expression: u32;
+    has_emitted_site: bool;
+    emitted_machine_id: u32;
+    emitted_invocation_site: u32;
+    has_template: bool;
+    template_symbol: u32;
+}
+
+public data PublishedInvocationProgram [copy] {
+    execution_view_digest: u64;
+}
+
+/// Keep the checked call paired with its executable until accounting verifies admission.
+public data PublishedSourceInvocation [copy] {
+    call: CheckedSourceCall;
+    program: PublishedInvocationProgram;
+}
+
+public machine published_invocation_program_new(
+    issuer: PublicationIssuer,
+    execution_view_digest: u64
+) -> PublishedInvocationProgram {
+    let _t: u32 = issuer.token;
+    PublishedInvocationProgram { execution_view_digest: execution_view_digest }
+}
+
+public machine issue_source_invocation(
+    site: SourceInvocationSite,
+    issuer: PublicationIssuer,
+    program: PublishedInvocationProgram,
+    caller_symbol: u32,
+    has_emitted_site: bool,
+    emitted_machine_id: u32,
+    emitted_invocation_site: u32,
+    has_template: bool,
+    template_symbol: u32
+) -> PublishedSourceInvocation {
+    let _t: u32 = issuer.token;
+    let call: CheckedSourceCall = CheckedSourceCall {
+        entry_machine_id: site.entry_machine_id,
+        source_identity: site.source_identity,
+        request_source_identity: site.request_source_identity,
+        requester_symbol: site.requester_symbol,
+        machine_symbol: site.machine_symbol,
+        caller_symbol: caller_symbol,
+        call_expression: site.call_expression,
+        has_emitted_site: has_emitted_site,
+        emitted_machine_id: emitted_machine_id,
+        emitted_invocation_site: emitted_invocation_site,
+        has_template: has_template,
+        template_symbol: template_symbol
+    };
+    PublishedSourceInvocation { call: call, program: program }
+}
+
+public machine require_invocation_site(
+    call: CheckedSourceCall,
+    current: SourceInvocationSite
+) -> u32 {
+    let matches: bool = call.entry_machine_id == current.entry_machine_id && call.requester_symbol == current.requester_symbol && call.machine_symbol == current.machine_symbol
+        && call.call_expression == current.call_expression && call.source_identity == current.source_identity && call.request_source_identity == current.request_source_identity;
+    transition (matches) {
+        true -> INV_OK,
+        false -> INV_ERR_OTHER_INVOCATION
+    }
+}

@@ -1,0 +1,81 @@
+use invocation.omg as inv;
+
+public data InvocationTestBufs {
+    scratch: [u64; 2];
+}
+
+public trait PublishedSourceInvocationTests {
+    machine run(
+        bufs: @mutable InvocationTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data InvocationTestFn = machine(bufs: @mutable InvocationTestBufs) crashes? Trap terminates?;
+
+public machine with_invocation_bufs<const Test: InvocationTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: InvocationTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_checked_source_call_site_authentication(
+    bufs: @mutable InvocationTestBufs
+)
+    satisfies PublishedSourceInvocationTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.scratch[0u64] = 0u64;
+    let site: |inv|::SourceInvocationSite = |inv|::SourceInvocationSite {
+        source_identity: 1001u64,
+        entry_machine_id: 7u32,
+        request_source_identity: 2002u64,
+        machine_symbol: 30u32,
+        requester_symbol: 40u32,
+        call_expression: 50u32
+    };
+    let prog: |inv|::PublishedInvocationProgram = |inv|::published_invocation_program_new(|inv|::PSI_PUBLICATION_ISSUER, 9999u64);
+    let published: |inv|::PublishedSourceInvocation = |inv|::issue_source_invocation(
+        site,
+        |inv|::PSI_PUBLICATION_ISSUER,
+        prog,
+        60u32,
+        true,
+        7u32,
+        88u32,
+        true,
+        70u32
+    );
+    require_true(published.program.execution_view_digest == 9999u64);
+    require_true(published.call.caller_symbol == 60u32);
+    require_true(published.call.has_emitted_site && published.call.emitted_invocation_site == 88u32);
+    require_true(published.call.has_template && published.call.template_symbol == 70u32);
+    require_true(|inv|::require_invocation_site(published.call, site) == |inv|::INV_OK);
+
+    // Changing any identity field refuses.
+    mutable other_req: |inv|::SourceInvocationSite = site;
+    other_req.request_source_identity = 3003u64;
+    require_true(|inv|::require_invocation_site(published.call, other_req) == |inv|::INV_ERR_OTHER_INVOCATION);
+
+    mutable other_call: |inv|::SourceInvocationSite = site;
+    other_call.call_expression = 51u32;
+    require_true(|inv|::require_invocation_site(published.call, other_call) == |inv|::INV_ERR_OTHER_INVOCATION)
+}

@@ -1,0 +1,105 @@
+use publication.omg as pubp;
+
+public data PublicationTestBufs {
+    providers: [|pubp|::SelectedProviderChoice; 8];
+    out_pkgs: [u32; 8];
+}
+
+public trait PublishedTargetProvidersTests {
+    machine run(
+        bufs: @mutable PublicationTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap terminates?;
+
+public machine with_publication_bufs<const Test: PublicationTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PublicationTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_choices_follow_exact_publication_and_target(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublishedTargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let source_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
+    let other_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 99u64 };
+
+    bufs.providers[0u64] = |pubp|::SelectedProviderChoice {
+        composition_mode: |pubp|::COMPOSITION_INDEPENDENT,
+        has_provider_package: true,
+        provider_package_id: 30u32
+    };
+    bufs.providers[1u64] = |pubp|::SelectedProviderChoice {
+        composition_mode: |pubp|::COMPOSITION_MERGED,
+        has_provider_package: false,
+        provider_package_id: 0u32
+    };
+    bufs.providers[2u64] = |pubp|::SelectedProviderChoice {
+        composition_mode: |pubp|::COMPOSITION_INDEPENDENT,
+        has_provider_package: true,
+        provider_package_id: 10u32
+    };
+    bufs.providers[3u64] = |pubp|::SelectedProviderChoice {
+        composition_mode: |pubp|::COMPOSITION_INDEPENDENT,
+        has_provider_package: true,
+        provider_package_id: 30u32
+    };
+
+    let demand: |pubp|::SourceProviderDemand = |pubp|::SourceProviderDemand {
+        kind: |pubp|::DEMAND_TARGET,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        closed_digest: 555u64,
+        providers_start: 0u64,
+        providers_len: 4u64,
+        labels_start: 0u64,
+        labels_len: 0u64,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_review: false
+    };
+    let published: |pubp|::PublishedTargetProviders = |pubp|::issue_target_provider_demand(source_manifest, 1u32, demand);
+
+    // Reopened artifact with exact manifest and target succeeds.
+    let ok: |pubp|::ReceiveDemandOutcome = |pubp|::receive_target_provider_demand(published, source_manifest, 1u32);
+    require_true(ok.status == |pubp|::PUB_OK && ok.demand.closed_digest == 555u64);
+
+    // Different manifest or target refused.
+    let bad_manifest: |pubp|::ReceiveDemandOutcome = |pubp|::receive_target_provider_demand(published, other_manifest, 1u32);
+    require_true(bad_manifest.status == |pubp|::PUB_ERR_FOREIGN_PROVIDER_DEMAND);
+    let bad_target: |pubp|::ReceiveDemandOutcome = |pubp|::receive_target_provider_demand(published, source_manifest, 2u32);
+    require_true(bad_target.status == |pubp|::PUB_ERR_FOREIGN_PROVIDER_DEMAND);
+
+    // Independent packages sorted and deduplicated: [10, 30].
+    let ind: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(published, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    require_true(ind.status == |pubp|::PUB_OK && ind.count == 2u64);
+    require_true(bufs.out_pkgs[0u64] == 10u32 && bufs.out_pkgs[1u64] == 30u32);
+
+    // Independent provider without package fails.
+    bufs.providers[2u64].has_provider_package = false;
+    let ind_err: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(published, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    require_true(ind_err.status == |pubp|::PUB_ERR_INDEPENDENT_NEEDS_PACKAGE)
+}

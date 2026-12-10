@@ -82,10 +82,12 @@ pub struct RawSelectionQuestions {
 
 impl RawSelectionQuestions {
     /// Start the questions of one form from the declarations it selects.
-    pub fn for_declarations(declarations: Vec<SymbolHandle>) -> Self {
+    pub const fn for_declarations(declarations: Vec<SymbolHandle>) -> Self {
         Self {
+            invocation_declarations: Vec::new(),
             declarations,
-            ..Self::default()
+            questions: Vec::new(),
+            dependencies: Vec::new(),
         }
     }
 

@@ -1,0 +1,42 @@
+// The roots and selections one compilation asks stage 05 to lower.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/compilation.rs` 1:1.
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public data ProgramEntryContractSelection [copy] {
+    target_id: u32;
+    application_id: u32;
+    physical_source_digest: u64;
+    implementation_symbol: u32;
+}
+
+public data CallingPolicySelections [copy] {
+    source_identity: u64;
+    applications_start: u64;
+    applications_len: u64;
+    entries_start: u64;
+    entries_len: u64;
+}
+
+public data Compilation [copy] {
+    declaration_metadata_start: u64;
+    declaration_metadata_len: u64;
+    entries_start: u64;
+    entries_len: u64;
+    has_single_inspection_entry: bool;
+    single_inspection_entry: u32;
+    has_subject_package: bool;
+    subject_package_id: u32;
+    purpose: u8;
+    selected_start: u64;
+    selected_len: u64;
+    bindings_start: u64;
+    bindings_len: u64;
+    has_calling: bool;
+    calling: CallingPolicySelections;
+    has_providers: bool;
+    providers_len: u64;
+    supplies_start: u64;
+    supplies_len: u64;
+}

@@ -1,0 +1,8 @@
+use publication_test.omg as pt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_provider_publication" };
+    _ = builder.tests.group::<|pt|::PublishedTargetProvidersTests::run, |pt|::with_publication_bufs>();
+}

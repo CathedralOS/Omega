@@ -1,0 +1,48 @@
+// What stage 05 was asked to lower, and what it kept about the source beside
+// the lowered program.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/lowered_source_publication.rs` 1:1.
+
+use correspondence.omg as corr;
+use source_roster.omg as sr;
+
+public data LoweringIssuer [copy] {
+    token: u32;
+}
+
+public const STAGE_05_LOWERING_ISSUER: LoweringIssuer = LoweringIssuer { token: 1u32 };
+
+public data PublicationSource [copy] {
+    owner_identity: u64;
+    publication_digest: u64;
+    correspondence: |corr|::SourceCorrespondence;
+    has_roster: bool;
+    roster: |sr|::SourceCompilationRoster;
+}
+
+public data LoweredSourcePublication [copy] {
+    program_digest: u64;
+    source: PublicationSource;
+}
+
+public data ProgramAndSource [copy] {
+    program_digest: u64;
+    source: PublicationSource;
+}
+
+public machine lowered_source_publication_from_lowering(
+    issuer: LoweringIssuer,
+    program_digest: u64,
+    source: PublicationSource
+) -> LoweredSourcePublication {
+    let _t: u32 = issuer.token;
+    LoweredSourcePublication { program_digest: program_digest, source: source }
+}
+
+public machine into_program_and_source(
+    pub_val: LoweredSourcePublication
+) -> ProgramAndSource {
+    ProgramAndSource {
+        program_digest: pub_val.program_digest,
+        source: pub_val.source
+    }
+}

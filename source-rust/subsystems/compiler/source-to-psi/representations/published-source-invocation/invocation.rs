@@ -4,8 +4,8 @@
 #[path = "issuer/issuer.rs"]
 pub mod issuer;
 
-use semantic_vocabulary::{InvocationSite, MachineId};
 use crate::issuer::PublicationIssuer;
+use semantic_vocabulary::{InvocationSite, MachineId};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use typed_trees::{ProductSourceIdentity, source_state};
@@ -38,7 +38,7 @@ impl CheckedSourceCall {
         self.entry
     }
 
-    pub fn requesting_source(&self) -> &std::sync::Weak<source_state::TypedTrees> {
+    pub const fn requesting_source(&self) -> &std::sync::Weak<source_state::TypedTrees> {
         &self.request
     }
     pub const fn requester(&self) -> SymbolHandle {
@@ -59,11 +59,11 @@ impl CheckedSourceCall {
 
     pub fn require_site(&self, current: &SourceInvocationSite<'_>) -> Result<(), String> {
         if self.entry == current.entry
-            && self.source.is_for(current.source)
-            && self.request.ptr_eq(&Arc::downgrade(current.request_source))
             && self.requester == current.requester
             && self.machine == current.machine
             && self.call == current.call
+            && self.source.is_for(current.source)
+            && std::ptr::eq(self.request.as_ptr(), Arc::as_ptr(current.request_source))
         {
             Ok(())
         } else {
@@ -81,7 +81,7 @@ impl<'a> PublishedInvocationProgram<'a> {
         Self(program)
     }
 
-    pub fn view(self) -> terminal_codec::TerminalExecutionView<'a> {
+    pub const fn view(self) -> terminal_codec::TerminalExecutionView<'a> {
         self.0
     }
 }

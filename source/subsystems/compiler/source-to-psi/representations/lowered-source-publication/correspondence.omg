@@ -1,0 +1,58 @@
+// Source correspondence retained by the driver, outside Terminal judgments.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/correspondence.rs` 1:1.
+
+public data RequirementService [copy] {
+    declaration_symbol: u32;
+    has_application: bool;
+    application_id: u32;
+}
+
+public data RequirementReviewMetadata [copy] {
+    parameter_count: u64;
+    structural_parameter_count: u64;
+    has_result_type: bool;
+    lifetime_parameter_count: u64;
+    has_closed_service_reach: bool;
+    service_reach_len: u64;
+    synchronous_invocations_len: u64;
+    has_closed_crash_routes: bool;
+    crash_routes_len: u64;
+    result_lifetimes_len: u64;
+    suspends: bool;
+    blocks: bool;
+    admitted_same_stack_bytes: u64;
+    terminates: bool;
+}
+
+public data RequirementReview [copy] {
+    declaration_symbol: u32;
+    metadata_ok: bool;
+    metadata: RequirementReviewMetadata;
+}
+
+public data DesignatedOperands [copy] {
+    request_handle: u32;
+    selecting_machine: u32;
+    has_readiness: bool;
+    readiness_service_id: u32;
+}
+
+public data SourceFormCorrespondence [copy] {
+    has_generic_callable: bool;
+    generic_callable_symbol: u32;
+    records_len: u64;
+    review_requirements_len: u64;
+    boundary_signatures_len: u64;
+    designated_len: u64;
+    readiness_len: u64;
+    calls_len: u64;
+    constructions_len: u64;
+    folded_calls_len: u64;
+    has_selection_questions: bool;
+}
+
+public data SourceCorrespondence [copy] {
+    used_mutable_stubs: bool;
+    entries_len: u64;
+    forms_len: u64;
+}
