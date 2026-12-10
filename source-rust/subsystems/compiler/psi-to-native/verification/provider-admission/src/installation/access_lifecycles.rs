@@ -770,7 +770,7 @@ fn resolve_unchanged_consumed_storage(
         .iter()
         .find(|machine| machine.id == caller)
         .ok_or("produced payload machine is absent")?;
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = Vec::new();
     let mut current_position = position;
     let mut current_backing = backing.clone();
     loop {
@@ -792,8 +792,12 @@ fn resolve_unchanged_consumed_storage(
         else {
             return Ok((consumed, current_position));
         };
-        if location.root != current_backing.place || !visited.insert(current_backing.place) {
+        if location.root != current_backing.place {
             return Ok((consumed, current_position));
+        }
+        match visited.binary_search(&current_backing.place) {
+            Ok(_) => return Ok((consumed, current_position)),
+            Err(pos) => visited.insert(pos, current_backing.place),
         }
         let mut producers = graph_machine
             .payload_producers
@@ -860,7 +864,7 @@ fn resolve_unchanged_profile_producer(
         .ok_or("produced payload machine is absent")?;
     let mut analysis =
         DescriptorAnalysis::with_reference_slots(&module.types.structural_types, graph);
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = Vec::new();
     let mut current_position = position;
     let mut current_query = query.clone();
     loop {
@@ -887,8 +891,12 @@ fn resolve_unchanged_profile_producer(
                 else {
                     return Err(error);
                 };
-                if !location.path.is_empty() || !visited.insert(location.root) {
+                if !location.path.is_empty() {
                     return Err(error);
+                }
+                match visited.binary_search(&location.root) {
+                    Ok(_) => return Err(error),
+                    Err(pos) => visited.insert(pos, location.root),
                 }
                 let mut producers = graph_machine
                     .payload_producers

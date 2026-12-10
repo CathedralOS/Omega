@@ -402,15 +402,18 @@ fn rejoin_external_import_settlements<'proposal, 'evidence>(
 where
     'evidence: 'proposal,
 {
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<&str> = Vec::with_capacity(imports.len());
     let mut settlements = Vec::with_capacity(imports.len());
     for import in imports {
         let requirement = import.provider_execution.requirement_identity();
-        if !seen.insert(requirement) {
-            return Err(diagnostics::error_in_context(
-                "source-evaluated import settlement",
-                format!("requirement `{requirement}` was supplied more than once"),
-            ));
+        match seen.binary_search(&requirement) {
+            Ok(_) => {
+                return Err(diagnostics::error_in_context(
+                    "source-evaluated import settlement",
+                    format!("requirement `{requirement}` was supplied more than once"),
+                ));
+            }
+            Err(pos) => seen.insert(pos, requirement),
         }
         let provider_plan = exact_plans
             .binary_search_by_key(&requirement, |(name, _)| *name)

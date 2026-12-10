@@ -118,28 +118,25 @@ fn select_provider_candidates(
 > {
     let mut selections = Vec::new();
     let mut installed_candidates = Vec::new();
-    let mut candidates_by_boundary = std::collections::BTreeMap::<
-        semantic_vocabulary::BoundaryMachineId,
-        Vec<&terminal_psi::ProviderCandidateConformance>,
-    >::new();
-    for candidate in candidates {
-        candidates_by_boundary
-            .entry(candidate.boundary)
-            .or_default()
-            .push(candidate);
-    }
-    let mut selected_by_req = std::collections::BTreeMap::<&str, Vec<(&str, &str, &str)>>::new();
-    for row in selected {
-        selected_by_req
-            .entry(row.requirement_identity.as_str())
-            .or_default()
-            .push((
-                row.provider_declaration.as_str(),
-                row.provider_identity.as_str(),
-                row.machine_identity.as_str(),
-            ));
-    }
-    for (boundary, candidates) in candidates_by_boundary {
+    let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
+        candidates.iter().collect();
+    sorted_candidates.sort_by_key(|candidate| candidate.boundary);
+    let mut selected_rows: Vec<(&str, (&str, &str, &str))> = selected
+        .iter()
+        .map(|row| {
+            (
+                row.requirement_identity.as_str(),
+                (
+                    row.provider_declaration.as_str(),
+                    row.provider_identity.as_str(),
+                    row.machine_identity.as_str(),
+                ),
+            )
+        })
+        .collect();
+    selected_rows.sort_by_key(|(req, _)| *req);
+    for candidates in sorted_candidates.chunk_by(|a, b| a.boundary == b.boundary) {
+        let boundary = candidates[0].boundary;
         let requirement_identity = identities.text(candidates[0].requirement_identity);
         if requirement_identity.unwrap_or_default().is_empty()
             || candidates.iter().any(|candidate| {
@@ -148,16 +145,19 @@ fn select_provider_candidates(
         {
             return Err(ProviderInstallationError::InvalidLoweredCatalog);
         }
-        let Some(selected_rows) = selected_by_req.get(requirement_identity.unwrap_or_default())
-        else {
+        let req_key = requirement_identity.unwrap_or_default();
+        let start = selected_rows.partition_point(|(req, _)| *req < req_key);
+        let end = selected_rows.partition_point(|(req, _)| *req <= req_key);
+        if start == end {
             return Err(ProviderInstallationError::MissingSelectedProvider { boundary });
-        };
+        }
+        let matching_selected = &selected_rows[start..end];
         let exact = candidates
             .iter()
             .filter(|candidate| {
-                selected_rows
+                matching_selected
                     .iter()
-                    .any(|(declaration, provider, machine)| {
+                    .any(|(_, (declaration, provider, machine))| {
                         identities.text(candidate.provider_declaration.identity())
                             == Some(*declaration)
                             && identities.text(candidate.provider_identity) == Some(*provider)

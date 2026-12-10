@@ -1,0 +1,287 @@
+// Provider candidate selection and source-evaluated import settlement rejoin
+// mirroring `installation/provider_installation/provider_installation.rs` and
+// `bindings/source_evaluated_bindings.rs`.
+
+public const INST_OK: u8 = 0u8;
+public const INST_INVALID_CATALOG: u8 = 1u8;
+public const INST_MISSING_SELECTED: u8 = 2u8;
+public const INST_MISMATCH: u8 = 3u8;
+public const INST_AMBIGUOUS: u8 = 4u8;
+
+public const BIND_OK: u8 = 0u8;
+public const BIND_DUP_SUPPLY: u8 = 1u8;
+public const BIND_UNDEMANDED: u8 = 2u8;
+public const BIND_PLAN_MISMATCH: u8 = 3u8;
+
+public data CandidateRow [copy] {
+    boundary: u64;
+    req_id: u64;
+    decl_id: u64;
+    provider_id: u64;
+    machine_id: u64;
+}
+
+public data SelectedAdapterRow [copy] {
+    req_id: u64;
+    decl_id: u64;
+    provider_id: u64;
+    machine_id: u64;
+}
+
+public data SelectResult [copy] {
+    code: u8;
+    count: u64;
+}
+
+public data ExactPlanRow [copy] {
+    req_id: u64;
+    plan_fingerprint: u64;
+}
+
+public data SuppliedImportRow [copy] {
+    req_id: u64;
+    plan_fingerprint: u64;
+}
+
+machine group_end(
+    candidates: @[CandidateRow],
+    boundary: u64,
+    i: u64
+) -> u64
+    requires i <= candidates.length
+    ensures result >= i && result <= candidates.length
+    terminates by candidates.length - i
+{
+    transition i < candidates.length {
+        false -> i,
+        _ ->
+            match candidates[i].boundary == boundary {
+                true -> group_end(candidates, boundary, i + 1u64),
+                _ -> i
+            }
+    }
+}
+
+machine all_same_req(
+    candidates: @[CandidateRow],
+    req_id: u64,
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= candidates.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        _ ->
+            match candidates[start].req_id == req_id {
+                false -> false,
+                _ -> all_same_req(candidates, req_id, start + 1u64, end)
+            }
+    }
+}
+
+machine has_selected_for_req(
+    selected: @[SelectedAdapterRow],
+    req_id: u64,
+    i: u64
+) -> bool
+    requires i <= selected.length
+    terminates by selected.length - i
+{
+    transition i < selected.length {
+        false -> false,
+        _ ->
+            match selected[i].req_id == req_id {
+                true -> true,
+                _ -> has_selected_for_req(selected, req_id, i + 1u64)
+            }
+    }
+}
+
+machine candidate_matches_selected(
+    cand: CandidateRow,
+    selected: @[SelectedAdapterRow],
+    i: u64
+) -> bool
+    requires i <= selected.length
+    terminates by selected.length - i
+{
+    transition i < selected.length {
+        false -> false,
+        _ -> {
+            let s: SelectedAdapterRow = selected[i];
+            match s.req_id == cand.req_id && s.decl_id == cand.decl_id && s.provider_id == cand.provider_id && s.machine_id == cand.machine_id {
+                true -> true,
+                _ -> candidate_matches_selected(cand, selected, i + 1u64)
+            }
+        }
+    }
+}
+
+data MatchSummary [copy] {
+    match_count: u64;
+    machine_id: u64;
+}
+
+machine count_group_matches(
+    candidates: @[CandidateRow],
+    selected: @[SelectedAdapterRow],
+    i: u64,
+    end: u64,
+    count: u64,
+    matched_machine: u64
+) -> MatchSummary
+    requires i <= end && end <= candidates.length
+    requires count <= 1000000u64
+    requires end - i <= 1000000u64
+    terminates by end - i
+{
+    transition i < end {
+        false -> MatchSummary { match_count: count, machine_id: matched_machine },
+        _ ->
+            match candidate_matches_selected(candidates[i], selected, 0u64) {
+                true ->
+                    match count < 2u64 {
+                        true -> count_group_matches(candidates, selected, i + 1u64, end, count + 1u64, candidates[i].machine_id),
+                        _ -> count_group_matches(candidates, selected, i + 1u64, end, count, matched_machine)
+                    },
+                _ -> count_group_matches(candidates, selected, i + 1u64, end, count, matched_machine)
+            }
+    }
+}
+
+machine select_candidates_loop(
+    candidates: @[CandidateRow],
+    selected: @[SelectedAdapterRow],
+    out_machines: @mutable [u64],
+    i: u64,
+    out_len: u64
+) -> SelectResult
+    requires candidates.length <= 1024u64
+    requires i <= candidates.length && out_len <= out_machines.length
+    terminates by candidates.length - i
+{
+    transition i < candidates.length {
+        false -> SelectResult { code: INST_OK, count: out_len },
+        _ -> {
+            let boundary: u64 = candidates[i].boundary;
+            let req_id: u64 = candidates[i].req_id;
+            let end: u64 = group_end(candidates, boundary, i + 1u64);
+            match end > i && end <= candidates.length && candidates.length - end < candidates.length - i {
+                false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+                _ ->
+                    match req_id == 0u64 || !all_same_req(candidates, req_id, i, end) {
+                        true -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+                        _ ->
+                            match has_selected_for_req(selected, req_id, 0u64) {
+                                false -> SelectResult { code: INST_MISSING_SELECTED, count: 0u64 },
+                                _ -> {
+                                    let ms: MatchSummary = count_group_matches(candidates, selected, i, end, 0u64, 0u64);
+                                    match ms.match_count == 0u64 {
+                                        true -> SelectResult { code: INST_MISMATCH, count: 0u64 },
+                                        _ ->
+                                            match ms.match_count > 1u64 {
+                                                true -> SelectResult { code: INST_AMBIGUOUS, count: 0u64 },
+                                                _ ->
+                                                    match out_len < out_machines.length {
+                                                        false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+                                                        _ -> {
+                                                            out_machines[out_len] = ms.machine_id;
+                                                            select_candidates_loop(candidates, selected, out_machines, end, out_len + 1u64)
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Expects `candidates` grouped by `boundary`.
+public machine select_provider_candidates(
+    candidates: @[CandidateRow],
+    selected: @[SelectedAdapterRow],
+    out_machines: @mutable [u64]
+) -> SelectResult
+    requires candidates.length <= 1024u64
+{
+    select_candidates_loop(candidates, selected, out_machines, 0u64, 0u64)
+}
+
+machine has_supplied_req_from(
+    supplied: @[SuppliedImportRow],
+    i: u64,
+    req_id: u64
+) -> bool
+    requires i <= supplied.length
+    terminates by supplied.length - i
+{
+    transition i < supplied.length {
+        false -> false,
+        _ ->
+            match supplied[i].req_id == req_id {
+                true -> true,
+                _ -> has_supplied_req_from(supplied, i + 1u64, req_id)
+            }
+    }
+}
+
+machine find_exact_plan(
+    exact_plans: @[ExactPlanRow],
+    i: u64,
+    req_id: u64
+) -> u64
+    requires i <= exact_plans.length
+    ensures result <= exact_plans.length
+    terminates by exact_plans.length - i
+{
+    transition i < exact_plans.length {
+        false -> exact_plans.length,
+        _ ->
+            match exact_plans[i].req_id == req_id {
+                true -> i,
+                _ -> find_exact_plan(exact_plans, i + 1u64, req_id)
+            }
+    }
+}
+
+machine rejoin_imports_loop(
+    exact_plans: @[ExactPlanRow],
+    supplied: @[SuppliedImportRow],
+    i: u64
+) -> u8
+    requires i <= supplied.length
+    terminates by supplied.length - i
+{
+    transition i < supplied.length {
+        false -> BIND_OK,
+        _ -> {
+            let cur: SuppliedImportRow = supplied[i];
+            match has_supplied_req_from(supplied, i + 1u64, cur.req_id) {
+                true -> BIND_DUP_SUPPLY,
+                _ -> {
+                    let plan_idx: u64 = find_exact_plan(exact_plans, 0u64, cur.req_id);
+                    match plan_idx < exact_plans.length {
+                        false -> BIND_UNDEMANDED,
+                        _ ->
+                            match exact_plans[plan_idx].plan_fingerprint == cur.plan_fingerprint {
+                                false -> BIND_PLAN_MISMATCH,
+                                _ -> rejoin_imports_loop(exact_plans, supplied, i + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rejoin_source_evaluated_imports(
+    exact_plans: @[ExactPlanRow],
+    supplied: @[SuppliedImportRow]
+) -> u8 {
+    rejoin_imports_loop(exact_plans, supplied, 0u64)
+}

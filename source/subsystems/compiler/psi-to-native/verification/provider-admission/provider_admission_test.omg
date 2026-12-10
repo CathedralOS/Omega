@@ -1,4 +1,5 @@
 use admission_and_handles.omg as ah;
+use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
 
 public data PaTestBufs {
@@ -346,4 +347,133 @@ public machine test_assumed_installation_and_callback_placements(
     require_ok(|tse|::validate_callback_placements(4u64, @cb_ok[..], @mutable bufs.visit_state[..]) == |tse|::CB_OK);
     require_ok(|tse|::validate_callback_placements(4u64, @cb_dup[..], @mutable bufs.visit_state[..]) == |tse|::CB_DUP_PLACEMENT);
     require_ok(|tse|::validate_callback_placements(4u64, @cb_oob[..], @mutable bufs.visit_state[..]) == |tse|::CB_ABSENT_PLACEMENT);
+}
+
+public machine test_provider_candidate_selection(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let cands: [|ib|::CandidateRow; 3] = [
+        |ib|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 200u64,
+            machine_id: 701u64
+        },
+        |ib|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 201u64,
+            machine_id: 702u64
+        },
+        |ib|::CandidateRow {
+            boundary: 2u64,
+            req_id: 20u64,
+            decl_id: 101u64,
+            provider_id: 202u64,
+            machine_id: 703u64
+        }
+    ];
+    let sel_ok: [|ib|::SelectedAdapterRow; 2] = [
+        |ib|::SelectedAdapterRow {
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 201u64,
+            machine_id: 702u64
+        },
+        |ib|::SelectedAdapterRow {
+            req_id: 20u64,
+            decl_id: 101u64,
+            provider_id: 202u64,
+            machine_id: 703u64
+        }
+    ];
+    let r_ok: |ib|::SelectResult = |ib|::select_provider_candidates(@cands[..], @sel_ok[..], @mutable bufs.memo_bytes[..]);
+    require_ok(r_ok.code == |ib|::INST_OK && r_ok.count == 2u64);
+    require_ok(bufs.memo_bytes[0u64] == 702u64 && bufs.memo_bytes[1u64] == 703u64);
+
+    // Ambiguous selection (both boundary 1 candidates selected).
+    let sel_ambig: [|ib|::SelectedAdapterRow; 3] = [
+        |ib|::SelectedAdapterRow {
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 200u64,
+            machine_id: 701u64
+        },
+        |ib|::SelectedAdapterRow {
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 201u64,
+            machine_id: 702u64
+        },
+        |ib|::SelectedAdapterRow {
+            req_id: 20u64,
+            decl_id: 101u64,
+            provider_id: 202u64,
+            machine_id: 703u64
+        }
+    ];
+    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_ambig[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_AMBIGUOUS);
+
+    // Missing selected provider for req 20.
+    let sel_miss: [|ib|::SelectedAdapterRow; 1] = [sel_ok[0u64]];
+    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_miss[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISSING_SELECTED);
+
+    // Selected provider mismatch (wrong machine_id for req 10).
+    let sel_bad: [|ib|::SelectedAdapterRow; 2] = [
+        |ib|::SelectedAdapterRow {
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 201u64,
+            machine_id: 999u64
+        },
+        sel_ok[1u64]
+    ];
+    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_bad[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISMATCH);
+
+    // Invalid catalog (inconsistent req_id within boundary 1).
+    let bad_cat: [|ib|::CandidateRow; 2] = [
+        cands[0u64],
+        |ib|::CandidateRow {
+            boundary: 1u64,
+            req_id: 99u64,
+            decl_id: 100u64,
+            provider_id: 201u64,
+            machine_id: 702u64
+        }
+    ];
+    require_ok(|ib|::select_provider_candidates(@bad_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
+}
+
+public machine test_source_evaluated_import_rejoin(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let plans: [|ib|::ExactPlanRow; 2] = [
+        |ib|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 111u64 },
+        |ib|::ExactPlanRow { req_id: 20u64, plan_fingerprint: 222u64 }
+    ];
+    let sup_ok: [|ib|::SuppliedImportRow; 2] = [
+        |ib|::SuppliedImportRow { req_id: 10u64, plan_fingerprint: 111u64 },
+        |ib|::SuppliedImportRow { req_id: 20u64, plan_fingerprint: 222u64 }
+    ];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_ok[..]) == |ib|::BIND_OK);
+
+    let sup_dup: [|ib|::SuppliedImportRow; 2] = [sup_ok[0u64], sup_ok[0u64]];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_dup[..]) == |ib|::BIND_DUP_SUPPLY);
+
+    let sup_undemanded: [|ib|::SuppliedImportRow; 1] = [|ib|::SuppliedImportRow { req_id: 30u64, plan_fingerprint: 333u64 }];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_undemanded[..]) == |ib|::BIND_UNDEMANDED);
+
+    let sup_mismatch: [|ib|::SuppliedImportRow; 1] = [|ib|::SuppliedImportRow { req_id: 10u64, plan_fingerprint: 999u64 }];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_mismatch[..]) == |ib|::BIND_PLAN_MISMATCH);
+    require_ok(bufs.memo_bytes.length == 8u64);
 }
