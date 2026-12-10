@@ -1201,3 +1201,35 @@ public machine soundness_subslice_field_loan_twins(
         }
     );
 }
+
+public machine soundness_slice_domain_length_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accept_length: bool = |drv|::check_source(
+        "domain [u8]::Tagged requires true; machine size(bytes: @[u8]) -> u64 requires bytes.length <= 16 ensures result == bytes.length { let tagged: @[u8] in Tagged = bytes as +Tagged; let plain: @[u8] = tagged as -Tagged; plain.length }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let reject_wrong_length: bool = !|drv|::check_source(
+        "domain [u8]::Tagged requires true; machine size(bytes: @[u8]) -> u64 requires bytes.length <= 16 ensures result != bytes.length { let tagged: @[u8] in Tagged = bytes as +Tagged; let plain: @[u8] = tagged as -Tagged; plain.length }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    require_zero(
+        match accept_length && reject_wrong_length {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}

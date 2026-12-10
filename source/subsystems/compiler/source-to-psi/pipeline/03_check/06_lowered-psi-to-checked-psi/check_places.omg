@@ -1259,21 +1259,7 @@ public machine check_store_inst(
         };
         cs.place_bits_lo[slot] = cs.val_lo[vid];
         cs.place_state[pid] = |cst|::PSTATE_INIT;
-        let sub_di: u64 = ir.vals[vid].def_inst;
-        let sub_hdr: u64 = match sub_di > 0 && sub_di < 1024 {
-            true ->
-                match {
-                    ir.insts[sub_di].op == |fir|::OP_MAKE_SLICE || ir.insts[sub_di].op == |fir|::OP_MAKE_SUBSLICE || ir.insts[sub_di].op == |fir|::OP_BYTE_VIEW_EST ->
-                        ir.insts[sub_di].arg1,
-                    ir.insts[sub_di].op == |fir|::OP_READ || ir.insts[sub_di].op == |fir|::OP_MOVE -> ir.insts[sub_di].arg0,
-                    _ -> 0
-                },
-            _ -> 0
-        };
-        cs.slice_len_val[pid] = match sub_hdr > 0 && sub_hdr < 128 {
-            true -> cs.slice_len_val[sub_hdr],
-            _ -> 0
-        };
+        cs.slice_len_val[pid] = stored_slice_length(ir, cs, vid, idx);
         let ple_rhs: u64 = find_store_le_rhs(ir, cs, pid, vid);
         cs.place_le_val[slot] = (ple_rhs & 65535) as u16;
         let pge_lhs: u64 = match cs.rel_le_count > 0 || cs.rel_count > 0 {
@@ -1420,6 +1406,41 @@ public machine check_store_inst(
         cs.place_lo_neg[slot + 1] = 0;
         cs.place_hi_neg[slot + 1] = 0;
         true
+    }
+    machine stored_slice_length(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        vid: u64,
+        before: u64
+    ) -> u64
+        terminates?
+    {
+        let di: u64 = |fir|::defining_inst(ir, vid, before);
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> from_definition(ir, cs, ir.insts[di], vid, di),
+            _ -> 0
+        }
+        machine from_definition(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            op: |fir|::Inst,
+            vid: u64,
+            di: u64
+        ) -> u64
+            terminates?
+        {
+            let header: u64 = match {
+                op.op == |fir|::OP_MAKE_SLICE || op.op == |fir|::OP_MAKE_SUBSLICE || op.op == |fir|::OP_BYTE_VIEW_EST -> op.arg1,
+                (op.op == |fir|::OP_READ || op.op == |fir|::OP_MOVE) && op.arg0 > 0 && op.arg0 < 128 && |cown|::place_val_key(ir, cs, op.arg0) == |cown|::val_key_of(cs, vid) ->
+                    op.arg0,
+                _ -> 0
+            };
+            transition {
+                header > 0 && header < 128 -> cs.slice_len_val[header],
+                op.op == |fir|::OP_ADMIT_DOMAIN || op.op == |fir|::OP_STRIP_DOMAIN -> stored_slice_length(ir, cs, op.arg0, di),
+                _ -> 0
+            }
+        }
     }
     machine bind_loan(
         pid: u64,
