@@ -16,6 +16,18 @@ generations compiled fresh controls. The source root for that result was
 fixed point. The [final optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
 also needs recorded rule selections and corresponding product behavior checks.
 
+On Linux x86-64, the current three-package construction deployment at
+`a675929dc4bc` contains 357 Product and three Build sources (3,730,624 bytes,
+SHA-256 `9b4ba2b43dec76555cbc8437cdb29efb6240f22d0dc2a3d4944ea9d6f6fb619e`).
+The Rust-built native construction application produced a 373,975-byte Alpha
+tape. Its first and second generations each recompiled that same full packet,
+returning exactly the same tape (SHA-256
+`4608acf6aef2198428a50c6174a58734e8ed38d0622540e5d29b06bb975f2f88`).
+The native and second-generation compilers produced programs that exited 42
+and 43 for two fresh inputs. Both refused a boolean return from a `u8` entry
+with exit 249 and empty output. Reproduce this accelerated route with the
+[construction application suites](../../../source/application/construction/README.md#construct-the-actual-compiler).
+
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
 To capture this customer from immutable sources and check its complete file
