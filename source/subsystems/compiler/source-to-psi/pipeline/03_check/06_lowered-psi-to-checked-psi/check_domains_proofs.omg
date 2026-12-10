@@ -2857,17 +2857,19 @@ public machine check_assume_inst(
         terminates?
     {
         transition cs.val_known[cv] == 1 {
-            true -> apply_a(ir, cv, cs),
+            true -> apply_a(ir, cv, idx, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
     machine apply_a(
         ir: @|fir|::FlatIR,
         cv: u64,
+        idx: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
         terminates?
     {
+        record_embedded_sum_bound(ir, cv, idx, cs);
         |cbr|::tighten_branch(ir, cv, true, cs);
         let nle: u64 = match cs.rel_le_count <= 16 {
             true -> cs.rel_le_count,
@@ -2892,6 +2894,85 @@ public machine check_assume_inst(
             }
         };
         true
+    }
+}
+
+// Transfer an assumed upper bound on a mathematical sum back to the
+// two fixed-width values that were embedded in the sum.
+machine record_embedded_sum_bound(
+    ir: @|fir|::FlatIR,
+    cv: u64,
+    before: u64,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    let cmp: u64 = |fir|::defining_inst(ir, cv, before);
+    transition cmp > 0 && cmp < |fir|::MAX_INSTS && ir.insts[cmp].op == |fir|::OP_CMP_LE && (ir.inst_flags[cmp] & |fir|::INST_ERASED) != 0 && cs.sum_count < 8 {
+        true -> compare_sum(ir, ir.insts[cmp], cmp, cs),
+        _ -> {
+        }
+    }
+    machine compare_sum(
+        ir: @|fir|::FlatIR,
+        cmp: |fir|::Inst,
+        before: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        let sum: u64 = |fir|::defining_inst(ir, cmp.arg0, before);
+        let rhs: u64 = |fir|::defining_inst(ir, cmp.arg1, before);
+        transition sum > 0 && sum < |fir|::MAX_INSTS && rhs > 0 && rhs < |fir|::MAX_INSTS && ir.insts[sum].op == |fir|::OP_MATH_BINOP && ir.insts[sum].imm == |fir|::MATH_OP_ADD
+                && (ir.insts[sum].type_id == |fir|::TY_INT || ir.insts[sum].type_id == |fir|::TY_NAT) {
+            true -> commit_bound(ir, ir.insts[sum], ir.insts[rhs], sum, before, cs),
+            _ -> {
+            }
+        }
+    }
+    machine commit_bound(
+        ir: @|fir|::FlatIR,
+        sum: |fir|::Inst,
+        rhs: |fir|::Inst,
+        before_sum: u64,
+        before_cmp: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        let a: u64 = embedded_integer(ir, sum.arg0, before_sum);
+        let b: u64 = embedded_integer(ir, sum.arg1, before_sum);
+        let e: u64 = embedded_integer(ir, rhs.dst, before_cmp);
+        let upper: |cint|::SmOpt = match {
+            rhs.op == |fir|::OP_CONST_INT && rhs.arg0 == 0 && (rhs.type_id == |fir|::TY_INT || rhs.type_id == |fir|::TY_NAT) ->
+                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: rhs.imm } },
+            e > 0 && e < |fir|::MAX_VALS && cs.val_known[e] == 1 && cs.val_hi_neg[e] == 0 ->
+                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.val_hi[e] } },
+            _ -> |cint|::SmOpt { .. }
+        };
+        match a > 0 && b > 0 && upper.ok {
+            true -> |crel|::record_sum_hi(a, b, upper.val.mag, cs),
+            _ -> {
+            }
+        };
+    }
+}
+
+machine embedded_integer(
+    ir: @|fir|::FlatIR,
+    value: u64,
+    before: u64
+) -> u64
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    let src: u64 = match def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_EMBED && (ir.insts[def].type_id == |fir|::TY_INT || ir.insts[def].type_id == |fir|::TY_NAT) {
+        true -> ir.insts[def].arg0,
+        _ -> 0
+    };
+    transition src > 0 && src < |fir|::MAX_VALS && (|fir|::int_bit_width(ir.vals[src].type_id) > 1 || ir.vals[src].type_id == |fir|::TY_ADDRESS) {
+        true -> src,
+        _ -> 0
     }
 }
 
@@ -3110,7 +3191,7 @@ public machine check_assert_inst(
         let pid: u64 = ins.arg1;
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
         let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
-            || eq_ok || matches_entry_assume(ir, cs, cv) || |crel|::is_bool_tautology(ir, cs, cv);
+            || eq_ok || matches_entry_assume(ir, cs, cv) || |crel|::is_bool_tautology(ir, cs, cv) || proves_sum_of_squares(ir, cs, cv, idx);
 
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL;
@@ -5046,11 +5127,15 @@ public machine check_math_binop_inst(
         let mop: u64 = ins.imm;
         let is_nat: bool = ins.type_id == |fir|::TY_NAT;
         let nz_b: bool = (blo.neg == 0 && blo.mag > 0) || bhi.neg == 1;
+        let sum_upper: |cint|::SmOpt = match mop == |fir|::MATH_OP_ADD && cs.sum_count > 0 && (ins.type_id == |fir|::TY_INT || is_nat) {
+            true -> |cari|::lookup_monotone_sum_hi(ir, cs, embedded_integer(ir, a, idx), embedded_integer(ir, b, idx)),
+            _ -> |cint|::SmOpt { .. }
+        };
         transition {
             cs.val_known[a] != 1 || cs.val_known[b] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             mop == |fir|::MATH_OP_SUB && is_nat && !prove_val_le(cs, ir, b, a) -> |cint|::reject(cs, |cst|::CHK_THEOREM_UNPROVED, idx, ins.src_tok),
             mop == |fir|::MATH_OP_DIV && !nz_b -> |cint|::reject(cs, |cst|::CHK_THEOREM_UNPROVED, idx, ins.src_tok),
-            _ -> commit_mb(dst, mop, is_nat, alo, ahi, blo, bhi, cs)
+            _ -> commit_mb(dst, mop, is_nat, alo, ahi, blo, bhi, sum_upper, cs)
         }
     }
     machine commit_mb(
@@ -5061,6 +5146,7 @@ public machine check_math_binop_inst(
         ahi: |cint|::SmInt,
         blo: |cint|::SmInt,
         bhi: |cint|::SmInt,
+        sum_upper: |cint|::SmOpt,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires dst < |fir|::MAX_VALS
@@ -5093,8 +5179,10 @@ public machine check_math_binop_inst(
                 },
             _ -> unb_lo
         };
-        let out_hi: |cint|::SmInt = match r_hi_opt.ok {
-            true -> r_hi_opt.val,
+        let out_hi: |cint|::SmInt = match {
+            sum_upper.ok && r_hi_opt.ok -> |cint|::sm_min(sum_upper.val, r_hi_opt.val),
+            sum_upper.ok -> sum_upper.val,
+            r_hi_opt.ok -> r_hi_opt.val,
             _ -> unb_hi
         };
         |cint|::set_val_bounds(dst, out_lo, out_hi, cs)
@@ -5263,6 +5351,145 @@ machine check_prop(
     }
 }
 
+// Prove 2*x*y <= x*x + y*y by nonnegativity of (x-y)^2. The operands
+// must come from exact mathematical operations, with each repeated term
+// identified by its SSA value or the same version of an embedded value.
+machine proves_sum_of_squares(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_CMP_LE && (ir.inst_flags[def] & |fir|::INST_ERASED) != 0 {
+        true -> check_terms(ir, cs, ir.insts[def], def),
+        _ -> false
+    }
+    machine check_terms(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        cmp: |fir|::Inst,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let sum: |fir|::Inst = math_op(ir, cmp.arg1, before, |fir|::MATH_OP_ADD);
+        let left: |fir|::Inst = math_op(ir, sum.arg0, before, |fir|::MATH_OP_MUL);
+        let right: |fir|::Inst = math_op(ir, sum.arg1, before, |fir|::MATH_OP_MUL);
+        let scaled: |fir|::Inst = math_op(ir, cmp.arg0, before, |fir|::MATH_OP_MUL);
+        sum.dst > 0 && left.dst > 0 && right.dst > 0 && scaled.dst > 0 && same_term(ir, cs, left.arg0, left.arg1, before) && same_term(
+            ir,
+            cs,
+            right.arg0,
+            right.arg1,
+            before
+        ) && (check_factors(ir, cs, scaled.arg0, scaled.arg1, left.arg0, right.arg0, before) || check_factors(
+            ir,
+            cs,
+            scaled.arg1,
+            scaled.arg0,
+            left.arg0,
+            right.arg0,
+            before
+        ))
+    }
+    machine math_op(
+        ir: @|fir|::FlatIR,
+        value: u64,
+        before: u64,
+        op: u64
+    ) -> |fir|::Inst
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        transition def > 0 && def < |fir|::MAX_INSTS && (ir.inst_flags[def] & |fir|::INST_ERASED) != 0 {
+            true -> exact_math_op(ir.insts[def], op),
+            _ -> |fir|::Inst { .. }
+        }
+    }
+    machine exact_math_op(
+        ins: |fir|::Inst,
+        op: u64
+    ) -> |fir|::Inst
+        terminates?
+    {
+        let builtin: bool = ins.op == |fir|::OP_MATH_BINOP && ins.imm == op;
+        let contract: bool = ins.imm == |fir|::ARITH_EXACT && ((op == |fir|::MATH_OP_ADD && ins.op == |fir|::OP_ADD_TRAP) || (op == |fir|::MATH_OP_MUL
+            && ins.op == |fir|::OP_MUL_TRAP));
+        transition (ins.type_id == |fir|::TY_INT || ins.type_id == |fir|::TY_NAT) && (builtin || contract) {
+            true -> ins,
+            _ -> |fir|::Inst { .. }
+        }
+    }
+    machine check_factors(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        outer: u64,
+        inner: u64,
+        x: u64,
+        y: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let factor: |fir|::Inst = math_op(ir, outer, before, |fir|::MATH_OP_MUL);
+        factor.dst > 0 && ((is_two(ir, inner, before) && pair(ir, cs, factor.arg0, factor.arg1, x, y, before)) || (is_two(ir, factor.arg0, before)
+            && pair(ir, cs, factor.arg1, inner, x, y, before)) || (is_two(ir, factor.arg1, before) && pair(ir, cs, factor.arg0, inner, x, y, before)))
+    }
+    machine is_two(
+        ir: @|fir|::FlatIR,
+        value: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_CONST_INT && ir.insts[def].arg0 == 0 && ir.insts[def].imm == 2 && (ir.insts[def].type_id == |fir|::TY_INT
+            || ir.insts[def].type_id == |fir|::TY_NAT || |fir|::int_bit_width(ir.insts[def].type_id) > 1)
+    }
+    machine pair(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        x: u64,
+        y: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        (same_term(ir, cs, a, x, before) && same_term(ir, cs, b, y, before)) || (same_term(ir, cs, a, y, before) && same_term(ir, cs, b, x, before))
+    }
+    machine same_term(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let da: u64 = |fir|::defining_inst(ir, a, before);
+        let db: u64 = |fir|::defining_inst(ir, b, before);
+        transition da > 0 && da < |fir|::MAX_INSTS && db > 0 && db < |fir|::MAX_INSTS {
+            true -> (da == db || same_embed(ir, cs, ir.insts[da], ir.insts[db])),
+            _ -> false
+        }
+    }
+    machine same_embed(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: |fir|::Inst,
+        b: |fir|::Inst
+    ) -> bool
+        terminates?
+    {
+        a.op == |fir|::OP_EMBED && b.op == |fir|::OP_EMBED && a.type_id == b.type_id && |cari|::same_integer_value(ir, cs, a.arg0, b.arg0)
+    }
+}
+
 public machine check_proof_assert_inst(
     ir: @|fir|::FlatIR,
     ins: |fir|::Inst,
@@ -5278,7 +5505,7 @@ public machine check_proof_assert_inst(
         _ -> |cst|::CHK_THEOREM_UNPROVED
     };
     let val_ok: bool = ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && chk_bool_val(cs, ins.arg1);
-    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0);
+    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(ir, cs, ins.arg1, idx);
     transition ok {
         true -> true,
         _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)

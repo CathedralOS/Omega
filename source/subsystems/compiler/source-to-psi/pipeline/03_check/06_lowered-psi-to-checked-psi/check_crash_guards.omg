@@ -249,8 +249,10 @@ public machine record_float_branch(
     let unequal: bool = (op == |fir|::FCMP_NEQ && truth) || (op == |fir|::FCMP_EQ && !truth);
     match {
         equal -> {
-            mark_float_entry(ir, a, ENTRY_FLOAT_ORDERED, cs);
-            mark_float_entry(ir, b, ENTRY_FLOAT_ORDERED, cs);
+            let a_zero: bool = known_float_zero(ir, a, cs);
+            let b_zero: bool = known_float_zero(ir, b, cs);
+            mark_float_entry(ir, a, equality_flags(b_zero), cs);
+            mark_float_entry(ir, b, equality_flags(a_zero), cs);
         },
         unequal -> {
             match known_float_zero(ir, b, cs) {
@@ -269,6 +271,19 @@ public machine record_float_branch(
     };
 }
 
+// IEEE equality with zero proves a numerical zero of either sign. It supplies
+// no exact representation bits for the other operand.
+machine equality_flags(
+    other_zero: bool
+) -> u8
+    terminates?
+{
+    transition other_zero {
+        true -> (ENTRY_FLOAT_ORDERED | |cst|::FLT_KNOWN_ZERO | |cst|::FLT_KNOWN_FINITE),
+        _ -> ENTRY_FLOAT_ORDERED
+    }
+}
+
 machine known_float_zero(
     ir: @|fir|::FlatIR,
     v: u64,
@@ -276,7 +291,22 @@ machine known_float_zero(
 ) -> bool
     terminates?
 {
-    v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::is_float_type(ir.vals[v].type_id) && (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_ZERO) != 0
+    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::is_float_type(ir.vals[v].type_id) {
+        true -> zero_bounds(ir.vals[v].type_id, v, cs),
+        _ -> false
+    }
+    machine zero_bounds(
+        ty: u16,
+        v: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires v < |fir|::MAX_VALS
+        terminates?
+    {
+        let is_f64: bool = ty == |fir|::TY_F64;
+        (cs.val_flt_flags[v] & |cst|::FLT_KNOWN_NAN) == 0 && ((cs.val_flt_flags[v] & |cst|::FLT_KNOWN_ZERO) != 0 || (|cint|::val_has_flt_lo(cs, v)
+            && |cint|::val_has_flt_hi(cs, v) && |cint|::flt_is_zero(cs.val_lo[v], is_f64) && |cint|::flt_is_zero(cs.val_hi[v], is_f64)))
+    }
 }
 
 machine direct_read_place(

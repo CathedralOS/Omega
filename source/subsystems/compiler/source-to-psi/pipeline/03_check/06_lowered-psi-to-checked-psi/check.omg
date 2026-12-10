@@ -160,7 +160,7 @@ machine dispatch_check_inst(
             51 -> |cplc|::check_move_inst(prog, ir, ins, idx, cs), // OP_MOVE
             52 -> |cplc|::check_borrow_field_inst(prog, ir, ins, idx, cs), // OP_BORROW_FIELD
             53 -> |cplc|::check_reborrow_inst(prog, ir, ins, idx, cs), // OP_REBORROW
-            54 -> |cplc|::check_deref_read_inst(prog, ir, ins, idx, cs), // OP_DEREF_READ
+            54 -> check_deref_read(prog, ir, ins, idx, cs), // OP_DEREF_READ
             55 -> |cplc|::check_deref_write_inst(prog, ir, ins, idx, cs), // OP_DEREF_WRITE
             56 -> |cplc|::check_deref_move_field_inst(prog, ir, ins, idx, cs), // OP_DEREF_MOVE_FIELD
             57 -> |cdom|::check_crash_inst(ins, idx, cs), // OP_CRASH
@@ -344,6 +344,24 @@ machine check_and_prop_inst(
         }
     };
     ok
+}
+
+machine check_deref_read(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    ins: |fir|::Inst,
+    idx: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition |cplc|::check_deref_read_inst(prog, ir, ins, idx, cs) {
+        true -> {
+            |cari|::refine_shared_scalar_view(prog, ir, ins, idx, cs);
+            true
+        },
+        _ -> false
+    }
 }
 
 machine check_inst_crash_coverage(
@@ -1066,7 +1084,7 @@ machine check_one_cfg_block(
                 cs.cfg.block_slot[tgt] = 255;
                 true
             },
-            _ -> |ccfg|::merge_into_block(ir, tgt, cs)
+            _ -> merge_block_facts(ir, tgt, cs)
         }
     }
     machine commit_jump(
@@ -1078,7 +1096,7 @@ machine check_one_cfg_block(
         terminates?
     {
         transition cs.blk_dead == 0 {
-            true -> |ccfg|::merge_into_block(ir, tgt, cs),
+            true -> merge_block_facts(ir, tgt, cs),
             _ -> true
         }
     }
@@ -1282,6 +1300,104 @@ machine check_one_cfg_block(
                 commit_jump_handoff(ir, blk_id, t_blk, cs)
             },
             _ -> false
+        }
+    }
+}
+
+machine merge_block_facts(
+    ir: @|fir|::FlatIR,
+    tgt: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires tgt < |fir|::MAX_BLOCKS
+    terminates?
+{
+    let old_slot: u64 = cs.cfg.block_slot[tgt] as u64;
+    let ok: bool = |ccfg|::merge_into_block(ir, tgt, cs);
+    match ok && old_slot > 0 && old_slot < 16 {
+        true -> meet_sum_bounds(cs, old_slot, 0, 0),
+        _ -> {
+        }
+    };
+    ok
+
+    // A joined sum needs a bound on both predecessor paths. Keep the
+    // weaker bound and compact the destination slot in place.
+    machine meet_sum_bounds(
+        cs: @mutable |cst|::CheckState,
+        slot: u64,
+        i: u64,
+        kept: u64
+    )
+        requires slot < 16, kept <= i
+        terminates?
+    {
+        transition i < cs.cfg.sum_count[slot] && i < 16 {
+            true -> meet_one_sum(cs, slot, i, kept),
+            _ -> {
+                cs.cfg.sum_count[slot] = kept;
+            }
+        }
+    }
+    machine meet_one_sum(
+        cs: @mutable |cst|::CheckState,
+        slot: u64,
+        i: u64,
+        kept: u64
+    )
+        requires slot < 16, i < 16, kept <= i
+        terminates?
+    {
+        let row: u64 = slot * 16 + i;
+        let a: u16 = cs.cfg.sum_a[row];
+        let b: u16 = cs.cfg.sum_b[row];
+        let in_i: u64 = find_sum(cs, a as u64, b as u64, 0);
+        let next: u64 = match in_i < 16 {
+            true -> {
+                let out: u64 = slot * 16 + kept;
+                let old_hi: u64 = cs.cfg.sum_hi[row];
+                let in_hi: u64 = cs.sum_hi[in_i];
+                cs.cfg.sum_a[out] = a;
+                cs.cfg.sum_b[out] = b;
+                cs.cfg.sum_hi[out] = match old_hi >= in_hi {
+                    true -> old_hi,
+                    _ -> in_hi
+                };
+                kept + 1
+            },
+            _ -> kept
+        };
+        transition {
+            _ -> meet_sum_bounds(cs, slot, i + 1, next)
+        }
+    }
+    machine find_sum(
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        i: u64
+    ) -> u64
+        terminates?
+    {
+        transition i < 16 && i < cs.sum_count {
+            true -> inspect_sum(cs, a, b, i),
+            _ -> 16
+        }
+    }
+    machine inspect_sum(
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        i: u64
+    ) -> u64
+        requires i < 16
+        terminates?
+    {
+        let x: u64 = cs.sum_a[i];
+        let y: u64 = cs.sum_b[i];
+        transition {
+            (x == a && y == b) || (x == b && y == a) -> i,
+            _ -> find_sum(cs, a, b, i + 1)
         }
     }
 }
