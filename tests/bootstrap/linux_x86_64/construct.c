@@ -7,6 +7,7 @@
 #include <linux/stat.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "sha256.h"
 
 extern long kernel(long number, ...);
 extern const unsigned char alpha_prefix[], alpha_suffix[], beta_root[], beta_end[];
@@ -271,18 +272,25 @@ static int source_byte(unsigned char c) {
     return c == 9 || c == 10 || c == 13 || (c >= 32 && c <= 126);
 }
 
-static void append_source(int fd, int out, uint64_t expected, int check_length) {
+static void append_source(int fd, int out, uint64_t expected, const char *digest) {
+    struct sha256 hash = {.words = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    }};
+    if (digest && expected > UINT64_MAX / 8) fail("member exceeds SHA-256 length");
     long n;
     while ((n = read_some(fd, chunk, sizeof chunk)) != 0) {
-        if (check_length) {
+        if (digest) {
             if ((uint64_t)n > expected) fail("member length mismatch");
             expected -= n;
+            sha256_update(&hash, chunk, n);
         }
         for (long i = 0; i < n; ++i)
             if (!source_byte(chunk[i])) fail("invalid Gamma source byte");
         write_all(out, chunk, n);
     }
-    if (check_length && expected) fail("member length mismatch");
+    if (digest && expected) fail("member length mismatch");
+    if (digest && !sha256_matches(&hash, digest)) fail("member SHA-256 mismatch");
     close_file(fd);
 }
 
@@ -355,7 +363,7 @@ static void pack_delta(void) {
     if (compare(line(&text), "GammaSourceClosureV1") || !*text) fail("invalid Gamma manifest");
 
     int output = create(partial);
-    append_source(regular_file(dir, "delta_compiler.gamma"), output, 0, 0);
+    append_source(regular_file(dir, "delta_compiler.gamma"), output, 0, NULL);
     size_t count = 0;
     const char *previous = "";
     while (*text) {
@@ -366,11 +374,12 @@ static void pack_delta(void) {
         if (compare(previous, identity) >= 0) fail("member identities out of order");
         previous = identity;
         uint64_t length = decimal(field(&row));
-        check_hex(field(&row));
+        char *digest = field(&row);
+        check_hex(digest);
         for (size_t i = 0; i < count; ++i)
             if (!compare(paths[i], row)) fail("duplicate member path");
         paths[count++] = row;
-        append_source(member_file(members, row), output, length, 1);
+        append_source(member_file(members, row), output, length, digest);
     }
     close_file(members);
     close_file(dir);
