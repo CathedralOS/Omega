@@ -116,6 +116,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine equality_left_path(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.left].kind {
             OmegaExpressionKind::Path -> subject(row)
+            OmegaExpressionKind::Integer -> subject(row)
             _ -> return self.decode_unsigned_equality(source, state_index, row)
         }
     }
@@ -134,18 +135,61 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine subject(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.left].kind {
-            OmegaExpressionKind::Path -> place(row)
+            OmegaExpressionKind::Path -> path_left(row, self.parser.expressions[row.left])
             OmegaExpressionKind::Cast -> widened_index(row)
             OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
             OmegaExpressionKind::Integer -> literal_subject(row)
             _ -> unsupported()
         }
     }
+    machine path_left(row: OmegaBinaryExpressionSyntax, left_expr: OmegaExpressionSyntax) {
+        transition left_expr.path_kind {
+            OmegaPathExpressionKind::Name -> path_left_name(row, left_expr)
+            _ -> place(row)
+        }
+    }
+    machine path_left_name(row: OmegaBinaryExpressionSyntax, left_expr: OmegaExpressionSyntax) {
+        transition (left_expr.payload1 == 1) && (left_expr.payload2 == 0) && (left_expr.payload3 == 1) {
+            true -> path_left_const(row, self.parser.members[left_expr.payload0])
+            _ -> place(row)
+        }
+    }
+    machine path_left_const(row: OmegaBinaryExpressionSyntax, name: OmegaRelativeSpan) {
+        transition (self.value_cell(source, state_index, 0, name.start, name.end) < 0) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const) >= 0) {
+            true -> path_left_right(row)
+            _ -> place(row)
+        }
+    }
+    machine path_left_right(row: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Path -> flip_subject(row)
+            _ -> place(row)
+        }
+    }
     machine literal_subject(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.right].kind {
             OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
+            OmegaExpressionKind::Path -> flip_subject(row)
             _ -> unsupported()
         }
+    }
+    machine flip_subject(row: OmegaBinaryExpressionSyntax) {
+        let flipped: OmegaBinaryExpressionSyntax = row;
+        flipped.left = row.right;
+        flipped.right = row.left;
+        transition row.operator {
+            OmegaBinaryOperatorKind::Less -> flip_apply(flipped, OmegaBinaryOperatorKind::Greater)
+            OmegaBinaryOperatorKind::LessEqual -> flip_apply(flipped, OmegaBinaryOperatorKind::GreaterEqual)
+            OmegaBinaryOperatorKind::Greater -> flip_apply(flipped, OmegaBinaryOperatorKind::Less)
+            OmegaBinaryOperatorKind::GreaterEqual -> flip_apply(flipped, OmegaBinaryOperatorKind::LessEqual)
+            OmegaBinaryOperatorKind::Equal -> flip_apply(flipped, OmegaBinaryOperatorKind::Equal)
+            _ -> unsupported()
+        }
+    }
+    machine flip_apply(flipped: OmegaBinaryExpressionSyntax, op: OmegaBinaryOperatorKind) {
+        flipped.operator = op;
+        transition true { true -> place(flipped) }
     }
     // A lossless cast preserves an index's mathematical value. The right
     // endpoint here is specifically the u64 length of the named slice.
@@ -296,9 +340,11 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine projected_type(left: i32, right: i32, kind: OmegaEntryBoundKind, base: i32) {
-        transition (left >= 0) && (self.place_fields[right] >= 0) && (self.place_indirect[right] == 1) &&
+        transition (left >= 0) && (self.place_fields[right] >= 0) &&
             (base >= self.state_first_parameter(state_index)) && (base < self.state_first_parameter(state_index) + self.state_parameter_count(state_index)) &&
-            (self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096) &&
+            (((self.place_indirect[right] == 1) && (self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096)) ||
+             ((self.place_indirect[right] == 0) && (self.parameter_types[base] >= 100000) && (self.parameter_types[base] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(base)].is_mutable == 0))) &&
             (self.parameter_types[left] == self.place_types[right]) && (omega_unsigned_width(self.place_types[right]) > 0) {
             true -> retain_order(left, 0, base, self.place_offsets[right], self.place_fields[right], kind)
             _ -> unsupported()

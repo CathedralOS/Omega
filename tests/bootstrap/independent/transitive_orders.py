@@ -5007,6 +5007,191 @@ machine main() -> u8 { let _: u64 = bad(0u64); 0 }
     )
 
 
+def clamped_match_ceiling_flipped_entry_and_subrange_order_cases():
+    consts_src = b"public const CAP: u64 = 256u64;\n"
+
+    pos_src = rb"""
+use consts.omg as c;
+
+data Set [copy] {
+    items: [u64; 256];
+    len: u64;
+}
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine need_len_le(a: @[u32], b: @[u8]) -> u64
+    requires a.length <= b.length
+{
+    a.length
+}
+
+machine check_flipped_and_subrange(
+    buf: @[u32],
+    dst: @[u8],
+    x: u64,
+    tag: u64,
+    n: u64
+) -> u64
+    requires |c|::CAP <= buf.length && |c|::CAP <= dst.length && 10u64 <= x && x <= 100u64 && 42u64 == tag && n <= |c|::CAP
+{
+    let a: u64 = need_len_le(@buf[0u64..n], dst);
+    let b: u64 = x - 10u64;
+    match a <= 256u64 {
+        true -> a + b + (tag - 42u64),
+        _ -> 0u64
+    }
+}
+
+machine find_with_clamps(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 256u64 {
+        true -> s.len,
+        _ -> 256u64
+    };
+    let m: u64 = match s.len >= 256u64 {
+        true -> 256u64,
+        _ -> s.len
+    };
+    let k: u64 = match s.len < 256u64 {
+        true -> s.len,
+        _ -> 255u64
+    };
+    let v1: u64 = match pos < n && s.items[pos] == 10u64 {
+        true -> 20u64,
+        _ -> 0u64
+    };
+    let v2: u64 = match pos < m && s.items[pos] == 10u64 {
+        true -> 12u64,
+        _ -> 0u64
+    };
+    let v3: u64 = match s.items[k] == 5u64 {
+        true -> 5u64,
+        _ -> 0u64
+    };
+    v1 + v2 + v3
+}
+
+machine scan_span(span: Span, off: u64) -> u64
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> scan_span(span, off + 1u64),
+        _ -> off
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable s: Set;
+    s.len = 2u64;
+    s.items[0] = 10u64;
+    s.items[2] = 5u64;
+    let r1: u64 = find_with_clamps(@s, 0u64);
+    mutable buf: [u32; 256];
+    mutable dst: [u8; 256];
+    let r2: u64 = check_flipped_and_subrange(@buf[..], @dst[..], 12u64, 42u64, 3u64);
+    let sp: Span = Span { start: 1u64, count: 0u64 };
+    let r3: u64 = scan_span(sp, 0u64);
+    match r1 == 37u64 && r2 == 5u64 && r3 == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_fallback_too_large = rb"""
+data Set [copy] { items: [u64; 256]; len: u64; }
+machine bad(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 256u64 { true -> s.len, _ -> 257u64 };
+    match pos < n && s.items[pos] == 1u64 { true -> 1u64, _ -> 0u64 }
+}
+machine main() -> u8 { mutable s: Set; let _: u64 = bad(@s, 0u64); 0 }
+"""
+
+    neg_guard_too_large = rb"""
+data Set [copy] { items: [u64; 256]; len: u64; }
+machine bad(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 257u64 { true -> s.len, _ -> 256u64 };
+    match pos < n && s.items[pos] == 1u64 { true -> 1u64, _ -> 0u64 }
+}
+machine main() -> u8 { mutable s: Set; let _: u64 = bad(@s, 0u64); 0 }
+"""
+
+    neg_mutable_clamp = rb"""
+data Set [copy] { items: [u64; 256]; len: u64; }
+machine bad(s: @Set, pos: u64) -> u64 {
+    mutable n: u64 = match s.len <= 256u64 { true -> s.len, _ -> 256u64 };
+    match pos < n && s.items[pos] == 1u64 { true -> 1u64, _ -> 0u64 }
+}
+machine main() -> u8 { mutable s: Set; let _: u64 = bad(@s, 0u64); 0 }
+"""
+
+    neg_inclusive_index = rb"""
+data Set [copy] { items: [u64; 256]; len: u64; }
+machine bad(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 256u64 { true -> s.len, _ -> 256u64 };
+    match pos <= n && s.items[pos] == 1u64 { true -> 1u64, _ -> 0u64 }
+}
+machine main() -> u8 { mutable s: Set; let _: u64 = bad(@s, 0u64); 0 }
+"""
+
+    neg_flipped_short = rb"""
+use consts.omg as c;
+machine need_cap(buf: @[u32]) -> u64 requires |c|::CAP <= buf.length { buf.length }
+machine main() -> u8 { mutable b: [u32; 255]; let _: u64 = need_cap(@b[..]); 0 }
+"""
+
+    neg_subrange_too_long = rb"""
+machine need_len_le(a: @[u32], b: @[u8]) -> u64 requires a.length <= b.length { a.length }
+machine bad(buf: @[u32], dst: @[u8], n: u64) -> u64
+    requires 257u64 <= buf.length && 256u64 <= dst.length && n <= 257u64
+{
+    need_len_le(@buf[0u64..n], dst)
+}
+machine main() -> u8 { mutable b: [u32; 257]; mutable d: [u8; 256]; let _: u64 = bad(@b[..], @d[..], 257u64); 0 }
+"""
+
+    neg_by_value_field_oob = rb"""
+data Span [copy] { start: u64; count: u64; }
+machine scan(span: Span, off: u64) -> u64
+    requires off <= span.count
+    terminates?
+{
+    transition off <= span.count {
+        true -> scan(span, off + 1u64),
+        _ -> off
+    }
+}
+machine main() -> u8 terminates? { let s: Span = Span { start: 0u64, count: 0u64 }; let _: u64 = scan(s, 0u64); 0 }
+"""
+
+    return (
+        [
+            ("clamped-match-ceiling-flipped-entry-and-subrange-order",
+             encode([("app", 1)], [], [(0, pos_src), (0, consts_src)], 0, b"main", paths=["main.omg", "consts.omg"])[0], 42),
+        ],
+        [
+            ("clamped-match-fallback-too-large-refused",
+             encode([("app", 0)], [], [(0, neg_fallback_too_large)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("clamped-match-guard-too-large-refused",
+             encode([("app", 0)], [], [(0, neg_guard_too_large)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("clamped-match-mutable-local-refused",
+             encode([("app", 0)], [], [(0, neg_mutable_clamp)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("clamped-match-inclusive-index-refused",
+             encode([("app", 0)], [], [(0, neg_inclusive_index)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("flipped-const-slice-length-short-refused",
+             encode([("app", 1)], [], [(0, neg_flipped_short), (0, consts_src)], 0, b"main", paths=["main.omg", "consts.omg"])[0], 2),
+            ("subrange-length-exceeds-target-refused",
+             encode([("app", 0)], [], [(0, neg_subrange_too_long)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("by-value-record-field-order-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_by_value_field_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -5142,4 +5327,7 @@ if __name__ == "__main__":
     nm_mid_pos, nm_mid_neg = nested_match_arm_and_unsigned_midpoint_cases()
     programs.extend(nm_mid_pos)
     refusals.extend(nm_mid_neg)
+    cm_pos, cm_neg = clamped_match_ceiling_flipped_entry_and_subrange_order_cases()
+    programs.extend(cm_pos)
+    refusals.extend(cm_neg)
     run_cases(__doc__, programs, refusals)
