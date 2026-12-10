@@ -177,7 +177,9 @@ impl Record for String {
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         let length = input.sequence::<u8>()?;
-        String::from_utf8(input.take(length)?.to_vec()).map_err(|_| input.error("invalid UTF-8"))
+        let text =
+            std::str::from_utf8(input.take(length)?).map_err(|_| input.error("invalid UTF-8"))?;
+        Ok(text.to_owned())
     }
 }
 
@@ -263,13 +265,15 @@ impl Record for Arc<str> {
             return input.shared::<Self>(identity);
         }
         input.begin_shared(identity)?;
-        let value = String::read(input)?;
-        let layout = std::alloc::Layout::array::<u8>(value.len())
+        let length = input.sequence::<u8>()?;
+        let text =
+            std::str::from_utf8(input.take(length)?).map_err(|_| input.error("invalid UTF-8"))?;
+        let layout = std::alloc::Layout::array::<u8>(text.len())
             .ok()
             .and_then(crate::shared_allocation_bytes)
             .ok_or_else(|| input.error("shared text allocation layout overflow"))?;
         input.allocate(layout)?;
-        input.finish_shared(identity, Arc::<str>::from(value))
+        input.finish_shared(identity, Arc::<str>::from(text))
     }
 }
 
@@ -398,14 +402,23 @@ fn canonical_order<'value, K: Record + 'value>(
     keys: impl Iterator<Item = &'value K>,
     output: &RecordWriter,
 ) -> Result<Vec<usize>, RecordError> {
-    let mut encoded = Vec::new();
+    let (lower, _) = keys.size_hint();
+    let mut blob = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(lower);
+    let mut scratch = output.scratch();
     for key in keys {
-        let mut scratch = output.scratch();
+        scratch.reset_scratch();
         key.write(&mut scratch)?;
-        encoded.push(scratch.finish());
+        let start = blob.len();
+        blob.extend_from_slice(scratch.written_bytes());
+        spans.push((start, blob.len()));
     }
-    let mut order: Vec<usize> = (0..encoded.len()).collect();
-    order.sort_by(|left, right| encoded[*left].cmp(&encoded[*right]));
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by(|left, right| {
+        let (ls, le) = spans[*left];
+        let (rs, re) = spans[*right];
+        blob[ls..le].cmp(&blob[rs..re])
+    });
     Ok(order)
 }
 
@@ -480,26 +493,31 @@ impl Record for std::time::Duration {
     }
 }
 
+fn write_os_str(os_str: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(), RecordError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        0u8.write(output)?;
+        let bytes = os_str.as_bytes();
+        output.sequence(bytes.len())?;
+        output.extend(bytes)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        1u8.write(output)?;
+        os_str.encode_wide().collect::<Vec<_>>().write(output)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = os_str;
+        Err(output.error("host path encoding is unsupported"))
+    }
+}
+
 impl Record for std::ffi::OsString {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            0u8.write(output)?;
-            let bytes = self.as_os_str().as_bytes();
-            output.sequence(bytes.len())?;
-            output.extend(bytes)
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            1u8.write(output)?;
-            self.encode_wide().collect::<Vec<_>>().write(output)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            Err(output.error("host path encoding is unsupported"))
-        }
+        write_os_str(self.as_os_str(), output)
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         let tag = u8::read(input)?;
@@ -509,7 +527,10 @@ impl Record for std::ffi::OsString {
             if tag != 0 {
                 return Err(input.error("foreign host path encoding"));
             }
-            Vec::<u8>::read(input).map(Self::from_vec)
+            input.record(|input| {
+                let length = input.sequence::<u8>()?;
+                Ok(Self::from_vec(input.take(length)?.to_vec()))
+            })
         }
         #[cfg(windows)]
         {
@@ -529,7 +550,7 @@ impl Record for std::ffi::OsString {
 
 impl Record for std::path::PathBuf {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        self.as_os_str().to_os_string().write(output)
+        write_os_str(self.as_os_str(), output)
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         std::ffi::OsString::read(input).map(Self::from)
