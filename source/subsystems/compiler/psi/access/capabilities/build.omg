@@ -1,0 +1,8 @@
+use capabilities_test.omg as captest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_access_capabilities" };
+    _ = builder.tests.group::<|captest|::PsiAccessCapabilitiesTests::run>();
+}

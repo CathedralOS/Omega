@@ -1,0 +1,168 @@
+// Port of `source-rust/subsystems/compiler/psi/access/capabilities.rs`.
+
+public data StructuralMultiplicity [copy] {
+    case Unrestricted;
+    case Affine;
+    case Linear;
+}
+
+public data StructuralAccess [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public machine access_eq(
+    a: StructuralAccess,
+    b: StructuralAccess
+) -> bool {
+    transition a {
+        StructuralAccess::Owned -> {
+            transition b {
+                StructuralAccess::Owned -> true,
+                _ -> false
+            }
+        },
+        StructuralAccess::SharedBorrow -> {
+            transition b {
+                StructuralAccess::SharedBorrow -> true,
+                _ -> false
+            }
+        },
+        StructuralAccess::MutableBorrow -> {
+            transition b {
+                StructuralAccess::MutableBorrow -> true,
+                _ -> false
+            }
+        },
+        StructuralAccess::WriteOnlyBorrow -> {
+            transition b {
+                StructuralAccess::WriteOnlyBorrow -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine multiplicity_eq(
+    a: StructuralMultiplicity,
+    b: StructuralMultiplicity
+) -> bool {
+    transition a {
+        StructuralMultiplicity::Unrestricted -> {
+            transition b {
+                StructuralMultiplicity::Unrestricted -> true,
+                _ -> false
+            }
+        },
+        StructuralMultiplicity::Affine -> {
+            transition b {
+                StructuralMultiplicity::Affine -> true,
+                _ -> false
+            }
+        },
+        StructuralMultiplicity::Linear -> {
+            transition b {
+                StructuralMultiplicity::Linear -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine is_reading_borrow(
+    access: StructuralAccess
+) -> bool {
+    transition access {
+        StructuralAccess::SharedBorrow -> true,
+        StructuralAccess::MutableBorrow -> true,
+        _ -> false
+    }
+}
+
+public machine is_exclusive_borrow(
+    access: StructuralAccess
+) -> bool {
+    transition access {
+        StructuralAccess::MutableBorrow -> true,
+        StructuralAccess::WriteOnlyBorrow -> true,
+        _ -> false
+    }
+}
+
+public machine is_borrowed_access(
+    access: StructuralAccess
+) -> bool {
+    is_reading_borrow(access)
+}
+
+public machine is_mutating_access(
+    access: StructuralAccess
+) -> bool {
+    transition access {
+        StructuralAccess::MutableBorrow -> true,
+        StructuralAccess::Owned -> true,
+        _ -> false
+    }
+}
+
+public machine is_nonlinear_multiplicity(
+    multiplicity: StructuralMultiplicity
+) -> bool {
+    transition multiplicity {
+        StructuralMultiplicity::Affine -> true,
+        StructuralMultiplicity::Unrestricted -> true,
+        StructuralMultiplicity::Linear -> false
+    }
+}
+
+// Compares access modes without establishing custody, lifetime, or storage validity.
+public machine structural_access_covers(
+    available: StructuralAccess,
+    requested: StructuralAccess
+) -> bool {
+    transition available {
+        StructuralAccess::Owned -> true,
+        StructuralAccess::SharedBorrow -> {
+            transition requested {
+                StructuralAccess::SharedBorrow -> true,
+                _ -> false
+            }
+        },
+        StructuralAccess::MutableBorrow -> {
+            transition requested {
+                StructuralAccess::Owned -> false,
+                _ -> true
+            }
+        },
+        StructuralAccess::WriteOnlyBorrow -> {
+            transition requested {
+                StructuralAccess::WriteOnlyBorrow -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Forms a loan without transferring ownership of the granted storage.
+public machine access_admits(
+    requested: StructuralAccess,
+    granted: StructuralAccess
+) -> bool {
+    transition requested {
+        StructuralAccess::Owned -> false,
+        _ -> structural_access_covers(granted, requested)
+    }
+}
+
+// Attenuates a referent's loan; owning its reference carrier grants no referent ownership.
+public machine access_admits_referent(
+    requested: StructuralAccess,
+    referent: StructuralAccess
+) -> bool {
+    transition referent {
+        StructuralAccess::Owned -> false,
+        _ -> access_admits(requested, referent)
+    }
+}

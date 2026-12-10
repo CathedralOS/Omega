@@ -52,27 +52,29 @@ macro_rules! nonlinear_multiplicity_pair_pattern {
 
 impl StructuralAccess {
     /// Forms a loan without transferring ownership of the granted storage.
-    pub fn admits(self, granted: StructuralAccess) -> bool {
-        self != Self::Owned && structural_access_covers(granted, self)
+    pub const fn admits(self, granted: StructuralAccess) -> bool {
+        !matches!(self, Self::Owned) && structural_access_covers(granted, self)
     }
 
     /// Attenuates a referent's loan; owning its reference carrier grants no referent ownership.
-    pub fn admits_referent(self, referent: StructuralAccess) -> bool {
-        referent != Self::Owned && self.admits(referent)
+    pub const fn admits_referent(self, referent: StructuralAccess) -> bool {
+        !matches!(referent, Self::Owned) && self.admits(referent)
     }
 }
 
 /// Compares access modes without establishing custody, lifetime, or storage validity.
 /// Callers must separately check those obligations and whether the requested operation
 /// reads contents, mutates storage, or transfers ownership.
-pub fn structural_access_covers(available: StructuralAccess, requested: StructuralAccess) -> bool {
-    available == requested
-        || available == StructuralAccess::Owned
-        || available == StructuralAccess::MutableBorrow
-            && matches!(
-                requested,
-                StructuralAccess::SharedBorrow | StructuralAccess::WriteOnlyBorrow
-            )
+pub const fn structural_access_covers(
+    available: StructuralAccess,
+    requested: StructuralAccess,
+) -> bool {
+    match available {
+        StructuralAccess::Owned => true,
+        StructuralAccess::SharedBorrow => matches!(requested, StructuralAccess::SharedBorrow),
+        StructuralAccess::MutableBorrow => !matches!(requested, StructuralAccess::Owned),
+        StructuralAccess::WriteOnlyBorrow => matches!(requested, StructuralAccess::WriteOnlyBorrow),
+    }
 }
 
 #[cfg(test)]

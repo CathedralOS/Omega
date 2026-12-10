@@ -30,7 +30,7 @@ pub struct OwnedCleanupInvocation {
 }
 
 impl OwnedCleanupInvocation {
-    pub fn module_invocation(&self) -> crate::ModuleInvocationInputs<'_> {
+    pub const fn module_invocation(&self) -> crate::ModuleInvocationInputs<'_> {
         crate::ModuleInvocationInputs {
             callee: self.cleanup_machine,
             required_contract: None,
@@ -38,9 +38,9 @@ impl OwnedCleanupInvocation {
             erased_arguments: &[],
             erased_proof_arguments: &[],
             structural_arguments: std::slice::from_ref(&self.subject),
-            claim_transfers: &self.claim_transfers,
+            claim_transfers: self.claim_transfers.as_slice(),
             completion_receipts: &[],
-            requirement_obligations: &self.requirement_obligations,
+            requirement_obligations: self.requirement_obligations.as_slice(),
             crash_continuations: &[],
         }
     }
@@ -55,22 +55,22 @@ pub enum TerminalAffineCleanupAction {
 }
 
 impl TerminalAffineCleanupAction {
-    pub fn path(&self) -> &[StructuralPathSegment] {
+    pub const fn path(&self) -> &[StructuralPathSegment] {
         match self {
             Self::DiscardRoot(_) | Self::RetireHome(_) => &[],
-            Self::DiscardResidual(discard) => &discard.path,
-            Self::InvokeOwned(cleanup) => &cleanup.subject.path,
+            Self::DiscardResidual(discard) => discard.path.as_slice(),
+            Self::InvokeOwned(cleanup) => cleanup.subject.path.as_slice(),
         }
     }
 
-    pub fn invoked_machine(&self) -> Option<MachineId> {
+    pub const fn invoked_machine(&self) -> Option<MachineId> {
         match self {
             Self::InvokeOwned(cleanup) => Some(cleanup.cleanup_machine),
             _ => None,
         }
     }
 
-    pub fn place(&self) -> PlaceId {
+    pub const fn place(&self) -> PlaceId {
         match self {
             Self::DiscardRoot(place) | Self::RetireHome(place) => *place,
             Self::DiscardResidual(discard) => discard.place,
