@@ -1,0 +1,290 @@
+// PE32+ DOS stub, COFF header, 240-byte optional header (with 16 data
+// directories), and 40-byte section headers.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/headers.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const DOS_HEADER_SIZE: u64 = 128u64;
+public const COFF_HEADER_SIZE: u64 = 20u64;
+public const OPTIONAL_HEADER_SIZE: u64 = 240u64;
+public const SECTION_HEADER_SIZE: u64 = 40u64;
+public const IMAGE_BASE: u64 = 5368709120u64; // 0x1_4000_0000
+public const SECTION_ALIGNMENT: u64 = 4096u64; // 0x1000
+public const FILE_ALIGNMENT: u64 = 512u64; // 0x200
+public const TEXT_RVA: u32 = 4096u32; // 0x1000
+
+public const PE_ISA_X86_64: u8 = 0u8;
+public const PE_ISA_AARCH64: u8 = 1u8;
+
+public const IMAGE_FILE_MACHINE_AMD64: u16 = 34404u16; // 0x8664
+public const IMAGE_FILE_MACHINE_ARM64: u16 = 43620u16; // 0xaa64
+
+public const PE32_PLUS_MAGIC: u16 = 523u16; // 0x020b
+public const DLL_CHAR_DYNAMIC_BASE: u16 = 64u16; // 0x0040
+public const DLL_CHAR_NX_COMPAT: u16 = 256u16; // 0x0100
+
+public const FILE_CHAR_EXECUTABLE: u16 = 34u16; // 0x0022
+public const FILE_CHAR_DLL: u16 = 8226u16; // 0x2022
+
+public const SEC_CHAR_TEXT: u32 = 1610612768u32; // 0x6000_0020
+public const SEC_CHAR_RDATA: u32 = 1073741888u32; // 0x4000_0040
+public const SEC_CHAR_DATA: u32 = 3221225536u32; // 0xc000_0040
+public const SEC_CHAR_RELOC: u32 = 1107296320u32; // 0x4200_0040
+public const SEC_CHAR_BSS: u32 = 3221225600u32; // 0xc000_0080
+
+public data PeHeaderInput [copy] {
+    isa: u8;
+    section_count: u16;
+    entry_rva: u32;
+    size_of_code: u32;
+    size_of_initialized_data: u32;
+    size_of_image: u32;
+    size_of_headers: u32;
+    import_directory_rva: u32;
+    import_directory_size: u32;
+    iat_rva: u32;
+    iat_size: u32;
+    reloc_directory_rva: u32;
+    reloc_directory_size: u32;
+    has_reloc: bool;
+    subsystem: u16;
+    file_characteristics: u16;
+    stack_reserve: u64;
+    export_directory_rva: u32;
+    export_directory_size: u32;
+    exception_directory_rva: u32;
+    exception_directory_size: u32;
+}
+
+public machine pe_isa_machine(
+    isa: u8
+) -> u16 {
+    match isa == PE_ISA_AARCH64 {
+        true -> IMAGE_FILE_MACHINE_ARM64,
+        _ -> IMAGE_FILE_MACHINE_AMD64
+    }
+}
+
+public machine pe_dll_characteristics(
+    isa: u8,
+    has_reloc: bool
+) -> u16 {
+    let dynamic_base: bool = has_reloc || isa == PE_ISA_AARCH64;
+    match dynamic_base {
+        true -> DLL_CHAR_NX_COMPAT | DLL_CHAR_DYNAMIC_BASE,
+        _ -> DLL_CHAR_NX_COMPAT
+    }
+}
+
+machine write_zeros(
+    buf: @mutable [u8],
+    pos: u64,
+    remaining: u64
+) -> |cb|::WriteResult
+    terminates?
+{
+    transition remaining == 0u64 {
+        true -> |cb|::WriteResult { ok: true, next_pos: pos },
+        _ -> {
+            let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, 0u8);
+            transition r.ok {
+                false -> r,
+                _ -> write_zeros(buf, r.next_pos, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `write_dos_header` (exact 128-byte DOS stub).
+public machine write_dos_header(
+    buf: @mutable [u8],
+    pos: u64
+) -> |cb|::WriteResult
+    terminates?
+{
+    let mz: [u8; 2] = [77u8, 90u8];
+    let r0: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @mz[..]);
+    transition r0.ok {
+        false -> r0,
+        _ -> {
+            let r1: |cb|::WriteResult = write_zeros(buf, r0.next_pos, 58u64);
+            transition r1.ok {
+                false -> r1,
+                _ -> {
+                    let r2: |cb|::WriteResult = |cb|::write_u32(buf, r1.next_pos, DOS_HEADER_SIZE as u32);
+                    transition r2.ok {
+                        false -> r2,
+                        _ -> write_zeros(buf, r2.next_pos, 64u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `write_pe_headers` (exact 264-byte PE signature + COFF + PE32+ optional header).
+public machine write_pe_headers(
+    buf: @mutable [u8],
+    pos: u64,
+    input: PeHeaderInput
+) -> |cb|::WriteResult
+    terminates?
+{
+    let total: u64 = 264u64;
+    transition pos > 18446744073709551351u64 {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            transition pos > buf.length {
+                true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                _ -> {
+                    transition buf.length - pos < total {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                        _ -> {
+                            let rz: |cb|::WriteResult = write_zeros(buf, pos, total);
+                            transition rz.ok {
+                                false -> rz,
+                                _ -> write_fields(buf, pos, input, rz.next_pos)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_fields(
+        buf: @mutable [u8],
+        pos: u64,
+        input: PeHeaderInput,
+        end_pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= 18446744073709551351u64
+        terminates?
+    {
+        let sig: [u8; 4] = [80u8, 69u8, 0u8, 0u8];
+        let _sig: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @sig[..]);
+        // COFF header (+4..+24)
+        let _m: |cb|::WriteResult = |cb|::write_u16(buf, pos + 4u64, pe_isa_machine(input.isa));
+        let _sc: |cb|::WriteResult = |cb|::write_u16(buf, pos + 6u64, input.section_count);
+        let _oh: |cb|::WriteResult = |cb|::write_u16(buf, pos + 20u64, OPTIONAL_HEADER_SIZE as u16);
+        let _fc: |cb|::WriteResult = |cb|::write_u16(buf, pos + 22u64, input.file_characteristics);
+        // Optional header (+24..+136)
+        let opt: u64 = pos + 24u64;
+        let _mg: |cb|::WriteResult = |cb|::write_u16(buf, opt, PE32_PLUS_MAGIC);
+        let _soc: |cb|::WriteResult = |cb|::write_u32(buf, opt + 4u64, input.size_of_code);
+        let _soi: |cb|::WriteResult = |cb|::write_u32(buf, opt + 8u64, input.size_of_initialized_data);
+        let _ent: |cb|::WriteResult = |cb|::write_u32(buf, opt + 16u64, input.entry_rva);
+        let _boc: |cb|::WriteResult = |cb|::write_u32(buf, opt + 20u64, TEXT_RVA);
+        let _ib: |cb|::WriteResult = |cb|::write_u64(buf, opt + 24u64, IMAGE_BASE);
+        let _sa: |cb|::WriteResult = |cb|::write_u32(buf, opt + 32u64, SECTION_ALIGNMENT as u32);
+        let _fa: |cb|::WriteResult = |cb|::write_u32(buf, opt + 36u64, FILE_ALIGNMENT as u32);
+        let _osv: |cb|::WriteResult = |cb|::write_u16(buf, opt + 40u64, 6u16);
+        let _ssv: |cb|::WriteResult = |cb|::write_u16(buf, opt + 48u64, 6u16);
+        let _img: |cb|::WriteResult = |cb|::write_u32(buf, opt + 56u64, input.size_of_image);
+        let _hdr: |cb|::WriteResult = |cb|::write_u32(buf, opt + 60u64, input.size_of_headers);
+        let _sub: |cb|::WriteResult = |cb|::write_u16(buf, opt + 68u64, input.subsystem);
+        let _dll: |cb|::WriteResult = |cb|::write_u16(buf, opt + 70u64, pe_dll_characteristics(input.isa, input.has_reloc));
+        let _sr: |cb|::WriteResult = |cb|::write_u64(buf, opt + 72u64, input.stack_reserve);
+        let _scmt: |cb|::WriteResult = |cb|::write_u64(buf, opt + 80u64, 4096u64);
+        let _hr: |cb|::WriteResult = |cb|::write_u64(buf, opt + 88u64, 1048576u64);
+        let _hcmt: |cb|::WriteResult = |cb|::write_u64(buf, opt + 96u64, 4096u64);
+        let _ndd: |cb|::WriteResult = |cb|::write_u32(buf, opt + 108u64, 16u32);
+        // Data directories (16 * 8 = 128 bytes at opt + 112)
+        let dd: u64 = opt + 112u64;
+        let _d0a: |cb|::WriteResult = |cb|::write_u32(buf, dd, input.export_directory_rva);
+        let _d0b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 4u64, input.export_directory_size);
+        let _d1a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 8u64, input.import_directory_rva);
+        let _d1b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 12u64, input.import_directory_size);
+        let _d3a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 24u64, input.exception_directory_rva);
+        let _d3b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 28u64, input.exception_directory_size);
+        let _d5a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 40u64, input.reloc_directory_rva);
+        let _d5b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 44u64, input.reloc_directory_size);
+        let _d12a: |cb|::WriteResult = |cb|::write_u32(buf, dd + 96u64, input.iat_rva);
+        let _d12b: |cb|::WriteResult = |cb|::write_u32(buf, dd + 100u64, input.iat_size);
+        |cb|::WriteResult { ok: true, next_pos: end_pos }
+    }
+}
+
+// Mirrors `write_section_header` (exact 40-byte section header).
+public machine write_section_header(
+    buf: @mutable [u8],
+    pos: u64,
+    name: @[u8],
+    virtual_size: u32,
+    virtual_address: u32,
+    raw_size: u32,
+    raw_pointer: u32,
+    characteristics: u32
+) -> |cb|::WriteResult
+    terminates?
+{
+    transition pos > 18446744073709551575u64 {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            transition pos > buf.length {
+                true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                _ -> {
+                    transition buf.length - pos < SECTION_HEADER_SIZE {
+                        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                        _ -> {
+                            let rz: |cb|::WriteResult = write_zeros(buf, pos, SECTION_HEADER_SIZE);
+                            transition rz.ok {
+                                false -> rz,
+                                _ -> write_sec_fields(buf, pos, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, rz.next_pos)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_sec_fields(
+        buf: @mutable [u8],
+        pos: u64,
+        name: @[u8],
+        virtual_size: u32,
+        virtual_address: u32,
+        raw_size: u32,
+        raw_pointer: u32,
+        characteristics: u32,
+        end_pos: u64
+    ) -> |cb|::WriteResult
+        requires pos <= 18446744073709551575u64
+        terminates?
+    {
+        let copy_len: u64 = match name.length < 8u64 {
+            true -> name.length,
+            _ -> 8u64
+        };
+        let _cn: |cb|::WriteResult = copy_prefix(buf, pos, name, 0u64, copy_len);
+        let _vs: |cb|::WriteResult = |cb|::write_u32(buf, pos + 8u64, virtual_size);
+        let _va: |cb|::WriteResult = |cb|::write_u32(buf, pos + 12u64, virtual_address);
+        let _rs: |cb|::WriteResult = |cb|::write_u32(buf, pos + 16u64, raw_size);
+        let _rp: |cb|::WriteResult = |cb|::write_u32(buf, pos + 20u64, raw_pointer);
+        let _ch: |cb|::WriteResult = |cb|::write_u32(buf, pos + 36u64, characteristics);
+        |cb|::WriteResult { ok: true, next_pos: end_pos }
+    }
+
+    machine copy_prefix(
+        buf: @mutable [u8],
+        pos: u64,
+        name: @[u8],
+        i: u64,
+        len: u64
+    ) -> |cb|::WriteResult
+        requires i <= len && len <= name.length
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, name[i]);
+                transition r.ok {
+                    false -> r,
+                    _ -> copy_prefix(buf, r.next_pos, name, i + 1u64, len)
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}

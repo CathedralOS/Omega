@@ -32,7 +32,7 @@ pub(crate) fn build_base_relocations(
     }
     rvas.sort_unstable();
 
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(rvas.len() * 2 + 8);
     let mut index = 0;
     while index < rvas.len() {
         let page = rvas[index] & !0xFFF;
@@ -41,18 +41,17 @@ pub(crate) fn build_base_relocations(
             index += 1;
         }
         let entries = &rvas[block_start..index];
-        let mut entry_words: Vec<u16> = entries
-            .iter()
-            .map(|rva| (REL_BASED_DIR64 << 12) | (rva & 0xFFF) as u16)
-            .collect();
-        if entry_words.len() % 2 == 1 {
-            entry_words.push(REL_BASED_ABSOLUTE << 12);
+        let pad = entries.len() & 1;
+        let block_size = 8 + (entries.len() + pad) * 2;
+        bytes.reserve(block_size);
+        bytes.extend_from_slice(&page.to_le_bytes());
+        bytes.extend_from_slice(&(block_size as u32).to_le_bytes());
+        for &rva in entries {
+            let word = (REL_BASED_DIR64 << 12) | (rva & 0xFFF) as u16;
+            bytes.extend_from_slice(&word.to_le_bytes());
         }
-        let block_size = 8 + entry_words.len() * 2;
-        bytes.extend(page.to_le_bytes());
-        bytes.extend((block_size as u32).to_le_bytes());
-        for word in entry_words {
-            bytes.extend(word.to_le_bytes());
+        if pad == 1 {
+            bytes.extend_from_slice(&(REL_BASED_ABSOLUTE << 12).to_le_bytes());
         }
     }
 

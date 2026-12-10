@@ -1,0 +1,167 @@
+use {wire}/codec_bytes.omg as cb;
+use headers.omg as hdr;
+use sections.omg as sec;
+
+public trait ImagePeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine read_u16_le(
+    buf: @[u8],
+    pos: u64
+) -> u16
+    requires pos <= 18446744073709551613u64 && pos + 1u64 < buf.length
+{
+    |cb|::u16_from_le_bytes(buf[pos], buf[pos + 1u64])
+}
+
+machine read_u32_le(
+    buf: @[u8],
+    pos: u64
+) -> u32
+    requires pos <= 18446744073709551611u64 && pos + 3u64 < buf.length
+{
+    |cb|::u32_from_le_bytes(buf[pos], buf[pos + 1u64], buf[pos + 2u64], buf[pos + 3u64])
+}
+
+public machine test_pe_headers_and_dll_characteristics()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    // DLL characteristics: NX_COMPAT always set; DYNAMIC_BASE when has_reloc OR AArch64.
+    require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_X86_64, false) == 256u16);
+    require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_X86_64, true) == 320u16);
+    require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_AARCH64, false) == 320u16);
+
+    // Emit DOS header (128) + PE/COFF/Optional header (264) + 1 section header (40) = 432 bytes.
+    mutable buf: [u8; 512];
+    let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(@mutable buf[..], 0u64);
+    require_true(r_dos.ok && r_dos.next_pos == 128u64);
+    require_true(buf[0u64] == 77u8 && buf[1u64] == 90u8);
+    require_true(read_u32_le(@buf[..], 60u64) == 128u32);
+
+    let input: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
+        isa: |hdr|::PE_ISA_AARCH64,
+        section_count: 3u16,
+        entry_rva: 4112u32,
+        size_of_code: 512u32,
+        size_of_initialized_data: 1024u32,
+        size_of_image: 16384u32,
+        size_of_headers: 512u32,
+        import_directory_rva: 8192u32,
+        import_directory_size: 40u32,
+        iat_rva: 8256u32,
+        iat_size: 16u32,
+        reloc_directory_rva: 12288u32,
+        reloc_directory_size: 12u32,
+        has_reloc: false,
+        subsystem: 3u16,
+        file_characteristics: |hdr|::FILE_CHAR_EXECUTABLE,
+        stack_reserve: 1048576u64,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 8320u32,
+        exception_directory_size: 24u32
+    };
+    let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(@mutable buf[..], r_dos.next_pos, input);
+    require_true(r_pe.ok && r_pe.next_pos == 392u64);
+    // Check "PE\0\0", machine ARM64 (0xaa64), PE32+ magic (0x20b), DLL chars (0x0140), and data directories.
+    require_true(buf[128u64] == 80u8 && buf[129u64] == 69u8 && buf[130u64] == 0u8 && buf[131u64] == 0u8);
+    require_true(read_u16_le(@buf[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_ARM64);
+    require_true(read_u16_le(@buf[..], 134u64) == 3u16);
+    require_true(read_u16_le(@buf[..], 152u64) == |hdr|::PE32_PLUS_MAGIC);
+    require_true(read_u32_le(@buf[..], 168u64) == 4112u32); // entry_rva
+    require_true(read_u16_le(@buf[..], 222u64) == 320u16); // NX_COMPAT | DYNAMIC_BASE
+    // Data directories start at 152 + 112 = 264.
+    require_true(read_u32_le(@buf[..], 272u64) == 8192u32 && read_u32_le(@buf[..], 276u64) == 40u32); // import
+    require_true(read_u32_le(@buf[..], 288u64) == 8320u32 && read_u32_le(@buf[..], 292u64) == 24u32); // exception
+    require_true(read_u32_le(@buf[..], 304u64) == 12288u32 && read_u32_le(@buf[..], 308u64) == 12u32); // reloc
+    require_true(read_u32_le(@buf[..], 360u64) == 8256u32 && read_u32_le(@buf[..], 364u64) == 16u32); // IAT
+
+    let text_name: [u8; 5] = [46u8, 116u8, 101u8, 120u8, 116u8]; // ".text"
+    let r_sec: |cb|::WriteResult = |hdr|::write_section_header(
+        @mutable buf[..],
+        r_pe.next_pos,
+        @text_name[..],
+        64u32,
+        |hdr|::TEXT_RVA,
+        512u32,
+        512u32,
+        |hdr|::SEC_CHAR_TEXT
+    );
+    require_true(r_sec.ok && r_sec.next_pos == 432u64);
+    require_true(buf[392u64] == 46u8 && buf[396u64] == 116u8 && buf[397u64] == 0u8);
+    require_true(read_u32_le(@buf[..], 400u64) == 64u32);
+    require_true(read_u32_le(@buf[..], 404u64) == 4096u32);
+    require_true(read_u32_le(@buf[..], 428u64) == |hdr|::SEC_CHAR_TEXT);
+}
+
+public machine test_pe_section_layout_and_base_relocations()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Plan sections with .text (100B), .rdata (600B), .data (16B), .reloc (28B), .bss (8192B).
+    let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(100u64, 600u64, 16u64, 28u64, 8192u64);
+    require_true(plan.ok);
+    require_true(plan.section_count == 5u64);
+    require_true(plan.headers_size == 1024u64); // 128 + 4 + 20 + 240 + 5*40 = 592 -> aligned to 0x200 = 1024
+    require_true(plan.rdata_rva == 8192u32); // 0x2000
+    require_true(plan.data_rva == 12288u32); // 0x3000
+    require_true(plan.reloc_rva == 16384u32); // 0x4000
+    require_true(plan.bss_rva == 20480u32); // 0x5000
+    require_true(plan.size_of_image == 28672u32); // 0x7000
+    require_true(plan.text_raw == 1024u64 && plan.text_raw_size == 512u64);
+    require_true(plan.rdata_raw == 1536u64 && plan.rdata_raw_size == 1024u64);
+    require_true(plan.data_raw == 2560u64 && plan.data_raw_size == 512u64);
+    require_true(plan.reloc_raw == 3072u64 && plan.reloc_raw_size == 512u64);
+
+    let layout: |sec|::FinalImageLayout = |sec|::final_image_layout(plan);
+    require_true(layout.text_address == |hdr|::IMAGE_BASE + 4096u64);
+    require_true(layout.data_address == |hdr|::IMAGE_BASE + 12288u64);
+    require_true(layout.bss_address == |hdr|::IMAGE_BASE + 20480u64);
+
+    // 32-bit RVA overflow is cleanly rejected.
+    let overflow: |sec|::OptU32 = |sec|::next_section_rva(4294963200u32, 4097u64);
+    require_true(!overflow.some);
+
+    // Base relocations across 2 pages: page 0x1000 has 1 entry (padded to 2 -> 12B),
+    // page 0x3000 has 2 entries (even -> 12B); total = 24B. Supplied unsorted.
+    mutable rvas: [u32; 3] = [12320u32, 4112u32, 12296u32]; // 0x3020, 0x1010, 0x3008
+    mutable reloc_buf: [u8; 64];
+    let res: |sec|::RelocEmitResult = |sec|::build_base_relocations(@mutable rvas[..], 3u64, @mutable reloc_buf[..]);
+    require_true(res.ok && res.written == 24u64);
+    // Block 0: page = 0x1000, size = 12, entries = [0xA010, 0x0000]
+    require_true(read_u32_le(@reloc_buf[..], 0u64) == 4096u32);
+    require_true(read_u32_le(@reloc_buf[..], 4u64) == 12u32);
+    require_true(read_u16_le(@reloc_buf[..], 8u64) == 40976u16); // (10 << 12) | 0x10
+    require_true(read_u16_le(@reloc_buf[..], 10u64) == 0u16);
+    // Block 1: page = 0x3000, size = 12, entries = [0xA008, 0xA020]
+    require_true(read_u32_le(@reloc_buf[..], 12u64) == 12288u32);
+    require_true(read_u32_le(@reloc_buf[..], 16u64) == 12u32);
+    require_true(read_u16_le(@reloc_buf[..], 20u64) == 40968u16); // (10 << 12) | 0x08
+    require_true(read_u16_le(@reloc_buf[..], 22u64) == 40992u16); // (10 << 12) | 0x20
+}
