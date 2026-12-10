@@ -1,6 +1,7 @@
 // Unit tests for `source/subsystems/compiler/foundation/semantic-records/`.
 
 use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
 use semantic-records/authority.omg as auth;
 use semantic-records/boundary.omg as bnd;
 use semantic-records/declaration_contracts.omg as dc;
@@ -13,6 +14,8 @@ use semantic-records/identity.omg as id;
 use semantic-records/scalars.omg as sc;
 use semantic-records/content.omg as cnt;
 use semantic-records/float_meaning_clauses.omg as fm;
+use semantic-records/proof_terms.omg as pt;
+use semantic-records/clause_identity.omg as ci;
 use numerics/integer_carrier.omg as ic;
 
 public data SemanticRecordsTestBufs {
@@ -22,6 +25,7 @@ public data SemanticRecordsTestBufs {
     fm_src: |fm|::FloatMeaningClause;
     fm_dst: |fm|::FloatMeaningClause;
     fm_scratch: |fm|::FloatMeaningScratch;
+    dde: |dde|::DomainDigestEncoder;
 }
 
 public trait SemanticRecordsTests {
@@ -600,4 +604,255 @@ public machine test_float_meaning_clauses_validation_and_substitution(
     bufs.fm_src.len = 4u64;
     bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY32;
     require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
+}
+
+public machine test_proof_terms_and_clause_identity(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. ProofTerm leaf fast path, canonical ranks, and node validation across all 8 variants.
+    require_true(|pt|::proof_term_rank(|pt|::PROOF_TERM_MATHEMATICAL) == 0u8);
+    require_true(|pt|::proof_term_rank(|pt|::PROOF_TERM_PROJECTION) == 7u8);
+    require_true(|pt|::proof_term_rank(9u8) == 255u8);
+
+    let leaf_scalar: |pt|::ProofTermNode = |pt|::ProofTermNode {
+        kind: |pt|::PROOF_TERM_SCALAR,
+        type_id_len: 0u64,
+        has_case_id: false,
+        case_id_len: 0u64,
+        evidence_len: 0u64,
+        arg_count: 0u64,
+        child_count: 0u64,
+        any_empty_field_or_arg_type: false,
+        scalar_valid: true,
+        position: 0u32,
+        formal_scope: |pt|::FORMAL_SCOPE_INVOCATION
+    };
+    let nested_rec: |pt|::ProofTermNode = |pt|::ProofTermNode {
+        kind: |pt|::PROOF_TERM_CONSTRUCTION,
+        type_id_len: 4u64,
+        has_case_id: true,
+        case_id_len: 3u64,
+        evidence_len: 0u64,
+        arg_count: 0u64,
+        child_count: 1u64,
+        any_empty_field_or_arg_type: false,
+        scalar_valid: true,
+        position: 0u32,
+        formal_scope: |pt|::FORMAL_SCOPE_INVOCATION
+    };
+    let bad_case: |pt|::ProofTermNode = |pt|::ProofTermNode {
+        kind: |pt|::PROOF_TERM_CONSTRUCTION,
+        type_id_len: 4u64,
+        has_case_id: true,
+        case_id_len: 0u64,
+        evidence_len: 0u64,
+        arg_count: 0u64,
+        child_count: 0u64,
+        any_empty_field_or_arg_type: false,
+        scalar_valid: true,
+        position: 0u32,
+        formal_scope: |pt|::FORMAL_SCOPE_INVOCATION
+    };
+    let bad_proj: |pt|::ProofTermNode = |pt|::ProofTermNode {
+        kind: |pt|::PROOF_TERM_PROJECTION,
+        type_id_len: 3u64,
+        has_case_id: false,
+        case_id_len: 0u64,
+        evidence_len: 0u64,
+        arg_count: 0u64,
+        child_count: 0u64,
+        any_empty_field_or_arg_type: false,
+        scalar_valid: true,
+        position: 0u32,
+        formal_scope: |pt|::FORMAL_SCOPE_BLOCK
+    };
+    require_true(!|pt|::proof_term_has_nested_terms(leaf_scalar));
+    require_true(|pt|::proof_term_has_nested_terms(nested_rec));
+    require_true(|pt|::validate_proof_term_node(leaf_scalar) == |pt|::PROOF_OK);
+    require_true(|pt|::validate_proof_term_node(nested_rec) == |pt|::PROOF_OK);
+    require_true(|pt|::validate_proof_term_node(bad_case) == |pt|::PROOF_ERR_EMPTY_CASE_IDENTITY);
+    require_true(|pt|::validate_proof_term_node(bad_proj) == |pt|::PROOF_ERR_EMPTY_TYPE_IDENTITY);
+
+    let ok_tree: [|pt|::ProofTermNode; 2] = [nested_rec, leaf_scalar];
+    let bad_tree: [|pt|::ProofTermNode; 2] = [nested_rec, bad_case];
+    require_true(|pt|::validate_proof_term_nodes(@ok_tree[..], 2u64) == |pt|::PROOF_OK);
+    require_true(|pt|::validate_proof_term_nodes(@bad_tree[..], 2u64) == |pt|::PROOF_ERR_EMPTY_CASE_IDENTITY);
+
+    // 2. ClauseDeclaration::selected domain SHA-256 commitment determinism and sensitivity.
+    let sup: [u8; 4] = "Impl";
+    let req: [u8; 3] = "add";
+    let real_a: [u8; 5] = "add_a";
+    let real_b: [u8; 5] = "add_b";
+    let d1: [u8; 32] = |ci|::clause_declaration_selected_digest(@mutable bufs.dde, @sup[..], @req[..], @real_a[..]);
+    let d2: [u8; 32] = |ci|::clause_declaration_selected_digest(@mutable bufs.dde, @sup[..], @req[..], @real_a[..]);
+    let d3: [u8; 32] = |ci|::clause_declaration_selected_digest(@mutable bufs.dde, @sup[..], @req[..], @real_b[..]);
+    require_true(bytes_eq(@d1[..], @d2[..]));
+    require_true(!bytes_eq(@d1[..], @d3[..]));
+
+    // 3. ClauseIdentity portability, abstract-operation detection, raw float literal identity,
+    // and topological validation (positive and negative twins).
+    let struct_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_STRUCTURAL, id_or_format: 7u32 };
+    let bool_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_SCALAR_BOOL, id_or_format: 0u32 };
+    let f64_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_SCALAR_FLOAT, id_or_format: 1u32 };
+
+    let v_input: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: struct_carrier,
+        operand_kind: |ci|::OPERAND_INPUT,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_sel_app: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: struct_carrier,
+        operand_kind: |ci|::OPERAND_APPLICATION,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 1u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_abs_app: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: struct_carrier,
+        operand_kind: |ci|::OPERAND_APPLICATION,
+        decl_kind: |ci|::DECL_SOURCE_ABSTRACT,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 1u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_bad_topo: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: struct_carrier,
+        operand_kind: |ci|::OPERAND_APPLICATION,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 1u8,
+        arg0: 1u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_case_test: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: bool_carrier,
+        operand_kind: |ci|::OPERAND_CASE_TEST,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_bool_lit: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: bool_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+
+    let portable_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_sel_app];
+    let abstract_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_abs_app];
+    let bad_topo_clause: [|ci|::ClauseValueEntry; 2] = [v_input, v_bad_topo];
+    let case_clause: [|ci|::ClauseValueEntry; 3] = [v_input, v_case_test, v_bool_lit];
+
+    require_true(|ci|::clause_is_portable(@portable_clause[..], 2u64));
+    require_true(!|ci|::clause_has_abstract_operation(@portable_clause[..], 2u64));
+    require_true(|ci|::clause_validate(@portable_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_OK);
+    require_true(|ci|::clause_has_abstract_operation(@abstract_clause[..], 2u64));
+    require_true(!|ci|::clause_is_portable(@abstract_clause[..], 2u64));
+    require_true(|ci|::clause_validate(@bad_topo_clause[..], 2u64, 0u32, 1u32) == |ci|::CLAUSE_ERR_NON_TOPOLOGICAL_ARG);
+    require_true(|ci|::clause_validate(@case_clause[..], 3u64, 1u32, 2u32) == |ci|::CLAUSE_OK);
+    require_true(!|ci|::clause_is_portable(@case_clause[..], 3u64));
+
+    // Raw float literal identity distinguishes +0.0 from -0.0 and matches identical NaN payloads.
+    let v_pos_zero: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: f64_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: true,
+        float_bits: 0x0000_0000_0000_0000u64
+    };
+    let v_neg_zero: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: f64_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: true,
+        float_bits: 0x8000_0000_0000_0000u64
+    };
+    let v_nan_same: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: f64_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: true,
+        float_bits: 0x7FF8_0000_0000_0001u64
+    };
+    let floats: [|ci|::ClauseValueEntry; 3] = [v_pos_zero, v_neg_zero, v_nan_same];
+    let z_cmp: |ci|::RawFloatIdentityResult = |ci|::clause_raw_float_literal_identity(@floats[..], 3u64, 0u32, 1u32);
+    let nan_cmp: |ci|::RawFloatIdentityResult = |ci|::clause_raw_float_literal_identity(@floats[..], 3u64, 2u32, 2u32);
+    require_true(z_cmp.some && !z_cmp.identical);
+    require_true(nan_cmp.some && nan_cmp.identical);
 }

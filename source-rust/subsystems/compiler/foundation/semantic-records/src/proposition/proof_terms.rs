@@ -53,7 +53,36 @@ pub enum ProofTerm {
 }
 
 impl ProofTerm {
+    #[inline]
+    const fn has_nested_terms(&self) -> bool {
+        match self {
+            Self::Array { elements, .. } => !elements.is_empty(),
+            Self::Construction { fields, .. } => !fields.is_empty(),
+            _ => false,
+        }
+    }
+
     pub fn visit_value_ids(&self, mut visit: impl FnMut(crate::ValueId) -> bool) -> bool {
+        match self {
+            Self::Scalar(term) => return term.visit_value_ids(&mut visit),
+            Self::MathematicalApplication { arguments, .. } => {
+                for argument in arguments {
+                    if let MathematicalArgument::Scalar { term, .. } = argument
+                        && !term.visit_value_ids(&mut visit)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            Self::Mathematical { .. }
+            | Self::Formal { .. }
+            | Self::InvocationFormal { .. }
+            | Self::Projection { .. } => return true,
+            Self::Array { elements, .. } if elements.is_empty() => return true,
+            Self::Construction { fields, .. } if fields.is_empty() => return true,
+            _ => {}
+        }
         let mut pending = vec![self];
         while let Some(term) = pending.pop() {
             match term {
@@ -85,6 +114,9 @@ impl ProofTerm {
     }
 
     pub fn validate(&self) -> Result<(), PropositionError> {
+        if !self.has_nested_terms() {
+            return self.validate_node();
+        }
         let mut pending = vec![self];
         while let Some(term) = pending.pop() {
             term.validate_node()?;
@@ -187,19 +219,35 @@ impl ProofTermField {
     }
 }
 
+#[cold]
+fn drop_proof_term_iterative(root: &mut ProofTerm) {
+    let mut pending = Vec::new();
+    let take_children = |node: &mut ProofTerm, pending: &mut Vec<ProofTerm>| match node {
+        ProofTerm::Array { elements, .. } => pending.append(elements),
+        ProofTerm::Construction { fields, .. } => {
+            pending.extend(std::mem::take(fields).into_iter().map(|field| field.term));
+        }
+        _ => {}
+    };
+    take_children(root, &mut pending);
+    while let Some(mut node) = pending.pop() {
+        take_children(&mut node, &mut pending);
+    }
+}
+
 impl Drop for ProofTerm {
+    #[inline]
     fn drop(&mut self) {
-        let mut pending = Vec::new();
-        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
-            Self::Array { elements, .. } => pending.append(elements),
-            Self::Construction { fields, .. } => {
-                pending.extend(std::mem::take(fields).into_iter().map(|field| field.term));
+        match self {
+            Self::Array { elements, .. } if elements.iter().any(ProofTerm::has_nested_terms) => {
+                drop_proof_term_iterative(self);
+            }
+            Self::Construction { fields, .. }
+                if fields.iter().any(|field| field.term.has_nested_terms()) =>
+            {
+                drop_proof_term_iterative(self);
             }
             _ => {}
-        };
-        take_children(self, &mut pending);
-        while let Some(mut node) = pending.pop() {
-            take_children(&mut node, &mut pending);
         }
     }
 }
@@ -217,113 +265,183 @@ const fn proof_term_rank(term: &ProofTerm) -> u8 {
     }
 }
 
+#[cold]
+fn clone_nested_proof_term(root: &ProofTerm) -> ProofTerm {
+    use ProofTerm::*;
+    let mut pending = Vec::new();
+    let mut copies = Vec::new();
+    let mut next = (root, false);
+    loop {
+        let (node, visited) = next;
+        if !visited {
+            match node {
+                Array { elements, .. } if !elements.is_empty() => {
+                    pending.push((node, true));
+                    let (last, rest) = elements
+                        .split_last()
+                        .expect("nonempty array has last element");
+                    pending.extend(rest.iter().map(|child| (child, false)));
+                    next = (last, false);
+                    continue;
+                }
+                Construction { fields, .. } if !fields.is_empty() => {
+                    pending.push((node, true));
+                    let (last, rest) = fields.split_last().expect("nonempty record has last field");
+                    pending.extend(rest.iter().map(|field| (&field.term, false)));
+                    next = (&last.term, false);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let copy = match node {
+            Mathematical {
+                type_identity,
+                proof_evidence,
+            } => Mathematical {
+                type_identity: type_identity.clone(),
+                proof_evidence: proof_evidence.clone(),
+            },
+            MathematicalApplication {
+                type_identity,
+                proof_evidence,
+                arguments,
+                formal_scope,
+            } => MathematicalApplication {
+                type_identity: type_identity.clone(),
+                proof_evidence: proof_evidence.clone(),
+                arguments: arguments.clone(),
+                formal_scope: *formal_scope,
+            },
+            Array {
+                type_identity,
+                elements,
+            } => Array {
+                type_identity: type_identity.clone(),
+                elements: elements
+                    .iter()
+                    .map(|_| copies.pop().expect("visited element before parent"))
+                    .collect(),
+            },
+            Construction {
+                type_identity,
+                case_identity,
+                fields,
+            } => Construction {
+                type_identity: type_identity.clone(),
+                case_identity: case_identity.clone(),
+                fields: fields
+                    .iter()
+                    .map(|field| ProofTermField {
+                        field_identity: field.field_identity.clone(),
+                        term: copies.pop().expect("visited field term before parent"),
+                    })
+                    .collect(),
+            },
+            Formal { position } => Formal {
+                position: *position,
+            },
+            InvocationFormal { position } => InvocationFormal {
+                position: *position,
+            },
+            Scalar(term) => Scalar(term.clone()),
+            Projection {
+                type_identity,
+                formal_position,
+                fields,
+            } => Projection {
+                type_identity: type_identity.clone(),
+                formal_position: *formal_position,
+                fields: fields.clone(),
+            },
+        };
+        let Some(item) = pending.pop() else {
+            return copy;
+        };
+        copies.push(copy);
+        next = item;
+    }
+}
+
 impl Clone for ProofTerm {
+    #[inline]
     fn clone(&self) -> Self {
         use ProofTerm::*;
-        let mut pending = Vec::new();
-        let mut copies = Vec::new();
-        let mut next = (self, false);
-        loop {
-            let (node, visited) = next;
-            if !visited {
-                match node {
-                    Array { elements, .. } if !elements.is_empty() => {
-                        pending.push((node, true));
-                        let (last, rest) = elements
-                            .split_last()
-                            .expect("nonempty array has last element");
-                        pending.extend(rest.iter().map(|child| (child, false)));
-                        next = (last, false);
-                        continue;
-                    }
-                    Construction { fields, .. } if !fields.is_empty() => {
-                        pending.push((node, true));
-                        let (last, rest) =
-                            fields.split_last().expect("nonempty record has last field");
-                        pending.extend(rest.iter().map(|field| (&field.term, false)));
-                        next = (&last.term, false);
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            let copy = match node {
-                Mathematical {
-                    type_identity,
-                    proof_evidence,
-                } => Mathematical {
-                    type_identity: type_identity.clone(),
-                    proof_evidence: proof_evidence.clone(),
-                },
-                MathematicalApplication {
-                    type_identity,
-                    proof_evidence,
-                    arguments,
-                    formal_scope,
-                } => MathematicalApplication {
-                    type_identity: type_identity.clone(),
-                    proof_evidence: proof_evidence.clone(),
-                    arguments: arguments.clone(),
-                    formal_scope: *formal_scope,
-                },
-                Array {
-                    type_identity,
-                    elements,
-                } => Array {
-                    type_identity: type_identity.clone(),
-                    elements: elements
-                        .iter()
-                        .map(|_| copies.pop().expect("visited element before parent"))
-                        .collect(),
-                },
-                Construction {
-                    type_identity,
-                    case_identity,
-                    fields,
-                } => Construction {
-                    type_identity: type_identity.clone(),
-                    case_identity: case_identity.clone(),
-                    fields: fields
-                        .iter()
-                        .map(|field| ProofTermField {
-                            field_identity: field.field_identity.clone(),
-                            term: copies.pop().expect("visited field term before parent"),
-                        })
-                        .collect(),
-                },
-                Formal { position } => Formal {
-                    position: *position,
-                },
-                InvocationFormal { position } => InvocationFormal {
-                    position: *position,
-                },
-                Scalar(term) => Scalar(term.clone()),
-                Projection {
-                    type_identity,
-                    formal_position,
-                    fields,
-                } => Projection {
-                    type_identity: type_identity.clone(),
-                    formal_position: *formal_position,
-                    fields: fields.clone(),
-                },
-            };
-            let Some(item) = pending.pop() else {
-                return copy;
-            };
-            copies.push(copy);
-            next = item;
+        match self {
+            Mathematical {
+                type_identity,
+                proof_evidence,
+            } => Mathematical {
+                type_identity: type_identity.clone(),
+                proof_evidence: proof_evidence.clone(),
+            },
+            MathematicalApplication {
+                type_identity,
+                proof_evidence,
+                arguments,
+                formal_scope,
+            } => MathematicalApplication {
+                type_identity: type_identity.clone(),
+                proof_evidence: proof_evidence.clone(),
+                arguments: arguments.clone(),
+                formal_scope: *formal_scope,
+            },
+            Array {
+                type_identity,
+                elements,
+            } if elements.is_empty() => Array {
+                type_identity: type_identity.clone(),
+                elements: Vec::new(),
+            },
+            Construction {
+                type_identity,
+                case_identity,
+                fields,
+            } if fields.is_empty() => Construction {
+                type_identity: type_identity.clone(),
+                case_identity: case_identity.clone(),
+                fields: Vec::new(),
+            },
+            Formal { position } => Formal {
+                position: *position,
+            },
+            InvocationFormal { position } => InvocationFormal {
+                position: *position,
+            },
+            Scalar(term) => Scalar(term.clone()),
+            Projection {
+                type_identity,
+                formal_position,
+                fields,
+            } => Projection {
+                type_identity: type_identity.clone(),
+                formal_position: *formal_position,
+                fields: fields.clone(),
+            },
+            Array { .. } | Construction { .. } => clone_nested_proof_term(self),
         }
     }
 }
 
 impl PartialEq for ProofTerm {
     fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         use ProofTerm::*;
         let mut pending = Vec::new();
         let mut current = (self, other);
         loop {
             let (left, right) = current;
+            if std::ptr::eq(left, right) {
+                match pending.pop() {
+                    Some(pair) => {
+                        current = pair;
+                        continue;
+                    }
+                    None => return true,
+                }
+            }
             if proof_term_rank(left) != proof_term_rank(right) {
                 return false;
             }
@@ -440,6 +558,9 @@ impl PartialOrd for ProofTerm {
 
 impl Ord for ProofTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::ptr::eq(self, other) {
+            return std::cmp::Ordering::Equal;
+        }
         use ProofTerm::*;
         use std::cmp::Ordering;
         let mut pending = Vec::new();
@@ -454,7 +575,18 @@ impl Ord for ProofTerm {
                     None => return Ordering::Equal,
                 },
                 ProofCmpStep::Order(order) => return order,
-                ProofCmpStep::Term(left, right) => (left, right),
+                ProofCmpStep::Term(left, right) => {
+                    if std::ptr::eq(left, right) {
+                        match pending.pop() {
+                            Some(next) => {
+                                current = next;
+                                continue;
+                            }
+                            None => return Ordering::Equal,
+                        }
+                    }
+                    (left, right)
+                }
             };
             let rank = proof_term_rank(left).cmp(&proof_term_rank(right));
             if rank != Ordering::Equal {

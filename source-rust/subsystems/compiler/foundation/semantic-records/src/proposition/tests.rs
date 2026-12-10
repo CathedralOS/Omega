@@ -1764,3 +1764,73 @@ fn quantified_record_inputs_are_scoped_to_their_body() {
         Err(PropositionError::UnknownStructuralPlace(binder))
     );
 }
+
+#[test]
+fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() {
+    use crate::{ProofFormalScope, ProofTerm, ProofTermField, ValueId};
+
+    let v1 = ValueId::new(1).unwrap();
+    let v2 = ValueId::new(2).unwrap();
+    let leaf_scalar = ProofTerm::Scalar(ScalarTerm::Value {
+        id: v1,
+        scalar_type: ScalarType::Boolean,
+    });
+    assert_eq!(leaf_scalar.validate(), Ok(()));
+    assert_eq!(leaf_scalar.clone(), leaf_scalar);
+    assert_eq!(leaf_scalar.cmp(&leaf_scalar), std::cmp::Ordering::Equal);
+    let mut visited = Vec::new();
+    assert!(leaf_scalar.visit_value_ids(|id| {
+        visited.push(id);
+        true
+    }));
+    assert_eq!(visited, vec![v1]);
+
+    let empty_arr = ProofTerm::Array {
+        type_identity: "A".to_owned(),
+        elements: Vec::new(),
+    };
+    assert_eq!(empty_arr.validate(), Ok(()));
+    assert_eq!(empty_arr.clone(), empty_arr);
+
+    // Build a deep nested construction + array tree to exercise iterative drop/clone/eq/cmp/validate.
+    let mut deep = ProofTerm::Scalar(ScalarTerm::Value {
+        id: v2,
+        scalar_type: ScalarType::Boolean,
+    });
+    for depth in 0..64u32 {
+        deep = if depth % 2 == 0 {
+            ProofTerm::Array {
+                type_identity: "Arr".to_owned(),
+                elements: vec![leaf_scalar.clone(), deep],
+            }
+        } else {
+            ProofTerm::Construction {
+                type_identity: "Rec".to_owned(),
+                case_identity: None,
+                fields: vec![ProofTermField {
+                    field_identity: "inner".to_owned(),
+                    term: deep,
+                }],
+            }
+        };
+    }
+    assert_eq!(deep.validate(), Ok(()));
+    let cloned = deep.clone();
+    assert_eq!(deep, cloned);
+    assert_eq!(deep.cmp(&cloned), std::cmp::Ordering::Equal);
+    let mut nested_ids = Vec::new();
+    assert!(deep.visit_value_ids(|id| {
+        nested_ids.push(id);
+        true
+    }));
+    assert_eq!(nested_ids.last().copied(), Some(v2));
+
+    let math_app = ProofTerm::MathematicalApplication {
+        type_identity: "Proof".to_owned(),
+        proof_evidence: vec![1],
+        arguments: vec![crate::MathematicalArgument::Formal { position: 0 }],
+        formal_scope: ProofFormalScope::Invocation,
+    };
+    assert_eq!(math_app.validate(), Ok(()));
+    assert!(math_app < leaf_scalar);
+}

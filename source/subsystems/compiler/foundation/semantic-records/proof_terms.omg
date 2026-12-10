@@ -1,0 +1,155 @@
+// ProofTerm node classification, canonical variant ranking, leaf fast-path predicates,
+// and validation checks.
+// 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs`.
+
+public const FORMAL_SCOPE_INVOCATION: u8 = 0u8;
+public const FORMAL_SCOPE_BLOCK: u8 = 1u8;
+
+public const PROOF_TERM_MATHEMATICAL: u8 = 0u8;
+public const PROOF_TERM_MATHEMATICAL_APPLICATION: u8 = 1u8;
+public const PROOF_TERM_ARRAY: u8 = 2u8;
+public const PROOF_TERM_CONSTRUCTION: u8 = 3u8;
+public const PROOF_TERM_FORMAL: u8 = 4u8;
+public const PROOF_TERM_INVOCATION_FORMAL: u8 = 5u8;
+public const PROOF_TERM_SCALAR: u8 = 6u8;
+public const PROOF_TERM_PROJECTION: u8 = 7u8;
+
+public const PROOF_OK: u8 = 0u8;
+public const PROOF_ERR_EMPTY_TYPE_IDENTITY: u8 = 1u8;
+public const PROOF_ERR_EMPTY_CASE_IDENTITY: u8 = 2u8;
+public const PROOF_ERR_EMPTY_FIELD_IDENTITY: u8 = 3u8;
+public const PROOF_ERR_INVALID_SCALAR: u8 = 4u8;
+public const PROOF_ERR_INVALID_KIND: u8 = 5u8;
+
+public data ProofTermNode [copy] {
+    kind: u8;
+    type_id_len: u64;
+    has_case_id: bool;
+    case_id_len: u64;
+    evidence_len: u64;
+    arg_count: u64;
+    child_count: u64;
+    any_empty_field_or_arg_type: bool;
+    scalar_valid: bool;
+    position: u32;
+    formal_scope: u8;
+}
+
+// Mirrors `ProofTerm::has_nested_terms`: true iff `Array` or `Construction` with children.
+public machine proof_term_has_nested_terms(
+    node: ProofTermNode
+) -> bool {
+    match node.kind == PROOF_TERM_ARRAY || node.kind == PROOF_TERM_CONSTRUCTION {
+        true -> node.child_count > 0u64,
+        false -> false
+    }
+}
+
+// Mirrors `proof_term_rank`: returns canonical rank `0..=7` (or `255` for invalid kind).
+public machine proof_term_rank(
+    kind: u8
+) -> u8 {
+    match kind <= PROOF_TERM_PROJECTION {
+        true -> kind,
+        false -> 255u8
+    }
+}
+
+// Mirrors `ProofTerm::validate_node` across all 8 variants.
+public machine validate_proof_term_node(
+    node: ProofTermNode
+) -> u8 {
+    match node.kind {
+        0u8 ->
+            // Mathematical: requires non-empty type_identity and proof_evidence.
+            match node.type_id_len == 0u64 || node.evidence_len == 0u64 {
+                true -> PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false -> PROOF_OK
+            },
+        1u8 ->
+            // MathematicalApplication: requires non-empty type_identity, evidence, args, and valid scalar args.
+            match node.type_id_len == 0u64 || node.evidence_len == 0u64 || node.arg_count == 0u64 || node.any_empty_field_or_arg_type {
+                true -> PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false ->
+                    match node.scalar_valid {
+                        true -> PROOF_OK,
+                        false -> PROOF_ERR_INVALID_SCALAR
+                    }
+            },
+        2u8 ->
+            // Array: requires non-empty type_identity.
+            match node.type_id_len == 0u64 {
+                true -> PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false -> PROOF_OK
+            },
+        3u8 ->
+            // Construction: requires non-empty type_identity, non-empty optional case_identity, non-empty field identities.
+            match node.type_id_len == 0u64 {
+                true -> PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false ->
+                    match node.has_case_id && node.case_id_len == 0u64 {
+                        true -> PROOF_ERR_EMPTY_CASE_IDENTITY,
+                        false ->
+                            match node.any_empty_field_or_arg_type {
+                                true -> PROOF_ERR_EMPTY_FIELD_IDENTITY,
+                                false -> PROOF_OK
+                            }
+                    }
+            },
+        4u8 -> PROOF_OK,
+        5u8 -> PROOF_OK,
+        6u8 ->
+            match node.scalar_valid {
+                true -> PROOF_OK,
+                false -> PROOF_ERR_INVALID_SCALAR
+            },
+        7u8 ->
+            // Projection: requires non-empty type_identity, non-empty fields list, and no empty field name.
+            match node.type_id_len == 0u64 || node.child_count == 0u64 || node.any_empty_field_or_arg_type {
+                true -> PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false -> PROOF_OK
+            },
+        _ -> PROOF_ERR_INVALID_KIND
+    }
+}
+
+machine validate_nodes_loop(
+    nodes: @[ProofTermNode],
+    count: u64,
+    idx: u64
+) -> u8
+    requires count <= nodes.length
+    terminates?
+{
+    match idx < count {
+        false -> PROOF_OK,
+        true -> {
+            let status: u8 = validate_proof_term_node(nodes[idx]);
+            match status == PROOF_OK {
+                true -> validate_nodes_loop(nodes, count, idx + 1u64),
+                false -> status
+            }
+        }
+    }
+}
+
+// Validates a flattened `ProofTerm` arena (`0..count`), fast-pathing single leaf nodes.
+public machine validate_proof_term_nodes(
+    nodes: @[ProofTermNode],
+    count: u64
+) -> u8
+    terminates?
+{
+    match count == 0u64 {
+        true -> PROOF_OK,
+        false ->
+            match count <= nodes.length {
+                false -> PROOF_ERR_INVALID_KIND,
+                true ->
+                    match count == 1u64 && !proof_term_has_nested_terms(nodes[0u64]) {
+                        true -> validate_proof_term_node(nodes[0u64]),
+                        false -> validate_nodes_loop(nodes, count, 0u64)
+                    }
+            }
+    }
+}
