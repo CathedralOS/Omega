@@ -1,0 +1,8 @@
+use pair_memory_and_cleanup_test.omg as pmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pair_memory_and_cleanup" };
+    _ = builder.tests.group::<|pmtest|::PairMemoryAndCleanupTests::run>();
+}

@@ -801,13 +801,11 @@ pub(super) fn pair_aarch64_loads_and_stores(
 
     let mut disjoint = BlockDisjointInfo::new(vreg_len, &non_escaping_locals, &global_local_ptrs);
     let mut removed: Vec<bool> = Vec::new();
-    let mut origin_remaps: Vec<(
-        SelectedInstructionId,
-        SelectedInstructionId,
-        VirtualRegisterId,
-        u16,
-    )> = Vec::new();
-    let mut mem_remaps: Vec<(SelectedInstructionId, bool, SelectedInstructionId)> = Vec::new();
+    let mut origin_remaps: StampMap<(SelectedInstructionId, VirtualRegisterId, u16)> =
+        StampMap::new();
+    let mut has_origin_remaps = false;
+    let mut mem_remaps: StampMap<(bool, SelectedInstructionId)> = StampMap::new();
+    let mut has_mem_remaps = false;
     let mut changed = false;
 
     for block in &mut function.blocks {
@@ -984,7 +982,7 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     // Place Load*Pair at i1 and delete i2.
                     let surviving_id = block.instructions[i1].id;
                     let deleted_id = block.instructions[i2].id;
-                    let deleted_prov = block.instructions[i2].provenance.clone();
+                    let deleted_prov = std::mem::take(&mut block.instructions[i2].provenance);
                     let deleted_vreg = block.instructions[i2].operands[1].virtual_register;
                     let deleted_new_op = if first_is_low { 2 } else { 1 };
 
@@ -997,13 +995,16 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     block.instructions[i1].clobbers = pair_row.clobbers.clone();
                     removed[i2] = true;
 
-                    origin_remaps.push((deleted_id, surviving_id, deleted_vreg, deleted_new_op));
-                    mem_remaps.push((deleted_id, true, surviving_id));
+                    origin_remaps
+                        .insert(deleted_id.0, (surviving_id, deleted_vreg, deleted_new_op));
+                    has_origin_remaps = true;
+                    mem_remaps.insert(deleted_id.0, (true, surviving_id));
+                    has_mem_remaps = true;
                 } else {
                     // Place Store*Pair at i2 and delete i1.
                     let deleted_id = block.instructions[i1].id;
                     let surviving_id = block.instructions[i2].id;
-                    let deleted_prov = block.instructions[i1].provenance.clone();
+                    let deleted_prov = std::mem::take(&mut block.instructions[i1].provenance);
                     let deleted_vreg = block.instructions[i1].operands[1].virtual_register;
                     let deleted_new_op = if first_is_low { 1 } else { 2 };
 
@@ -1016,8 +1017,11 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     block.instructions[i2].clobbers = pair_row.clobbers.clone();
                     removed[i1] = true;
 
-                    origin_remaps.push((deleted_id, surviving_id, deleted_vreg, deleted_new_op));
-                    mem_remaps.push((deleted_id, false, surviving_id));
+                    origin_remaps
+                        .insert(deleted_id.0, (surviving_id, deleted_vreg, deleted_new_op));
+                    has_origin_remaps = true;
+                    mem_remaps.insert(deleted_id.0, (false, surviving_id));
+                    has_mem_remaps = true;
                 }
                 block_changed = true;
                 changed = true;
@@ -1035,17 +1039,22 @@ pub(super) fn pair_aarch64_loads_and_stores(
         }
     }
 
-    if !origin_remaps.is_empty() {
+    if has_origin_remaps {
         for vreg in &mut function.virtual_registers {
-            for &(from_id, to_id, moved_vreg, new_op) in &origin_remaps {
+            if let Some(origin_inst) = vreg.origin.origin_instruction()
+                && let Some(&(to_id, moved_vreg, new_op)) = origin_remaps.get(origin_inst.0)
+            {
                 let op_override = (vreg.id == moved_vreg).then_some(new_op);
-                remap_vreg_origin_instruction(&mut vreg.origin, from_id, to_id, op_override);
+                remap_vreg_origin_instruction(&mut vreg.origin, origin_inst, to_id, op_override);
             }
         }
     }
 
-    if !mem_remaps.is_empty() {
+    if has_mem_remaps {
         for access in &mut function.memory_accesses {
+            let Some(&(target_is_read, surviving_id)) = mem_remaps.get(access.instruction.0) else {
+                continue;
+            };
             let is_write = matches!(
                 access.role,
                 SelectedMemoryAccessRole::WritePlace
@@ -1059,11 +1068,8 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     | SelectedMemoryAccessRole::WriteByteSequence { .. }
                     | SelectedMemoryAccessRole::WriteElementView { .. }
             );
-            for &(deleted_id, target_is_read, surviving_id) in &mem_remaps {
-                if access.instruction == deleted_id && target_is_read != is_write {
-                    access.instruction = surviving_id;
-                    break;
-                }
+            if target_is_read != is_write {
+                access.instruction = surviving_id;
             }
         }
     }

@@ -1,0 +1,287 @@
+use cleanup.omg as cl;
+use pair_memory.omg as pm;
+
+public trait PairMemoryAndCleanupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_pair_memory_load_store_and_remaps()
+    satisfies PairMemoryAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pm|::intervals_disjoint(0u32, 8u32, 8u32, 8u32));
+    require_true(!|pm|::intervals_disjoint(0u32, 16u32, 8u32, 8u32));
+
+    let empty_origin: |pm|::OriginRemap = |pm|::OriginRemap {
+        active: false,
+        to_inst: 0u32,
+        moved_vreg: 0u32,
+        new_operand: 0u32
+    };
+    let empty_mem: |pm|::MemRemap = |pm|::MemRemap { active: false, target_is_read: false, surviving_inst: 0u32 };
+    mutable insts: [|pm|::PairInst; 6] = [
+        // 0: Load64 [v1 + 16] -> v10 (descending pair with inst 2)
+        |pm|::PairInst {
+            id: 1u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 10u32,
+            byte_offset: 16u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        // 1: Pure ALU touching unrelated v20
+        |pm|::PairInst {
+            id: 2u32,
+            kind: 9u8,
+            base: 20u32,
+            val_or_dst: 21u32,
+            byte_offset: 0u32,
+            mem_bytes: 0u32,
+            writes_mem: false,
+            reads_mem: false,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 20u32,
+            writes_vreg: 21u32
+        },
+        // 2: Load64 [v1 + 8] -> v11 (pairs with inst 0 -> Load64Pair at inst 0, low_off=8, rt1=v11, rt2=v10)
+        |pm|::PairInst {
+            id: 3u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 11u32,
+            byte_offset: 8u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        // 3: PackedStore128 [v2 + 0] <- v30
+        |pm|::PairInst {
+            id: 4u32,
+            kind: 4u8,
+            base: 2u32,
+            val_or_dst: 30u32,
+            byte_offset: 0u32,
+            mem_bytes: 16u32,
+            writes_mem: true,
+            reads_mem: false,
+            protected: false,
+            writes_val_or_dst: false,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        // 4: Disjoint store to [v2 + 32] (does not block pairing 3 & 5)
+        |pm|::PairInst {
+            id: 5u32,
+            kind: 2u8,
+            base: 2u32,
+            val_or_dst: 31u32,
+            byte_offset: 32u32,
+            mem_bytes: 8u32,
+            writes_mem: true,
+            reads_mem: false,
+            protected: false,
+            writes_val_or_dst: false,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        // 5: PackedStore128 [v2 + 16] <- v32 (pairs with inst 3 -> PackedStore128Pair at inst 5, deletes inst 3)
+        |pm|::PairInst {
+            id: 6u32,
+            kind: 4u8,
+            base: 2u32,
+            val_or_dst: 32u32,
+            byte_offset: 16u32,
+            mem_bytes: 16u32,
+            writes_mem: true,
+            reads_mem: false,
+            protected: false,
+            writes_val_or_dst: false,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        }
+    ];
+    mutable removed: [bool; 6] = [false, false, false, false, false, false];
+    mutable origin_remaps: [|pm|::OriginRemap; 8] = [
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin
+    ];
+    mutable mem_remaps: [|pm|::MemRemap; 8] = [
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem
+    ];
+
+    let outcome: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable insts[..],
+        @mutable removed[..],
+        @mutable origin_remaps[..],
+        @mutable mem_remaps[..]
+    );
+    require_true(outcome.changed);
+    require_true(outcome.paired_count == 2u64);
+
+    // Load64Pair placed at index 0, index 2 removed.
+    require_true(!removed[0u64]);
+    require_true(removed[2u64]);
+    require_true(insts[0u64].kind == 5u8);
+    require_true(insts[0u64].byte_offset == 8u32);
+    require_true(insts[0u64].val_or_dst == 11u32);
+    require_true(insts[0u64].touches_vreg == 10u32);
+    require_true(origin_remaps[3u64].active);
+    require_true(origin_remaps[3u64].to_inst == 1u32);
+    require_true(origin_remaps[3u64].new_operand == 1u32);
+
+    // PackedStore128Pair placed at index 5, index 3 removed.
+    require_true(removed[3u64]);
+    require_true(!removed[5u64]);
+    require_true(insts[5u64].kind == 8u8);
+    require_true(insts[5u64].byte_offset == 0u32);
+    require_true(insts[5u64].val_or_dst == 30u32);
+    require_true(insts[5u64].touches_vreg == 32u32);
+    require_true(origin_remaps[4u64].active);
+    require_true(origin_remaps[4u64].to_inst == 6u32);
+    require_true(origin_remaps[4u64].new_operand == 1u32);
+
+    // Apply O(1) memory access remaps: read access on deleted load 3 -> 1, write access on deleted store 4 -> 6.
+    mutable access_insts: [u32; 3] = [3u32, 4u32, 4u32];
+    let access_is_write: [bool; 3] = [false, true, false];
+    let updated: u64 = |pm|::apply_mem_remaps(@mutable access_insts[..], @access_is_write[..], @mem_remaps[..]);
+    require_true(updated == 2u64);
+    require_true(access_insts[0u64] == 1u32);
+    require_true(access_insts[1u64] == 6u32);
+    require_true(access_insts[2u64] == 4u32);
+}
+
+public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
+    satisfies PairMemoryAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Dead CompareI64 + MaterializeEqual elimination with NZCV liveness.
+    let insts: [|cl|::CleanupInst; 4] = [
+        |cl|::CleanupInst {
+            id: 1u32,
+            kind: 6u8,
+            dst: 0u32,
+            uses_flags: false,
+            clobbers_flags: true,
+            has_obligations_or_edges: false,
+            has_work: false
+        },
+        |cl|::CleanupInst {
+            id: 2u32,
+            kind: 1u8,
+            dst: 1u32,
+            uses_flags: true,
+            clobbers_flags: false,
+            has_obligations_or_edges: false,
+            has_work: false
+        },
+        |cl|::CleanupInst {
+            id: 3u32,
+            kind: 7u8,
+            dst: 0u32,
+            uses_flags: false,
+            clobbers_flags: true,
+            has_obligations_or_edges: false,
+            has_work: false
+        },
+        |cl|::CleanupInst {
+            id: 4u32,
+            kind: 2u8,
+            dst: 2u32,
+            uses_flags: true,
+            clobbers_flags: false,
+            has_obligations_or_edges: false,
+            has_work: false
+        }
+    ];
+    let use_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+    let multi_def: [bool; 4] = [false, false, false, false];
+    let protected_origin: [bool; 6] = [false, false, false, false, false, false];
+    mutable removed: [bool; 4] = [false, false, false, false];
+
+    let dead_count: u64 = |cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @use_counts[..],
+        @multi_def[..],
+        @protected_origin[..],
+        false,
+        true,
+        @mutable removed[..]
+    );
+    require_true(dead_count == 2u64);
+    require_true(removed[0u64]);
+    require_true(removed[1u64]);
+    require_true(!removed[2u64]);
+    require_true(!removed[3u64]);
+
+    // 2. Fallthrough inversion cycle check.
+    let pred_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+    let has_next: [bool; 4] = [false, true, false, true];
+    let next_blk: [u32; 4] = [0u32, 2u32, 0u32, 1u32];
+    require_true(!|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @next_blk[..], 2u64));
+    let acyclic_next: [u32; 4] = [0u32, 2u32, 0u32, 2u32];
+    require_true(|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @acyclic_next[..], 2u64));
+
+    // 3. Boolean branch fold plans: U64Le with reg cmp swaps operands; I64Le with imm bumps imm+1.
+    let swap_plan: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(4u8, 6u8, true, 0u64, 4095u64, true, true);
+    require_true(swap_plan.kind == 2u8);
+    require_true(swap_plan.swap_cmp_operands);
+    require_true(!swap_plan.invert_branch);
+
+    let bump_plan: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(5u8, 8u8, false, 15u64, 4095u64, true, true);
+    require_true(bump_plan.kind == 3u8);
+    require_true(bump_plan.has_bump_imm);
+    require_true(bump_plan.bumped_imm == 16u64);
+    require_true(bump_plan.invert_branch);
+
+    // 4. Interval coverage for entry-block dead zero-init elimination.
+    let covered_ivs: [|cl|::ByteInterval; 3] = [
+        |cl|::ByteInterval { start: 16u64, end: 32u64 },
+        |cl|::ByteInterval { start: 0u64, end: 8u64 },
+        |cl|::ByteInterval { start: 8u64, end: 16u64 }
+    ];
+    require_true(|cl|::intervals_cover_range(@covered_ivs[..], 0u64, 32u64));
+    require_true(!|cl|::intervals_cover_range(@covered_ivs[..], 0u64, 40u64));
+}
