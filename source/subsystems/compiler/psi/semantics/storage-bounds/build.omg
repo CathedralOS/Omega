@@ -1,0 +1,8 @@
+use storage_bounds_test.omg as sbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_storage_bounds" };
+    _ = builder.tests.group::<|sbtest|::PsiStorageBoundsTests::run>();
+}
