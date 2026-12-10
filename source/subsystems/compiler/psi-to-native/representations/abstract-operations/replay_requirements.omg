@@ -1,0 +1,47 @@
+// Classify source obligations whose current physical evidence must survive replay.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/src/replay_requirements.rs` 1:1.
+// AbstractOperation replay-relevant categories.
+public const OP_PURE_SCALAR: u8 = 0u8;
+public const OP_CALL_STRUCTURAL_UNIT_OR_SCALAR: u8 = 1u8;
+public const OP_CALL_STRUCTURAL_RESULT: u8 = 2u8;
+public const OP_STORAGE_OR_EFFECT: u8 = 3u8;
+
+public data ReplayOpSummary [copy] {
+    kind: u8;
+    has_invoke_owned_cleanup: bool;
+    has_owned_structural_arg: bool;
+}
+
+public machine operation_requires_graph_storage_replay(
+    op: ReplayOpSummary
+) -> bool {
+    op.has_invoke_owned_cleanup || op.kind == OP_CALL_STRUCTURAL_RESULT || op.kind == OP_STORAGE_OR_EFFECT || (op.kind == OP_CALL_STRUCTURAL_UNIT_OR_SCALAR
+        && op.has_owned_structural_arg)
+}
+
+// Mirrors `requires_graph_storage_replay`.
+public machine requires_graph_storage_replay(
+    ops: @[ReplayOpSummary]
+) -> bool
+    terminates?
+{
+    scan(ops, 0u64)
+
+    machine scan(
+        ops: @[ReplayOpSummary],
+        i: u64
+    ) -> bool
+        requires i <= ops.length
+        terminates?
+    {
+        transition i < ops.length {
+            true -> {
+                transition operation_requires_graph_storage_replay(ops[i]) {
+                    true -> true,
+                    _ -> scan(ops, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}

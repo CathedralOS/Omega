@@ -1,0 +1,296 @@
+// Quotient copy and representative call adaptation license verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/src/quotients.rs` 1:1.
+// StructuralMultiplicity tags.
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+
+// TerminalQuotientAdaptationLicense tags.
+public const LICENSE_MINT: u8 = 0u8;
+public const LICENSE_INPUT: u8 = 1u8;
+public const LICENSE_RESULT: u8 = 2u8;
+
+public data QuotientAdaptationRow [copy] {
+    machine_id: u64;
+    copy_op: u64;
+    source: u64;
+    source_type: u64;
+    result: u64;
+    result_type: u64;
+    representation: u32;
+    license_kind: u8;
+    license_operation: u32;
+    license_position: u32;
+}
+
+public data QuotientRepresentationRow [copy] {
+    carrier: u64;
+    quotient: u64;
+}
+
+public data QuotientOperationRow [copy] {
+    public_machine: u64;
+    call_op: u64;
+    representative_machine: u64;
+}
+
+public data QuotientResultSummary [copy] {
+    place: u64;
+    structural_type: u64;
+    multiplicity: u8;
+    claim_count: u32;
+    qualification_count: u32;
+    projected_qualification_count: u32;
+    qualification_establishment_count: u32;
+}
+
+public data CallOpRow [copy] {
+    psi_operation: u64;
+    is_call_structural: bool;
+    has_callee_machine: bool;
+    callee_machine: u64;
+    args_start: u64;
+    args_len: u64;
+    has_structural_result: bool;
+    structural_result_place: u64;
+}
+
+public data CallArgRow [copy] {
+    place: u64;
+    path_len: u64;
+}
+
+// Mirrors `quotients::licensed_copy` with fail-fast result invariant check before scanning.
+public machine licensed_copy(
+    adaptations: @[QuotientAdaptationRow],
+    representations: @[QuotientRepresentationRow],
+    q_operations: @[QuotientOperationRow],
+    machine_id: u64,
+    operation: u64,
+    source: u64,
+    source_type: u64,
+    result: QuotientResultSummary,
+    ops: @[CallOpRow],
+    arg_pool: @[CallArgRow]
+) -> bool
+    terminates?
+{
+    transition result.multiplicity != MULT_UNRESTRICTED || result.claim_count != 0u32 || result.qualification_count != 0u32 || result.projected_qualification_count != 0u32
+            || result.qualification_establishment_count != 0u32 {
+        true -> false,
+        _ ->
+            find_unique_adaptation(
+                adaptations,
+                representations,
+                q_operations,
+                machine_id,
+                operation,
+                source,
+                source_type,
+                result,
+                ops,
+                arg_pool,
+                0u64,
+                false,
+                0u64
+            )
+    }
+
+    machine find_unique_adaptation(
+        adaptations: @[QuotientAdaptationRow],
+        representations: @[QuotientRepresentationRow],
+        q_operations: @[QuotientOperationRow],
+        machine_id: u64,
+        operation: u64,
+        source: u64,
+        source_type: u64,
+        result: QuotientResultSummary,
+        ops: @[CallOpRow],
+        arg_pool: @[CallArgRow],
+        i: u64,
+        has_match: bool,
+        match_idx: u64
+    ) -> bool
+        requires i <= adaptations.length && (!has_match || match_idx < adaptations.length)
+        terminates?
+    {
+        transition i < adaptations.length {
+            true -> {
+                let row: QuotientAdaptationRow = adaptations[i];
+                transition row.machine_id == machine_id && row.copy_op == operation {
+                    true -> {
+                        transition has_match {
+                            true -> false,
+                            _ ->
+                                find_unique_adaptation(
+                                    adaptations,
+                                    representations,
+                                    q_operations,
+                                    machine_id,
+                                    operation,
+                                    source,
+                                    source_type,
+                                    result,
+                                    ops,
+                                    arg_pool,
+                                    i + 1u64,
+                                    true,
+                                    i
+                                )
+                        }
+                    },
+                    _ ->
+                        find_unique_adaptation(
+                            adaptations,
+                            representations,
+                            q_operations,
+                            machine_id,
+                            operation,
+                            source,
+                            source_type,
+                            result,
+                            ops,
+                            arg_pool,
+                            i + 1u64,
+                            has_match,
+                            match_idx
+                        )
+                }
+            },
+            _ -> {
+                transition !has_match {
+                    true -> false,
+                    _ -> check_row(adaptations[match_idx], representations, q_operations, machine_id, source, source_type, result, ops, arg_pool)
+                }
+            }
+        }
+    }
+
+    machine check_row(
+        row: QuotientAdaptationRow,
+        representations: @[QuotientRepresentationRow],
+        q_operations: @[QuotientOperationRow],
+        machine_id: u64,
+        source: u64,
+        source_type: u64,
+        result: QuotientResultSummary,
+        ops: @[CallOpRow],
+        arg_pool: @[CallArgRow]
+    ) -> bool
+        terminates?
+    {
+        transition row.source != source || row.source_type != source_type || row.result != result.place || row.result_type != result.structural_type {
+            true -> false,
+            _ -> {
+                let rep_idx: u64 = row.representation as u64;
+                transition rep_idx < representations.length {
+                    true -> {
+                        let rep: QuotientRepresentationRow = representations[rep_idx];
+                        transition row.license_kind == LICENSE_MINT {
+                            true -> {
+                                source_type == rep.carrier && result.structural_type == rep.quotient
+                            },
+                            _ -> {
+                                let is_input: bool = row.license_kind == LICENSE_INPUT;
+                                let types_ok: bool = (is_input && source_type == rep.quotient && result.structural_type == rep.carrier) || (!is_input
+                                    && row.license_kind == LICENSE_RESULT && source_type == rep.carrier && result.structural_type == rep.quotient);
+                                transition !types_ok {
+                                    true -> false,
+                                    _ -> {
+                                        let qop_idx: u64 = row.license_operation as u64;
+                                        transition qop_idx < q_operations.length {
+                                            true -> {
+                                                let qop: QuotientOperationRow = q_operations[qop_idx];
+                                                transition qop.public_machine != machine_id {
+                                                    true -> false,
+                                                    _ ->
+                                                        find_unique_call(
+                                                            qop,
+                                                            is_input,
+                                                            row.license_position as u64,
+                                                            source,
+                                                            result.place,
+                                                            ops,
+                                                            arg_pool,
+                                                            0u64,
+                                                            false,
+                                                            0u64
+                                                        )
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine find_unique_call(
+        qop: QuotientOperationRow,
+        is_input: bool,
+        position: u64,
+        source: u64,
+        result_place: u64,
+        ops: @[CallOpRow],
+        arg_pool: @[CallArgRow],
+        i: u64,
+        has_call: bool,
+        call_idx: u64
+    ) -> bool
+        requires i <= ops.length && (!has_call || call_idx < ops.length)
+        terminates?
+    {
+        transition i < ops.length {
+            true -> {
+                transition ops[i].psi_operation == qop.call_op {
+                    true -> {
+                        transition has_call {
+                            true -> false,
+                            _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, i + 1u64, has_call, call_idx)
+                }
+            },
+            _ -> {
+                transition !has_call {
+                    true -> false,
+                    _ -> {
+                        let call: CallOpRow = ops[call_idx];
+                        transition !call.is_call_structural || !call.has_callee_machine || call.callee_machine != qop.representative_machine {
+                            true -> false,
+                            _ -> {
+                                transition is_input {
+                                    true -> {
+                                        let a_start: u64 = call.args_start;
+                                        let a_len: u64 = call.args_len;
+                                        transition position < a_len && a_start <= arg_pool.length {
+                                            true -> {
+                                                transition a_len <= arg_pool.length - a_start {
+                                                    true -> {
+                                                        let arg: CallArgRow = arg_pool[a_start + position];
+                                                        arg.place == result_place && arg.path_len == 0u64
+                                                    },
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> {
+                                        call.has_structural_result && call.structural_result_place == source
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

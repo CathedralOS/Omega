@@ -1,4 +1,8 @@
 use atomic_coherence.omg as ac;
+use calls.omg;
+use control_flow.omg as cf;
+use quotients.omg as quot;
+use replay_requirements.omg as rreq;
 
 public data AoTestBufs {
     ws: |ac|::AtomicWorkspace;
@@ -319,4 +323,277 @@ public machine test_after_effect_and_membership_refusals(
         alt_count: 0u64
     };
     require_ok(|ac|::check_residency_edge_violation(true, 0u32, 1u32, 2u32, edge_none, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_MISSING_EDGE);
+}
+
+public machine test_calls_and_control_flow(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // AbstractBoundaryResult and AbstractCallSignatureSpan.
+    let unit_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
+        kind: |calls|::RESULT_UNIT,
+        scalar: |calls|::AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 },
+        structural_place: 0u64,
+        structural_type: 0u64
+    };
+    let scalar_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
+        kind: |calls|::RESULT_SCALAR,
+        scalar: |calls|::AbstractResult { value_id: 9u64, scalar_type_tag: 1u8 },
+        structural_place: 0u64,
+        structural_type: 0u64
+    };
+    require_ok(|calls|::boundary_result_is_unit(unit_res));
+    require_ok(!|calls|::boundary_result_scalar(unit_res).some);
+    require_ok(|calls|::boundary_result_scalar(scalar_res).some && |calls|::boundary_result_scalar(scalar_res).result.value_id == 9u64);
+
+    let scalar_params: [u8; 2] = [1u8, 2u8];
+    let sig: |calls|::AbstractCallSignatureSpan = |calls|::AbstractCallSignatureSpan {
+        kind: |calls|::SIG_MACHINE,
+        scalar_params_start: 0u64,
+        scalar_params_len: 2u64,
+        structural_params_start: 0u64,
+        structural_params_len: 1u64,
+        result_kind: |calls|::RESULT_SCALAR,
+        result_scalar_type: 3u8,
+        result_structural_type: 0u64
+    };
+    require_ok(|calls|::sig_scalar_parameter(sig, @scalar_params[..], 1u64).some && |calls|::sig_scalar_parameter(sig, @scalar_params[..], 1u64).scalar_type_tag == 2u8);
+    require_ok(!|calls|::sig_scalar_parameter(sig, @scalar_params[..], 2u64).some);
+    require_ok(!|calls|::sig_is_unit_result(sig));
+    require_ok(|calls|::sig_scalar_result(sig).some && |calls|::sig_scalar_result(sig).scalar_type_tag == 3u8);
+
+    // call_source path concatenation.
+    let sparams: [|calls|::StructuralParamRow; 2] = [
+        |calls|::StructuralParamRow {
+            place: 10u64,
+            position: 0u32,
+            structural_type: 1u64,
+            multiplicity: 0u8,
+            access: 1u8
+        },
+        |calls|::StructuralParamRow {
+            place: 20u64,
+            position: 1u32,
+            structural_type: 2u64,
+            multiplicity: 0u8,
+            access: 2u8
+        }
+    ];
+    let sargs: [|calls|::StructuralArgSpan; 2] = [
+        |calls|::StructuralArgSpan { place: 100u64, path_start: 0u64, path_len: 1u64, access: 1u8 },
+        |calls|::StructuralArgSpan { place: 200u64, path_start: 1u64, path_len: 2u64, access: 2u8 }
+    ];
+    let arg_paths: [u64; 3] = [7u64, 8u64, 9u64];
+    let formal_paths: [u64; 2] = [11u64, 12u64];
+    let formal: |calls|::StructuralArgSpan = |calls|::StructuralArgSpan { place: 20u64, path_start: 0u64, path_len: 2u64, access: 3u8 };
+    mutable out_path: [u64; 8];
+    let cs: |calls|::CallSourceResult = |calls|::call_source(@sparams[..], @sargs[..], @arg_paths[..], formal, @formal_paths[..], @mutable out_path[..]);
+    require_ok(cs.valid && cs.place == 200u64 && cs.path_len == 4u64 && cs.access == 3u8);
+    require_ok(out_path[0u64] == 8u64 && out_path[1u64] == 9u64 && out_path[2u64] == 11u64 && out_path[3u64] == 12u64);
+
+    // Dense + fallback lookups on IDs, functions, blocks, and operation count.
+    let ids: [|cf|::IdRow; 3] = [
+        |cf|::IdRow { id: 1u64 },
+        |cf|::IdRow { id: 2u64 },
+        |cf|::IdRow { id: 5u64 }
+    ];
+    require_ok(|cf|::find_id_row_dense(@ids[..], 2u64).found && |cf|::find_id_row_dense(@ids[..], 2u64).index == 1u64);
+    require_ok(|cf|::find_id_row_dense(@ids[..], 5u64).found && |cf|::find_id_row_dense(@ids[..], 5u64).index == 2u64);
+    require_ok(!|cf|::find_id_row_dense(@ids[..], 3u64).found);
+
+    let blocks: [|cf|::AbstractBlockRow; 3] = [
+        |cf|::AbstractBlockRow {
+            block_id: 1u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            op_count: 4u64
+        },
+        |cf|::AbstractBlockRow {
+            block_id: 2u64,
+            struct_params_start: 2u64,
+            struct_params_len: 1u64,
+            op_count: 3u64
+        },
+        |cf|::AbstractBlockRow {
+            block_id: 5u64,
+            struct_params_start: 3u64,
+            struct_params_len: 1u64,
+            op_count: 2u64
+        }
+    ];
+    require_ok(|cf|::find_block_dense(@blocks[..], 1u64).found && |cf|::find_block_dense(@blocks[..], 1u64).index == 0u64);
+    require_ok(|cf|::find_block_dense(@blocks[..], 5u64).found && |cf|::find_block_dense(@blocks[..], 5u64).index == 2u64);
+    require_ok(!|cf|::find_block_dense(@blocks[..], 4u64).found);
+    require_ok(|cf|::plan_operation_count(@blocks[..]) == 9u64);
+
+    // Arrival parameter resolution: function params, non-entry block params, duplicate/misordered refusals.
+    let all_params: [|calls|::StructuralParamRow; 4] = [
+        |calls|::StructuralParamRow {
+            place: 10u64,
+            position: 0u32,
+            structural_type: 1u64,
+            multiplicity: 0u8,
+            access: 1u8
+        },
+        |calls|::StructuralParamRow {
+            place: 20u64,
+            position: 1u32,
+            structural_type: 2u64,
+            multiplicity: 0u8,
+            access: 1u8
+        },
+        |calls|::StructuralParamRow {
+            place: 30u64,
+            position: 0u32,
+            structural_type: 3u64,
+            multiplicity: 0u8,
+            access: 1u8
+        },
+        |calls|::StructuralParamRow {
+            place: 40u64,
+            position: 1u32,
+            structural_type: 4u64,
+            multiplicity: 0u8,
+            access: 1u8
+        }
+    ];
+    let func: |cf|::AbstractFunctionRow = |cf|::AbstractFunctionRow {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        struct_params_start: 0u64,
+        struct_params_len: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 3u64
+    };
+    let arr_fn: |cf|::OptIndex = |cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 20u64);
+    require_ok(arr_fn.found && arr_fn.index == 1u64);
+    let arr_blk: |cf|::OptIndex = |cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 30u64);
+    require_ok(arr_blk.found && arr_blk.index == 2u64);
+    // Block 5 has place=40 at slice index 0, but row.position=1 -> must fail closed!
+    require_ok(!|cf|::find_arrival_parameter(func, @all_params[..], @blocks[..], 40u64).found);
+
+    let funcs: [|cf|::AbstractFunctionRow; 1] = [func];
+    require_ok(|cf|::find_function_dense(@funcs[..], 1u64).found);
+    require_ok(!|cf|::find_function_dense(@funcs[..], 2u64).found);
+
+    let sbinds: [|cf|::StructuralBindingRow; 2] = [
+        |cf|::StructuralBindingRow { parameter_place: 30u64, argument_place: 10u64 },
+        |cf|::StructuralBindingRow { parameter_place: 40u64, argument_place: 20u64 }
+    ];
+    require_ok(|cf|::find_structural_binding(@sbinds[..], 40u64).found && |cf|::find_structural_binding(@sbinds[..], 40u64).index == 1u64);
+}
+
+public machine test_quotients_and_replay_requirements(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Quotient licensed_copy: Mint, Input, Result, and fail-closed checks.
+    let reps: [|quot|::QuotientRepresentationRow; 1] = [|quot|::QuotientRepresentationRow { carrier: 10u64, quotient: 20u64 }];
+    let qops: [|quot|::QuotientOperationRow; 1] = [|quot|::QuotientOperationRow { public_machine: 1u64, call_op: 50u64, representative_machine: 2u64 }];
+    let adapts: [|quot|::QuotientAdaptationRow; 3] = [
+        |quot|::QuotientAdaptationRow {
+            machine_id: 1u64,
+            copy_op: 100u64,
+            source: 1u64,
+            source_type: 10u64,
+            result: 2u64,
+            result_type: 20u64,
+            representation: 0u32,
+            license_kind: |quot|::LICENSE_MINT,
+            license_operation: 0u32,
+            license_position: 0u32
+        },
+        |quot|::QuotientAdaptationRow {
+            machine_id: 1u64,
+            copy_op: 101u64,
+            source: 3u64,
+            source_type: 20u64,
+            result: 4u64,
+            result_type: 10u64,
+            representation: 0u32,
+            license_kind: |quot|::LICENSE_INPUT,
+            license_operation: 0u32,
+            license_position: 0u32
+        },
+        |quot|::QuotientAdaptationRow {
+            machine_id: 1u64,
+            copy_op: 102u64,
+            source: 5u64,
+            source_type: 10u64,
+            result: 6u64,
+            result_type: 20u64,
+            representation: 0u32,
+            license_kind: |quot|::LICENSE_RESULT,
+            license_operation: 0u32,
+            license_position: 0u32
+        }
+    ];
+    let call_args: [|quot|::CallArgRow; 1] = [|quot|::CallArgRow { place: 4u64, path_len: 0u64 }];
+    let call_ops: [|quot|::CallOpRow; 1] = [|quot|::CallOpRow { psi_operation: 50u64, is_call_structural: true, has_callee_machine: true, callee_machine: 2u64, args_start: 0u64, args_len: 1u64, has_structural_result: true, structural_result_place: 5u64 }];
+    let res_mint: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+        place: 2u64,
+        structural_type: 20u64,
+        multiplicity: |quot|::MULT_UNRESTRICTED,
+        claim_count: 0u32,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        qualification_establishment_count: 0u32
+    };
+    let res_in: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+        place: 4u64,
+        structural_type: 10u64,
+        multiplicity: |quot|::MULT_UNRESTRICTED,
+        claim_count: 0u32,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        qualification_establishment_count: 0u32
+    };
+    let res_out: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+        place: 6u64,
+        structural_type: 20u64,
+        multiplicity: |quot|::MULT_UNRESTRICTED,
+        claim_count: 0u32,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        qualification_establishment_count: 0u32
+    };
+    let res_affine: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+        place: 2u64,
+        structural_type: 20u64,
+        multiplicity: |quot|::MULT_AFFINE,
+        claim_count: 0u32,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        qualification_establishment_count: 0u32
+    };
+
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_mint, @call_ops[..], @call_args[..]));
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 101u64, 3u64, 20u64, res_in, @call_ops[..], @call_args[..]));
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 102u64, 5u64, 10u64, res_out, @call_ops[..], @call_args[..]));
+    require_ok(!|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_affine, @call_ops[..], @call_args[..]));
+
+    // Replay requirements classification.
+    let pure_ops: [|rreq|::ReplayOpSummary; 2] = [
+        |rreq|::ReplayOpSummary {
+            kind: |rreq|::OP_PURE_SCALAR,
+            has_invoke_owned_cleanup: false,
+            has_owned_structural_arg: false
+        },
+        |rreq|::ReplayOpSummary {
+            kind: |rreq|::OP_CALL_STRUCTURAL_UNIT_OR_SCALAR,
+            has_invoke_owned_cleanup: false,
+            has_owned_structural_arg: false
+        }
+    ];
+    let owned_arg_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_CALL_STRUCTURAL_UNIT_OR_SCALAR, has_invoke_owned_cleanup: false, has_owned_structural_arg: true }];
+    let cleanup_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_PURE_SCALAR, has_invoke_owned_cleanup: true, has_owned_structural_arg: false }];
+    require_ok(!|rreq|::requires_graph_storage_replay(@pure_ops[..]));
+    require_ok(|rreq|::requires_graph_storage_replay(@owned_arg_ops[..]));
+    require_ok(|rreq|::requires_graph_storage_replay(@cleanup_ops[..]));
 }

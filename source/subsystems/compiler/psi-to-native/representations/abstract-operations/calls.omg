@@ -1,0 +1,239 @@
+// Call signatures, boundary/structural call results, and call-source path mapping.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/src/calls.rs` 1:1.
+// AbstractBoundaryResult / AbstractStructuralCallResult kinds.
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+
+// AbstractCallSignature kinds.
+public const SIG_MACHINE: u8 = 0u8;
+public const SIG_CALLABLE: u8 = 1u8;
+
+public data AbstractResult [copy] {
+    value_id: u64;
+    scalar_type_tag: u8;
+}
+
+public data AbstractBoundaryResult [copy] {
+    kind: u8;
+    scalar: AbstractResult;
+    structural_place: u64;
+    structural_type: u64;
+}
+
+public data AbstractStructuralCallResult [copy] {
+    kind: u8;
+    scalar: AbstractResult;
+    structural_place: u64;
+    structural_type: u64;
+    evidence_count: u32;
+}
+
+public data OptScalarType [copy] {
+    some: bool;
+    scalar_type_tag: u8;
+}
+
+public data OptAbstractResult [copy] {
+    some: bool;
+    result: AbstractResult;
+}
+
+public data StructuralParamRow [copy] {
+    place: u64;
+    position: u32;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+}
+
+public data StructuralArgSpan [copy] {
+    place: u64;
+    path_start: u64;
+    path_len: u64;
+    access: u8;
+}
+
+public data AbstractCallSignatureSpan [copy] {
+    kind: u8;
+    scalar_params_start: u64;
+    scalar_params_len: u64;
+    structural_params_start: u64;
+    structural_params_len: u64;
+    result_kind: u8;
+    result_scalar_type: u8;
+    result_structural_type: u64;
+}
+
+public data CallSourceResult [copy] {
+    valid: bool;
+    place: u64;
+    path_len: u64;
+    access: u8;
+}
+
+public machine boundary_result_is_unit(
+    res: AbstractBoundaryResult
+) -> bool {
+    res.kind == RESULT_UNIT
+}
+
+public machine boundary_result_scalar(
+    res: AbstractBoundaryResult
+) -> OptAbstractResult {
+    transition res.kind == RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, result: res.scalar },
+        _ -> OptAbstractResult {
+                some: false,
+                result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
+            }
+    }
+}
+
+public machine structural_call_result_scalar(
+    res: AbstractStructuralCallResult
+) -> OptAbstractResult {
+    transition res.kind == RESULT_SCALAR {
+        true -> OptAbstractResult { some: true, result: res.scalar },
+        _ -> OptAbstractResult {
+                some: false,
+                result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
+            }
+    }
+}
+
+public machine sig_scalar_parameter(
+    sig: AbstractCallSignatureSpan,
+    scalar_params: @[u8],
+    position: u64
+) -> OptScalarType {
+    let start: u64 = sig.scalar_params_start;
+    let len: u64 = sig.scalar_params_len;
+    transition position < len && start <= scalar_params.length {
+        true -> {
+            transition len <= scalar_params.length - start {
+                true -> OptScalarType { some: true, scalar_type_tag: scalar_params[start + position] },
+                _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
+            }
+        },
+        _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
+    }
+}
+
+public machine sig_is_unit_result(
+    sig: AbstractCallSignatureSpan
+) -> bool {
+    sig.result_kind == RESULT_UNIT
+}
+
+public machine sig_scalar_result(
+    sig: AbstractCallSignatureSpan
+) -> OptScalarType {
+    transition sig.result_kind == RESULT_SCALAR {
+        true -> OptScalarType { some: true, scalar_type_tag: sig.result_scalar_type },
+        _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
+    }
+}
+
+// Mirrors `structural_parameter_position` lookup.
+public machine find_structural_param_position(
+    params: @[StructuralParamRow],
+    place: u64
+) -> u64
+    terminates?
+{
+    scan(params, place, 0u64)
+
+    machine scan(
+        params: @[StructuralParamRow],
+        place: u64,
+        i: u64
+    ) -> u64
+        requires i <= params.length
+        terminates?
+    {
+        transition i < params.length {
+            true -> {
+                transition params[i].place == place {
+                    true -> i,
+                    _ -> scan(params, place, i + 1u64)
+                }
+            },
+            _ -> params.length
+        }
+    }
+}
+
+// Mirrors `call_source`: maps a formal structural argument through caller arguments,
+// concatenating caller argument path + formal path into `out_path` in one pass.
+public machine call_source(
+    structural_parameters: @[StructuralParamRow],
+    arguments: @[StructuralArgSpan],
+    arg_path_pool: @[u64],
+    formal: StructuralArgSpan,
+    formal_path_pool: @[u64],
+    out_path: @mutable [u64]
+) -> CallSourceResult
+    terminates?
+{
+    let pos: u64 = find_structural_param_position(structural_parameters, formal.place);
+    transition pos < arguments.length {
+        true -> {
+            let arg: StructuralArgSpan = arguments[pos];
+            let a_start: u64 = arg.path_start;
+            let a_len: u64 = arg.path_len;
+            let f_start: u64 = formal.path_start;
+            let f_len: u64 = formal.path_len;
+            transition a_start <= arg_path_pool.length && f_start <= formal_path_pool.length {
+                true -> {
+                    transition a_len <= arg_path_pool.length - a_start && f_len <= formal_path_pool.length - f_start {
+                        true -> {
+                            transition a_len <= out_path.length {
+                                true -> {
+                                    transition f_len <= out_path.length - a_len {
+                                        true -> {
+                                            let a_end: u64 = a_start + a_len;
+                                            let f_end: u64 = f_start + f_len;
+                                            copy_slice(@arg_path_pool[a_start..a_end], out_path, 0u64, 0u64);
+                                            copy_slice(@formal_path_pool[f_start..f_end], out_path, a_len, 0u64);
+                                            CallSourceResult {
+                                                valid: true,
+                                                place: arg.place,
+                                                path_len: a_len + f_len,
+                                                access: formal.access
+                                            }
+                                        },
+                                        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+                                    }
+                                },
+                                _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+                            }
+                        },
+                        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+                    }
+                },
+                _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+            }
+        },
+        _ -> CallSourceResult { valid: false, place: 0u64, path_len: 0u64, access: 0u8 }
+    }
+
+    machine copy_slice(
+        src: @[u64],
+        dst: @mutable [u64],
+        dst_off: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[dst_off + i] = src[i];
+                copy_slice(src, dst, dst_off, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

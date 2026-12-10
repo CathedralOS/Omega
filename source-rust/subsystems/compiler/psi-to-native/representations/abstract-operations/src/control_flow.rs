@@ -49,6 +49,12 @@ impl AbstractFunction {
     }
 
     pub fn block(&self, block: BlockId) -> Option<&AbstractBlock> {
+        if let Some(index) = (block.get() as usize).checked_sub(1)
+            && let Some(entry) = self.blocks.get(index)
+            && entry.block == block
+        {
+            return Some(entry);
+        }
         self.blocks
             .binary_search_by_key(&block, |entry| entry.block)
             .ok()
