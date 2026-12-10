@@ -1,0 +1,8 @@
+use runtime_spill_selection_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "runtime_spill_selection" };
+    _ = builder.tests.group::<|test|::RuntimeSpillSelectionTests::run>();
+}

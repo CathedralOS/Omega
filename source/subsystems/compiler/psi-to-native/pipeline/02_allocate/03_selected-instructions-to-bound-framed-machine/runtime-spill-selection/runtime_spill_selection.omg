@@ -1,0 +1,415 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// runtime spill selection & recovery roster (`allocation/assignment/runtime_spill/recovery/`):
+// 1. `selection.rs`: SpillCandidateRank, select_cold_headroom_candidates,
+//    rematerializable immediate classification & preemptive occurrence thresholds,
+//    and dense O(1) FunctionRoster active/inadmissible tracking.
+// 2. `single_function.rs`: dense per-register recovery attempt progression
+//    (replacing two BTreeSets with a flat dense u8 state table).
+
+public const MAX_RELIEF_SPAN: u64 = 64u64;
+
+public const REMAT_NONE: u8 = 0u8;
+public const REMAT_CHEAP_IMMEDIATE: u8 = 1u8;
+public const REMAT_IMMEDIATE: u8 = 2u8;
+public const REMAT_CHEAP_FRAME_ADDRESS: u8 = 3u8;
+public const REMAT_FRAME_ADDRESS: u8 = 4u8;
+
+public const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16u32;
+public const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4u32;
+public const MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES: u32 = 8u32;
+public const MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES: u32 = 3u32;
+
+public const ATTEMPT_NONE: u8 = 0u8;
+public const ATTEMPT_STANDARD: u8 = 1u8;
+public const ATTEMPT_PER_USE: u8 = 2u8;
+
+public const ACTION_TRY_STANDARD: u8 = 1u8;
+public const ACTION_TRY_PER_USE: u8 = 2u8;
+public const ACTION_EXHAUSTED: u8 = 0u8;
+
+public const INVALID_POS: u32 = 4294967295u32;
+
+public data SpillCandidate [copy] {
+    reg_id: u32;
+    direct_relief: u64;
+    zero_relief: bool;
+    loop_uses: u64;
+    live_points: u64;
+    is_member: bool;
+    neighbor_degree: u64;
+    occurrences: u32;
+    remat_kind: u8;
+}
+
+public data RosterSummary [copy] {
+    remaining_split: u64;
+    remaining_remat: u64;
+}
+
+// Clamps live_points into [1, MAX_RELIEF_SPAN] for capped density ranking.
+public machine clamp_relief_span(
+    live_points: u64
+) -> u64
+    ensures result >= 1u64 && result <= MAX_RELIEF_SPAN
+{
+    match live_points == 0u64 {
+        true -> 1u64,
+        false -> {
+            match live_points > MAX_RELIEF_SPAN {
+                true -> MAX_RELIEF_SPAN,
+                false -> live_points
+            }
+        }
+    }
+}
+
+// Returns true when candidate `a` ranks strictly ahead of `b` (smaller SpillCandidateRank).
+// Expects loop_uses <= 1_000_000_000_000_000 to keep exact cross-multiplication in u64.
+public machine spill_candidate_precedes(
+    a: SpillCandidate,
+    b: SpillCandidate
+) -> bool
+    requires a.loop_uses <= 1000000000000000u64 && b.loop_uses <= 1000000000000000u64
+{
+    let a_indirect: bool = a.direct_relief == 0u64;
+    let b_indirect: bool = b.direct_relief == 0u64;
+    match a_indirect != b_indirect {
+        true -> !a_indirect,
+        false -> {
+            match a.zero_relief != b.zero_relief {
+                true -> !a.zero_relief,
+                false -> {
+                    let a_span: u64 = clamp_relief_span(a.live_points);
+                    let b_span: u64 = clamp_relief_span(b.live_points);
+                    let lhs: u64 = a.loop_uses * b_span;
+                    let rhs: u64 = b.loop_uses * a_span;
+                    match lhs != rhs {
+                        true -> lhs < rhs,
+                        false -> {
+                            match a.is_member != b.is_member {
+                                true -> a.is_member,
+                                false -> {
+                                    match a.direct_relief != b.direct_relief {
+                                        true -> a.direct_relief > b.direct_relief,
+                                        false -> {
+                                            match a.live_points != b.live_points {
+                                                true -> a.live_points > b.live_points,
+                                                false -> a.reg_id < b.reg_id
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_best_spill_loop(
+    candidates: @[SpillCandidate],
+    active_pos: @[u32],
+    idx: u64,
+    has_best: bool,
+    best_idx: u64
+) -> u64
+    requires idx <= candidates.length && best_idx <= candidates.length
+    ensures result <= candidates.length
+    terminates by candidates.length - idx
+{
+    match idx < candidates.length {
+        false -> {
+            match has_best {
+                true -> best_idx,
+                false -> candidates.length
+            }
+        },
+        true -> {
+            let cand: SpillCandidate = candidates[idx];
+            let reg64: u64 = cand.reg_id as u64;
+            let is_active: bool = reg64 < active_pos.length && active_pos[reg64] != INVALID_POS;
+            let within_bound: bool = cand.loop_uses <= 1000000000000000u64;
+            match is_active && within_bound {
+                false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, has_best, best_idx),
+                true -> {
+                    match has_best && best_idx < candidates.length {
+                        false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
+                        true -> {
+                            let cur_best: SpillCandidate = candidates[best_idx];
+                            match cur_best.loop_uses <= 1000000000000000u64 && spill_candidate_precedes(cand, cur_best) {
+                                true -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
+                                false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, best_idx)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Selects the highest-priority active spill candidate index (or candidates.length if none).
+public machine select_best_spill_candidate(
+    candidates: @[SpillCandidate],
+    active_pos: @[u32]
+) -> u64
+    ensures result <= candidates.length
+{
+    select_best_spill_loop(candidates, active_pos, 0u64, false, candidates.length)
+}
+
+// Cold headroom ordering: higher degree, higher direct relief, longer live_points, smaller reg_id.
+public machine cold_headroom_precedes(
+    a: SpillCandidate,
+    b: SpillCandidate
+) -> bool {
+    match a.neighbor_degree != b.neighbor_degree {
+        true -> a.neighbor_degree > b.neighbor_degree,
+        false -> {
+            match a.direct_relief != b.direct_relief {
+                true -> a.direct_relief > b.direct_relief,
+                false -> {
+                    match a.live_points != b.live_points {
+                        true -> a.live_points > b.live_points,
+                        false -> a.reg_id < b.reg_id
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_cold_headroom_shift(
+    candidates: @[SpillCandidate],
+    out_indices: @mutable [u64],
+    cand: SpillCandidate,
+    pos: u64
+) -> u64
+    requires pos < out_indices.length
+    ensures result <= pos
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> pos,
+        false -> {
+            let prev_pos: u64 = pos - 1u64;
+            let prev_cand_idx: u64 = out_indices[prev_pos];
+            match prev_cand_idx < candidates.length && cold_headroom_precedes(cand, candidates[prev_cand_idx]) {
+                true -> {
+                    out_indices[pos] = prev_cand_idx;
+                    insert_cold_headroom_shift(candidates, out_indices, cand, prev_pos)
+                },
+                false -> pos
+            }
+        }
+    }
+}
+
+machine select_cold_headroom_loop(
+    candidates: @[SpillCandidate],
+    active_pos: @[u32],
+    out_indices: @mutable [u64],
+    limit: u64,
+    idx: u64,
+    written: u64
+) -> u64
+    requires limit <= out_indices.length && idx <= candidates.length && written <= limit
+    ensures result <= limit
+    terminates by candidates.length - idx
+{
+    match idx < candidates.length {
+        false -> written,
+        true -> {
+            let cand: SpillCandidate = candidates[idx];
+            let reg64: u64 = cand.reg_id as u64;
+            let eligible: bool = cand.direct_relief > 0u64 && reg64 < active_pos.length && active_pos[reg64] != INVALID_POS && !cand.zero_relief
+                && cand.loop_uses == 0u64;
+            match eligible {
+                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written),
+                true -> {
+                    match written < limit {
+                        true -> {
+                            let ins: u64 = insert_cold_headroom_shift(candidates, out_indices, cand, written);
+                            out_indices[ins] = idx;
+                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written + 1u64)
+                        },
+                        false -> {
+                            match limit > 0u64 {
+                                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written),
+                                true -> {
+                                    let last_pos: u64 = limit - 1u64;
+                                    let last_idx: u64 = out_indices[last_pos];
+                                    match last_idx < candidates.length && cold_headroom_precedes(cand, candidates[last_idx]) {
+                                        true -> {
+                                            let ins: u64 = insert_cold_headroom_shift(candidates, out_indices, cand, last_pos);
+                                            out_indices[ins] = idx;
+                                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written)
+                                        },
+                                        false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_cold_headroom_candidates(
+    candidates: @[SpillCandidate],
+    active_pos: @[u32],
+    out_indices: @mutable [u64],
+    limit: u64
+) -> u64
+    requires limit <= out_indices.length
+    ensures result <= limit
+{
+    select_cold_headroom_loop(candidates, active_pos, out_indices, limit, 0u64, 0u64)
+}
+
+// AArch64 single-instruction `movz`/`movn` check: at most one non-zero or non-0xFFFF halfword.
+public machine is_single_halfword_immediate(
+    value: u64
+) -> bool {
+    let h0: u64 = value & 65535u64;
+    let h1: u64 = (value >> 16u64) & 65535u64;
+    let h2: u64 = (value >> 32u64) & 65535u64;
+    let h3: u64 = (value >> 48u64) & 65535u64;
+    let nz0: u32 = match h0 != 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let nz1: u32 = match h1 != 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let nz2: u32 = match h2 != 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let nz3: u32 = match h3 != 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let no0: u32 = match h0 != 65535u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let no1: u32 = match h1 != 65535u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let no2: u32 = match h2 != 65535u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let no3: u32 = match h3 != 65535u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let non_zero: u32 = nz0 + nz1 + nz2 + nz3;
+    let non_ones: u32 = no0 + no1 + no2 + no3;
+    non_zero <= 1u32 || non_ones <= 1u32
+}
+
+// x86-64 cheap immediate: fits in u32 or sign-extended i32 (upper 33 bits all 1).
+public machine is_cheap_x86_64_immediate(
+    bits: u64
+) -> bool {
+    bits <= 4294967295u64 || bits >= 18446744071562067968u64
+}
+
+public machine remat_preemptive_limit(
+    kind: u8
+) -> u32 {
+    match kind == REMAT_CHEAP_IMMEDIATE {
+        true -> MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES,
+        false -> {
+            match kind == REMAT_IMMEDIATE {
+                true -> MAX_PREEMPTIVE_IMM_OCCURRENCES,
+                false -> {
+                    match kind == REMAT_CHEAP_FRAME_ADDRESS {
+                        true -> MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES,
+                        false -> {
+                            match kind == REMAT_FRAME_ADDRESS {
+                                true -> MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_preemptive_remat_eligible(
+    cand: SpillCandidate
+) -> bool {
+    let max_occs: u32 = remat_preemptive_limit(cand.remat_kind);
+    cand.direct_relief > 0u64 && !cand.zero_relief && max_occs > 0u32 && cand.occurrences <= max_occs
+}
+
+// Dense per-register attempt progression for recover_single_function_no_candidate_views.
+public machine next_no_candidate_recovery_action(
+    attempted: @mutable [u8],
+    reg_id: u32
+) -> u8 {
+    let idx: u64 = reg_id as u64;
+    match idx < attempted.length {
+        false -> ACTION_EXHAUSTED,
+        true -> {
+            let flags: u8 = attempted[idx];
+            match (flags & ATTEMPT_STANDARD) == 0u8 {
+                true -> {
+                    attempted[idx] = flags | ATTEMPT_STANDARD;
+                    ACTION_TRY_STANDARD
+                },
+                false -> {
+                    match (flags & ATTEMPT_PER_USE) == 0u8 {
+                        true -> {
+                            attempted[idx] = flags | ATTEMPT_PER_USE;
+                            ACTION_TRY_PER_USE
+                        },
+                        false -> ACTION_EXHAUSTED
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) dense FunctionRoster removal updating remaining split/remat candidate counts.
+public machine roster_remove_register(
+    active_pos: @mutable [u32],
+    split_inadmissible: @[bool],
+    remat_inadmissible: @[bool],
+    summary: RosterSummary,
+    reg_id: u32
+) -> RosterSummary {
+    let idx: u64 = reg_id as u64;
+    match idx < active_pos.length && idx < split_inadmissible.length && idx < remat_inadmissible.length {
+        false -> summary,
+        true -> {
+            match active_pos[idx] == INVALID_POS {
+                true -> summary,
+                false -> {
+                    active_pos[idx] = INVALID_POS;
+                    let next_split: u64 = match !split_inadmissible[idx] && summary.remaining_split > 0u64 {
+                        true -> summary.remaining_split - 1u64,
+                        false -> summary.remaining_split
+                    };
+                    let next_remat: u64 = match !remat_inadmissible[idx] && summary.remaining_remat > 0u64 {
+                        true -> summary.remaining_remat - 1u64,
+                        false -> summary.remaining_remat
+                    };
+                    RosterSummary { remaining_split: next_split, remaining_remat: next_remat }
+                }
+            }
+        }
+    }
+}
