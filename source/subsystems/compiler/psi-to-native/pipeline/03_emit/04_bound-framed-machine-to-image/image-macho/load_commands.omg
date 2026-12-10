@@ -1,0 +1,711 @@
+// Mach-O 64-bit header, segment, dynamic-linking, and LINKEDIT load command emitters.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/load_commands/{header,segments,dynamic_linking,linkedit}.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use isa.omg as misa;
+use code_signature.omg as cs;
+use plan.omg as mplan;
+
+public const LC_SYMTAB: u32 = 0x2u32;
+public const LC_DYSYMTAB: u32 = 0xbu32;
+public const LC_LOAD_DYLIB: u32 = 0xcu32;
+public const LC_ID_DYLIB: u32 = 0xdu32;
+public const LC_LOAD_DYLINKER: u32 = 0xeu32;
+public const LC_SEGMENT_64: u32 = 0x19u32;
+public const LC_UUID: u32 = 0x1bu32;
+public const LC_CODE_SIGNATURE: u32 = 0x1du32;
+public const LC_BUILD_VERSION: u32 = 0x32u32;
+public const LC_DYLD_INFO_ONLY: u32 = 0x80000022u32;
+public const LC_MAIN: u32 = 0x80000028u32;
+public const LC_DYLD_EXPORTS_TRIE: u32 = 0x80000033u32;
+
+public const MH_MAGIC_64: u32 = 0xfeedfacfu32;
+public const MH_EXECUTE: u32 = 2u32;
+public const MH_DYLIB: u32 = 6u32;
+
+const OMEGA_UUID_BYTES: [u8; 16] = [
+    0x4fu8,
+    0x6du8,
+    0x65u8,
+    0x67u8,
+    0x61u8,
+    0x2du8,
+    0x64u8,
+    0x69u8,
+    0x72u8,
+    0x65u8,
+    0x63u8,
+    0x74u8,
+    0x2du8,
+    0x6du8,
+    0x30u8,
+    0x31u8
+];
+
+public data MachoDylibMeta [copy] {
+    timestamp: u32;
+    current_version: u32;
+    compatibility_version: u32;
+}
+
+public machine alignment_power(
+    alignment: u64
+) -> u32
+    reaches none
+{
+    match alignment <= 1u64 {
+        true -> 0u32,
+        false -> count_tz(alignment, 0u32)
+    }
+
+    machine count_tz(
+        v: u64,
+        acc: u32
+    ) -> u32
+        requires acc <= 64u32
+        reaches none
+        terminates by 64u32 - acc
+    {
+        transition v > 0u64 && acc < 64u32 && (v & 1u64) == 0u64 {
+            true -> count_tz(v >> 1u64, acc + 1u32),
+            _ -> acc
+        }
+    }
+}
+
+machine write_le_u32_at(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result == pos + 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    out[pos] = b[0];
+    out[pos + 1u64] = b[1];
+    out[pos + 2u64] = b[2];
+    out[pos + 3u64] = b[3];
+    pos + 4u64
+}
+
+machine write_le_u64_at(
+    out: @mutable [u8],
+    pos: u64,
+    v: u64
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    out[pos] = b[0];
+    out[pos + 1u64] = b[1];
+    out[pos + 2u64] = b[2];
+    out[pos + 3u64] = b[3];
+    out[pos + 4u64] = b[4];
+    out[pos + 5u64] = b[5];
+    out[pos + 6u64] = b[6];
+    out[pos + 7u64] = b[7];
+    pos + 8u64
+}
+
+machine write_zero_bytes(
+    out: @mutable [u8],
+    pos: u64,
+    count: u64
+) -> u64
+    requires count <= out.length && pos <= out.length - count
+    ensures result == pos + count
+    reaches none
+{
+    loop (out, pos, 0u64, count);
+    pos + count
+
+    machine loop(
+        out: @mutable [u8],
+        dst_pos: u64,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && dst_pos <= out.length
+        reaches none
+        terminates by count - i
+    {
+        transition i < count && dst_pos < out.length {
+            true -> {
+                out[dst_pos] = 0u8;
+                loop (out, dst_pos + 1u64, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine write_fixed_string_16_at(
+    out: @mutable [u8],
+    pos: u64,
+    text: @[u8]
+) -> u64
+    requires out.length >= 16u64 && pos <= out.length - 16u64
+    ensures result == pos + 16u64
+    reaches none
+{
+    loop (out, pos, text, 0u64);
+    pos + 16u64
+
+    machine loop(
+        out: @mutable [u8],
+        dst_pos: u64,
+        text: @[u8],
+        i: u64
+    )
+        requires i <= 16u64 && dst_pos <= out.length
+        reaches none
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 && dst_pos < out.length {
+            true -> {
+                out[dst_pos] = match i < text.length {
+                    true -> text[i],
+                    false -> 0u8
+                };
+                loop (out, dst_pos + 1u64, text, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine copy_bytes_at(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> u64
+    requires src.length <= out.length && pos <= out.length - src.length
+    ensures result == pos + src.length
+    reaches none
+{
+    loop (out, pos, src, 0u64);
+    pos + src.length
+
+    machine loop(
+        out: @mutable [u8],
+        dst_pos: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= out.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < out.length {
+            true -> {
+                out[dst_pos] = src[i];
+                loop (out, dst_pos + 1u64, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    match a.length == b.length {
+        false -> false,
+        true -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        reaches none
+        terminates by a.length - i
+    {
+        transition {
+            i >= a.length -> true,
+            a[i] != b[i] -> false,
+            _ -> cmp(a, b, i + 1u64)
+        }
+    }
+}
+
+// --- Header & UUID ----------------------------------------------------------
+
+machine write_macho_header_for(
+    out: @mutable [u8],
+    pos: u64,
+    file_type: u32,
+    command_count: u32,
+    sizeofcmds: u32,
+    flags: u32,
+    isa: u8
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, MH_MAGIC_64);
+    let p1: u64 = write_le_u32_at(out, p0, |misa|::macho_isa_cpu_type(isa));
+    let p2: u64 = write_le_u32_at(out, p1, |misa|::macho_isa_cpu_subtype(isa));
+    let p3: u64 = write_le_u32_at(out, p2, file_type);
+    let p4: u64 = write_le_u32_at(out, p3, command_count);
+    let p5: u64 = write_le_u32_at(out, p4, sizeofcmds);
+    let p6: u64 = write_le_u32_at(out, p5, flags);
+    write_le_u32_at(out, p6, 0u32)
+}
+
+public machine write_macho_executable_header(
+    out: @mutable [u8],
+    pos: u64,
+    command_count: u32,
+    sizeofcmds: u32,
+    isa: u8
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none
+{
+    let flags: u32 = |mplan|::MACHO_HEADER_FLAGS_NOUNDEFS | |mplan|::MACHO_HEADER_FLAGS_DYLDLINK | |mplan|::MACHO_HEADER_FLAGS_TWOLEVEL | |mplan|::MACHO_HEADER_FLAGS_PIE;
+    write_macho_header_for(out, pos, MH_EXECUTE, command_count, sizeofcmds, flags, isa)
+}
+
+public machine write_macho_dylib_header(
+    out: @mutable [u8],
+    pos: u64,
+    command_count: u32,
+    sizeofcmds: u32,
+    isa: u8
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none
+{
+    let flags: u32 = |mplan|::MACHO_HEADER_FLAGS_NOUNDEFS | |mplan|::MACHO_HEADER_FLAGS_DYLDLINK | |mplan|::MACHO_HEADER_FLAGS_TWOLEVEL;
+    write_macho_header_for(out, pos, MH_DYLIB, command_count, sizeofcmds, flags, isa)
+}
+
+public machine write_macho_uuid_command(
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires out.length >= 24u64 && pos <= out.length - 24u64
+    ensures result == pos + 24u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_UUID);
+    let p1: u64 = write_le_u32_at(out, p0, 24u32);
+    copy_bytes_at(out, p1, @OMEGA_UUID_BYTES[..])
+}
+
+// --- Segment Load Commands --------------------------------------------------
+
+public machine write_macho_pagezero_segment(
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires out.length >= 72u64 && pos <= out.length - 72u64
+    ensures result == pos + 72u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_SEGMENT_64);
+    let p1: u64 = write_le_u32_at(out, p0, 72u32);
+    let p2: u64 = write_fixed_string_16_at(out, p1, "__PAGEZERO");
+    let p3: u64 = write_le_u64_at(out, p2, 0u64);
+    let p4: u64 = write_le_u64_at(out, p3, |mplan|::MACHO_EXECUTABLE_BASE);
+    let p5: u64 = write_le_u64_at(out, p4, 0u64);
+    let p6: u64 = write_le_u64_at(out, p5, 0u64);
+    write_zero_bytes(out, p6, 16u64)
+}
+
+public machine write_macho_executable_text_segment(
+    out: @mutable [u8],
+    pos: u64,
+    text_offset: u64,
+    text_size: u64,
+    text_file_size: u64,
+    page_size: u64
+) -> u64
+    requires out.length >= 152u64
+        && pos <= out.length - 152u64
+        && text_offset <= 2147483648u64
+        && text_file_size <= 2147483648u64
+        && page_size >= 1u64
+        && page_size <= 65536u64
+    ensures result == pos + 152u64
+    reaches none
+{
+    let vmsize: u64 = |cs|::align_up(text_file_size, page_size);
+    let p0: u64 = write_le_u32_at(out, pos, LC_SEGMENT_64);
+    let p1: u64 = write_le_u32_at(out, p0, 152u32);
+    let p2: u64 = write_fixed_string_16_at(out, p1, "__TEXT");
+    let p3: u64 = write_le_u64_at(out, p2, |mplan|::MACHO_EXECUTABLE_BASE);
+    let p4: u64 = write_le_u64_at(out, p3, vmsize);
+    let p5: u64 = write_le_u64_at(out, p4, 0u64);
+    let p6: u64 = write_le_u64_at(out, p5, text_file_size);
+    let p7: u64 = write_le_u32_at(out, p6, 5u32);
+    let p8: u64 = write_le_u32_at(out, p7, 5u32);
+    let p9: u64 = write_le_u32_at(out, p8, 1u32);
+    let p10: u64 = write_le_u32_at(out, p9, 0u32);
+
+    let s0: u64 = write_fixed_string_16_at(out, p10, "__text");
+    let s1: u64 = write_fixed_string_16_at(out, s0, "__TEXT");
+    let s2: u64 = write_le_u64_at(out, s1, |mplan|::MACHO_EXECUTABLE_BASE + text_offset);
+    let s3: u64 = write_le_u64_at(out, s2, text_size);
+    let s4: u64 = write_le_u32_at(out, s3, text_offset as u32);
+    let s5: u64 = write_le_u32_at(out, s4, 2u32);
+    let s6: u64 = write_zero_bytes(out, s5, 8u64);
+    let s7: u64 = write_le_u32_at(out, s6, 0x80000400u32);
+    write_zero_bytes(out, s7, 12u64)
+}
+
+machine write_data_section(
+    out: @mutable [u8],
+    pos: u64,
+    data_offset: u64,
+    data_size: u64
+) -> u64
+    requires out.length >= 80u64 && pos <= out.length - 80u64 && data_offset <= 2147483648u64
+    ensures result == pos + 80u64
+    reaches none
+{
+    let s0: u64 = write_fixed_string_16_at(out, pos, "__data");
+    let s1: u64 = write_fixed_string_16_at(out, s0, "__DATA");
+    let s2: u64 = write_le_u64_at(out, s1, |mplan|::MACHO_EXECUTABLE_BASE + data_offset);
+    let s3: u64 = write_le_u64_at(out, s2, data_size);
+    let s4: u64 = write_le_u32_at(out, s3, data_offset as u32);
+    let s5: u64 = write_le_u32_at(out, s4, 3u32);
+    write_zero_bytes(out, s5, 24u64)
+}
+
+machine write_bss_section(
+    out: @mutable [u8],
+    pos: u64,
+    bss_address: u64,
+    bss_size: u64,
+    bss_alignment: u64
+) -> u64
+    requires out.length >= 80u64 && pos <= out.length - 80u64
+    ensures result == pos + 80u64
+    reaches none
+{
+    let s0: u64 = write_fixed_string_16_at(out, pos, "__bss");
+    let s1: u64 = write_fixed_string_16_at(out, s0, "__DATA");
+    let s2: u64 = write_le_u64_at(out, s1, bss_address);
+    let s3: u64 = write_le_u64_at(out, s2, bss_size);
+    let s4: u64 = write_le_u32_at(out, s3, 0u32);
+    let s5: u64 = write_le_u32_at(out, s4, alignment_power(bss_alignment));
+    let s6: u64 = write_zero_bytes(out, s5, 8u64);
+    let s7: u64 = write_le_u32_at(out, s6, 1u32);
+    write_zero_bytes(out, s7, 12u64)
+}
+
+public machine write_macho_executable_data_segment(
+    out: @mutable [u8],
+    pos: u64,
+    data_offset: u64,
+    data_size: u64,
+    bss_address: u64,
+    bss_size: u64,
+    data_vm_size: u64,
+    bss_alignment: u64
+) -> u64
+    requires out.length >= 232u64 && pos <= out.length - 232u64 && data_offset <= 2147483648u64
+    ensures result <= pos + 232u64 && result <= out.length
+    reaches none
+{
+    let has_data: u32 = match data_size > 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let has_bss: u32 = match bss_size > 0u64 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let section_count: u32 = has_data + has_bss;
+    let cmd_size: u32 = 72u32 + section_count * 80u32;
+    let p0: u64 = write_le_u32_at(out, pos, LC_SEGMENT_64);
+    let p1: u64 = write_le_u32_at(out, p0, cmd_size);
+    let p2: u64 = write_fixed_string_16_at(out, p1, "__DATA");
+    let p3: u64 = write_le_u64_at(out, p2, |mplan|::MACHO_EXECUTABLE_BASE + data_offset);
+    let p4: u64 = write_le_u64_at(out, p3, data_vm_size);
+    let p5: u64 = write_le_u64_at(out, p4, data_offset);
+    let p6: u64 = write_le_u64_at(out, p5, data_size);
+    let p7: u64 = write_le_u32_at(out, p6, 3u32);
+    let p8: u64 = write_le_u32_at(out, p7, 3u32);
+    let p9: u64 = write_le_u32_at(out, p8, section_count);
+    let p10: u64 = write_le_u32_at(out, p9, 0u32);
+    let after_data: u64 = match data_size > 0u64 {
+        true -> write_data_section(out, p10, data_offset, data_size),
+        false -> p10
+    };
+    match bss_size > 0u64 {
+        true -> write_bss_section(out, after_data, bss_address, bss_size, bss_alignment),
+        false -> after_data
+    }
+}
+
+public machine write_macho_linkedit_segment(
+    out: @mutable [u8],
+    pos: u64,
+    vmaddr: u64,
+    file_offset: u64,
+    file_size: u64,
+    vm_size: u64
+) -> u64
+    requires out.length >= 72u64 && pos <= out.length - 72u64
+    ensures result == pos + 72u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_SEGMENT_64);
+    let p1: u64 = write_le_u32_at(out, p0, 72u32);
+    let p2: u64 = write_fixed_string_16_at(out, p1, "__LINKEDIT");
+    let p3: u64 = write_le_u64_at(out, p2, vmaddr);
+    let p4: u64 = write_le_u64_at(out, p3, vm_size);
+    let p5: u64 = write_le_u64_at(out, p4, file_offset);
+    let p6: u64 = write_le_u64_at(out, p5, file_size);
+    let p7: u64 = write_le_u32_at(out, p6, 1u32);
+    let p8: u64 = write_le_u32_at(out, p7, 1u32);
+    write_zero_bytes(out, p8, 8u64)
+}
+
+// --- Dynamic Linking Commands -----------------------------------------------
+
+public machine macho_dylib_meta_for_install_name(
+    path: @[u8]
+) -> MachoDylibMeta
+    reaches none
+{
+    match bytes_eq(path, "/usr/lib/libSystem.B.dylib") {
+        true -> MachoDylibMeta {
+                timestamp: 2u32,
+                current_version: 1351u32 << 16u32,
+                compatibility_version: 1u32 << 16u32
+            },
+        false -> MachoDylibMeta {
+                timestamp: 2u32,
+                current_version: 1u32 << 16u32,
+                compatibility_version: 1u32 << 16u32
+            }
+    }
+}
+
+public machine write_macho_load_dylinker_command(
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_LOAD_DYLINKER);
+    let p1: u64 = write_le_u32_at(out, p0, 32u32);
+    let p2: u64 = write_le_u32_at(out, p1, 12u32);
+    let p3: u64 = copy_bytes_at(out, p2, "/usr/lib/dyld");
+    write_zero_bytes(out, p3, 7u64)
+}
+
+public machine write_macho_main_command(
+    out: @mutable [u8],
+    pos: u64,
+    entry_offset: u64
+) -> u64
+    requires out.length >= 24u64 && pos <= out.length - 24u64
+    ensures result == pos + 24u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_MAIN);
+    let p1: u64 = write_le_u32_at(out, p0, 24u32);
+    let p2: u64 = write_le_u64_at(out, p1, entry_offset);
+    write_le_u64_at(out, p2, 0u64)
+}
+
+public machine write_macho_executable_build_version_command(
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_BUILD_VERSION);
+    let p1: u64 = write_le_u32_at(out, p0, 32u32);
+    let p2: u64 = write_le_u32_at(out, p1, 1u32);
+    let p3: u64 = write_le_u32_at(out, p2, 13u32 << 16u32);
+    let p4: u64 = write_le_u32_at(out, p3, 13u32 << 16u32);
+    let p5: u64 = write_le_u32_at(out, p4, 1u32);
+    let p6: u64 = write_le_u32_at(out, p5, 3u32);
+    write_le_u32_at(out, p6, 0u32)
+}
+
+machine write_macho_dylib_command(
+    out: @mutable [u8],
+    pos: u64,
+    command: u32,
+    path: @[u8],
+    meta: MachoDylibMeta
+) -> u64
+    requires path.length <= 4096u64 && pos <= out.length
+    ensures result <= out.length
+    reaches none
+{
+    let cmd_size: u64 = |mplan|::macho_dylib_command_size(path.length);
+    let min_bytes: u64 = 24u64 + path.length;
+    match cmd_size >= min_bytes + 1u64 && cmd_size <= 4200u64 && out.length >= cmd_size && pos <= out.length - cmd_size && out.length >= 24u64
+            && pos <= out.length - 24u64 {
+        false -> pos,
+        true -> {
+            let p0: u64 = write_le_u32_at(out, pos, command);
+            let p1: u64 = write_le_u32_at(out, p0, cmd_size as u32);
+            let p2: u64 = write_le_u32_at(out, p1, 24u32);
+            let p3: u64 = write_le_u32_at(out, p2, meta.timestamp);
+            let p4: u64 = write_le_u32_at(out, p3, meta.current_version);
+            let p5: u64 = write_le_u32_at(out, p4, meta.compatibility_version);
+            match path.length <= out.length && p5 <= out.length - path.length {
+                false -> pos,
+                true -> {
+                    let p6: u64 = copy_bytes_at(out, p5, path);
+                    let pad: u64 = cmd_size - min_bytes;
+                    write_zero_bytes(out, p6, pad)
+                }
+            }
+        }
+    }
+}
+
+public machine write_macho_load_dylib_command(
+    out: @mutable [u8],
+    pos: u64,
+    path: @[u8],
+    meta: MachoDylibMeta
+) -> u64
+    requires path.length <= 4096u64 && pos <= out.length
+    ensures result <= out.length
+    reaches none
+{
+    write_macho_dylib_command(out, pos, LC_LOAD_DYLIB, path, meta)
+}
+
+public machine write_macho_id_dylib_command(
+    out: @mutable [u8],
+    pos: u64,
+    path: @[u8],
+    meta: MachoDylibMeta
+) -> u64
+    requires path.length <= 4096u64 && pos <= out.length
+    ensures result <= out.length
+    reaches none
+{
+    write_macho_dylib_command(out, pos, LC_ID_DYLIB, path, meta)
+}
+
+// --- LINKEDIT Commands ------------------------------------------------------
+
+public machine write_macho_code_signature_command(
+    out: @mutable [u8],
+    pos: u64,
+    code_signature_offset: u32,
+    code_signature_size: u32
+) -> u64
+    requires out.length >= 16u64 && pos <= out.length - 16u64
+    ensures result == pos + 16u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_CODE_SIGNATURE);
+    let p1: u64 = write_le_u32_at(out, p0, 16u32);
+    let p2: u64 = write_le_u32_at(out, p1, code_signature_offset);
+    write_le_u32_at(out, p2, code_signature_size)
+}
+
+public machine write_macho_symtab_command(
+    out: @mutable [u8],
+    pos: u64,
+    symoff: u32,
+    nsyms: u32,
+    stroff: u32,
+    strsize: u32
+) -> u64
+    requires out.length >= 24u64 && pos <= out.length - 24u64
+    ensures result == pos + 24u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_SYMTAB);
+    let p1: u64 = write_le_u32_at(out, p0, 24u32);
+    match nsyms == 0u32 {
+        true -> write_zero_bytes(out, p1, 16u64),
+        false -> {
+            let p2: u64 = write_le_u32_at(out, p1, symoff);
+            let p3: u64 = write_le_u32_at(out, p2, nsyms);
+            let p4: u64 = write_le_u32_at(out, p3, stroff);
+            write_le_u32_at(out, p4, strsize)
+        }
+    }
+}
+
+public machine write_macho_dysymtab_command(
+    out: @mutable [u8],
+    pos: u64,
+    nlocalsym: u32
+) -> u64
+    requires out.length >= 80u64 && pos <= out.length - 80u64
+    ensures result == pos + 80u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_DYSYMTAB);
+    let p1: u64 = write_le_u32_at(out, p0, 80u32);
+    let p2: u64 = write_le_u32_at(out, p1, 0u32);
+    let p3: u64 = write_le_u32_at(out, p2, nlocalsym);
+    let p4: u64 = write_le_u32_at(out, p3, nlocalsym);
+    let p5: u64 = write_le_u32_at(out, p4, 0u32);
+    let p6: u64 = write_le_u32_at(out, p5, nlocalsym);
+    let p7: u64 = write_le_u32_at(out, p6, 0u32);
+    write_zero_bytes(out, p7, 48u64)
+}
+
+public machine write_macho_dyld_info_command(
+    out: @mutable [u8],
+    pos: u64,
+    rebase_offset: u32,
+    rebase_size: u32,
+    bind_offset: u32,
+    bind_size: u32
+) -> u64
+    requires out.length >= 48u64 && pos <= out.length - 48u64
+    ensures result == pos + 48u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_DYLD_INFO_ONLY);
+    let p1: u64 = write_le_u32_at(out, p0, 48u32);
+    let p2: u64 = write_le_u32_at(out, p1, rebase_offset);
+    let p3: u64 = write_le_u32_at(out, p2, rebase_size);
+    let p4: u64 = write_le_u32_at(out, p3, bind_offset);
+    let p5: u64 = write_le_u32_at(out, p4, bind_size);
+    write_zero_bytes(out, p5, 24u64)
+}
+
+public machine write_macho_exports_trie_command(
+    out: @mutable [u8],
+    pos: u64,
+    offset: u32,
+    size: u32
+) -> u64
+    requires out.length >= 16u64 && pos <= out.length - 16u64
+    ensures result == pos + 16u64
+    reaches none
+{
+    let p0: u64 = write_le_u32_at(out, pos, LC_DYLD_EXPORTS_TRIE);
+    let p1: u64 = write_le_u32_at(out, p0, 16u32);
+    let p2: u64 = write_le_u32_at(out, p1, offset);
+    write_le_u32_at(out, p2, size)
+}

@@ -74,16 +74,18 @@ impl MachoDylib {
         align_to(24 + self.path.len() + 1, 8)
     }
 
+    const KNOWN: &'static [MachoDylib] = &[
+        Self::LIBSYSTEM,
+        Self::LIBOBJC,
+        Self::FOUNDATION,
+        Self::APPKIT,
+        Self::COREGRAPHICS,
+    ];
+
     pub(crate) fn from_install_name(path: Vec<u8>) -> Self {
-        for known in [
-            Self::LIBSYSTEM,
-            Self::LIBOBJC,
-            Self::FOUNDATION,
-            Self::APPKIT,
-            Self::COREGRAPHICS,
-        ] {
+        for known in Self::KNOWN {
             if known.path.as_ref() == path {
-                return known;
+                return known.clone();
             }
         }
         Self {

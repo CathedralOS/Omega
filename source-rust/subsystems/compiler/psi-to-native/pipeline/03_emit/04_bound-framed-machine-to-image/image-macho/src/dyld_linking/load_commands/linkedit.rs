@@ -59,9 +59,7 @@ pub(crate) fn write_macho_dysymtab_command(bytes: &mut Vec<u8>, nlocalsym: usize
     write_u32(bytes, 0); // nextdefsym
     write_u32(bytes, n); // iundefsym
     write_u32(bytes, 0); // nundefsym
-    for _ in 0..12 {
-        write_u32(bytes, 0);
-    }
+    write_reserved_u32s(bytes, 12);
 }
 
 pub(crate) fn write_macho_dyld_info_command(

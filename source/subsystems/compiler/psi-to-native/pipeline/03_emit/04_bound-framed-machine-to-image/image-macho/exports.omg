@@ -1,0 +1,966 @@
+// Mach-O `LC_DYLD_EXPORTS_TRIE` encoder and structural validator.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/shared_component/exports.rs` 1:1
+// using zero-allocation O(1) ULEB128 length layout convergence and single-pass emission.
+
+use rebases.omg as mreb;
+
+public const EXPORT_OK: u8 = 0u8;
+public const EXPORT_ERR_INVALID_NAME: u8 = 1u8;
+public const EXPORT_ERR_DUPLICATE_NAME: u8 = 2u8;
+public const EXPORT_ERR_CAPACITY: u8 = 3u8;
+public const EXPORT_ERR_NOT_CONVERGED: u8 = 4u8;
+public const EXPORT_ERR_MISSING_ROOT: u8 = 5u8;
+public const EXPORT_ERR_OUT_OF_BOUNDS: u8 = 6u8;
+public const EXPORT_ERR_CYCLE_OR_SHARED: u8 = 7u8;
+public const EXPORT_ERR_BAD_ULEB: u8 = 8u8;
+public const EXPORT_ERR_BAD_TERMINAL: u8 = 9u8;
+public const EXPORT_ERR_BAD_EDGE: u8 = 10u8;
+public const EXPORT_ERR_BAD_COVERAGE: u8 = 11u8;
+public const EXPORT_ERR_MISMATCH: u8 = 12u8;
+
+public data ExportEntry [copy] {
+    name_start: u64;
+    name_len: u64;
+    address: u64;
+}
+
+public data TrieNode [copy] {
+    has_address: bool;
+    address: u64;
+    first_edge: u64;
+    edge_count: u64;
+}
+
+public data TrieEdge [copy] {
+    byte: u8;
+    child: u64;
+    next_edge: u64;
+}
+
+public data ExportEncodeResult [copy] {
+    status: u8;
+    bytes_written: u64;
+}
+
+public data UlebReadResult [copy] {
+    ok: bool;
+    value: u64;
+    next_cursor: u64;
+}
+
+public data TrieExtent [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine uleb128_encoded_len(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 10u64
+    reaches none
+{
+    loop (value, 1u64)
+
+    machine loop(
+        v: u64,
+        acc: u64
+    ) -> u64
+        requires acc >= 1u64 && acc <= 10u64
+        ensures result >= 1u64 && result <= 10u64
+        reaches none
+        terminates by 10u64 - acc
+    {
+        transition v >= 128u64 && acc < 10u64 {
+            true -> loop (v >> 7u64, acc + 1u64),
+            _ -> acc
+        }
+    }
+}
+
+public machine read_canonical_uleb128(
+    bytes: @[u8],
+    cursor: u64
+) -> UlebReadResult
+    requires cursor <= bytes.length
+    ensures result.next_cursor <= bytes.length
+    reaches none
+{
+    loop (bytes, cursor, 0u64, 0u64)
+
+    machine loop(
+        bytes: @[u8],
+        cur: u64,
+        shift: u64,
+        acc: u64
+    ) -> UlebReadResult
+        requires cur <= bytes.length && shift <= 63u64
+        ensures result.next_cursor <= bytes.length
+        reaches none
+        terminates by 63u64 - shift
+    {
+        transition cur < bytes.length {
+            false -> UlebReadResult { ok: false, value: 0u64, next_cursor: cur },
+            true -> {
+                let byte: u8 = bytes[cur];
+                let next_cur: u64 = cur + 1u64;
+                match shift == 63u64 && (byte & 0x7eu8) != 0u8 {
+                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur },
+                    false -> {
+                        let low: u64 = (byte & 0x7fu8) as u64;
+                        let shifted: u64 = match shift {
+                            0u64 -> low,
+                            7u64 -> low << 7u64,
+                            14u64 -> low << 14u64,
+                            21u64 -> low << 21u64,
+                            28u64 -> low << 28u64,
+                            35u64 -> low << 35u64,
+                            42u64 -> low << 42u64,
+                            49u64 -> low << 49u64,
+                            56u64 -> low << 56u64,
+                            _ -> (low & 1u64) << 63u64
+                        };
+                        let val: u64 = acc | shifted;
+                        match (byte & 0x80u8) == 0u8 {
+                            true ->
+                                match shift != 0u64 && byte == 0u8 {
+                                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur },
+                                    false -> UlebReadResult { ok: true, value: val, next_cursor: next_cur }
+                                },
+                            false ->
+                                match shift <= 56u64 {
+                                    true -> loop (bytes, next_cur, shift + 7u64, val),
+                                    false -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const EDGE_NONE: u64 = 0xffffffffu64;
+
+public data ExportTrieScratch {
+    nodes: [TrieNode; 128];
+    edges: [TrieEdge; 128];
+    offsets: [u64; 128];
+    next_offsets: [u64; 128];
+    sorted_edges: [TrieEdge; 128];
+}
+
+// Encodes `exports` (names stored in `name_pool`) into a canonical Mach-O
+// export trie inside `out` using zero-allocation ULEB128 layout convergence
+// followed by a single byte-emission pass.
+public machine encode_export_trie(
+    name_pool: @[u8],
+    exports: @[ExportEntry],
+    scratch: @mutable ExportTrieScratch,
+    out: @mutable [u8]
+) -> ExportEncodeResult
+    ensures result.bytes_written <= out.length
+    reaches none
+    terminates?
+{
+    scratch.nodes[0] = TrieNode {
+        has_address: false,
+        address: 0u64,
+        first_edge: EDGE_NONE,
+        edge_count: 0u64
+    };
+    let built: BuildState = insert_all(name_pool, exports, scratch, 0u64, 1u64, 0u64);
+    match built.status != EXPORT_OK {
+        true -> ExportEncodeResult { status: built.status, bytes_written: 0u64 },
+        false -> {
+            let node_count: u64 = built.node_count;
+            zero_offsets(@mutable scratch.offsets[..], node_count, 0u64);
+            let max_iters: u64 = node_count * 10u64 + 1u64;
+            let conv: ConvergeResult = converge(scratch, node_count, 0u64, max_iters);
+            match !conv.ok {
+                true -> ExportEncodeResult { status: EXPORT_ERR_NOT_CONVERGED, bytes_written: 0u64 },
+                false ->
+                    match conv.total_bytes > out.length {
+                        true -> ExportEncodeResult { status: EXPORT_ERR_CAPACITY, bytes_written: 0u64 },
+                        false -> {
+                            let emitted: u64 = emit_all(scratch, node_count, 0u64, out, 0u64);
+                            match emitted == conv.total_bytes {
+                                true -> ExportEncodeResult { status: EXPORT_OK, bytes_written: emitted },
+                                false -> ExportEncodeResult { status: EXPORT_ERR_CAPACITY, bytes_written: 0u64 }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_child_edge(
+        edges: @[TrieEdge],
+        edge_idx: u64,
+        target_byte: u8,
+        fuel: u64
+    ) -> u64
+        reaches none
+        terminates by fuel
+    {
+        transition fuel > 0u64 && edge_idx < edges.length {
+            false -> EDGE_NONE,
+            true ->
+                match edges[edge_idx].byte == target_byte {
+                    true -> edges[edge_idx].child,
+                    false -> find_child_edge(edges, edges[edge_idx].next_edge, target_byte, fuel - 1u64)
+                }
+        }
+    }
+
+    machine insert_bytes(
+        pool: @[u8],
+        pos: u64,
+        rem: u64,
+        cur_node: u64,
+        scratch: @mutable ExportTrieScratch,
+        node_count: u64,
+        edge_count: u64
+    ) -> InsertBytesResult
+        requires pos <= pool.length && cur_node < 128u64 && node_count >= 1u64 && node_count <= 128u64 && edge_count <= 128u64
+        ensures result.node < 128u64 && result.node_count >= 1u64 && result.node_count <= 128u64 && result.edge_count <= 128u64
+        reaches none
+        terminates by rem
+    {
+        transition rem > 0u64 && pos < pool.length {
+            false -> InsertBytesResult {
+                    status: EXPORT_OK,
+                    node: cur_node,
+                    node_count: node_count,
+                    edge_count: edge_count
+                },
+            true -> {
+                let b: u8 = pool[pos];
+                match b == 0u8 {
+                    true -> InsertBytesResult {
+                            status: EXPORT_ERR_INVALID_NAME,
+                            node: cur_node,
+                            node_count: node_count,
+                            edge_count: edge_count
+                        },
+                    false -> {
+                        let existing: u64 = find_child_edge(@scratch.edges[..], scratch.nodes[cur_node].first_edge, b, 128u64);
+                        match existing < node_count {
+                            true -> insert_bytes(pool, pos + 1u64, rem - 1u64, existing, scratch, node_count, edge_count),
+                            false -> {
+                                let prev_count: u64 = scratch.nodes[cur_node].edge_count;
+                                match node_count >= 128u64 || edge_count >= 128u64 || prev_count >= 128u64 {
+                                    true -> InsertBytesResult {
+                                            status: EXPORT_ERR_CAPACITY,
+                                            node: cur_node,
+                                            node_count: node_count,
+                                            edge_count: edge_count
+                                        },
+                                    false -> {
+                                        let new_node: u64 = node_count;
+                                        let new_edge: u64 = edge_count;
+                                        scratch.nodes[new_node] = TrieNode {
+                                            has_address: false,
+                                            address: 0u64,
+                                            first_edge: EDGE_NONE,
+                                            edge_count: 0u64
+                                        };
+                                        let prev_head: u64 = scratch.nodes[cur_node].first_edge;
+                                        scratch.edges[new_edge] = TrieEdge { byte: b, child: new_node, next_edge: prev_head };
+                                        scratch.nodes[cur_node].first_edge = new_edge;
+                                        scratch.nodes[cur_node].edge_count = prev_count + 1u64;
+                                        insert_bytes(pool, pos + 1u64, rem - 1u64, new_node, scratch, node_count + 1u64, edge_count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_all(
+        pool: @[u8],
+        exports: @[ExportEntry],
+        scratch: @mutable ExportTrieScratch,
+        idx: u64,
+        node_count: u64,
+        edge_count: u64
+    ) -> BuildState
+        requires idx <= exports.length && node_count >= 1u64 && node_count <= 128u64 && edge_count <= 128u64
+        ensures result.node_count >= 1u64 && result.node_count <= 128u64
+        reaches none
+        terminates by exports.length - idx
+    {
+        transition idx < exports.length {
+            false -> BuildState { status: EXPORT_OK, node_count: node_count },
+            true -> {
+                let e: ExportEntry = exports[idx];
+                match e.name_len == 0u64 || e.name_len > pool.length || e.name_start > pool.length - e.name_len {
+                    true -> BuildState { status: EXPORT_ERR_INVALID_NAME, node_count: node_count },
+                    false -> {
+                        let r: InsertBytesResult = insert_bytes(pool, e.name_start, e.name_len, 0u64, scratch, node_count, edge_count);
+                        match r.status != EXPORT_OK {
+                            true -> BuildState { status: r.status, node_count: r.node_count },
+                            false ->
+                                match scratch.nodes[r.node].has_address {
+                                    true -> BuildState { status: EXPORT_ERR_DUPLICATE_NAME, node_count: r.node_count },
+                                    false -> {
+                                        scratch.nodes[r.node].has_address = true;
+                                        scratch.nodes[r.node].address = e.address;
+                                        insert_all(pool, exports, scratch, idx + 1u64, r.node_count, r.edge_count)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_offsets(
+        arr: @mutable [u64],
+        count: u64,
+        i: u64
+    )
+        requires count <= arr.length && i <= count
+        reaches none
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                arr[i] = 0u64;
+                zero_offsets(arr, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine node_encoded_size(
+        scratch: @ExportTrieScratch,
+        node_idx: u64
+    ) -> u64
+        requires node_idx < 128u64
+        ensures result <= 2048u64
+        reaches none
+    {
+        let node: TrieNode = scratch.nodes[node_idx];
+        let term_len: u64 = match node.has_address {
+            true -> 1u64 + uleb128_encoded_len(node.address),
+            false -> 0u64
+        };
+        let header: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
+        edge_bytes(scratch, node.first_edge, 128u64, header)
+
+        machine edge_bytes(
+            scratch: @ExportTrieScratch,
+            edge_idx: u64,
+            fuel: u64,
+            acc: u64
+        ) -> u64
+            requires acc <= 2048u64
+            ensures result <= 2048u64
+            reaches none
+            terminates by fuel
+        {
+            transition fuel > 0u64 && edge_idx < 128u64 {
+                false -> acc,
+                true -> {
+                    let edge: TrieEdge = scratch.edges[edge_idx];
+                    let off_len: u64 = match edge.child < 128u64 {
+                        true -> uleb128_encoded_len(scratch.offsets[edge.child]),
+                        false -> 1u64
+                    };
+                    let add: u64 = 2u64 + off_len;
+                    let next_acc: u64 = match acc <= 2048u64 - add {
+                        true -> acc + add,
+                        false -> 2048u64
+                    };
+                    edge_bytes(scratch, edge.next_edge, fuel - 1u64, next_acc)
+                }
+            }
+        }
+    }
+
+    machine compute_next_offsets(
+        scratch: @mutable ExportTrieScratch,
+        node_count: u64,
+        idx: u64,
+        cursor: u64
+    ) -> u64
+        requires node_count <= 128u64 && idx <= node_count && cursor <= 262144u64
+        ensures result <= 524288u64
+        reaches none
+        terminates by node_count - idx
+    {
+        transition idx < node_count {
+            false -> cursor,
+            true -> {
+                scratch.next_offsets[idx] = cursor;
+                let sz: u64 = node_encoded_size(scratch, idx);
+                let next_cur: u64 = match cursor <= 262144u64 - sz {
+                    true -> cursor + sz,
+                    false -> 262144u64
+                };
+                compute_next_offsets(scratch, node_count, idx + 1u64, next_cur)
+            }
+        }
+    }
+
+    machine offsets_equal_and_copy(
+        scratch: @mutable ExportTrieScratch,
+        node_count: u64,
+        idx: u64,
+        all_eq: bool
+    ) -> bool
+        requires node_count <= 128u64 && idx <= node_count
+        reaches none
+        terminates by node_count - idx
+    {
+        transition idx < node_count {
+            false -> all_eq,
+            true -> {
+                let eq: bool = all_eq && scratch.offsets[idx] == scratch.next_offsets[idx];
+                scratch.offsets[idx] = scratch.next_offsets[idx];
+                offsets_equal_and_copy(scratch, node_count, idx + 1u64, eq)
+            }
+        }
+    }
+
+    machine converge(
+        scratch: @mutable ExportTrieScratch,
+        node_count: u64,
+        iter: u64,
+        max_iters: u64
+    ) -> ConvergeResult
+        requires node_count <= 128u64 && iter <= max_iters
+        reaches none
+        terminates by max_iters - iter
+    {
+        transition iter < max_iters {
+            false -> ConvergeResult { ok: false, total_bytes: 0u64 },
+            true -> {
+                let total: u64 = compute_next_offsets(scratch, node_count, 0u64, 0u64);
+                match offsets_equal_and_copy(scratch, node_count, 0u64, true) {
+                    true -> ConvergeResult { ok: true, total_bytes: total },
+                    false -> converge(scratch, node_count, iter + 1u64, max_iters)
+                }
+            }
+        }
+    }
+
+    machine collect_edges_sorted(
+        scratch: @mutable ExportTrieScratch,
+        edge_idx: u64,
+        count: u64,
+        fuel: u64
+    ) -> u64
+        requires count <= 128u64
+        ensures result <= 128u64
+        reaches none
+        terminates by fuel
+    {
+        transition fuel > 0u64 && edge_idx < 128u64 && count < 128u64 {
+            false -> count,
+            true -> {
+                let e: TrieEdge = scratch.edges[edge_idx];
+                insert_sorted(@mutable scratch.sorted_edges[..], count, e);
+                collect_edges_sorted(scratch, e.next_edge, count + 1u64, fuel - 1u64)
+            }
+        }
+
+        machine insert_sorted(
+            arr: @mutable [TrieEdge],
+            len: u64,
+            item: TrieEdge
+        )
+            requires len < arr.length
+            reaches none
+        {
+            arr[len] = item;
+            shift(arr, len)
+
+            machine shift(
+                arr: @mutable [TrieEdge],
+                j: u64
+            )
+                requires j < arr.length
+                reaches none
+                terminates by j
+            {
+                transition j > 0u64 {
+                    false -> {
+                    },
+                    true ->
+                        match arr[j - 1u64].byte > arr[j].byte {
+                            true -> {
+                                let tmp: TrieEdge = arr[j - 1u64];
+                                arr[j - 1u64] = arr[j];
+                                arr[j] = tmp;
+                                shift(arr, j - 1u64)
+                            },
+                            false -> {
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_edges(
+        scratch: @ExportTrieScratch,
+        count: u64,
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires count <= 128u64 && idx <= count && pos <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates?
+    {
+        transition idx < count {
+            false -> pos,
+            true ->
+                match out.length >= 2u64 && pos <= out.length - 2u64 {
+                    false -> out.length,
+                    true -> {
+                        let e: TrieEdge = scratch.sorted_edges[idx];
+                        out[pos] = e.byte;
+                        out[pos + 1u64] = 0u8;
+                        let child_off: u64 = match e.child < 128u64 {
+                            true -> scratch.offsets[e.child],
+                            false -> 0u64
+                        };
+                        let next_pos: u64 = |mreb|::write_uleb128(out, pos + 2u64, child_off);
+                        emit_edges(scratch, count, idx + 1u64, out, next_pos)
+                    }
+                }
+        }
+    }
+
+    machine emit_all(
+        scratch: @mutable ExportTrieScratch,
+        node_count: u64,
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires node_count <= 128u64 && idx <= node_count && pos <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates?
+    {
+        transition idx < node_count {
+            false -> pos,
+            true -> {
+                let node: TrieNode = scratch.nodes[idx];
+                let after_term: u64 = match node.has_address {
+                    false -> |mreb|::write_uleb128(out, pos, 0u64),
+                    true -> {
+                        let term_len: u64 = 1u64 + uleb128_encoded_len(node.address);
+                        let p0: u64 = |mreb|::write_uleb128(out, pos, term_len);
+                        let p1: u64 = |mreb|::write_uleb128(out, p0, 0u64);
+                        |mreb|::write_uleb128(out, p1, node.address)
+                    }
+                };
+                let sorted_count: u64 = collect_edges_sorted(scratch, node.first_edge, 0u64, 128u64);
+                match after_term < out.length {
+                    false -> out.length,
+                    true -> {
+                        out[after_term] = sorted_count as u8;
+                        let after_edges: u64 = emit_edges(scratch, sorted_count, 0u64, out, after_term + 1u64);
+                        emit_all(scratch, node_count, idx + 1u64, out, after_edges)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BuildState [copy] {
+    status: u8;
+    node_count: u64;
+}
+
+data InsertBytesResult [copy] {
+    status: u8;
+    node: u64;
+    node_count: u64;
+    edge_count: u64;
+}
+
+data ConvergeResult [copy] {
+    ok: bool;
+    total_bytes: u64;
+}
+
+// --- Structural Export Trie Validator ---------------------------------------
+
+public data ExportValidateScratch {
+    visited: [bool; 512];
+    stack_off: [u64; 128];
+    stack_prefix_len: [u64; 128];
+    extents: [TrieExtent; 128];
+    first_bytes: [bool; 256];
+}
+
+public data ExportValidateResult [copy] {
+    status: u8;
+    terminal_count: u64;
+}
+
+// Validates structural integrity of a Mach-O export trie up to 512 bytes:
+// non-empty root, no cycles/multiply-owned nodes, canonical ULEB128, valid
+// regular terminal payloads, unique non-empty NUL-terminated edge labels, and
+// exact gapless/non-overlapping node byte coverage.
+public machine validate_export_trie_structure(
+    bytes: @[u8],
+    scratch: @mutable ExportValidateScratch
+) -> ExportValidateResult
+    reaches none
+    terminates?
+{
+    match bytes.length == 0u64 {
+        true -> ExportValidateResult { status: EXPORT_ERR_MISSING_ROOT, terminal_count: 0u64 },
+        false ->
+            match bytes.length > 512u64 {
+                true -> ExportValidateResult { status: EXPORT_ERR_CAPACITY, terminal_count: 0u64 },
+                false -> {
+                    clear_bools(@mutable scratch.visited[..], bytes.length, 0u64);
+                    scratch.stack_off[0] = 0u64;
+                    scratch.stack_prefix_len[0] = 0u64;
+                    let w: WalkResult = walk(bytes, scratch, 1u64, 0u64, 0u64, 512u64);
+                    match w.status != EXPORT_OK {
+                        true -> ExportValidateResult { status: w.status, terminal_count: 0u64 },
+                        false -> {
+                            sort_extents(@mutable scratch.extents[..], w.extent_count, 1u64);
+                            match check_coverage(@scratch.extents[..], w.extent_count, 0u64, 0u64) == bytes.length {
+                                true -> ExportValidateResult { status: EXPORT_OK, terminal_count: w.terminals },
+                                false -> ExportValidateResult { status: EXPORT_ERR_BAD_COVERAGE, terminal_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine clear_bools(
+        arr: @mutable [bool],
+        count: u64,
+        i: u64
+    )
+        requires count <= arr.length && i <= count
+        reaches none
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                arr[i] = false;
+                clear_bools(arr, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine find_nul_edge(
+        bytes: @[u8],
+        cur: u64
+    ) -> u64
+        requires cur <= bytes.length
+        ensures result <= bytes.length
+        reaches none
+        terminates by bytes.length - cur
+    {
+        transition cur < bytes.length {
+            false -> bytes.length,
+            true ->
+                match bytes[cur] == 0u8 {
+                    true -> cur,
+                    false -> find_nul_edge(bytes, cur + 1u64)
+                }
+        }
+    }
+
+    machine parse_edges(
+        bytes: @[u8],
+        scratch: @mutable ExportValidateScratch,
+        prefix_len: u64,
+        remaining: u64,
+        cur: u64,
+        sp: u64
+    ) -> EdgeParseResult
+        requires bytes.length <= 512u64 && cur <= bytes.length && sp <= 128u64
+        ensures result.next_cursor <= bytes.length && result.next_sp <= 128u64
+        reaches none
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> EdgeParseResult { status: EXPORT_OK, next_cursor: cur, next_sp: sp },
+            true -> {
+                let nul_pos: u64 = find_nul_edge(bytes, cur);
+                match cur >= bytes.length || nul_pos >= bytes.length || nul_pos <= cur {
+                    true -> EdgeParseResult { status: EXPORT_ERR_BAD_EDGE, next_cursor: cur, next_sp: sp },
+                    false -> {
+                        let first_b: u64 = bytes[cur] as u64;
+                        match scratch.first_bytes[first_b] {
+                            true -> EdgeParseResult { status: EXPORT_ERR_BAD_EDGE, next_cursor: cur, next_sp: sp },
+                            false -> {
+                                scratch.first_bytes[first_b] = true;
+                                let edge_len: u64 = nul_pos - cur;
+                                match prefix_len > bytes.length || edge_len > bytes.length - prefix_len || prefix_len > 512u64 - edge_len {
+                                    true -> EdgeParseResult { status: EXPORT_ERR_BAD_EDGE, next_cursor: cur, next_sp: sp },
+                                    false -> {
+                                        let child_r: UlebReadResult = read_canonical_uleb128(bytes, nul_pos + 1u64);
+                                        match !child_r.ok {
+                                            true -> EdgeParseResult {
+                                                    status: EXPORT_ERR_BAD_ULEB,
+                                                    next_cursor: child_r.next_cursor,
+                                                    next_sp: sp
+                                                },
+                                            false ->
+                                                match sp >= 128u64 {
+                                                    true -> EdgeParseResult {
+                                                            status: EXPORT_ERR_CAPACITY,
+                                                            next_cursor: child_r.next_cursor,
+                                                            next_sp: sp
+                                                        },
+                                                    false -> {
+                                                        scratch.stack_off[sp] = child_r.value;
+                                                        scratch.stack_prefix_len[sp] = prefix_len + edge_len;
+                                                        parse_edges(bytes, scratch, prefix_len, remaining - 1u64, child_r.next_cursor, sp + 1u64)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        bytes: @[u8],
+        scratch: @mutable ExportValidateScratch,
+        sp: u64,
+        ext_count: u64,
+        terminals: u64,
+        fuel: u64
+    ) -> WalkResult
+        requires bytes.length <= 512u64 && sp <= 128u64 && ext_count <= 128u64
+        ensures result.extent_count <= 128u64
+        reaches none
+        terminates by fuel
+    {
+        transition fuel > 0u64 && sp > 0u64 {
+            false ->
+                match sp == 0u64 {
+                    true -> WalkResult {
+                            status: EXPORT_OK,
+                            extent_count: ext_count,
+                            terminals: terminals
+                        },
+                    false -> WalkResult {
+                            status: EXPORT_ERR_CAPACITY,
+                            extent_count: ext_count,
+                            terminals: terminals
+                        }
+                },
+            true -> {
+                let top: u64 = sp - 1u64;
+                let off: u64 = scratch.stack_off[top];
+                let prefix_len: u64 = scratch.stack_prefix_len[top];
+                match off >= bytes.length {
+                    true -> WalkResult {
+                            status: EXPORT_ERR_OUT_OF_BOUNDS,
+                            extent_count: ext_count,
+                            terminals: terminals
+                        },
+                    false ->
+                        match scratch.visited[off] {
+                            true -> WalkResult {
+                                    status: EXPORT_ERR_CYCLE_OR_SHARED,
+                                    extent_count: ext_count,
+                                    terminals: terminals
+                                },
+                            false -> {
+                                scratch.visited[off] = true;
+                                let term_sz_r: UlebReadResult = read_canonical_uleb128(bytes, off);
+                                match !term_sz_r.ok {
+                                    true -> WalkResult {
+                                            status: EXPORT_ERR_BAD_ULEB,
+                                            extent_count: ext_count,
+                                            terminals: terminals
+                                        },
+                                    false ->
+                                        match term_sz_r.value > bytes.length - term_sz_r.next_cursor {
+                                            true -> WalkResult {
+                                                    status: EXPORT_ERR_BAD_TERMINAL,
+                                                    extent_count: ext_count,
+                                                    terminals: terminals
+                                                },
+                                            false -> {
+                                                let term_end: u64 = term_sz_r.next_cursor + term_sz_r.value;
+                                                let term_ok: bool = match term_sz_r.value == 0u64 {
+                                                    true -> true,
+                                                    false ->
+                                                        match prefix_len == 0u64 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let flags_r: UlebReadResult = read_canonical_uleb128(@bytes[0..term_end], term_sz_r.next_cursor);
+                                                                match !flags_r.ok || flags_r.value != 0u64 {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let addr_r: UlebReadResult = read_canonical_uleb128(
+                                                                            @bytes[0..term_end],
+                                                                            flags_r.next_cursor
+                                                                        );
+                                                                        addr_r.ok && addr_r.next_cursor == term_end
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                };
+                                                match !term_ok {
+                                                    true -> WalkResult {
+                                                            status: EXPORT_ERR_BAD_TERMINAL,
+                                                            extent_count: ext_count,
+                                                            terminals: terminals
+                                                        },
+                                                    false ->
+                                                        match term_end >= bytes.length || term_end + 1u64 > bytes.length {
+                                                            true ->
+                                                                WalkResult {
+                                                                    status: EXPORT_ERR_OUT_OF_BOUNDS,
+                                                                    extent_count: ext_count,
+                                                                    terminals: terminals
+                                                                },
+                                                            false -> {
+                                                                let child_count: u64 = bytes[term_end] as u64;
+                                                                clear_bools(@mutable scratch.first_bytes[..], 256u64, 0u64);
+                                                                let er: EdgeParseResult = parse_edges(
+                                                                    bytes,
+                                                                    scratch,
+                                                                    prefix_len,
+                                                                    child_count,
+                                                                    term_end + 1u64,
+                                                                    top
+                                                                );
+                                                                match er.status != EXPORT_OK {
+                                                                    true -> WalkResult {
+                                                                            status: er.status,
+                                                                            extent_count: ext_count,
+                                                                            terminals: terminals
+                                                                        },
+                                                                    false ->
+                                                                        match ext_count >= 128u64 {
+                                                                            true ->
+                                                                                WalkResult {
+                                                                                    status: EXPORT_ERR_CAPACITY,
+                                                                                    extent_count: ext_count,
+                                                                                    terminals: terminals
+                                                                                },
+                                                                            false -> {
+                                                                                scratch.extents[ext_count] = TrieExtent { start: off, end: er.next_cursor };
+                                                                                let next_terms: u64 = match term_sz_r.value != 0u64 && terminals < 1024u64 {
+                                                                                    true -> terminals + 1u64,
+                                                                                    false -> terminals
+                                                                                };
+                                                                                walk(bytes, scratch, er.next_sp, ext_count + 1u64, next_terms, fuel - 1u64)
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_extents(
+        arr: @mutable [TrieExtent],
+        count: u64,
+        i: u64
+    )
+        requires count <= arr.length && i >= 1u64
+        reaches none
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                sift(arr, i);
+                sort_extents(arr, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+
+        machine sift(
+            arr: @mutable [TrieExtent],
+            j: u64
+        )
+            requires j < arr.length
+            reaches none
+            terminates by j
+        {
+            transition j > 0u64 {
+                false -> {
+                },
+                true ->
+                    match arr[j - 1u64].start > arr[j].start {
+                        true -> {
+                            let tmp: TrieExtent = arr[j - 1u64];
+                            arr[j - 1u64] = arr[j];
+                            arr[j] = tmp;
+                            sift(arr, j - 1u64)
+                        },
+                        false -> {
+                        }
+                    }
+            }
+        }
+    }
+
+    machine check_coverage(
+        arr: @[TrieExtent],
+        count: u64,
+        idx: u64,
+        expected_start: u64
+    ) -> u64
+        requires count <= arr.length && idx <= count
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> expected_start,
+            true ->
+                match arr[idx].start == expected_start {
+                    true -> check_coverage(arr, count, idx + 1u64, arr[idx].end),
+                    false -> 0xffffffffu64
+                }
+        }
+    }
+}
+
+data EdgeParseResult [copy] {
+    status: u8;
+    next_cursor: u64;
+    next_sp: u64;
+}
+
+data WalkResult [copy] {
+    status: u8;
+    extent_count: u64;
+    terminals: u64;
+}
