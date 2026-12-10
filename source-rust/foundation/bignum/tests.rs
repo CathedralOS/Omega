@@ -410,3 +410,69 @@ fn dyadic_division_and_gcd_match_generic_long_division_across_limb_edges() {
         }
     }
 }
+
+#[test]
+fn multi_limb_tail_propagation_shifts_pow10_and_same_den_rationals() {
+    // Carry propagation across multiple limbs + early-exit tail copy.
+    let all_ones_3 =
+        BigInt::from_canonical_words(false, vec![u64::MAX, u64::MAX, u64::MAX]).unwrap();
+    let carry_sum = all_ones_3.add(&BigInt::from_u64(1));
+    assert_eq!(carry_sum, BigInt::from_u64(1).shl_bits(192));
+    assert_eq!(carry_sum.sub(&BigInt::from_u64(1)), all_ones_3);
+
+    // Partial carry stopping before the top limbs (exercises tail extend_from_slice).
+    let with_tail = BigInt::from_canonical_words(false, vec![u64::MAX, 5, 9, 13]).unwrap();
+    assert_eq!(
+        with_tail.add(&BigInt::from_u64(1)).magnitude_words(),
+        &[0, 6, 9, 13]
+    );
+    let borrow_tail = BigInt::from_canonical_words(false, vec![0, 6, 9, 13]).unwrap();
+    assert_eq!(
+        borrow_tail.sub(&BigInt::from_u64(1)).magnitude_words(),
+        &[u64::MAX, 5, 9, 13]
+    );
+
+    // Asymmetric multi-limb multiply and exact quotient length division.
+    let small = BigInt::from_canonical_words(false, vec![0xdead_beef_cafe_babe, 3]).unwrap();
+    let wide = BigInt::from_canonical_words(
+        false,
+        vec![0x1111_2222_3333_4444, 0, u64::MAX, 0x8000_0000_0000_0001],
+    )
+    .unwrap();
+    let prod_lr = small.mul(&wide);
+    let prod_rl = wide.mul(&small);
+    assert_eq!(prod_lr, prod_rl);
+    let (q, r) = prod_lr.div_rem(&small).unwrap();
+    assert_eq!(q, wide);
+    assert!(r.is_zero());
+    let (q2, r2) = prod_lr.div_rem(&wide).unwrap();
+    assert_eq!(q2, small);
+    assert!(r2.is_zero());
+
+    // Word-aligned shifts and pow10 lookup boundary (0..=25).
+    assert_eq!(wide.shl_bits(128).shr_bits(128), wide);
+    assert_eq!(wide.negate().shl_bits(64).shr_bits(64), wide.negate());
+    let mut expected_pow10 = BigInt::from_u64(1);
+    let ten = BigInt::from_u64(10);
+    for exp in 0..=25 {
+        assert_eq!(super::pow10(exp), expected_pow10, "10^{exp}");
+        expected_pow10 = expected_pow10.mul(&ten);
+    }
+
+    // BigRational same-denominator, sign, and zero fast paths.
+    let q1 = BigRational::new(BigInt::from_i64(3), BigInt::from_i64(8)).unwrap();
+    let q2 = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(8)).unwrap();
+    assert_eq!(q1.cmp_value(&q2), std::cmp::Ordering::Less);
+    assert_eq!(q2.cmp_value(&q1), std::cmp::Ordering::Greater);
+    assert_eq!(q1.add(&q2), BigRational::from_integer(BigInt::from_i64(1)));
+    assert_eq!(
+        q2.sub(&q1),
+        BigRational::new(BigInt::from_i64(1), BigInt::from_i64(4)).unwrap()
+    );
+    assert_eq!(q1.negate().cmp_value(&q2), std::cmp::Ordering::Less);
+    assert_eq!(BigRational::zero().add(&q1), q1);
+    assert_eq!(q1.add(&BigRational::zero()), q1);
+    assert_eq!(BigRational::zero().sub(&q1), q1.negate());
+    let neg_zero_prod = BigRational::signed_zero(true).mul(&q1);
+    assert!(neg_zero_prod.is_zero() && neg_zero_prod.is_negative());
+}

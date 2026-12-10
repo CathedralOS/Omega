@@ -268,3 +268,62 @@ machine test_rational_ieee_rounding_and_exact_float(
     require_true(|bn|::ef_to_f32_bits(|bn|::ef_div(ef_z.value, pos_inf), |bn|::IEEE_RNE) == 0u32);
     require_true(|bn|::ef_equal_value(ef_z.value, ef_nz.value));
 }
+
+machine test_canonical_words_u128_parts_and_same_den_fast_paths(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+    terminates?
+{
+    // Canonical word decoding matches BigInt::from_canonical_words.
+    let empty_words: [u64; 0] = [];
+    let zero_ok: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @empty_words[..]);
+    require_true(zero_ok.overflow == 0 && |bn|::bi_is_zero(zero_ok));
+    require_true(|bn|::bi_from_canonical_words(true, @empty_words[..]).overflow != 0);
+
+    let trailing_zero: [u64; 2] = [7u64, 0u64];
+    require_true(|bn|::bi_from_canonical_words(false, @trailing_zero[..]).overflow != 0);
+    let single_zero: [u64; 1] = [0u64];
+    require_true(|bn|::bi_from_canonical_words(false, @single_zero[..]).overflow != 0);
+    require_true(|bn|::bi_from_canonical_words(true, @single_zero[..]).overflow != 0);
+
+    let two_limbs: [u64; 2] = [19u64, 7u64];
+    let pos_wide: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @two_limbs[..]);
+    let neg_wide: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @two_limbs[..]);
+    require_true(pos_wide.overflow == 0 && |bn|::bi_eq(pos_wide, |bn|::bi_from_u128_parts(19u64, 7u64)));
+    require_true(neg_wide.overflow == 0 && |bn|::bi_eq(neg_wide, |bn|::bi_negate(pos_wide)));
+
+    // 128-bit unsigned and signed narrowing boundaries.
+    mutable u128_out: |bn|::U128Parts = |bn|::U128Parts { lo: 0, hi: 0 };
+    require_true(|bn|::bi_to_u128_parts(pos_wide, @mutable u128_out) && u128_out.lo == 19u64 && u128_out.hi == 7u64);
+    require_true(!|bn|::bi_to_u128_parts(neg_wide, @mutable u128_out));
+    let three_limb: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 128);
+    require_true(!|bn|::bi_to_u128_parts(three_limb, @mutable u128_out));
+
+    mutable i128_out: |bn|::I128Parts = |bn|::I128Parts { lo: 0, hi: 0, neg: false };
+    let i128_max_bi: |bn|::BigInt = |bn|::bi_from_u128_parts(18446744073709551615u64, 9223372036854775807u64);
+    let i128_min_bi: |bn|::BigInt = |bn|::bi_negate(|bn|::bi_from_u128_parts(0u64, 9223372036854775808u64));
+    require_true(|bn|::bi_to_i128_parts(i128_max_bi, @mutable i128_out) && !i128_out.neg && i128_out.hi == 9223372036854775807u64);
+    require_true(|bn|::bi_to_i128_parts(i128_min_bi, @mutable i128_out) && i128_out.neg && i128_out.hi == 9223372036854775808u64 && i128_out.lo == 0u64);
+    require_true(!|bn|::bi_to_i128_parts(|bn|::bi_add(i128_max_bi, |bn|::bi_one()), @mutable i128_out));
+    require_true(!|bn|::bi_to_i128_parts(|bn|::bi_sub(i128_min_bi, |bn|::bi_one()), @mutable i128_out));
+
+    // POW10 table fast path (0..=19) and binary exponentiation crossover (20).
+    require_true(|bn|::bi_eq(|bo|::bi_pow10(0), |bn|::bi_one()));
+    require_true(|bn|::bi_eq(|bo|::bi_pow10(9), |bn|::bi_from_u64(1000000000u64)));
+    require_true(|bn|::bi_eq(|bo|::bi_pow10(19), |bn|::bi_from_u64(10000000000000000000u64)));
+    require_true(|bn|::bi_eq(|bo|::bi_pow10(20), |bn|::bi_mul(|bn|::bi_from_u64(10000000000000000000u64), |bn|::bi_from_u64(10u64))));
+
+    // BigRational same-denominator and zero fast paths.
+    let q1: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(8));
+    let q2: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(8));
+    require_true(|bn|::br_cmp(q1, q2) == |bn|::CMP_LT);
+    require_true(|bn|::br_cmp(q2, q1) == |bn|::CMP_GT);
+    require_true(|bn|::br_eq(|bn|::br_add(q1, q2), |bn|::br_from_i64(1)));
+    require_true(|bn|::br_eq(|bn|::br_sub(q2, q1), |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(4))));
+    require_true(|bn|::br_eq(|bn|::br_add(|bn|::br_zero(), q1), q1));
+    require_true(|bn|::br_eq(|bn|::br_add(q1, |bn|::br_zero()), q1));
+    let nz_prod: |bn|::BigRational = |bn|::br_mul(|bn|::br_signed_zero(true), q1);
+    require_true(|bn|::br_is_zero(nz_prod) && |bn|::br_is_neg(nz_prod));
+}

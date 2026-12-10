@@ -78,18 +78,20 @@ impl BigInt {
         }
         let word_shift = bits / 64;
         let bit_shift = bits % 64;
-        let mut magnitude = vec![0; word_shift];
-        let mut carry = 0u64;
-        for limb in &self.magnitude {
-            if bit_shift == 0 {
-                magnitude.push(*limb);
-            } else {
-                magnitude.push((*limb << bit_shift) | carry);
-                carry = *limb >> (64 - bit_shift);
+        let mut magnitude =
+            Vec::with_capacity(word_shift + self.magnitude.len() + usize::from(bit_shift != 0));
+        magnitude.resize(word_shift, 0);
+        if bit_shift == 0 {
+            magnitude.extend_from_slice(&self.magnitude);
+        } else {
+            let mut carry = 0u64;
+            for &limb in &self.magnitude {
+                magnitude.push((limb << bit_shift) | carry);
+                carry = limb >> (64 - bit_shift);
             }
-        }
-        if carry != 0 {
-            magnitude.push(carry);
+            if carry != 0 {
+                magnitude.push(carry);
+            }
         }
         Self {
             negative: self.negative,
@@ -200,14 +202,18 @@ impl BigInt {
         }
         let discarded = self.magnitude[..word_shift].iter().any(|word| *word != 0)
             || (bit_shift != 0 && self.magnitude[word_shift] & ((1u64 << bit_shift) - 1) != 0);
-        let mut magnitude = Vec::with_capacity(self.magnitude.len() - word_shift);
-        for position in word_shift..self.magnitude.len() {
-            let mut word = self.magnitude[position] >> bit_shift;
-            if bit_shift != 0 {
-                word |= self.magnitude.get(position + 1).copied().unwrap_or(0) << (64 - bit_shift);
+        let magnitude = if bit_shift == 0 {
+            self.magnitude[word_shift..].to_vec()
+        } else {
+            let mut magnitude = Vec::with_capacity(self.magnitude.len() - word_shift);
+            for position in word_shift..self.magnitude.len() {
+                let low = self.magnitude[position] >> bit_shift;
+                let high =
+                    self.magnitude.get(position + 1).copied().unwrap_or(0) << (64 - bit_shift);
+                magnitude.push(low | high);
             }
-            magnitude.push(word);
-        }
+            magnitude
+        };
         let value = Self {
             negative: self.negative,
             magnitude,
@@ -378,21 +384,25 @@ impl BigInt {
     fn div_rem_power_of_two(&self, other: &Self, bits: usize) -> (Self, Self) {
         let words = bits / 64;
         let shift = bits % 64;
-        let mut quotient = Vec::new();
-        for index in words..self.magnitude.len() {
-            let low = self.magnitude[index] >> shift;
-            let high = if shift == 0 {
-                0
-            } else {
-                self.magnitude.get(index + 1).copied().unwrap_or(0) << (64 - shift)
-            };
-            quotient.push(low | high);
-        }
-        let mut remainder = self.magnitude[..words.min(self.magnitude.len())].to_vec();
-        if shift != 0
-            && let Some(limb) = self.magnitude.get(words)
-        {
-            remainder.push(limb & ((1u64 << shift) - 1));
+        let quotient = if words >= self.magnitude.len() {
+            Vec::new()
+        } else if shift == 0 {
+            self.magnitude[words..].to_vec()
+        } else {
+            let mut quotient = Vec::with_capacity(self.magnitude.len() - words);
+            for index in words..self.magnitude.len() {
+                let low = self.magnitude[index] >> shift;
+                let high = self.magnitude.get(index + 1).copied().unwrap_or(0) << (64 - shift);
+                quotient.push(low | high);
+            }
+            quotient
+        };
+        let rem_words = words.min(self.magnitude.len());
+        let has_partial = shift != 0 && words < self.magnitude.len();
+        let mut remainder = Vec::with_capacity(rem_words + usize::from(has_partial));
+        remainder.extend_from_slice(&self.magnitude[..rem_words]);
+        if has_partial {
+            remainder.push(self.magnitude[words] & ((1u64 << shift) - 1));
         }
         (
             Self {
@@ -699,6 +709,23 @@ impl BigRational {
     }
 
     pub fn add(&self, other: &Self) -> Self {
+        if self.numerator.is_zero() {
+            return if other.numerator.is_zero() {
+                Self::zero()
+            } else {
+                other.clone()
+            };
+        }
+        if other.numerator.is_zero() {
+            return self.clone();
+        }
+        if self.denominator == other.denominator {
+            return Self::new(
+                self.numerator.add(&other.numerator),
+                self.denominator.clone(),
+            )
+            .expect("rational denominators are nonzero");
+        }
         let numerator = self
             .numerator
             .mul(&other.denominator)
@@ -708,6 +735,25 @@ impl BigRational {
     }
 
     pub fn sub(&self, other: &Self) -> Self {
+        if other.numerator.is_zero() {
+            return if self.numerator.is_zero() {
+                Self::zero()
+            } else {
+                self.clone()
+            };
+        }
+        if self.numerator.is_zero() {
+            let mut result = other.negate();
+            result.negative_zero = false;
+            return result;
+        }
+        if self.denominator == other.denominator {
+            return Self::new(
+                self.numerator.sub(&other.numerator),
+                self.denominator.clone(),
+            )
+            .expect("rational denominators are nonzero");
+        }
         let numerator = self
             .numerator
             .mul(&other.denominator)
@@ -717,6 +763,9 @@ impl BigRational {
     }
 
     pub fn mul(&self, other: &Self) -> Self {
+        if self.numerator.is_zero() || other.numerator.is_zero() {
+            return Self::signed_zero(self.is_negative() != other.is_negative());
+        }
         let mut result = Self::new(
             self.numerator.mul(&other.numerator),
             self.denominator.mul(&other.denominator),
@@ -728,9 +777,17 @@ impl BigRational {
     }
 
     pub fn cmp_value(&self, other: &Self) -> Ordering {
-        self.numerator
-            .mul(&other.denominator)
-            .cmp(&other.numerator.mul(&self.denominator))
+        if self.denominator == other.denominator {
+            return self.numerator.cmp(&other.numerator);
+        }
+        match (self.numerator.is_negative(), other.numerator.is_negative()) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            _ => self
+                .numerator
+                .mul(&other.denominator)
+                .cmp(&other.numerator.mul(&self.denominator)),
+        }
     }
 
     pub fn div(&self, other: &Self) -> Option<Self> {
@@ -1168,7 +1225,33 @@ impl ExactFloat {
     }
 }
 
+const POW10_U64: [u64; 20] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+    10_000_000_000,
+    100_000_000_000,
+    1_000_000_000_000,
+    10_000_000_000_000,
+    100_000_000_000_000,
+    1_000_000_000_000_000,
+    10_000_000_000_000_000,
+    100_000_000_000_000_000,
+    1_000_000_000_000_000_000,
+    10_000_000_000_000_000_000,
+];
+
 pub(crate) fn pow10(mut exponent: usize) -> BigInt {
+    if let Some(&small) = POW10_U64.get(exponent) {
+        return BigInt::from_u64(small);
+    }
     let mut result = BigInt::from_u64(1);
     let mut base = BigInt::from_u64(10);
     while exponent != 0 {
@@ -1249,13 +1332,13 @@ impl Iterator for DecimalChunks<'_> {
         let take = if take == 0 { 19 } else { take };
         let (chunk, rest) = self.digits.split_at(take);
         self.digits = rest;
-        if !chunk.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Some(None);
+        let mut value = 0u64;
+        for &byte in chunk.as_bytes() {
+            if !byte.is_ascii_digit() {
+                return Some(None);
+            }
+            value = value * 10 + u64::from(byte - b'0');
         }
-        let value: u64 = match chunk.parse() {
-            Ok(value) => value,
-            Err(_) => return Some(None),
-        };
-        Some(Some((value, 10u64.pow(take as u32))))
+        Some(Some((value, POW10_U64[take])))
     }
 }

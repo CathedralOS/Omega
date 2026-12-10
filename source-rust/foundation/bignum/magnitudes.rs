@@ -15,12 +15,25 @@ pub(super) fn cmp_magnitudes(a: &[u64], b: &[u64]) -> Ordering {
 
 pub(super) fn add_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
     let (longer, shorter) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    if shorter.is_empty() {
+        return longer.to_vec();
+    }
     let mut result = Vec::with_capacity(longer.len() + 1);
     let mut carry = 0u64;
-    for (index, limb) in longer.iter().enumerate() {
-        let (sum, overflow_a) = limb.overflowing_add(carry);
-        let (sum, overflow_b) = sum.overflowing_add(*shorter.get(index).unwrap_or(&0));
+    for (&limb_l, &limb_s) in longer[..shorter.len()].iter().zip(shorter) {
+        let (sum, overflow_a) = limb_l.overflowing_add(carry);
+        let (sum, overflow_b) = sum.overflowing_add(limb_s);
         carry = u64::from(overflow_a) + u64::from(overflow_b);
+        result.push(sum);
+    }
+    let tail = &longer[shorter.len()..];
+    for (offset, &limb) in tail.iter().enumerate() {
+        if carry == 0 {
+            result.extend_from_slice(&tail[offset..]);
+            return result;
+        }
+        let (sum, overflow) = limb.overflowing_add(carry);
+        carry = u64::from(overflow);
         result.push(sum);
     }
     if carry != 0 {
@@ -31,12 +44,25 @@ pub(super) fn add_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
 
 pub(super) fn sub_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
     debug_assert!(cmp_magnitudes(a, b) != Ordering::Less);
+    if b.is_empty() {
+        return a.to_vec();
+    }
     let mut result = Vec::with_capacity(a.len());
     let mut borrow = 0u64;
-    for (index, limb) in a.iter().enumerate() {
-        let (difference, underflow_a) = limb.overflowing_sub(borrow);
-        let (difference, underflow_b) = difference.overflowing_sub(*b.get(index).unwrap_or(&0));
+    for (&limb_a, &limb_b) in a[..b.len()].iter().zip(b) {
+        let (difference, underflow_a) = limb_a.overflowing_sub(borrow);
+        let (difference, underflow_b) = difference.overflowing_sub(limb_b);
         borrow = u64::from(underflow_a) + u64::from(underflow_b);
+        result.push(difference);
+    }
+    let tail = &a[b.len()..];
+    for (offset, &limb) in tail.iter().enumerate() {
+        if borrow == 0 {
+            result.extend_from_slice(&tail[offset..]);
+            break;
+        }
+        let (difference, underflow) = limb.overflowing_sub(borrow);
+        borrow = u64::from(underflow);
         result.push(difference);
     }
     while result.last() == Some(&0) {
@@ -46,25 +72,30 @@ pub(super) fn sub_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
 }
 
 pub(super) fn mul_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
-    let mut result = vec![0u64; a.len() + b.len()];
-    for (index_a, limb_a) in a.iter().enumerate() {
-        if *limb_a == 0 {
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    let (outer, inner) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let mut result = vec![0u64; outer.len() + inner.len()];
+    for (index_a, &limb_a) in outer.iter().enumerate() {
+        if limb_a == 0 {
             continue;
         }
+        let limb_a = u128::from(limb_a);
+        let out = &mut result[index_a..];
         let mut carry = 0u128;
-        for (index_b, limb_b) in b.iter().enumerate() {
-            let product = u128::from(*limb_a) * u128::from(*limb_b)
-                + u128::from(result[index_a + index_b])
-                + carry;
-            result[index_a + index_b] = product as u64;
+        for (slot, &limb_b) in out[..inner.len()].iter_mut().zip(inner) {
+            let product = limb_a * u128::from(limb_b) + u128::from(*slot) + carry;
+            *slot = product as u64;
             carry = product >> 64;
         }
-        let mut index = index_a + b.len();
-        while carry != 0 {
-            let sum = u128::from(result[index]) + carry;
-            result[index] = sum as u64;
+        for slot in &mut out[inner.len()..] {
+            if carry == 0 {
+                break;
+            }
+            let sum = u128::from(*slot) + carry;
+            *slot = sum as u64;
             carry = sum >> 64;
-            index += 1;
         }
     }
     while result.last() == Some(&0) {
@@ -112,22 +143,27 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
             },
         );
     }
-    let top_limb = *dividend.last().expect("dividend >= divisor is non-empty");
-    let total_bits = (dividend.len() - 1) * 64 + (64 - top_limb.leading_zeros() as usize);
-    let mut quotient = vec![0u64; dividend.len()];
+    let mut quotient = vec![0u64; dividend.len() - divisor.len() + 1];
     let mut remainder: Vec<u64> = Vec::with_capacity(divisor.len() + 1);
-    for bit in (0..total_bits).rev() {
-        shift_left_one_in_place(&mut remainder);
-        if (dividend[bit / 64] >> (bit % 64)) & 1 == 1 {
-            if remainder.is_empty() {
-                remainder.push(1);
-            } else {
-                remainder[0] |= 1;
+    for (word_index, &word) in dividend.iter().enumerate().rev() {
+        let bit_count = if word_index + 1 == dividend.len() {
+            64 - word.leading_zeros() as usize
+        } else {
+            64
+        };
+        for bit_index in (0..bit_count).rev() {
+            shift_left_one_in_place(&mut remainder);
+            if (word >> bit_index) & 1 == 1 {
+                if remainder.is_empty() {
+                    remainder.push(1);
+                } else {
+                    remainder[0] |= 1;
+                }
             }
-        }
-        if cmp_magnitudes(&remainder, divisor) != Ordering::Less {
-            sub_magnitudes_in_place(&mut remainder, divisor);
-            quotient[bit / 64] |= 1 << (bit % 64);
+            if cmp_magnitudes(&remainder, divisor) != Ordering::Less {
+                sub_magnitudes_in_place(&mut remainder, divisor);
+                quotient[word_index] |= 1 << bit_index;
+            }
         }
     }
     while quotient.last() == Some(&0) {
@@ -151,15 +187,19 @@ fn shift_left_one_in_place(magnitude: &mut Vec<u64>) {
 fn sub_magnitudes_in_place(a: &mut Vec<u64>, b: &[u64]) {
     debug_assert!(cmp_magnitudes(a, b) != Ordering::Less);
     let mut borrow = 0u64;
-    for (index, limb) in a.iter_mut().enumerate() {
-        let subtrahend = *b.get(index).unwrap_or(&0);
-        let (difference, underflow_a) = limb.overflowing_sub(borrow);
-        let (difference, underflow_b) = difference.overflowing_sub(subtrahend);
+    for (limb_a, &limb_b) in a[..b.len()].iter_mut().zip(b) {
+        let (difference, underflow_a) = limb_a.overflowing_sub(borrow);
+        let (difference, underflow_b) = difference.overflowing_sub(limb_b);
         borrow = u64::from(underflow_a) + u64::from(underflow_b);
-        *limb = difference;
-        if borrow == 0 && index + 1 >= b.len() {
+        *limb_a = difference;
+    }
+    for limb in &mut a[b.len()..] {
+        if borrow == 0 {
             break;
         }
+        let (difference, underflow) = limb.overflowing_sub(borrow);
+        borrow = u64::from(underflow);
+        *limb = difference;
     }
     while a.last() == Some(&0) {
         a.pop();
