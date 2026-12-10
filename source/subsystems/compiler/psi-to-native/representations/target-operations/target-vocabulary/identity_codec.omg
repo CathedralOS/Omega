@@ -1,0 +1,310 @@
+// Canonical identity byte encoders and code-catalog metadata for target-vocabulary.
+// Mirrors `identity/identity.rs`, `identity/calling.rs` primitives, and `facts/code_catalogs.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+use arithmetic.omg as arith;
+
+// MachineRegister wire tags (matching `identity::encode_register` 1:1).
+public const REG_X86_RAX: u8 = 0u8;
+public const REG_X86_RCX: u8 = 1u8;
+public const REG_X86_RDX: u8 = 2u8;
+public const REG_X86_RBX: u8 = 3u8;
+public const REG_X86_RSP: u8 = 4u8;
+public const REG_X86_RBP: u8 = 5u8;
+public const REG_X86_RSI: u8 = 6u8;
+public const REG_X86_RDI: u8 = 7u8;
+public const REG_X86_R8: u8 = 8u8;
+public const REG_X86_R9: u8 = 9u8;
+public const REG_X86_R10: u8 = 10u8;
+public const REG_X86_R11: u8 = 11u8;
+public const REG_X86_R12: u8 = 12u8;
+public const REG_X86_R13: u8 = 13u8;
+public const REG_X86_R14: u8 = 14u8;
+public const REG_X86_R15: u8 = 15u8;
+public const REG_X86_XMM: u8 = 16u8;
+public const REG_AARCH64_X: u8 = 17u8;
+public const REG_AARCH64_V: u8 = 18u8;
+
+// ScalarType wire tags (matching `identity::encode_scalar_type`).
+public const WIRE_SCALAR_BOOL: u8 = 0u8;
+public const WIRE_SCALAR_INTEGER: u8 = 1u8;
+public const WIRE_SCALAR_FLOAT: u8 = 2u8;
+public const WIRE_SCALAR_CALLABLE: u8 = 3u8;
+
+// IeeeFloatFormat wire tags.
+public const WIRE_FLOAT_BINARY32: u8 = 0u8;
+public const WIRE_FLOAT_BINARY64: u8 = 1u8;
+
+// ValueClass wire tags (matching `identity::calling::encode_shape`).
+public const CLASS_INTEGER: u8 = 1u8;
+public const CLASS_FLOAT: u8 = 2u8;
+public const CLASS_HFA: u8 = 3u8;
+public const CLASS_SYSV_AGGREGATE: u8 = 4u8;
+public const CLASS_BORROWED_REF: u8 = 5u8;
+public const CLASS_BORROWED_SCALAR_REF: u8 = 6u8;
+public const CLASS_INTEGER_AGGREGATE: u8 = 7u8;
+public const CLASS_VECTOR128: u8 = 8u8;
+
+// SystemVEightbyteClass wire tags.
+public const SYSV_INTEGER: u8 = 1u8;
+public const SYSV_SSE: u8 = 2u8;
+
+// WorkSettlement provenance site tags.
+public const WORK_SITE_OPERATION: u8 = 0u8;
+public const WORK_SITE_EDGE: u8 = 1u8;
+
+public data MachineRegister [copy] {
+    tag: u8;
+    index: u8;
+}
+
+public data WireIntegerValue [copy] {
+    is_unsigned: bool;
+    raw_bits: u64;
+}
+
+public data WireWorkSettlement [copy] {
+    site_kind: u8;
+    site_id: u64;
+    units: u64;
+}
+
+public data WireValueShape [copy] {
+    class_tag: u8;
+    class_arg0: u8;
+    class_arg1: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+// Mirrors `identity::encode_len`.
+public machine encode_len(
+    enc: @mutable |de|::DomainDigestEncoder,
+    len: u64
+)
+    terminates?
+{
+    |de|::dde_u64(enc, len);
+}
+
+// Mirrors `identity::encode_option` for `Option<u64>`.
+public machine encode_option_u64(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    value: u64
+)
+    terminates?
+{
+    transition some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, value);
+        },
+        _ -> {
+            |de|::dde_byte(enc, 0u8);
+        }
+    }
+}
+
+// Mirrors `identity::encode_ids` (zero-allocation streaming).
+public machine encode_ids(
+    enc: @mutable |de|::DomainDigestEncoder,
+    values: @[u64]
+)
+    terminates?
+{
+    encode_len(enc, values.length);
+    write_each(enc, values, 0u64)
+
+    machine write_each(
+        enc: @mutable |de|::DomainDigestEncoder,
+        values: @[u64],
+        i: u64
+    )
+        requires i <= values.length
+        terminates?
+    {
+        transition i < values.length {
+            true -> {
+                |de|::dde_u64(enc, values[i]);
+                write_each(enc, values, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `identity::encode_integer`.
+public machine encode_integer(
+    enc: @mutable |de|::DomainDigestEncoder,
+    value: WireIntegerValue
+)
+    terminates?
+{
+    transition value.is_unsigned {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, value.raw_bits);
+        },
+        _ -> {
+            |de|::dde_byte(enc, 0u8);
+            |de|::dde_u64(enc, value.raw_bits);
+        }
+    }
+}
+
+// Mirrors `identity::encode_register`.
+public machine encode_register(
+    enc: @mutable |de|::DomainDigestEncoder,
+    reg: MachineRegister
+)
+    terminates?
+{
+    |de|::dde_byte(enc, reg.tag);
+    transition reg.tag >= REG_X86_XMM {
+        true -> |de|::dde_byte(enc, reg.index),
+        _ -> |de|::dde_byte(enc, 0u8)
+    }
+}
+
+// Mirrors `identity::encode_integer_type` for closed integers.
+public machine encode_closed_integer_type(
+    enc: @mutable |de|::DomainDigestEncoder,
+    integer: |arith|::ClosedIntegerDesc
+)
+    terminates?
+{
+    |de|::dde_byte(enc, integer.carrier);
+    |de|::dde_byte(enc, integer.sign);
+    |de|::dde_u16(enc, integer.bits);
+}
+
+// Mirrors `identity::encode_scalar_type`.
+public machine encode_scalar_type(
+    enc: @mutable |de|::DomainDigestEncoder,
+    tag: u8,
+    integer: |arith|::ClosedIntegerDesc,
+    float_format: u8,
+    callable_contract: u64
+)
+    terminates?
+{
+    |de|::dde_byte(enc, tag);
+    transition tag == WIRE_SCALAR_INTEGER {
+        true -> encode_closed_integer_type(enc, integer),
+        _ -> {
+            transition tag == WIRE_SCALAR_FLOAT {
+                true -> |de|::dde_byte(enc, float_format),
+                _ -> {
+                    transition tag == WIRE_SCALAR_CALLABLE {
+                        true -> |de|::dde_u64(enc, callable_contract),
+                        _ -> {
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `identity::encode_work`.
+public machine encode_work(
+    enc: @mutable |de|::DomainDigestEncoder,
+    work: @[WireWorkSettlement]
+)
+    terminates?
+{
+    encode_len(enc, work.length);
+    write_each(enc, work, 0u64)
+
+    machine write_each(
+        enc: @mutable |de|::DomainDigestEncoder,
+        work: @[WireWorkSettlement],
+        i: u64
+    )
+        requires i <= work.length
+        terminates?
+    {
+        transition i < work.length {
+            true -> {
+                let row: WireWorkSettlement = work[i];
+                |de|::dde_byte(enc, row.site_kind);
+                |de|::dde_u64(enc, row.site_id);
+                |de|::dde_u64(enc, row.units);
+                write_each(enc, work, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `identity::calling::encode_shape`.
+public machine encode_shape(
+    enc: @mutable |de|::DomainDigestEncoder,
+    shape: WireValueShape
+)
+    terminates?
+{
+    encode_class(enc, shape);
+    |de|::dde_u32(enc, shape.byte_size);
+    |de|::dde_u16(enc, shape.alignment);
+
+    machine encode_class(
+        enc: @mutable |de|::DomainDigestEncoder,
+        shape: WireValueShape
+    )
+        terminates?
+    {
+        |de|::dde_byte(enc, shape.class_tag);
+        transition shape.class_tag == CLASS_HFA {
+            true -> |de|::dde_byte(enc, shape.class_arg0),
+            _ -> {
+                transition shape.class_tag == CLASS_SYSV_AGGREGATE {
+                    true -> {
+                        |de|::dde_byte(enc, shape.class_arg0);
+                        |de|::dde_byte(enc, shape.class_arg1);
+                    },
+                    _ -> {
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `identity::calling::encode_suspension_site` (0 encodes None).
+public machine encode_suspension_site(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    crossing_id: u64
+)
+    terminates?
+{
+    transition some {
+        true -> |de|::dde_u64(enc, crossing_id),
+        _ -> |de|::dde_u64(enc, 0u64)
+    }
+}
+
+// Mirrors `NativeCodeCatalogs::encoded_len` and `NativeCodeCatalogs::encode` in `facts/code_catalogs.rs`.
+public machine code_catalog_encoded_len(
+    callable_bytes_len: u64
+) -> u64 {
+    transition callable_bytes_len <= 18446744073709551607u64 {
+        true -> {
+            8u64 + callable_bytes_len
+        },
+        _ -> 18446744073709551615u64
+    }
+}
+
+public machine encode_code_catalog_frame(
+    enc: @mutable |de|::DomainDigestEncoder,
+    callable_bytes: @[u8]
+)
+    terminates?
+{
+    |de|::dde_bytes(enc, callable_bytes);
+}

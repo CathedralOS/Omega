@@ -1,0 +1,378 @@
+// Target-lowered value records, case pointer slots, descriptor input guards,
+// reference roots and custody origins, and expression leaf classification.
+// Mirrors `operations/case_slots.rs`, `operations/descriptor_input.rs`,
+// `operations/values.rs`, and `operations/values/expression_ops.rs` 1:1.
+
+use arithmetic.omg as arith;
+
+// TargetReferenceOriginBase tags.
+public const REF_BASE_NATIVE_ADDRESS: u8 = 0u8;
+public const REF_BASE_STORAGE: u8 = 1u8;
+public const REF_BASE_INCOMING_CONTENTS: u8 = 2u8;
+public const REF_BASE_INVOCATION: u8 = 3u8;
+public const REF_BASE_PROVIDER: u8 = 4u8;
+
+// ReferenceOriginExtent tags.
+public const EXTENT_PROJECTED: u8 = 1u8;
+public const EXTENT_WITHIN_REGION: u8 = 2u8;
+
+// ReferenceOriginProjection kinds.
+public const PROJ_EXACT_FIELD: u8 = 0u8;
+public const PROJ_EXACT_CASE: u8 = 1u8;
+public const PROJ_EXACT_INDEX: u8 = 2u8;
+public const PROJ_EXACT_REFERENT: u8 = 3u8;
+public const PROJ_ELEMENT: u8 = 9u8;
+
+// ReferenceRoot tags.
+public const ROOT_PLACE: u8 = 0u8;
+public const ROOT_INGRESS: u8 = 1u8;
+public const ROOT_ALTERNATIVES: u8 = 2u8;
+
+// TargetByteView tags.
+public const BYTE_VIEW_RESULT: u8 = 0u8;
+public const BYTE_VIEW_OWNED: u8 = 1u8;
+public const BYTE_VIEW_LITERAL: u8 = 2u8;
+public const BYTE_VIEW_BLOCK_PARAM: u8 = 3u8;
+public const BYTE_VIEW_PARAMETER: u8 = 4u8;
+public const BYTE_VIEW_SUBSLICE: u8 = 5u8;
+
+// TargetBooleanExpression tags.
+public const BOOL_BLOCK_PARAM: u8 = 0u8;
+public const BOOL_SCALAR_HOME: u8 = 1u8;
+public const BOOL_IMMEDIATE: u8 = 2u8;
+public const BOOL_PARAMETER: u8 = 3u8;
+public const BOOL_STRUCTURAL_FIELD: u8 = 4u8;
+public const BOOL_BYTE_SEQ_PREDICATE: u8 = 5u8;
+public const BOOL_BYTE_SEQ_EQUAL: u8 = 6u8;
+public const BOOL_ELEMENT_VIEW_READ: u8 = 7u8;
+public const BOOL_NOT: u8 = 8u8;
+public const BOOL_EQUAL: u8 = 9u8;
+public const BOOL_INT_EQUAL: u8 = 10u8;
+public const BOOL_INT_LESS_THAN: u8 = 11u8;
+public const BOOL_INT_LESS_OR_EQUAL: u8 = 12u8;
+
+// TargetIntegerExpression tags.
+public const INT_BLOCK_PARAM: u8 = 0u8;
+public const INT_SCALAR_HOME: u8 = 1u8;
+public const INT_BYTE_SEQ_LENGTH: u8 = 2u8;
+public const INT_ELEMENT_VIEW_LENGTH: u8 = 3u8;
+public const INT_IMMEDIATE: u8 = 4u8;
+public const INT_PARAMETER: u8 = 5u8;
+public const INT_STRUCTURAL_FIELD: u8 = 6u8;
+public const INT_BYTE_SEQ_READ: u8 = 7u8;
+public const INT_ELEMENT_VIEW_READ: u8 = 8u8;
+public const INT_BITWISE_NOT: u8 = 9u8;
+public const INT_BIT_OP: u8 = 10u8;
+public const INT_WIDEN: u8 = 11u8;
+public const INT_EXACT_CAST: u8 = 12u8;
+public const INT_BITWISE_AND: u8 = 13u8;
+public const INT_BITWISE_OR: u8 = 14u8;
+public const INT_BITWISE_XOR: u8 = 15u8;
+public const INT_SHIFT: u8 = 16u8;
+public const INT_ARITHMETIC: u8 = 17u8;
+public const INT_TRAPPING: u8 = 18u8;
+
+// Mirrors `TargetCasePointerSlot` from `operations/case_slots.rs`.
+public data TargetCasePointerSlot [copy] {
+    byte_offset: u32;
+    index_start: u32;
+    index_end: u32;
+    scalar_descriptor: bool;
+}
+
+// Mirrors `DescriptorInputGuard` from `operations/descriptor_input.rs`.
+public data DescriptorInputGuard [copy] {
+    count_scalar_argument: u64;
+    structural_argument: u64;
+    max_bytes: u64;
+    count_type: |arith|::ClosedIntegerDesc;
+}
+
+public data OptPlaceId [copy] {
+    some: bool;
+    place: u64;
+}
+
+public data TargetReferenceOriginBase [copy] {
+    kind: u8;
+    root_place: u64;
+    machine_or_boundary: u64;
+    operation_or_output: u64;
+    slot_start: u64;
+    slot_len: u64;
+}
+
+public data ReferenceOriginProjection [copy] {
+    kind: u8;
+    segment_id: u64;
+}
+
+public data TargetReferenceOrigin [copy] {
+    base: TargetReferenceOriginBase;
+    path_start: u64;
+    path_len: u64;
+    extent: u8;
+}
+
+public data StorageEnvelopeResult [copy] {
+    some: bool;
+    root: u64;
+    prefix_start: u64;
+    prefix_len: u64;
+    exact: bool;
+    indirect: bool;
+}
+
+public data ReferenceRoot [copy] {
+    kind: u8;
+    root_place: u64;
+    slice_start: u64;
+    slice_len: u64;
+}
+
+// Mirrors `TargetCasePointerSlot` index range validity and count.
+public machine case_pointer_slot_index_count(
+    slot: TargetCasePointerSlot
+) -> u32 {
+    transition slot.index_end >= slot.index_start {
+        true -> {
+            slot.index_end - slot.index_start
+        },
+        _ -> 0u32
+    }
+}
+
+// Mirrors `TargetReferenceOriginBase::root_place`.
+public machine origin_base_root_place(
+    base: TargetReferenceOriginBase
+) -> OptPlaceId {
+    transition base.kind == REF_BASE_STORAGE || base.kind == REF_BASE_INCOMING_CONTENTS {
+        true -> OptPlaceId { some: true, place: base.root_place },
+        _ -> OptPlaceId { some: false, place: 0u64 }
+    }
+}
+
+// Mirrors `TargetReferenceOrigin::storage_envelope` over a flat projection pool.
+public machine origin_storage_envelope(
+    origin: TargetReferenceOrigin,
+    proj_pool: @[ReferenceOriginProjection]
+) -> StorageEnvelopeResult
+    terminates?
+{
+    let rp: OptPlaceId = origin_base_root_place(origin.base);
+    transition !rp.some {
+        true -> StorageEnvelopeResult {
+                some: false,
+                root: 0u64,
+                prefix_start: 0u64,
+                prefix_len: 0u64,
+                exact: false,
+                indirect: false
+            },
+        _ -> {
+            transition origin.base.kind == REF_BASE_INCOMING_CONTENTS {
+                true ->
+                    StorageEnvelopeResult {
+                        some: true,
+                        root: rp.place,
+                        prefix_start: origin.base.slot_start,
+                        prefix_len: origin.base.slot_len,
+                        exact: false,
+                        indirect: true
+                    },
+                _ -> {
+                    let p_start: u64 = origin.path_start;
+                    let p_len: u64 = origin.path_len;
+                    transition p_start <= proj_pool.length {
+                        true -> {
+                            transition p_len <= proj_pool.length - p_start {
+                                true -> {
+                                    let p_end: u64 = p_start + p_len;
+                                    let path: @[ReferenceOriginProjection] = @proj_pool[p_start..p_end];
+                                    let leading: u64 = count_leading_exact(path, 0u64);
+                                    let has_ref: bool = contains_referent(path, 0u64);
+                                    StorageEnvelopeResult {
+                                        some: true,
+                                        root: rp.place,
+                                        prefix_start: p_start,
+                                        prefix_len: leading,
+                                        exact: leading == p_len,
+                                        indirect: has_ref
+                                    }
+                                },
+                                _ -> StorageEnvelopeResult {
+                                        some: false,
+                                        root: 0u64,
+                                        prefix_start: 0u64,
+                                        prefix_len: 0u64,
+                                        exact: false,
+                                        indirect: false
+                                    }
+                            }
+                        },
+                        _ -> StorageEnvelopeResult {
+                                some: false,
+                                root: 0u64,
+                                prefix_start: 0u64,
+                                prefix_len: 0u64,
+                                exact: false,
+                                indirect: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_leading_exact(
+        path: @[ReferenceOriginProjection],
+        i: u64
+    ) -> u64
+        requires i <= path.length
+        terminates?
+    {
+        transition i < path.length {
+            true -> {
+                transition path[i].kind == PROJ_ELEMENT {
+                    true -> i,
+                    _ -> count_leading_exact(path, i + 1u64)
+                }
+            },
+            _ -> i
+        }
+    }
+
+    machine contains_referent(
+        path: @[ReferenceOriginProjection],
+        i: u64
+    ) -> bool
+        requires i <= path.length
+        terminates?
+    {
+        transition i < path.length {
+            true -> {
+                transition path[i].kind == PROJ_EXACT_REFERENT {
+                    true -> true,
+                    _ -> contains_referent(path, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `TargetReferenceOrigin::exact_path` check (pre-validates without allocation).
+public machine origin_has_exact_path(
+    origin: TargetReferenceOrigin,
+    proj_pool: @[ReferenceOriginProjection]
+) -> bool
+    terminates?
+{
+    transition origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
+        true -> false,
+        _ -> {
+            let p_start: u64 = origin.path_start;
+            let p_len: u64 = origin.path_len;
+            transition p_start <= proj_pool.length {
+                true -> {
+                    transition p_len <= proj_pool.length - p_start {
+                        true -> {
+                            let p_end: u64 = p_start + p_len;
+                            all_exact(@proj_pool[p_start..p_end], 0u64)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine all_exact(
+        path: @[ReferenceOriginProjection],
+        i: u64
+    ) -> bool
+        requires i <= path.length
+        terminates?
+    {
+        transition i < path.length {
+            true -> {
+                transition path[i].kind == PROJ_ELEMENT {
+                    true -> false,
+                    _ -> all_exact(path, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `ReferenceRoot::contains_place`.
+public machine reference_root_contains_place(
+    root: ReferenceRoot,
+    place: u64,
+    alternatives: @[TargetReferenceOrigin]
+) -> bool
+    terminates?
+{
+    transition root.kind == ROOT_PLACE || root.kind == ROOT_INGRESS {
+        true -> {
+            root.root_place == place
+        },
+        _ -> {
+            let s_start: u64 = root.slice_start;
+            let s_len: u64 = root.slice_len;
+            transition s_start <= alternatives.length {
+                true -> {
+                    transition s_len <= alternatives.length - s_start {
+                        true -> {
+                            let s_end: u64 = s_start + s_len;
+                            scan_origins(@alternatives[s_start..s_end], place, 0u64)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine scan_origins(
+        origins: @[TargetReferenceOrigin],
+        place: u64,
+        i: u64
+    ) -> bool
+        requires i <= origins.length
+        terminates?
+    {
+        transition i < origins.length {
+            true -> {
+                let rp: OptPlaceId = origin_base_root_place(origins[i].base);
+                transition rp.some && rp.place == place {
+                    true -> true,
+                    _ -> scan_origins(origins, place, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `is_leaf_byte_view`, `is_leaf_boolean`, and `is_leaf_integer` in `expression_ops.rs`.
+public machine is_leaf_byte_view(
+    tag: u8
+) -> bool {
+    tag <= BYTE_VIEW_PARAMETER
+}
+
+public machine is_leaf_boolean(
+    tag: u8
+) -> bool {
+    tag <= BOOL_BYTE_SEQ_EQUAL
+}
+
+public machine is_leaf_integer(
+    tag: u8
+) -> bool {
+    tag <= INT_STRUCTURAL_FIELD
+}

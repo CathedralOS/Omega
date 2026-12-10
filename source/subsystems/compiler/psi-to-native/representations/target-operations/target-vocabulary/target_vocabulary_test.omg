@@ -9,6 +9,8 @@ use operations.omg as ops;
 use calling.omg as callv;
 use fixed_activation.omg as fact;
 use boundary.omg as bnd;
+use values.omg as vals;
+use identity_codec.omg as idc;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -981,4 +983,195 @@ public machine test_boundary_execution_and_realizations()
             }
         }
     }
+}
+
+public machine test_values_and_identity_codec()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    // TargetCasePointerSlot and DescriptorInputGuard.
+    let slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
+        byte_offset: 16u32,
+        index_start: 2u32,
+        index_end: 5u32,
+        scalar_descriptor: true
+    };
+    require_true(|vals|::case_pointer_slot_index_count(slot) == 3u32);
+    let empty_slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
+        byte_offset: 0u32,
+        index_start: 4u32,
+        index_end: 2u32,
+        scalar_descriptor: false
+    };
+    require_true(|vals|::case_pointer_slot_index_count(empty_slot) == 0u32);
+
+    let guard: |vals|::DescriptorInputGuard = |vals|::DescriptorInputGuard {
+        count_scalar_argument: 1u64,
+        structural_argument: 0u64,
+        max_bytes: 4096u64,
+        count_type: |arith|::ClosedIntegerDesc {
+            carrier: |arith|::CARRIER_FIXED,
+            sign: |arith|::SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    };
+    require_true(guard.max_bytes == 4096u64 && guard.count_type.bits == 64u16);
+
+    // TargetReferenceOriginBase, storage_envelope, exact_path, and ReferenceRoot::contains_place.
+    let storage_base: |vals|::TargetReferenceOriginBase = |vals|::TargetReferenceOriginBase {
+        kind: |vals|::REF_BASE_STORAGE,
+        root_place: 42u64,
+        machine_or_boundary: 0u64,
+        operation_or_output: 0u64,
+        slot_start: 0u64,
+        slot_len: 0u64
+    };
+    let incoming_base: |vals|::TargetReferenceOriginBase = |vals|::TargetReferenceOriginBase {
+        kind: |vals|::REF_BASE_INCOMING_CONTENTS,
+        root_place: 99u64,
+        machine_or_boundary: 0u64,
+        operation_or_output: 0u64,
+        slot_start: 1u64,
+        slot_len: 2u64
+    };
+    let native_base: |vals|::TargetReferenceOriginBase = |vals|::TargetReferenceOriginBase {
+        kind: |vals|::REF_BASE_NATIVE_ADDRESS,
+        root_place: 7u64,
+        machine_or_boundary: 1u64,
+        operation_or_output: 2u64,
+        slot_start: 0u64,
+        slot_len: 0u64
+    };
+    require_true(|vals|::origin_base_root_place(storage_base).some && |vals|::origin_base_root_place(storage_base).place == 42u64);
+    require_true(|vals|::origin_base_root_place(incoming_base).some && |vals|::origin_base_root_place(incoming_base).place == 99u64);
+    require_true(!|vals|::origin_base_root_place(native_base).some);
+
+    let projs: [|vals|::ReferenceOriginProjection; 4] = [
+        |vals|::ReferenceOriginProjection { kind: |vals|::PROJ_EXACT_FIELD, segment_id: 1u64 },
+        |vals|::ReferenceOriginProjection { kind: |vals|::PROJ_EXACT_REFERENT, segment_id: 0u64 },
+        |vals|::ReferenceOriginProjection { kind: |vals|::PROJ_ELEMENT, segment_id: 0u64 },
+        |vals|::ReferenceOriginProjection { kind: |vals|::PROJ_EXACT_INDEX, segment_id: 3u64 }
+    ];
+    let exact_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: storage_base,
+        path_start: 0u64,
+        path_len: 2u64,
+        extent: |vals|::EXTENT_PROJECTED
+    };
+    let elem_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: storage_base,
+        path_start: 0u64,
+        path_len: 4u64,
+        extent: |vals|::EXTENT_PROJECTED
+    };
+    let incoming_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: incoming_base,
+        path_start: 0u64,
+        path_len: 0u64,
+        extent: |vals|::EXTENT_PROJECTED
+    };
+    let native_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: native_base,
+        path_start: 0u64,
+        path_len: 0u64,
+        extent: |vals|::EXTENT_PROJECTED
+    };
+
+    let env1: |vals|::StorageEnvelopeResult = |vals|::origin_storage_envelope(exact_origin, @projs[..]);
+    require_true(env1.some && env1.root == 42u64 && env1.prefix_len == 2u64 && env1.exact && env1.indirect);
+    require_true(|vals|::origin_has_exact_path(exact_origin, @projs[..]));
+
+    let env2: |vals|::StorageEnvelopeResult = |vals|::origin_storage_envelope(elem_origin, @projs[..]);
+    require_true(env2.some && env2.prefix_len == 2u64 && !env2.exact && env2.indirect);
+    require_true(!|vals|::origin_has_exact_path(elem_origin, @projs[..]));
+
+    let env3: |vals|::StorageEnvelopeResult = |vals|::origin_storage_envelope(incoming_origin, @projs[..]);
+    require_true(env3.some && env3.root == 99u64 && env3.prefix_start == 1u64 && env3.prefix_len == 2u64 && !env3.exact && env3.indirect);
+    require_true(!|vals|::origin_has_exact_path(incoming_origin, @projs[..]));
+    require_true(!|vals|::origin_storage_envelope(native_origin, @projs[..]).some);
+
+    let alts: [|vals|::TargetReferenceOrigin; 2] = [native_origin, incoming_origin];
+    let root_place: |vals|::ReferenceRoot = |vals|::ReferenceRoot {
+        kind: |vals|::ROOT_PLACE,
+        root_place: 42u64,
+        slice_start: 0u64,
+        slice_len: 0u64
+    };
+    let root_alts: |vals|::ReferenceRoot = |vals|::ReferenceRoot {
+        kind: |vals|::ROOT_ALTERNATIVES,
+        root_place: 0u64,
+        slice_start: 0u64,
+        slice_len: 2u64
+    };
+    require_true(|vals|::reference_root_contains_place(root_place, 42u64, @alts[..]));
+    require_true(!|vals|::reference_root_contains_place(root_place, 99u64, @alts[..]));
+    require_true(|vals|::reference_root_contains_place(root_alts, 99u64, @alts[..]));
+    require_true(!|vals|::reference_root_contains_place(root_alts, 7u64, @alts[..]));
+
+    // Expression leaf predicates.
+    require_true(|vals|::is_leaf_byte_view(|vals|::BYTE_VIEW_PARAMETER));
+    require_true(!|vals|::is_leaf_byte_view(|vals|::BYTE_VIEW_SUBSLICE));
+    require_true(|vals|::is_leaf_boolean(|vals|::BOOL_IMMEDIATE));
+    require_true(!|vals|::is_leaf_boolean(|vals|::BOOL_NOT));
+    require_true(|vals|::is_leaf_integer(|vals|::INT_STRUCTURAL_FIELD));
+    require_true(!|vals|::is_leaf_integer(|vals|::INT_ARITHMETIC));
+
+    // Canonical identity codec: deterministic encoding and tag sensitivity.
+    mutable enc1: |de|::DomainDigestEncoder;
+    mutable enc2: |de|::DomainDigestEncoder;
+    let domain: [u8; 32] = sample_digest(0xA1u8);
+    let ids: [u64; 3] = [10u64, 20u64, 30u64];
+    let work: [|idc|::WireWorkSettlement; 2] = [
+        |idc|::WireWorkSettlement {
+            site_kind: |idc|::WORK_SITE_OPERATION,
+            site_id: 1u64,
+            units: 5u64
+        },
+        |idc|::WireWorkSettlement { site_kind: |idc|::WORK_SITE_EDGE, site_id: 2u64, units: 3u64 }
+    ];
+    let shape: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_SYSV_AGGREGATE,
+        class_arg0: |idc|::SYSV_INTEGER,
+        class_arg1: |idc|::SYSV_SSE,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let cat_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    require_true(|idc|::code_catalog_encoded_len(4u64) == 12u64);
+
+    |de|::dde_init(@mutable enc1, @domain[..]);
+    |idc|::encode_ids(@mutable enc1, @ids[..]);
+    |idc|::encode_option_u64(@mutable enc1, true, 77u64);
+    |idc|::encode_integer(@mutable enc1, |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 123u64 });
+    |idc|::encode_register(@mutable enc1, |idc|::MachineRegister { tag: |idc|::REG_AARCH64_X, index: 5u8 });
+    |idc|::encode_scalar_type(@mutable enc1, |idc|::WIRE_SCALAR_INTEGER, guard.count_type, 0u8, 0u64);
+    |idc|::encode_work(@mutable enc1, @work[..]);
+    |idc|::encode_shape(@mutable enc1, shape);
+    |idc|::encode_suspension_site(@mutable enc1, false, 0u64);
+    |idc|::encode_code_catalog_frame(@mutable enc1, @cat_bytes[..]);
+    let digest_a: [u8; 32] = |de|::dde_finish(@enc1);
+
+    // Same payload encodes to the exact same digest.
+    |de|::dde_init(@mutable enc2, @domain[..]);
+    |idc|::encode_ids(@mutable enc2, @ids[..]);
+    |idc|::encode_option_u64(@mutable enc2, true, 77u64);
+    |idc|::encode_integer(@mutable enc2, |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 123u64 });
+    |idc|::encode_register(@mutable enc2, |idc|::MachineRegister { tag: |idc|::REG_AARCH64_X, index: 5u8 });
+    |idc|::encode_scalar_type(@mutable enc2, |idc|::WIRE_SCALAR_INTEGER, guard.count_type, 0u8, 0u64);
+    |idc|::encode_work(@mutable enc2, @work[..]);
+    |idc|::encode_shape(@mutable enc2, shape);
+    |idc|::encode_suspension_site(@mutable enc2, false, 0u64);
+    |idc|::encode_code_catalog_frame(@mutable enc2, @cat_bytes[..]);
+    let digest_b: [u8; 32] = |de|::dde_finish(@enc2);
+    require_true(|pubf|::digest32_eq(@digest_a, @digest_b));
+
+    // Changing option absence vs Some(0) changes canonical bytes.
+    |de|::dde_init(@mutable enc2, @domain[..]);
+    |idc|::encode_option_u64(@mutable enc2, false, 0u64);
+    let d_none: [u8; 32] = |de|::dde_finish(@enc2);
+    |de|::dde_init(@mutable enc2, @domain[..]);
+    |idc|::encode_option_u64(@mutable enc2, true, 0u64);
+    let d_some_zero: [u8; 32] = |de|::dde_finish(@enc2);
+    require_true(!|pubf|::digest32_eq(@d_none, @d_some_zero));
 }

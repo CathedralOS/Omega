@@ -8,8 +8,16 @@ use std::sync::Arc;
 
 use terminal_psi::TerminalCallableCatalog;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct NativeCodeCatalogs(Arc<CatalogRows>);
+
+impl PartialEq for NativeCodeCatalogs {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.callable_bytes == other.0.callable_bytes
+                && self.0.callables == other.0.callables)
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct CatalogRows {

@@ -101,11 +101,17 @@ pub fn encode_work(bytes: &mut Vec<u8>, work: &[WorkSettlement]) {
 }
 
 pub fn encode_ids(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = u64>) {
-    let values = values.into_iter().collect::<Vec<_>>();
-    encode_len(bytes, values.len());
-    for value in values {
+    let iter = values.into_iter();
+    let (lower, _) = iter.size_hint();
+    bytes.reserve(8 + lower.saturating_mul(8));
+    let len_offset = bytes.len();
+    bytes.extend_from_slice(&0u64.to_le_bytes());
+    let mut count = 0u64;
+    for value in iter {
         crate::codec_bytes::push_encoded(bytes, value.to_le_bytes());
+        count += 1;
     }
+    bytes[len_offset..len_offset + 8].copy_from_slice(&count.to_le_bytes());
 }
 
 pub fn encode_len(bytes: &mut Vec<u8>, len: usize) {

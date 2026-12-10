@@ -148,16 +148,22 @@ impl TargetReferenceOrigin {
     pub fn exact_path(&self) -> Option<Vec<StructuralPathSegment>> {
         if !matches!(self.base, TargetReferenceOriginBase::Storage { .. })
             || self.extent != semantic_vocabulary::ReferenceOriginExtent::Projected
+            || !self.path.iter().all(|projection| {
+                matches!(
+                    projection,
+                    terminal_psi::ReferenceOriginProjection::Exact(_)
+                )
+            })
         {
             return None;
         }
-        self.path
-            .iter()
-            .map(|projection| match projection {
-                terminal_psi::ReferenceOriginProjection::Exact(segment) => Some(segment.clone()),
-                terminal_psi::ReferenceOriginProjection::Element => None,
-            })
-            .collect()
+        let mut exact = Vec::with_capacity(self.path.len());
+        for projection in &self.path {
+            if let terminal_psi::ReferenceOriginProjection::Exact(segment) = projection {
+                exact.push(segment.clone());
+            }
+        }
+        Some(exact)
     }
 }
 
@@ -178,14 +184,29 @@ impl ReferenceRoot {
     }
 
     pub fn projected(&self, suffix: &[StructuralPathSegment]) -> Self {
-        self.projected_family(
-            &suffix
-                .iter()
-                .cloned()
-                .map(terminal_psi::ReferenceOriginProjection::Exact)
-                .collect::<Vec<_>>(),
-            semantic_vocabulary::ReferenceOriginExtent::Projected,
-        )
+        if suffix.is_empty() {
+            return self.clone();
+        }
+        match self {
+            Self::Place(root) => Self::Ingress(*root, suffix.to_vec()),
+            Self::Ingress(root, path) => {
+                let mut next = Vec::with_capacity(path.len() + suffix.len());
+                next.extend_from_slice(path);
+                next.extend_from_slice(suffix);
+                Self::Ingress(*root, next)
+            }
+            Self::Alternatives(_) => {
+                let projections = suffix
+                    .iter()
+                    .cloned()
+                    .map(terminal_psi::ReferenceOriginProjection::Exact)
+                    .collect::<Vec<_>>();
+                self.projected_family(
+                    &projections,
+                    semantic_vocabulary::ReferenceOriginExtent::Projected,
+                )
+            }
+        }
     }
 
     pub fn projected_family(
