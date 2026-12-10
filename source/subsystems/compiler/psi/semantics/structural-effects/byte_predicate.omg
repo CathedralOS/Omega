@@ -1,0 +1,78 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_effect/byte_predicate.rs`.
+// Resolves whether a `ByteSequencePredicateEvaluated` observation yields an exact
+// boolean predicate equation for either a whole byte-sequence/fixed-byte-array operand
+// or a live byte-sequence record/mixed field.
+
+use structural_effect.omg as se;
+
+public const OPERAND_WHOLE: u8 = 0u8;
+public const OPERAND_FIELD: u8 = 1u8;
+
+public const DECL_OTHER: u8 = 0u8;
+public const DECL_BYTE_SEQUENCE: u8 = 1u8;
+public const DECL_FIXED_BYTE_ARRAY: u8 = 2u8;
+public const DECL_RECORD_OR_MIXED: u8 = 3u8;
+
+public data BytePredicateEqResult [copy] {
+    valid: bool;
+    root_place: u64;
+    predicate_id: u64;
+    result_value_id: u64;
+    path_len: u64;
+}
+
+public machine byte_predicate_equation(
+    is_byte_predicate_obs: bool,
+    operand_kind: u8,
+    root_place: u64,
+    static_path_len: u64,
+    decl_kind: u8,
+    fields: @[|se|::LiveFieldEntry],
+    field_id: u64,
+    predicate_id: u64,
+    result_value_id: u64
+) -> BytePredicateEqResult
+    terminates?
+{
+    let none_res: BytePredicateEqResult = BytePredicateEqResult {
+        valid: false,
+        root_place: 0u64,
+        predicate_id: 0u64,
+        result_value_id: 0u64,
+        path_len: 0u64
+    };
+    transition (!is_byte_predicate_obs) {
+        true -> none_res,
+        false -> {
+            transition (operand_kind == OPERAND_WHOLE) {
+                true -> {
+                    transition (decl_kind == DECL_BYTE_SEQUENCE || decl_kind == DECL_FIXED_BYTE_ARRAY) {
+                        true ->
+                            BytePredicateEqResult {
+                                valid: true,
+                                root_place: root_place,
+                                predicate_id: predicate_id,
+                                result_value_id: result_value_id,
+                                path_len: static_path_len
+                            },
+                        false -> none_res
+                    }
+                },
+                false -> {
+                    transition (operand_kind == OPERAND_FIELD && |se|::byte_sequence_field_path_valid(decl_kind == DECL_RECORD_OR_MIXED, fields, field_id)
+                            && static_path_len < 18446744073709551615u64) {
+                        true ->
+                            BytePredicateEqResult {
+                                valid: true,
+                                root_place: root_place,
+                                predicate_id: predicate_id,
+                                result_value_id: result_value_id,
+                                path_len: static_path_len + 1u64
+                            },
+                        false -> none_res
+                    }
+                }
+            }
+        }
+    }
+}

@@ -937,17 +937,14 @@ pub fn structural_effect_leaf_observation(
                 .result
                 .scalar_ref()
                 .expect("validated Boolean structural-field result");
+            let mut full_path = Vec::with_capacity(path.len() + 1);
+            full_path.extend_from_slice(path);
+            full_path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                *field,
+            ));
             StructuralEffectObservation::BooleanFieldEquation(Proposition::Equal(
                 ScalarTerm::value(result.id, result.scalar_type),
-                ScalarTerm::boolean_field_path(
-                    *source,
-                    path.iter()
-                        .copied()
-                        .chain(std::iter::once(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(*field),
-                        ))
-                        .collect(),
-                ),
+                ScalarTerm::boolean_field_path(*source, full_path),
             ))
         }
         (

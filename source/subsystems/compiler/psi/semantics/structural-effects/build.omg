@@ -1,0 +1,8 @@
+use structural_effects_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_effects" };
+    _ = builder.tests.group::<|tests|::PsiSemanticsStructuralEffectsTests::run>();
+}
