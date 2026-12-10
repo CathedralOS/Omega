@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use selected_instructions::{SelectedInstructionPlanHandle, StagedOptimizedCustodyCore};
 
 use crate::allocation::AssignedRegisterHomes;
@@ -37,14 +35,23 @@ pub(crate) fn expected_record(
     if transition_count != 0 {
         return Err(PostAllocationOptimizationManifestError::UnresolvedFixedViewTransitions);
     }
-    let distinct_views = homes
-        .plan()
-        .functions
-        .iter()
-        .flat_map(|function| &function.assignments)
-        .map(|assignment| assignment.view)
-        .collect::<BTreeSet<_>>()
-        .len();
+    let mut views_mask = 0u128;
+    let mut high_views: Vec<register_model::RegisterViewId> = Vec::new();
+    for function in &homes.plan().functions {
+        for assignment in &function.assignments {
+            let bit = usize::from(assignment.view.0);
+            if bit < 128 {
+                views_mask |= 1u128 << bit;
+            } else {
+                high_views.push(assignment.view);
+            }
+        }
+    }
+    if high_views.len() > 1 {
+        high_views.sort_unstable();
+        high_views.dedup();
+    }
+    let distinct_views = views_mask.count_ones() as usize + high_views.len();
     let interference_count = ranges
         .plan()
         .functions

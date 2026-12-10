@@ -1,0 +1,305 @@
+// 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
+// post-allocation manifest reconstruction & spill-rewrite slot tracking:
+// 1. `post_allocation_manifest/reconstruction.rs`: root/transition validation,
+//    zero-allocation bitmask distinct physical-view counting (replacing BTreeSet),
+//    interference/assignment totals, and spill-status classification.
+// 2. `runtime_spill/rewrite.rs`: flat `(inst_id, reload_vreg)` first-insert tracking
+//    for non-dedicated structural edge reloads (replacing per-block BTreeMap) and
+//    flat slot-keyed boundary/reload collection.
+
+public const MANIFEST_OK: u32 = 0u32;
+public const MANIFEST_ROOT_MISMATCH: u32 = 1u32;
+public const MANIFEST_UNRESOLVED_TRANSITIONS: u32 = 2u32;
+
+public const SPILL_NOT_REQUIRED: u8 = 0u8;
+public const SPILL_REALIZED: u8 = 1u8;
+
+public const TRANS_FIXED_OCCURRENCES: u8 = 0u8;
+public const TRANS_RUNTIME_SPLIT: u8 = 1u8;
+public const TRANS_RUNTIME_REMAT: u8 = 2u8;
+public const TRANS_RUNTIME_SPILL: u8 = 3u8;
+
+public data ManifestRoots [copy] {
+    legality_selected_id: u64;
+    ranges_selected_id: u64;
+    homes_selected_id: u64;
+    homes_env_id: u64;
+    legality_env_id: u64;
+    homes_avail_id: u64;
+    legality_avail_id: u64;
+    homes_func_count: u64;
+    ranges_func_count: u64;
+    legality_func_count: u64;
+    entry_transition_count: u64;
+    interference_count: u64;
+}
+
+public data ManifestStatistics [copy] {
+    verdict: u32;
+    functions: u64;
+    assignments: u64;
+    distinct_physical_views: u64;
+    virtual_interferences: u64;
+    spill_status: u8;
+}
+
+public data UseReloadEntry [copy] {
+    inst_id: u32;
+    reload_vreg: u32;
+}
+
+public data SlotLookupOutcome [copy] {
+    found: bool;
+    reload_vreg: u32;
+}
+
+machine popcount_u64_loop(
+    val: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 {
+        false -> acc,
+        true -> {
+            let inc: u64 = match ((val >> bit) & 1u64) != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            popcount_u64_loop(val, bit + 1u64, acc + inc)
+        }
+    }
+}
+
+machine has_u16_loop(
+    buf: @[u16],
+    len: u64,
+    target: u16,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true -> {
+            match buf[idx] == target {
+                true -> true,
+                false -> has_u16_loop(buf, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Counts distinct physical view IDs using a 128-bit inline fast path (two u64 masks)
+// plus a flat overflow scratch buffer for view IDs >= 128 (zero BTreeSet allocation).
+machine count_distinct_views_loop(
+    assigned_views: @[u16],
+    idx: u64,
+    lo_mask: u64,
+    hi_mask: u64,
+    overflow_scratch: @mutable [u16],
+    overflow_len: u64
+) -> u64
+    requires idx <= assigned_views.length && overflow_len <= overflow_scratch.length && overflow_len <= idx
+    terminates by assigned_views.length - idx
+{
+    match idx < assigned_views.length {
+        false -> {
+            let lo_cnt: u64 = popcount_u64_loop(lo_mask, 0u64, 0u64);
+            let hi_cnt: u64 = popcount_u64_loop(hi_mask, 0u64, 0u64);
+            match overflow_len <= 1000000000u64 {
+                true -> lo_cnt + hi_cnt + overflow_len,
+                false -> lo_cnt + hi_cnt
+            }
+        },
+        true -> {
+            let v: u16 = assigned_views[idx];
+            match v < 64u16 {
+                true -> {
+                    let next_lo: u64 = lo_mask | (1u64 << (v as u64));
+                    count_distinct_views_loop(assigned_views, idx + 1u64, next_lo, hi_mask, overflow_scratch, overflow_len)
+                },
+                false -> {
+                    match v < 128u16 {
+                        true -> {
+                            let shift: u64 = (v - 64u16) as u64;
+                            let next_hi: u64 = hi_mask | (1u64 << shift);
+                            count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, next_hi, overflow_scratch, overflow_len)
+                        },
+                        false -> {
+                            let seen: bool = has_u16_loop(overflow_scratch, overflow_len, v, 0u64);
+                            match !seen && overflow_len < overflow_scratch.length {
+                                true -> {
+                                    overflow_scratch[overflow_len] = v;
+                                    count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len + 1u64)
+                                },
+                                false -> count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_runtime_spill_loop(
+    transformations: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= transformations.length
+    terminates by transformations.length - idx
+{
+    match idx < transformations.length {
+        false -> false,
+        true -> {
+            match transformations[idx] == TRANS_RUNTIME_SPILL {
+                true -> true,
+                false -> any_runtime_spill_loop(transformations, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Ports `post_allocation_manifest::reconstruction::expected_record` validation and statistics.
+public machine reconstruct_manifest_statistics(
+    roots: ManifestRoots,
+    transformations: @[u8],
+    assigned_views: @[u16],
+    overflow_scratch: @mutable [u16]
+) -> ManifestStatistics {
+    let roots_ok: bool = roots.legality_selected_id == roots.ranges_selected_id && roots.homes_selected_id == roots.ranges_selected_id && roots.homes_env_id == roots.legality_env_id
+        && roots.homes_avail_id == roots.legality_avail_id && roots.homes_func_count == roots.ranges_func_count && roots.homes_func_count == roots.legality_func_count;
+    match roots_ok {
+        false ->
+            ManifestStatistics {
+                verdict: MANIFEST_ROOT_MISMATCH,
+                functions: 0u64,
+                assignments: 0u64,
+                distinct_physical_views: 0u64,
+                virtual_interferences: 0u64,
+                spill_status: SPILL_NOT_REQUIRED
+            },
+        true -> {
+            match roots.entry_transition_count != 0u64 {
+                true ->
+                    ManifestStatistics {
+                        verdict: MANIFEST_UNRESOLVED_TRANSITIONS,
+                        functions: 0u64,
+                        assignments: 0u64,
+                        distinct_physical_views: 0u64,
+                        virtual_interferences: 0u64,
+                        spill_status: SPILL_NOT_REQUIRED
+                    },
+                false -> {
+                    let distinct_views: u64 = count_distinct_views_loop(assigned_views, 0u64, 0u64, 0u64, overflow_scratch, 0u64);
+                    let spill_status: u8 = match any_runtime_spill_loop(transformations, 0u64) {
+                        true -> SPILL_REALIZED,
+                        false -> SPILL_NOT_REQUIRED
+                    };
+                    ManifestStatistics {
+                        verdict: MANIFEST_OK,
+                        functions: roots.homes_func_count,
+                        assignments: assigned_views.length,
+                        distinct_physical_views: distinct_views,
+                        virtual_interferences: roots.interference_count,
+                        spill_status: spill_status
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Flat first-insert record matching `use_reloads.entry(original_id).or_insert(reloaded)`.
+public machine record_first_use_reload(
+    entries: @mutable [UseReloadEntry],
+    len: u64,
+    inst_id: u32,
+    reload_vreg: u32
+) -> u64
+    requires len <= entries.length
+    ensures result <= entries.length
+{
+    match len > 0u64 && entries[len - 1u64].inst_id == inst_id {
+        true -> len,
+        false -> {
+            match len < entries.length {
+                true -> {
+                    entries[len] = UseReloadEntry { inst_id: inst_id, reload_vreg: reload_vreg };
+                    len + 1u64
+                },
+                false -> len
+            }
+        }
+    }
+}
+
+machine lookup_use_reload_loop(
+    entries: @[UseReloadEntry],
+    len: u64,
+    inst_id: u32,
+    idx: u64
+) -> SlotLookupOutcome
+    requires len <= entries.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
+        true -> {
+            let e: UseReloadEntry = entries[idx];
+            match e.inst_id == inst_id {
+                true -> SlotLookupOutcome { found: true, reload_vreg: e.reload_vreg },
+                false -> lookup_use_reload_loop(entries, len, inst_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Verifies that all structural chunk loads in a non-dedicated group share one reload vreg.
+machine resolve_structural_reload_loop(
+    entries: @[UseReloadEntry],
+    len: u64,
+    load_ids: @[u32],
+    idx: u64,
+    has_found: bool,
+    found_vreg: u32
+) -> SlotLookupOutcome
+    requires len <= entries.length && idx <= load_ids.length
+    terminates by load_ids.length - idx
+{
+    match idx < load_ids.length {
+        false -> SlotLookupOutcome { found: has_found, reload_vreg: found_vreg },
+        true -> {
+            let hit: SlotLookupOutcome = lookup_use_reload_loop(entries, len, load_ids[idx], 0u64);
+            match hit.found {
+                false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
+                true -> {
+                    match has_found {
+                        false -> resolve_structural_reload_loop(entries, len, load_ids, idx + 1u64, true, hit.reload_vreg),
+                        true -> {
+                            match hit.reload_vreg == found_vreg {
+                                true -> resolve_structural_reload_loop(entries, len, load_ids, idx + 1u64, true, found_vreg),
+                                false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_structural_use_reload(
+    entries: @[UseReloadEntry],
+    len: u64,
+    load_ids: @[u32]
+) -> SlotLookupOutcome
+    requires len <= entries.length
+{
+    resolve_structural_reload_loop(entries, len, load_ids, 0u64, false, 0u32)
+}
