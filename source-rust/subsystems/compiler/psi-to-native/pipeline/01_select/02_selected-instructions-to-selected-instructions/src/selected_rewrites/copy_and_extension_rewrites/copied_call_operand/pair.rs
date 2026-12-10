@@ -85,29 +85,28 @@ impl CopiedCallOperandRule {
         operands: impl Iterator<Item = (u16, RegisterOperandAccess, Option<u16>, bool)>,
     ) -> bool {
         let CopiedCallOperandShape::CopiedUseOperand { results } = self.operand_shape;
-        let fields: Vec<(u16, RegisterOperandAccess, Option<u16>, bool)> = operands.collect();
-        let arity = fields
-            .iter()
-            .take_while(|(_, access, _, _)| *access == RegisterOperandAccess::Use)
-            .count();
-        let (arguments, results_operands) = fields.split_at(arity);
-        let roster = match results {
-            CallResultRoster::Empty => results_operands.is_empty(),
-            CallResultRoster::Scalar => results_operands.len() == 1,
-            CallResultRoster::Aggregate => {
-                !results_operands.is_empty() && results_operands.len() <= 2 && !fields.is_empty()
+        let mut seen_def = false;
+        let mut result_count = 0usize;
+        let mut total = 0usize;
+        for (position, (operand, access, tied_to, early_clobber)) in operands.enumerate() {
+            if usize::from(operand) != position || tied_to.is_some() || early_clobber {
+                return false;
             }
-        };
-        roster
-            && results_operands
-                .iter()
-                .all(|(_, access, _, _)| *access == RegisterOperandAccess::Def)
-            && fields.iter().enumerate().all(|(position, field)| {
-                field.0 as usize == position && field.2.is_none() && !field.3
-            })
-            && !arguments
-                .iter()
-                .any(|(_, access, _, _)| *access != RegisterOperandAccess::Use)
+            match access {
+                RegisterOperandAccess::Use if !seen_def => {}
+                RegisterOperandAccess::Def => {
+                    seen_def = true;
+                    result_count += 1;
+                }
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef => return false,
+            }
+            total += 1;
+        }
+        match results {
+            CallResultRoster::Empty => result_count == 0,
+            CallResultRoster::Scalar => result_count == 1,
+            CallResultRoster::Aggregate => (1..=2).contains(&result_count) && total > 0,
+        }
     }
 
     pub(crate) fn admits_consumer_row(&self, row: &RegisterInstructionConstraint) -> bool {
@@ -208,18 +207,6 @@ fn retained_call(
     declaration: &MachineEffectDeclaration,
     row: &RegisterInstructionConstraint,
 ) -> bool {
-    let reads: Vec<u16> = row
-        .operands
-        .iter()
-        .filter(|operand| operand.access == RegisterOperandAccess::Use)
-        .map(|operand| operand.operand)
-        .collect();
-    let writes: Vec<u16> = row
-        .operands
-        .iter()
-        .filter(|operand| operand.access == RegisterOperandAccess::Def)
-        .map(|operand| operand.operand)
-        .collect();
     declaration.memory == MachineMemoryEffect::NoneV1
         && declaration.trap == MachineTrapBehavior::NeverV1
         && declaration.barrier == MachineBarrier::Call
@@ -231,15 +218,10 @@ fn retained_call(
         && declaration
             .alternatives
             .iter()
-            .all(|alternative| call_alternative(alternative, &reads, &writes, row))
+            .all(|alternative| call_alternative(alternative, row))
 }
 
-fn call_alternative(
-    alternative: &MachineAlternative,
-    reads: &[u16],
-    writes: &[u16],
-    row: &RegisterInstructionConstraint,
-) -> bool {
+fn call_alternative(alternative: &MachineAlternative, row: &RegisterInstructionConstraint) -> bool {
     let encoded = &alternative.encoded;
     let lifecycle = match (encoded.memory, encoded.stack) {
         (
@@ -260,8 +242,16 @@ fn call_alternative(
         _ => false,
     };
     lifecycle
-        && encoded.external_operand_reads == reads
-        && encoded.external_operand_writes == writes
+        && encoded.external_operand_reads.iter().copied().eq(row
+            .operands
+            .iter()
+            .filter(|operand| operand.access == RegisterOperandAccess::Use)
+            .map(|operand| operand.operand))
+        && encoded.external_operand_writes.iter().copied().eq(row
+            .operands
+            .iter()
+            .filter(|operand| operand.access == RegisterOperandAccess::Def)
+            .map(|operand| operand.operand))
         && encoded.implicit_unit_uses == row.implicit_uses
         && encoded.implicit_unit_defs == row.implicit_defs
         && encoded.implicit_unit_clobbers == row.clobbers

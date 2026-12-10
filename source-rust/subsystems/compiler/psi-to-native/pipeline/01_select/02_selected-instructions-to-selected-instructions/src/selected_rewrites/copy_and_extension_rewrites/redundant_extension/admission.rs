@@ -27,7 +27,7 @@ enum Extension {
     Sign { width: u8 },
 }
 
-fn extension(kind: SelectedInstructionKind) -> Option<Extension> {
+const fn extension(kind: SelectedInstructionKind) -> Option<Extension> {
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted integer-extension recognizer; non-extend kinds return None.
     Some(match kind {
@@ -91,7 +91,7 @@ fn producer_normalization(
     })
 }
 
-fn identity(extension: Extension, normalization: Normalization) -> bool {
+const fn identity(extension: Extension, normalization: Normalization) -> bool {
     match (extension, normalization) {
         (Extension::Zero { width }, Normalization::ZeroExtended { width: n }) => n <= width,
         (Extension::Zero { width: 32 }, Normalization::MeaningfulLow { width: n }) => n <= 32,
@@ -101,7 +101,7 @@ fn identity(extension: Extension, normalization: Normalization) -> bool {
         (Extension::Sign { width }, Normalization::SignExtended { width: n }) => n <= width,
         (Extension::Sign { width }, Normalization::ZeroExtended { width: n }) => n < width,
         (Extension::Sign { width }, Normalization::Pattern(pattern)) => {
-            let shift = 64 - u32::from(width);
+            let shift = 64 - width as u32;
             (((pattern << shift) as i64) >> shift) as u64 == pattern
         }
         (Extension::Sign { .. }, Normalization::MeaningfulLow { .. }) => false,
@@ -179,29 +179,24 @@ pub(crate) fn admit<'source>(
     {
         return Err(RedundantExtensionError::ConstraintMismatch);
     }
-    let mut producers = function.blocks.iter().flat_map(|block| {
-        block.instructions.iter().filter(|instruction| {
-            instruction.operands.iter().any(|operand| {
-                operand.access != RegisterOperandAccess::Use && operand.virtual_register == value
-            })
-        })
-    });
-    let producer = producers
-        .next()
-        .ok_or(RedundantExtensionError::UnsupportedProducer)?;
-    if producers.next().is_some() {
-        return Err(RedundantExtensionError::UnsupportedProducer);
+    let mut unique_producer: Option<(&SelectedInstruction, u16)> = None;
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            for operand in &instruction.operands {
+                if operand.access != RegisterOperandAccess::Use && operand.virtual_register == value
+                {
+                    if unique_producer.is_some() {
+                        return Err(RedundantExtensionError::UnsupportedProducer);
+                    }
+                    unique_producer = Some((instruction, operand.operand));
+                }
+            }
+        }
     }
-    let mut defined = producer.operands.iter().filter(|operand| {
-        operand.access != RegisterOperandAccess::Use && operand.virtual_register == value
-    });
-    let Some(defined_operand) = defined.next() else {
+    let Some((producer, defined_operand)) = unique_producer else {
         return Err(RedundantExtensionError::UnsupportedProducer);
     };
-    if defined.next().is_some() {
-        return Err(RedundantExtensionError::UnsupportedProducer);
-    }
-    let normalization = producer_normalization(producer.kind, defined_operand.operand)
+    let normalization = producer_normalization(producer.kind, defined_operand)
         .ok_or(RedundantExtensionError::UnsupportedProducer)?;
     if !identity(form, normalization) {
         return Err(RedundantExtensionError::UnsupportedProducer);
