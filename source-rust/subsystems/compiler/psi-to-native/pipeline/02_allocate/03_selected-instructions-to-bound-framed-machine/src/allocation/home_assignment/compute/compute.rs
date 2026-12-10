@@ -1,5 +1,6 @@
 pub(crate) mod conflicts;
 pub(crate) mod domain;
+pub(crate) mod ipra;
 pub(crate) mod placement;
 pub(crate) mod prepared_affinities;
 pub(crate) mod prepared_conflicts;
@@ -27,6 +28,7 @@ pub(crate) struct FunctionHomeReuse {
     functions: Vec<Option<ReusableFunctionHomes>>,
     failures: Vec<Option<ReusableFunctionFailure>>,
     pressure: Vec<RegisterHomeError>,
+    ipra: ipra::IpraClobberTable,
 }
 
 struct ReusableFunctionHomes {
@@ -43,6 +45,21 @@ struct ReusableFunctionFailure {
 }
 
 impl FunctionHomeReuse {
+    pub(crate) fn ipra(&self) -> &ipra::IpraClobberTable {
+        &self.ipra
+    }
+
+    pub(crate) fn ipra_mut(&mut self) -> &mut ipra::IpraClobberTable {
+        &mut self.ipra
+    }
+
+    pub(crate) fn clear_all(&mut self) {
+        self.functions.clear();
+        self.failures.clear();
+        self.pressure.clear();
+        self.ipra.clear();
+    }
+
     pub(crate) fn take_pressure(&mut self) -> Vec<RegisterHomeError> {
         std::mem::take(&mut self.pressure)
     }
@@ -59,6 +76,7 @@ impl FunctionHomeReuse {
             self.register_environment = Some(register_environment);
             self.functions.clear();
             self.failures.clear();
+            self.ipra.clear();
         }
         if self.functions.len() <= index {
             self.functions.resize_with(index + 1, || None);
@@ -133,10 +151,33 @@ impl FunctionHomeReuse {
         selected: Option<&SelectedFunction>,
         physical: &ValidatedPhysicalRegisterModel,
     ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+        self.compute_with_refined(
+            register_environment,
+            index,
+            legality,
+            None,
+            ranges,
+            selected,
+            physical,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compute_with_refined(
+        &mut self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+        selected: Option<&SelectedFunction>,
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
             self.failures.clear();
+            self.ipra.clear();
         }
         if let Some(Some(prior)) = self.functions.get(index)
             && (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
@@ -153,9 +194,10 @@ impl FunctionHomeReuse {
             return Err(prior.error.clone());
         }
         let mut local_pressure = Vec::new();
+        let effective_legality = refined_legality.unwrap_or(legality.as_ref());
         let homes = match compute_function(
             index,
-            legality,
+            effective_legality,
             ranges,
             selected,
             physical,
@@ -267,37 +309,101 @@ pub(crate) fn compute_terminal_register_homes(
         reuse.pressure.clear();
     }
     let selected_plan = &ranges.plan().selected;
-    let functions = legality
+    let count = legality.plan().functions.len();
+    for (index, (fn_legality, fn_ranges)) in legality
         .plan()
         .functions
         .iter()
         .zip(&ranges.plan().functions)
         .enumerate()
-        .map(|(index, (legality, ranges))| {
-            if legality.machine != ranges.machine {
-                return Err(RegisterHomeError::FunctionMismatch { function: index });
-            }
-            let selected = selected_plan.functions.get(index);
-            match reuse.as_deref_mut() {
-                Some(reuse) => reuse.compute(
+    {
+        if fn_legality.machine != fn_ranges.machine {
+            return Err(RegisterHomeError::FunctionMismatch { function: index });
+        }
+    }
+
+    let ipra_ctx = (count >= 2 && selected_plan.functions.len() == count).then(|| {
+        ipra::IpraContext::for_environment(environment, legality.receipt().allocator_availability())
+    }).flatten();
+    let order = if ipra_ctx.is_some() {
+        ipra::CallGraphOrder::compute(selected_plan)
+    } else {
+        ipra::CallGraphOrder {
+            entries: (0..count).map(|idx| (idx, false)).collect(),
+        }
+    };
+    let mut local_ipra = ipra::IpraClobberTable::default();
+    let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
+
+    for (index, ipra_eligible) in order.entries {
+        let fn_legality = &legality.plan().functions[index];
+        let fn_ranges = &ranges.plan().functions[index];
+        let selected = selected_plan.functions.get(index);
+        let homes = match reuse.as_deref_mut() {
+            Some(reuse) => {
+                let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
+                    ipra::refine_caller_legality(
+                        sel,
+                        fn_legality,
+                        fn_ranges,
+                        environment.physical(),
+                        ctx,
+                        reuse.ipra(),
+                    )
+                });
+                let homes = reuse.compute_with_refined(
                     register_environment,
                     index,
-                    legality,
-                    ranges,
+                    fn_legality,
+                    refined.as_deref(),
+                    fn_ranges,
                     selected,
                     environment.physical(),
-                ),
-                None => compute_function(
+                )?;
+                if ipra_eligible
+                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                {
+                    reuse
+                        .ipra_mut()
+                        .record_function(sel, &homes, environment.physical(), ctx);
+                }
+                homes
+            }
+            None => {
+                let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
+                    ipra::refine_caller_legality(
+                        sel,
+                        fn_legality,
+                        fn_ranges,
+                        environment.physical(),
+                        ctx,
+                        &local_ipra,
+                    )
+                });
+                let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
+                let homes = compute_function(
                     index,
-                    legality,
-                    ranges,
+                    effective,
+                    fn_ranges,
                     selected,
                     environment.physical(),
                     None,
-                ),
+                )?;
+                if ipra_eligible
+                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                {
+                    local_ipra.record_function(sel, &homes, environment.physical(), ctx);
+                }
+                homes
             }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        };
+        allocated[index] = Some(homes);
+    }
+
+    let functions = allocated
+        .into_iter()
+        .map(|homes| homes.expect("every function in CallGraphOrder allocated"))
+        .collect();
     Ok(RegisterHomePlan {
         selected: ranges.plan().selected.clone(),
         register_environment,

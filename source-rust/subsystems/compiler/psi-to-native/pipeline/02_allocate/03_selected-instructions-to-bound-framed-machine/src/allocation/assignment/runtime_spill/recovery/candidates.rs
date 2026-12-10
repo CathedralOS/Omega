@@ -346,8 +346,11 @@ pub(super) fn compute_loop_block_depths(
             adj.push(succs);
         }
         let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
-        let depths_by_pos =
+        let mut depths_by_pos =
             compute_natural_and_scc_loop_depths(block_count, &adj, &preds, dominance.as_ref());
+        if let Some(dom) = dominance.as_ref() {
+            discount_conditional_cold_call_blocks(body, &adj, dom, &mut depths_by_pos);
+        }
         if depths_by_pos.iter().all(|&d| d == 0) {
             return Vec::new();
         }
@@ -427,6 +430,54 @@ pub(super) fn compute_loop_block_depths(
         }
     }
     depths
+}
+
+/// Discounts the loop depth of conditional call blocks inside loops (such as
+/// `if nb < 16 { refill() }` cold refill/slow-path blocks).
+///
+/// A block `pos` inside a loop (`depths[pos] > 0`) that contains a call
+/// instruction and does not dominate any natural-loop back-edge latch is
+/// executed only on a conditional side-branch rather than every loop iteration.
+/// Lowering its effective depth by 1 ensures spill recovery spills cold-call
+/// values before hot loop-body accumulators.
+fn discount_conditional_cold_call_blocks(
+    body: &SelectedFunction,
+    adj: &[Vec<usize>],
+    dom: &crate::allocation::BlockDominance,
+    depths: &mut [u32],
+) {
+    let mut latches = Vec::new();
+    for (latch, succs) in adj.iter().enumerate() {
+        for &header in succs {
+            if dom.dominates(header, latch) {
+                latches.push(latch);
+                break;
+            }
+        }
+    }
+    if latches.is_empty() {
+        return;
+    }
+    for (pos, block) in body.blocks.iter().enumerate() {
+        if depths[pos] == 0 {
+            continue;
+        }
+        let term = selected_instructions::terminator_instruction(&block.terminator);
+        let has_call = block
+            .instructions
+            .iter()
+            .chain(std::iter::once(term))
+            .any(|inst| {
+                inst.kind.call_target().is_some()
+                    || matches!(
+                        inst.kind,
+                        selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
+                    )
+            });
+        if has_call && !latches.iter().any(|&latch| dom.dominates(pos, latch)) {
+            depths[pos] = depths[pos].saturating_sub(1);
+        }
+    }
 }
 
 pub(super) fn compute_natural_and_scc_loop_depths(
