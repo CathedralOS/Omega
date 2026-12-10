@@ -3286,6 +3286,51 @@ machine main() -> u8 terminates? {
     )
 
 
+def signed_composed_shift_sub_cases():
+    pos_src = rb"""
+machine ieee_shift(frac_bits: u64, bias_u: u64, exp: i64, subnormal: bool) -> i64
+requires frac_bits >= 1, frac_bits <= 52, exp >= -2048, exp <= 2048 terminates? {
+    let bias: i64 = (match bias_u <= 1023 { true -> bias_u, _ -> 1023 }) as i64;
+    let min_exp: i64 = 1 - bias;
+    let prec: i64 = (frac_bits + 1) as i64;
+    match subnormal {
+        true -> (frac_bits as i64) - min_exp,
+        _ -> prec - 1 - exp
+    }
+}
+
+machine main() -> u8 terminates? {
+    let s1: i64 = ieee_shift(52, 1023, -1050, true);
+    let s2: i64 = ieee_shift(52, 1023, 10, false);
+    transition s1 == 1074 && s2 == 42 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_unbounded_bias = rb"""
+machine bad_shift(frac_bits: u64, bias: i64) -> i64
+requires frac_bits >= 1, frac_bits <= 52 terminates? {
+    let min_exp: i64 = 1 - bias;
+    (frac_bits as i64) - min_exp
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_shift(52, 1023);
+    42
+}
+"""
+    return (
+        [
+            ("signed-composed-shift-subtraction",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("signed-composed-shift-unbounded-bias-refused",
+             encode([("app", 0)], [], [(0, neg_unbounded_bias)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3388,4 +3433,7 @@ if __name__ == "__main__":
     sm_pos, sm_neg = shifted_mask_and_bounds_cases()
     programs.extend(sm_pos)
     refusals.extend(sm_neg)
+    sc2_pos, sc2_neg = signed_composed_shift_sub_cases()
+    programs.extend(sc2_pos)
+    refusals.extend(sc2_neg)
     run_cases(__doc__, programs, refusals)
