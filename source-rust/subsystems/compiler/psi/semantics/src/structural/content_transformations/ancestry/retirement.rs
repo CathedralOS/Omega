@@ -92,8 +92,10 @@ fn retain_claim(
         }
     } else {
         frontier.push(claim);
+        if frontier.len() > 1 {
+            frontier.sort_unstable_by_key(|claim| claim.identity);
+        }
     }
-    frontier.sort_by_key(|claim| claim.identity);
     Ok(())
 }
 
@@ -211,11 +213,12 @@ fn advance_owned_frontier(
                     .structural_arguments()
                     .get(transfer.argument_index as usize)
                     .ok_or("nominal retirement transfer has no actual structural operand")?;
-                let mut actual_path = argument.path.clone();
-                actual_path.extend_from_slice(&transfer.path);
+                let path_matches = claim.path.len() == argument.path.len() + transfer.path.len()
+                    && claim.path.starts_with(&argument.path)
+                    && claim.path[argument.path.len()..] == transfer.path;
                 if argument.access != StructuralAccess::Owned
                     || argument.place != claim.place
-                    || actual_path != claim.path
+                    || !path_matches
                 {
                     return Err(
                         "nominal retirement call transfers a different current claim subject",
@@ -320,9 +323,11 @@ fn apply_nominal_disposals(
                     if transfers.next().is_some() || transfer.argument_index != 0 {
                         return Err("owned cleanup duplicates or misroutes its input claim");
                     }
-                    let mut path = cleanup.subject.path.clone();
-                    path.extend_from_slice(&transfer.path);
-                    if path != claim.path {
+                    let path_matches = claim.path.len()
+                        == cleanup.subject.path.len() + transfer.path.len()
+                        && claim.path.starts_with(&cleanup.subject.path)
+                        && claim.path[cleanup.subject.path.len()..] == transfer.path;
+                    if !path_matches {
                         return Err("owned cleanup transfers a different current claim subject");
                     }
                     if !entry_claim_is_retired(
@@ -386,11 +391,11 @@ fn bind_successor_claims(
         if parameter.access != StructuralAccess::Owned {
             return Err("nominal retirement edge changes owned access");
         }
-        let path = claim.path[argument.path.len()..].to_vec();
+        let suffix = &claim.path[argument.path.len()..];
         let mut bindings = machine
             .block_entry_claims
             .iter()
-            .filter(|entry| entry.input == parameter.place && entry.path == path);
+            .filter(|entry| entry.input == parameter.place && entry.path.as_slice() == suffix);
         if let Some(binding) = bindings.next() {
             if bindings.next().is_some() {
                 return Err("nominal retirement arrival has ambiguous claim names");
@@ -398,7 +403,9 @@ fn bind_successor_claims(
             claim.identity = binding.claim;
         }
         claim.place = parameter.place;
-        claim.path = path;
+        if !argument.path.is_empty() {
+            claim.path.drain(..argument.path.len());
+        }
     }
     Ok(())
 }
@@ -441,7 +448,9 @@ fn entry_claim_is_retired(
         let mut normal = false;
         while let Some((block, mut frontier)) = pending.pop() {
             traversal.visit()?;
-            frontier.sort_by_key(|claim| claim.identity);
+            if frontier.len() > 1 {
+                frontier.sort_unstable_by_key(|claim| claim.identity);
+            }
             if let Some((_, previous)) = entered.iter().find(|(candidate, _)| *candidate == block) {
                 if previous != &frontier {
                     return Err("nominal retirement frontier differs across incoming paths");

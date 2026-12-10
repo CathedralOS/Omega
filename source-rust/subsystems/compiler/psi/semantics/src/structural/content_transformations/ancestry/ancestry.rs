@@ -101,19 +101,23 @@ pub(crate) fn validate_frontier(
             return Err("content ancestry does not replace a complete known parent roster");
         }
         producers.push(step.producer_operation);
-        frontier.retain(|claim| !step.inputs.contains(claim));
+        frontier.retain(|claim| step.inputs.binary_search(claim).is_err());
         if step.outputs.iter().any(|output| frontier.contains(output)) {
             return Err("content ancestry duplicates a live descendant");
         }
         frontier.extend_from_slice(&step.outputs);
     }
-    frontier.sort();
+    if frontier.len() > 1 {
+        frontier.sort_unstable();
+    }
     let mut inputs = derived
         .inputs
         .iter()
         .map(|input| input.claim)
         .collect::<Vec<_>>();
-    inputs.sort();
+    if inputs.len() > 1 {
+        inputs.sort_unstable();
+    }
     if frontier != inputs {
         return Err("content ancestry does not end at the consumed claim frontier");
     }
@@ -126,16 +130,18 @@ pub(crate) fn validate_producers(
     operation: &Operation,
     derivations: &[ContentTransformationDerivation],
 ) -> Result<(), &'static str> {
-    let position = |identity: OperationId| {
+    let locate = |identity: OperationId| {
         machine.blocks.iter().find_map(|block| {
             block
                 .operations
                 .iter()
-                .position(|operation| operation.id == identity)
-                .map(|ordinal| (block.id, ordinal))
+                .enumerate()
+                .find(|(_, operation)| operation.id == identity)
+                .map(|(ordinal, operation)| (block.id, ordinal, operation))
         })
     };
-    let consumer = position(operation.id).ok_or("content consumer position is absent")?;
+    let (consumer_block, consumer_ord, _) =
+        locate(operation.id).ok_or("content consumer position is absent")?;
     let dominators = crate::control_graph::dominators(machine);
     let mut traversal = OriginTraversal::new();
     for derived in derivations {
@@ -145,19 +151,13 @@ pub(crate) fn validate_producers(
             .ok_or("content ancestry has no input")?
             .projection;
         for step in &derived.ancestry {
-            let producer =
-                position(step.producer_operation).ok_or("content ancestry producer is absent")?;
-            if (producer.0 == consumer.0 && producer.1 >= consumer.1)
-                || !dominators.dominates(producer.0, consumer.0)
+            let (producer_block, producer_ord, producer) =
+                locate(step.producer_operation).ok_or("content ancestry producer is absent")?;
+            if (producer_block == consumer_block && producer_ord >= consumer_ord)
+                || !dominators.dominates(producer_block, consumer_block)
             {
                 return Err("content ancestry producer does not precede the consuming completion");
             }
-            let producer = machine
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .find(|operation| operation.id == step.producer_operation)
-                .ok_or("content ancestry producer is absent")?;
             authenticate_step(module, producer, projection, step, &mut traversal)?;
         }
     }
@@ -185,8 +185,12 @@ fn authenticate_step(
                 .filter(|output| output.projection == projection)
                 .map(|output| output.claim)
                 .collect::<Vec<_>>();
-            inputs.sort();
-            outputs.sort();
+            if inputs.len() > 1 {
+                inputs.sort_unstable();
+            }
+            if outputs.len() > 1 {
+                outputs.sort_unstable();
+            }
             inputs == step.inputs && outputs == step.outputs
         }) {
             return Ok(());
@@ -208,7 +212,9 @@ fn authenticate_step(
             inputs.push(*input);
         }
     }
-    inputs.sort();
+    if inputs.len() > 1 {
+        inputs.sort_unstable();
+    }
     if inputs != step.inputs {
         return Err("content ancestry call inputs differ from its exact returned claim origins");
     }
@@ -267,7 +273,9 @@ fn call_input_origins(
                 candidate.push(transfer);
             }
         }
-        candidate.sort();
+        if candidate.len() > 1 {
+            candidate.sort_unstable();
+        }
         if candidate.is_empty()
             || origin
                 .as_ref()
@@ -329,32 +337,20 @@ fn boundary_input_origins(
                         )?;
                     }
                 }
-                if completion_receipts.len() != 1 {
+                let [receipt] = completion_receipts.as_slice() else {
                     return Err("content ancestry byte-run transfer lost an owned input claim");
-                }
-                let mut origins: Vec<ClaimId> = completion_receipts
-                    .iter()
-                    .map(|receipt| receipt.claim)
-                    .collect();
-                origins.sort();
-                origins.dedup();
-                return Ok(origins);
+                };
+                return Ok(vec![receipt.claim]);
             }
             terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. } => {
                 crate::storage::run_custody::zeroed_run_initialize_contract(
                     &module.types.structural_types,
                     declaration,
                 )?;
-                if completion_receipts.len() != 1 {
+                let [receipt] = completion_receipts.as_slice() else {
                     return Err("content ancestry zeroed-run transfer lost an owned input claim");
-                }
-                let mut origins: Vec<ClaimId> = completion_receipts
-                    .iter()
-                    .map(|receipt| receipt.claim)
-                    .collect();
-                origins.sort();
-                origins.dedup();
-                return Ok(origins);
+                };
+                return Ok(vec![receipt.claim]);
             }
             terminal_psi::CheckedBoundaryExecution::RunPartition(partition) => {
                 let expected_inputs = match partition {
@@ -376,13 +372,13 @@ fn boundary_input_origins(
                 if completion_receipts.len() != expected_inputs {
                     return Err("content ancestry run partition lost an owned input claim");
                 }
-                let mut origins: Vec<ClaimId> = completion_receipts
-                    .iter()
-                    .map(|receipt| receipt.claim)
-                    .collect();
-                origins.sort();
-                origins.dedup();
-                return Ok(origins);
+                return Ok(match completion_receipts.as_slice() {
+                    [only] => vec![only.claim],
+                    [a, b] if a.claim == b.claim => vec![a.claim],
+                    [a, b] if a.claim < b.claim => vec![a.claim, b.claim],
+                    [a, b] => vec![b.claim, a.claim],
+                    _ => unreachable!(),
+                });
             }
             terminal_psi::CheckedBoundaryExecution::AccessInitialize
             | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
@@ -645,7 +641,9 @@ pub(super) fn local_roots(
                         }
                     }
                 }
-                candidate.sort();
+                if candidate.len() > 1 {
+                    candidate.sort_unstable();
+                }
                 if candidate.is_empty()
                     || roots
                         .as_ref()

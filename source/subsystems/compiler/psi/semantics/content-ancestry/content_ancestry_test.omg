@@ -1,0 +1,131 @@
+use frontier_and_producers.omg as fp;
+use arrivals_and_retirement.omg as ar;
+
+public trait ContentAncestryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lineage_frontier_and_producers()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Root claim bit 0 (mask=1) -> step 0 splits into bits 1,2 (mask=6) -> step 1 merges bit 2 into bit 3 (mask=8)
+    // Final live frontier = bits 1,3 (mask=10).
+    mutable steps: [|fp|::LineageStepSpec; 2];
+    steps[0u64] = |fp|::LineageStepSpec {
+        producer_op_bit: 1u64,
+        inputs_mask: 1u64,
+        outputs_mask: 6u64,
+        inputs_canonical: true,
+        outputs_canonical: true
+    };
+    steps[1u64] = |fp|::LineageStepSpec {
+        producer_op_bit: 2u64,
+        inputs_mask: 4u64,
+        outputs_mask: 8u64,
+        inputs_canonical: true,
+        outputs_canonical: true
+    };
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 10u64) == 0u64);
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 6u64) == 4u64);
+
+    // Duplicate producer operation rejected
+    steps[1u64] = |fp|::LineageStepSpec {
+        producer_op_bit: 1u64,
+        inputs_mask: 4u64,
+        outputs_mask: 8u64,
+        inputs_canonical: true,
+        outputs_canonical: true
+    };
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 10u64) == 2u64);
+
+    // Duplicate live descendant (re-emitting still-live bit 1) rejected
+    steps[1u64] = |fp|::LineageStepSpec {
+        producer_op_bit: 2u64,
+        inputs_mask: 4u64,
+        outputs_mask: 2u64,
+        inputs_canonical: true,
+        outputs_canonical: true
+    };
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 2u64) == 3u64);
+
+    assert_true(|fp|::producer_precedes_consumer(1u64, 2u64, 1u64, 5u64, true));
+    assert_true(!|fp|::producer_precedes_consumer(1u64, 5u64, 1u64, 5u64, true));
+    assert_true(|fp|::producer_precedes_consumer(1u64, 9u64, 2u64, 0u64, true));
+    assert_true(!|fp|::producer_precedes_consumer(1u64, 0u64, 2u64, 9u64, false));
+
+    let pair: |fp|::TwoClaimPair = |fp|::canonicalize_two_claims(9u64, 3u64);
+    let dup: |fp|::TwoClaimPair = |fp|::canonicalize_two_claims(7u64, 7u64);
+    assert_true(pair.len == 2u64 && pair.c0 == 3u64 && pair.c1 == 9u64);
+    assert_true(dup.len == 1u64 && dup.c0 == 7u64);
+    assert_true(|fp|::run_partition_expected_inputs(false) == 1u64);
+    assert_true(|fp|::run_partition_expected_inputs(true) == 2u64);
+    assert_true(|fp|::origin_budget_ok(100u64, 127u64));
+    assert_true(!|fp|::origin_budget_ok(100u64, 128u64));
+}
+
+public machine test_zero_alloc_prefix_suffix_match()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable full: [u64; 3];
+    full[0u64] = 10u64;
+    full[1u64] = 20u64;
+    full[2u64] = 30u64;
+    mutable pref: [u64; 2];
+    pref[0u64] = 10u64;
+    pref[1u64] = 20u64;
+    mutable suff: [u64; 1];
+    suff[0u64] = 30u64;
+
+    assert_true(|ar|::path_matches_prefix_and_suffix(@full[..], 3u64, @pref[..], 2u64, @suff[..], 1u64));
+    suff[0u64] = 99u64;
+    assert_true(!|ar|::path_matches_prefix_and_suffix(@full[..], 3u64, @pref[..], 2u64, @suff[..], 1u64));
+    // Empty prefix matches entire path as suffix
+    assert_true(|ar|::path_matches_prefix_and_suffix(@full[..], 3u64, @pref[..], 0u64, @full[..], 3u64));
+}
+
+public machine test_arrivals_and_nominal_retirement()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two incoming edges: entry edge with roots=5 and loop backedge (self-claim 42)
+    mutable edges: [|ar|::IncomingArrival; 2];
+    edges[0u64] = |ar|::IncomingArrival { source_claim: 10u64, is_owned: true, roots_mask: 5u64 };
+    edges[1u64] = |ar|::IncomingArrival { source_claim: 42u64, is_owned: true, roots_mask: 0u64 };
+    let ok: |ar|::ArrivalResult = |ar|::validate_arrival_roots(@edges[..], 2u64, 42u64);
+    assert_true(ok.status == 0u64 && ok.has_roots && ok.roots_mask == 5u64);
+
+    // Conflicting predecessor roots rejected
+    edges[1u64] = |ar|::IncomingArrival { source_claim: 11u64, is_owned: true, roots_mask: 9u64 };
+    let conflict: |ar|::ArrivalResult = |ar|::validate_arrival_roots(@edges[..], 2u64, 42u64);
+    assert_true(conflict.status == 2u64);
+
+    // Disposal & return retirement rules
+    assert_true(|ar|::disposal_action_admitted(0u64, true, true, true));
+    assert_true(!|ar|::disposal_action_admitted(1u64, true, false, false));
+    assert_true(|ar|::disposal_action_admitted(2u64, true, false, false));
+    assert_true(!|ar|::disposal_action_admitted(2u64, true, true, false));
+    assert_true(|ar|::normal_return_retires_frontier(6u64, 1u64, 6u64));
+    assert_true(!|ar|::normal_return_retires_frontier(6u64, 2u64, 6u64));
+    assert_true(!|ar|::normal_return_retires_frontier(6u64, 0u64, 2u64));
+}
