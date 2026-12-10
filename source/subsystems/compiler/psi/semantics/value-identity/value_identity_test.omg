@@ -1,0 +1,287 @@
+use value_identity.omg as vi;
+
+public trait ValueIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_acyclic_cut_and_identity_operations()
+    satisfies ValueIdentityTests::run
+    crashes? Trap
+{
+    // Exact identity-operation predicate.
+    require_true(|vi|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_VALUE));
+    require_true(|vi|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_FIELD));
+    require_true(|vi|::is_identity_operation(|vi|::OP_STRUCTURAL_LEAF_COPY));
+    require_true(|vi|::is_identity_operation(|vi|::OP_STRUCTURAL_CASE_LEAF_COPY));
+    require_true(|vi|::is_identity_operation(|vi|::OP_STORE_STRUCTURAL_FIELD));
+    require_true(!|vi|::is_identity_operation(|vi|::OP_OTHER));
+
+    // Acyclic diamond: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, plus a backedge 3 -> 1 that can be masked out.
+    let edges: [|vi|::CutEdge; 5] = [
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 2u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 1u64,
+            dst: 3u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 2u64,
+            dst: 3u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 3u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        }
+    ];
+    let all_nodes: u64 = 0x0Fu64;
+    let diamond_edges: u64 = 0x0Fu64;
+    let cyclic_edges: u64 = 0x1Fu64;
+
+    // Without backedge -> ACYCLIC_OK.
+    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], diamond_edges) == |vi|::ACYCLIC_OK);
+
+    // With backedge 3 -> 1 enabled -> ACYCLIC_CROSSES_CYCLE.
+    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], cyclic_edges) == |vi|::ACYCLIC_CROSSES_CYCLE);
+
+    // Entry with incoming edge -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT.
+    let entry_loop: [|vi|::CutEdge; 2] = [
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 1u64,
+            dst: 0u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        }
+    ];
+    require_true(|vi|::require_acyclic_relevant(2u64, 0u64, 0x03u64, @entry_loop[..], 0x03u64) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
+
+    // Relevant edge pointing outside relevant_node_mask -> ACYCLIC_EDGE_NO_TARGET.
+    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, 0x07u64, @edges[..], diamond_edges) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+}
+
+public machine test_value_identity_propagation_and_rejections()
+    satisfies ValueIdentityTests::run
+    crashes? Trap
+{
+    // Locations: loc 0 (type 10), loc 1 (type 10), loc 2 (type 10), loc 3 (type 20).
+    let loc_types: [u32; 4] = [10u32, 10u32, 10u32, 20u32];
+
+    // Linear flow 0 -> 1 -> 2:
+    // - pos 0: MoveStructuralValue loc 0 -> loc 1 (redefines loc 1)
+    // - edge 0 -> 1: binds loc 1 -> loc 2
+    // - pos 1: OP_OTHER (no def)
+    // - edge 1 -> 2: plain step
+    // - pos 2: observation of loc 2
+    let steps: [|vi|::PositionStep; 3] = [
+        |vi|::PositionStep {
+            op_kind: |vi|::OP_MOVE_STRUCTURAL_VALUE,
+            unresolved_write: false,
+            def_mask: |vi|::bit_u64(1u64),
+            has_derivation: true,
+            deriv_src_loc: 0u64,
+            deriv_dst_loc: 1u64
+        },
+        |vi|::PositionStep {
+            op_kind: |vi|::OP_OTHER,
+            unresolved_write: false,
+            def_mask: 0u64,
+            has_derivation: false,
+            deriv_src_loc: 0u64,
+            deriv_dst_loc: 0u64
+        },
+        |vi|::PositionStep {
+            op_kind: |vi|::OP_OTHER,
+            unresolved_write: false,
+            def_mask: 0u64,
+            has_derivation: false,
+            deriv_src_loc: 0u64,
+            deriv_dst_loc: 0u64
+        }
+    ];
+    let edges: [|vi|::CutEdge; 2] = [
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 1u64,
+            has_binding: true,
+            bind_src_loc: 1u64,
+            bind_dst_loc: 2u64
+        },
+        |vi|::CutEdge {
+            src: 1u64,
+            dst: 2u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        }
+    ];
+
+    // Parameter seed at pos 0 (loc 0) observed at pos 2 (loc 2) -> ID_OK.
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_OPERATION,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_OK);
+
+    // Cleanup invocation site -> ID_CLEANUP_UNSERVED.
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_CLEANUP,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_CLEANUP_UNSERVED);
+
+    // Result seed observed at its own position -> ID_RESULT_NOT_COMPLETED.
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_OPERATION,
+        |vi|::SEED_RESULT,
+        0u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        @loc_types[..],
+        @steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_RESULT_NOT_COMPLETED);
+
+    // Retained type mismatch between seed (loc 0, type 10) and observed (loc 3, type 20) -> ID_TYPE_MISMATCH.
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_OPERATION,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        3u64,
+        @loc_types[..],
+        @steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_TYPE_MISMATCH);
+
+    // Non-identity operation at pos 0 blocks transfer from loc 0 -> loc 1, so loc 2 is not unchanged!
+    let non_id_steps: [|vi|::PositionStep; 3] = [
+        |vi|::PositionStep {
+            op_kind: |vi|::OP_OTHER,
+            unresolved_write: false,
+            def_mask: |vi|::bit_u64(1u64),
+            has_derivation: true,
+            deriv_src_loc: 0u64,
+            deriv_dst_loc: 1u64
+        },
+        steps[1u64],
+        steps[2u64]
+    ];
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_OPERATION,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @non_id_steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_NOT_UNCHANGED);
+
+    // Overwriting loc 2 at pos 1 kills identity -> ID_NOT_UNCHANGED.
+    let clobber_steps: [|vi|::PositionStep; 3] = [
+        steps[0u64],
+        |vi|::PositionStep {
+            op_kind: |vi|::OP_OTHER,
+            unresolved_write: false,
+            def_mask: |vi|::bit_u64(2u64),
+            has_derivation: false,
+            deriv_src_loc: 0u64,
+            deriv_dst_loc: 0u64
+        },
+        steps[2u64]
+    ];
+    require_true(|vi|::check_value_identity(
+        |vi|::SITE_OPERATION,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @clobber_steps[..],
+        0x07u64,
+        @edges[..],
+        0x03u64
+    ) == |vi|::ID_NOT_UNCHANGED);
+}

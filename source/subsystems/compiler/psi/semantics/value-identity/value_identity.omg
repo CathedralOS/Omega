@@ -1,0 +1,583 @@
+// 1:1 Omega port of `descriptors/descriptor_results/value_identity/{value_identity.rs, flow.rs}`:
+// - `is_identity_operation`: exact identity-preserving operation predicate
+// - `require_acyclic_relevant`: zero-copy Kahn topological acyclicity check over a filtered relevant cut
+// - `check_value_identity`: seed/observation validation, acyclicity, type-checked transfer & binding propagation
+
+public const MAX_POSITIONS: u64 = 16u64;
+public const MAX_EDGES: u64 = 32u64;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_MOVE_STRUCTURAL_VALUE: u8 = 1u8;
+public const OP_MOVE_STRUCTURAL_FIELD: u8 = 2u8;
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 3u8;
+public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 4u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 5u8;
+
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const SITE_CLEANUP: u8 = 3u8;
+
+public const SEED_PARAMETER: u8 = 0u8;
+public const SEED_RESULT: u8 = 1u8;
+
+public const ACYCLIC_OK: u8 = 0u8;
+public const ACYCLIC_EDGE_NO_TARGET: u8 = 1u8;
+public const ACYCLIC_ENTRY_CYCLIC_OR_ABSENT: u8 = 2u8;
+public const ACYCLIC_CROSSES_CYCLE: u8 = 3u8;
+
+public const ID_OK: u8 = 0u8;
+public const ID_CLEANUP_UNSERVED: u8 = 1u8;
+public const ID_RESULT_NOT_COMPLETED: u8 = 2u8;
+public const ID_SEED_NOT_PRECEDING: u8 = 3u8;
+public const ID_CYCLIC_OR_UNAVAILABLE: u8 = 4u8;
+public const ID_UNRESOLVED_WRITE: u8 = 5u8;
+public const ID_TYPE_MISMATCH: u8 = 6u8;
+public const ID_NOT_UNCHANGED: u8 = 7u8;
+
+public data PositionStep [copy] {
+    op_kind: u8;
+    unresolved_write: bool;
+    def_mask: u64;
+    has_derivation: bool;
+    deriv_src_loc: u64;
+    deriv_dst_loc: u64;
+}
+
+public data CutEdge [copy] {
+    src: u64;
+    dst: u64;
+    has_binding: bool;
+    bind_src_loc: u64;
+    bind_dst_loc: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `flow::identity_operation`.
+public machine is_identity_operation(
+    op_kind: u8
+) -> bool {
+    op_kind == OP_MOVE_STRUCTURAL_VALUE || op_kind == OP_MOVE_STRUCTURAL_FIELD || op_kind == OP_STRUCTURAL_LEAF_COPY || op_kind == OP_STRUCTURAL_CASE_LEAF_COPY
+        || op_kind == OP_STORE_STRUCTURAL_FIELD
+}
+
+/// Zero-copy Kahn topological acyclicity check over a filtered relevant cut
+/// (1:1 port of `flow::require_acyclic_relevant`).
+public machine require_acyclic_relevant(
+    node_count: u64,
+    entry: u64,
+    relevant_node_mask: u64,
+    edges: @[CutEdge],
+    relevant_edge_mask: u64
+) -> u8 {
+    match node_count == 0u64 || node_count > MAX_POSITIONS || edges.length > MAX_EDGES {
+        true -> ACYCLIC_CROSSES_CYCLE,
+        _ -> {
+            let entry_bit: u64 = bit_u64(entry);
+            match entry >= node_count || (relevant_node_mask & entry_bit) == 0u64 {
+                true -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
+                _ -> {
+                    mutable indegree: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let target_ok: bool = count_indegrees(node_count, relevant_node_mask, edges, relevant_edge_mask, @mutable indegree[..], 0u64);
+                    match !target_ok {
+                        true -> ACYCLIC_EDGE_NO_TARGET,
+                        _ ->
+                            match indegree[entry] != 0u64 {
+                                true -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
+                                _ -> {
+                                    let rel_count: u64 = count_relevant(node_count, relevant_node_mask, 0u64, 0u64);
+                                    mutable worklist: [u64; 16] = [
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    ];
+                                    worklist[0u64] = entry;
+                                    let visited: u64 = kahn_pop(node_count, edges, relevant_edge_mask, @mutable indegree[..], @mutable worklist[..], 0u64, 1u64);
+                                    match visited == rel_count {
+                                        true -> ACYCLIC_OK,
+                                        _ -> ACYCLIC_CROSSES_CYCLE
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_relevant(
+        node_count: u64,
+        mask: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires node_count <= MAX_POSITIONS
+        requires idx <= node_count
+        requires acc <= idx
+        terminates by node_count - idx
+    {
+        transition idx < node_count {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match (mask & bit_u64(idx)) != 0u64 {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_relevant(node_count, mask, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine count_indegrees(
+        node_count: u64,
+        relevant_node_mask: u64,
+        edges: @[CutEdge],
+        relevant_edge_mask: u64,
+        indegree: @mutable [u64],
+        ei: u64
+    ) -> bool
+        requires node_count <= MAX_POSITIONS
+        requires edges.length <= MAX_EDGES
+        requires indegree.length == MAX_POSITIONS
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> true,
+            true ->
+                match (relevant_edge_mask & bit_u64(ei)) == 0u64 {
+                    true -> count_indegrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, ei + 1u64),
+                    _ -> {
+                        let e: CutEdge = edges[ei];
+                        match e.src >= node_count || (relevant_node_mask & bit_u64(e.src)) == 0u64 {
+                            true -> count_indegrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, ei + 1u64),
+                            _ ->
+                                match e.dst < MAX_POSITIONS && e.dst < node_count && (relevant_node_mask & bit_u64(e.dst)) != 0u64 {
+                                    false -> false,
+                                    true -> {
+                                        let cur: u64 = indegree[e.dst];
+                                        match cur < MAX_EDGES {
+                                            true -> {
+                                                indegree[e.dst] = cur + 1u64;
+                                                count_indegrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, ei + 1u64)
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine relax_outgoing(
+        node_count: u64,
+        pos: u64,
+        edges: @[CutEdge],
+        relevant_edge_mask: u64,
+        indegree: @mutable [u64],
+        worklist: @mutable [u64],
+        ei: u64,
+        work_len: u64
+    ) -> u64
+        requires node_count <= MAX_POSITIONS
+        requires edges.length <= MAX_EDGES
+        requires indegree.length == MAX_POSITIONS
+        requires worklist.length == MAX_POSITIONS
+        requires ei <= edges.length
+        requires work_len <= MAX_POSITIONS
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> work_len,
+            true -> {
+                let e: CutEdge = edges[ei];
+                let next_len: u64 = match (relevant_edge_mask & bit_u64(ei)) != 0u64 && e.src == pos && e.dst < MAX_POSITIONS {
+                    true -> {
+                        let deg: u64 = indegree[e.dst];
+                        match deg > 0u64 {
+                            true -> {
+                                let rem: u64 = deg - 1u64;
+                                indegree[e.dst] = rem;
+                                match rem == 0u64 && work_len < MAX_POSITIONS {
+                                    true -> {
+                                        worklist[work_len] = e.dst;
+                                        work_len + 1u64
+                                    },
+                                    _ -> work_len
+                                }
+                            },
+                            _ -> work_len
+                        }
+                    },
+                    _ -> work_len
+                };
+                relax_outgoing(node_count, pos, edges, relevant_edge_mask, indegree, worklist, ei + 1u64, next_len)
+            }
+        }
+    }
+
+    machine kahn_pop(
+        node_count: u64,
+        edges: @[CutEdge],
+        relevant_edge_mask: u64,
+        indegree: @mutable [u64],
+        worklist: @mutable [u64],
+        head: u64,
+        work_len: u64
+    ) -> u64
+        requires node_count <= MAX_POSITIONS
+        requires edges.length <= MAX_EDGES
+        requires indegree.length == MAX_POSITIONS
+        requires worklist.length == MAX_POSITIONS
+        requires head <= work_len
+        requires work_len <= MAX_POSITIONS
+        terminates by MAX_POSITIONS - head
+    {
+        transition head < work_len {
+            false -> head,
+            true -> {
+                let pos: u64 = worklist[head];
+                let next_len: u64 = relax_outgoing(node_count, pos, edges, relevant_edge_mask, indegree, worklist, 0u64, work_len);
+                let next_head: u64 = head + 1u64;
+                match next_head <= next_len && next_len <= MAX_POSITIONS {
+                    true -> kahn_pop(node_count, edges, relevant_edge_mask, indegree, worklist, next_head, next_len),
+                    _ -> next_head
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `ValueIdentityAnalysis::query` + `flow::adapt` + forward
+/// identity-location meet propagation over an acyclic relevant cut.
+public machine check_value_identity(
+    site_kind: u8,
+    seed_kind: u8,
+    entry: u64,
+    establishment: u64,
+    observation: u64,
+    seed_loc: u64,
+    observed_loc: u64,
+    loc_types: @[u32],
+    steps: @[PositionStep],
+    relevant_node_mask: u64,
+    edges: @[CutEdge],
+    relevant_edge_mask: u64
+) -> u8 {
+    match site_kind == SITE_CLEANUP {
+        true -> ID_CLEANUP_UNSERVED,
+        _ ->
+            match seed_kind == SEED_RESULT && establishment == observation {
+                true -> ID_RESULT_NOT_COMPLETED,
+                _ ->
+                    match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES || entry >= steps.length || establishment >= steps.length
+                            || observation >= steps.length || seed_loc >= loc_types.length || observed_loc >= loc_types.length {
+                        true -> ID_SEED_NOT_PRECEDING,
+                        _ ->
+                            match (relevant_node_mask & bit_u64(establishment)) == 0u64 || (relevant_node_mask & bit_u64(entry)) == 0u64 {
+                                true -> ID_SEED_NOT_PRECEDING,
+                                _ ->
+                                    match require_acyclic_relevant(steps.length, entry, relevant_node_mask, edges, relevant_edge_mask) != ACYCLIC_OK {
+                                        true -> ID_CYCLIC_OR_UNAVAILABLE,
+                                        _ ->
+                                            match loc_types[seed_loc] != loc_types[observed_loc] {
+                                                true -> ID_TYPE_MISMATCH,
+                                                _ -> {
+                                                    let step_err: u8 = validate_steps(steps, loc_types, relevant_node_mask, observation, 0u64);
+                                                    match step_err != ID_OK {
+                                                        true -> step_err,
+                                                        _ -> {
+                                                            let edge_err: u8 = validate_edge_bindings(edges, loc_types, relevant_edge_mask, 0u64);
+                                                            match edge_err != ID_OK {
+                                                                true -> edge_err,
+                                                                _ ->
+                                                                    propagate_identity(
+                                                                        seed_kind,
+                                                                        establishment,
+                                                                        observation,
+                                                                        seed_loc,
+                                                                        observed_loc,
+                                                                        steps,
+                                                                        relevant_node_mask,
+                                                                        edges,
+                                                                        relevant_edge_mask
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine validate_steps(
+        steps: @[PositionStep],
+        loc_types: @[u32],
+        relevant_node_mask: u64,
+        observation: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= steps.length
+        terminates by steps.length - idx
+    {
+        transition idx < steps.length {
+            false -> ID_OK,
+            true ->
+                match (relevant_node_mask & bit_u64(idx)) == 0u64 || idx == observation {
+                    true -> validate_steps(steps, loc_types, relevant_node_mask, observation, idx + 1u64),
+                    _ -> {
+                        let s: PositionStep = steps[idx];
+                        match s.unresolved_write {
+                            true -> ID_UNRESOLVED_WRITE,
+                            _ ->
+                                match is_identity_operation(s.op_kind) && s.has_derivation {
+                                    true ->
+                                        match s.deriv_src_loc >= loc_types.length || s.deriv_dst_loc >= loc_types.length || loc_types[s.deriv_src_loc] != loc_types[s.deriv_dst_loc] {
+                                            true -> ID_TYPE_MISMATCH,
+                                            _ -> validate_steps(steps, loc_types, relevant_node_mask, observation, idx + 1u64)
+                                        },
+                                    _ -> validate_steps(steps, loc_types, relevant_node_mask, observation, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine validate_edge_bindings(
+        edges: @[CutEdge],
+        loc_types: @[u32],
+        relevant_edge_mask: u64,
+        ei: u64
+    ) -> u8
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> ID_OK,
+            true -> {
+                let e: CutEdge = edges[ei];
+                match (relevant_edge_mask & bit_u64(ei)) != 0u64 && e.has_binding {
+                    true ->
+                        match e.bind_src_loc >= loc_types.length || e.bind_dst_loc >= loc_types.length || loc_types[e.bind_src_loc] != loc_types[e.bind_dst_loc] {
+                            true -> ID_TYPE_MISMATCH,
+                            _ -> validate_edge_bindings(edges, loc_types, relevant_edge_mask, ei + 1u64)
+                        },
+                    _ -> validate_edge_bindings(edges, loc_types, relevant_edge_mask, ei + 1u64)
+                }
+            }
+        }
+    }
+
+    machine step_after_locs(
+        step: PositionStep,
+        before: u64
+    ) -> u64 {
+        let kept: u64 = before & (0xFFFF_FFFF_FFFF_FFFFu64 ^ step.def_mask);
+        match is_identity_operation(step.op_kind) && step.has_derivation {
+            true ->
+                match (before & bit_u64(step.deriv_src_loc)) != 0u64 {
+                    true -> kept | bit_u64(step.deriv_dst_loc),
+                    _ -> kept
+                },
+            _ -> kept
+        }
+    }
+
+    machine edge_transport_locs(
+        edge: CutEdge,
+        after_src: u64
+    ) -> u64 {
+        match edge.has_binding {
+            false -> after_src,
+            true -> {
+                let cleared: u64 = after_src & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit_u64(edge.bind_dst_loc));
+                match (after_src & bit_u64(edge.bind_src_loc)) != 0u64 {
+                    true -> cleared | bit_u64(edge.bind_dst_loc),
+                    _ -> cleared
+                }
+            }
+        }
+    }
+
+    machine apply_edges_round(
+        seed_kind: u8,
+        establishment: u64,
+        seed_loc: u64,
+        steps: @[PositionStep],
+        edges: @[CutEdge],
+        relevant_edge_mask: u64,
+        before_masks: @mutable [u64],
+        initialized_mask: u64,
+        ei: u64
+    ) -> u64
+        requires steps.length <= MAX_POSITIONS
+        requires before_masks.length == MAX_POSITIONS
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> initialized_mask,
+            true -> {
+                let e: CutEdge = edges[ei];
+                let next_init: u64 = match (relevant_edge_mask & bit_u64(ei)) != 0u64 && e.src < steps.length && e.dst < MAX_POSITIONS && (initialized_mask & bit_u64(e.src)) != 0u64 {
+                    true -> {
+                        let after_src_raw: u64 = step_after_locs(steps[e.src], before_masks[e.src]);
+                        let after_src: u64 = match seed_kind == SEED_RESULT && e.src == establishment {
+                            true -> after_src_raw | bit_u64(seed_loc),
+                            _ -> after_src_raw
+                        };
+                        let arrived: u64 = edge_transport_locs(e, after_src);
+                        let dst_bit: u64 = bit_u64(e.dst);
+                        match (initialized_mask & dst_bit) == 0u64 {
+                            true -> {
+                                before_masks[e.dst] = arrived;
+                                initialized_mask | dst_bit
+                            },
+                            _ -> {
+                                before_masks[e.dst] = before_masks[e.dst] & arrived;
+                                initialized_mask
+                            }
+                        }
+                    },
+                    _ -> initialized_mask
+                };
+                apply_edges_round(seed_kind, establishment, seed_loc, steps, edges, relevant_edge_mask, before_masks, next_init, ei + 1u64)
+            }
+        }
+    }
+
+    machine relax_rounds(
+        seed_kind: u8,
+        establishment: u64,
+        seed_loc: u64,
+        steps: @[PositionStep],
+        edges: @[CutEdge],
+        relevant_edge_mask: u64,
+        before_masks: @mutable [u64],
+        initialized_mask: u64,
+        remaining: u64
+    ) -> u64
+        requires steps.length <= MAX_POSITIONS
+        requires before_masks.length == MAX_POSITIONS
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> initialized_mask,
+            true -> {
+                let next_init: u64 = apply_edges_round(
+                    seed_kind,
+                    establishment,
+                    seed_loc,
+                    steps,
+                    edges,
+                    relevant_edge_mask,
+                    before_masks,
+                    initialized_mask,
+                    0u64
+                );
+                relax_rounds(seed_kind, establishment, seed_loc, steps, edges, relevant_edge_mask, before_masks, next_init, remaining - 1u64)
+            }
+        }
+    }
+
+    machine propagate_identity(
+        seed_kind: u8,
+        establishment: u64,
+        observation: u64,
+        seed_loc: u64,
+        observed_loc: u64,
+        steps: @[PositionStep],
+        relevant_node_mask: u64,
+        edges: @[CutEdge],
+        relevant_edge_mask: u64
+    ) -> u8
+        requires steps.length <= MAX_POSITIONS
+        requires establishment < steps.length
+        requires observation < steps.length
+    {
+        mutable before_masks: [u64; 16] = [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ];
+        let seed_init_mask: u64 = match seed_kind == SEED_PARAMETER {
+            true -> {
+                before_masks[establishment] = bit_u64(seed_loc);
+                bit_u64(establishment)
+            },
+            _ -> bit_u64(establishment)
+        };
+        let final_init: u64 = relax_rounds(
+            seed_kind,
+            establishment,
+            seed_loc,
+            steps,
+            edges,
+            relevant_edge_mask,
+            @mutable before_masks[..],
+            seed_init_mask,
+            MAX_POSITIONS
+        );
+        match (final_init & bit_u64(observation)) != 0u64 && (before_masks[observation] & bit_u64(observed_loc)) != 0u64 {
+            true -> ID_OK,
+            _ -> ID_NOT_UNCHANGED
+        }
+    }
+}

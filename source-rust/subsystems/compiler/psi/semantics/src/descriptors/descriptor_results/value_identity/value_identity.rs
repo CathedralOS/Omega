@@ -4,11 +4,12 @@ use crate::descriptors::descriptor_lifetimes::{
 };
 use arena::IdTable;
 use semantic_vocabulary::{InvocationSite, OperationId};
+use std::collections::HashMap;
 
 pub(crate) mod flow;
-use flow::{location_type, require_acyclic};
+use flow::{location_type, require_acyclic_relevant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueIdentitySeed {
     Parameter(usize),
     Result(OperationId),
@@ -16,21 +17,23 @@ pub enum ValueIdentitySeed {
 
 type QueryResult<T> = Result<T, &'static str>;
 type IdentityFlow = BTreeMap<DescriptorPosition, DescriptorFlowStep>;
+pub(crate) type HashIndexMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
 
 pub struct ValueIdentityAnalysis<'a> {
     module: &'a TerminalModule,
     body: &'a TerminalMachine,
     machine: &'a DescriptorMachine,
-    operations: BTreeMap<DescriptorPosition, &'a Operation>,
+    operations: HashIndexMap<DescriptorPosition, &'a Operation>,
     positions: IdTable<OperationId, Option<DescriptorPosition>>,
-    terminal_positions: BTreeMap<InvocationSite, DescriptorPosition>,
+    terminal_positions: HashIndexMap<InvocationSite, DescriptorPosition>,
     incoming: QueryResult<payload_reachability::IncomingFlow>,
     analysis: DescriptorAnalysis<'a>,
-    cuts: BTreeMap<DescriptorPosition, QueryResult<payload_reachability::Reachability>>,
-    flows: BTreeMap<DescriptorPosition, QueryResult<IdentityFlow>>,
-    actuals: BTreeMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
-    values: BTreeMap<(ValueIdentitySeed, DescriptorPosition), BTreeSet<DescriptorLocation>>,
-    results: BTreeMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
+    cuts: HashIndexMap<DescriptorPosition, QueryResult<payload_reachability::Reachability>>,
+    flows: HashIndexMap<DescriptorPosition, QueryResult<IdentityFlow>>,
+    actuals:
+        HashIndexMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
+    values: HashIndexMap<(ValueIdentitySeed, DescriptorPosition), BTreeSet<DescriptorLocation>>,
+    results: HashIndexMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
 }
 
 impl<'a> ValueIdentityAnalysis<'a> {
@@ -43,9 +46,11 @@ impl<'a> ValueIdentityAnalysis<'a> {
             .ok_or("value identity machine is absent or ambiguous")?;
         let machine = exactly_one(reference_graph.iter(), |body| body.id == identity)
             .ok_or("value identity reference graph is absent or ambiguous")?;
-        let mut operations = BTreeMap::new();
-        let mut position_rows = Vec::new();
-        let mut terminal_positions = BTreeMap::new();
+        let op_count: usize = body.blocks.iter().map(|block| block.operations.len()).sum();
+        let mut operations =
+            HashIndexMap::with_capacity_and_hasher(op_count, arena::BuildIndexHasher);
+        let mut position_rows = Vec::with_capacity(op_count);
+        let mut terminal_positions = HashIndexMap::with_hasher(arena::BuildIndexHasher);
         for block in &body.blocks {
             for (index, operation) in block.operations.iter().enumerate() {
                 let position = (
@@ -123,11 +128,11 @@ impl<'a> ValueIdentityAnalysis<'a> {
                 &module.types.structural_types,
                 reference_graph,
             ),
-            cuts: BTreeMap::new(),
-            flows: BTreeMap::new(),
-            actuals: BTreeMap::new(),
-            values: BTreeMap::new(),
-            results: BTreeMap::new(),
+            cuts: HashIndexMap::with_hasher(arena::BuildIndexHasher),
+            flows: HashIndexMap::with_hasher(arena::BuildIndexHasher),
+            actuals: HashIndexMap::with_hasher(arena::BuildIndexHasher),
+            values: HashIndexMap::with_hasher(arena::BuildIndexHasher),
+            results: HashIndexMap::with_hasher(arena::BuildIndexHasher),
         })
     }
 
@@ -290,28 +295,7 @@ impl<'a> ValueIdentityAnalysis<'a> {
                 observation,
             )
             .ok_or("value identity has incomplete incoming control flow")?;
-            let incoming = self
-                .machine
-                .flow
-                .iter()
-                .filter(|(position, _)| relevant.contains(**position))
-                .map(|(position, step)| {
-                    (
-                        *position,
-                        DescriptorFlowStep {
-                            successors: step
-                                .successors
-                                .iter()
-                                .enumerate()
-                                .filter(|(ordinal, _)| relevant.includes_edge(*position, *ordinal))
-                                .map(|(_, edge)| edge.clone())
-                                .collect(),
-                            ..Default::default()
-                        },
-                    )
-                })
-                .collect();
-            require_acyclic(&incoming, self.machine.entry)?;
+            require_acyclic_relevant(&self.machine.flow, &relevant, self.machine.entry)?;
             Ok(relevant)
         })();
         self.cuts.insert(observation, cut);
