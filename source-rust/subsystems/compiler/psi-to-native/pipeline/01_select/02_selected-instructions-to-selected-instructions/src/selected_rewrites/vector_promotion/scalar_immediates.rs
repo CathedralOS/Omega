@@ -2208,7 +2208,7 @@ pub(super) fn fold_scalar_immediates(
     if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
         let used = collect_used_vregs(function);
         for (const_vreg, (cons_b, cons_i)) in folded_into.into_sorted() {
-            if used.contains(&const_vreg) || multi_def_vregs.contains(&const_vreg) {
+            if used.contains(const_vreg.0) || multi_def_vregs.contains(&const_vreg) {
                 continue;
             }
             let Some(&(mat_b, mat_i)) = const_defs.get(&const_vreg) else {
@@ -2236,7 +2236,7 @@ pub(super) fn fold_scalar_immediates(
             cons.provenance.work = merged_work;
         }
         for (mask_vreg, (cons_b, cons_i)) in folded_mask6_into.into_sorted() {
-            if used.contains(&mask_vreg) || multi_def_vregs.contains(&mask_vreg) {
+            if used.contains(mask_vreg.0) || multi_def_vregs.contains(&mask_vreg) {
                 continue;
             }
             let Some(&(mask_b, mask_i)) = mask6_defs.get(&mask_vreg) else {

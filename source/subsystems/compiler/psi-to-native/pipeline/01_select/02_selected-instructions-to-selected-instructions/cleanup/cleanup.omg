@@ -1,0 +1,339 @@
+// 1:1 Omega port of the core cleanup, symbolic byte-slice matching, interval
+// coverage, fallthrough inversion guard, and single-block vreg tracking from
+// `selected_rewrites/vector_promotion/cleanup.rs`.
+
+public const SYM_UNKNOWN: u8 = 0u8;
+public const SYM_CONST: u8 = 1u8;
+public const SYM_VEC_LANE: u8 = 2u8;
+public const SYM_GPR_BYTE: u8 = 3u8;
+
+public const NO_BLOCK: u64 = 18446744073709551615u64;
+public const MULTI_BLOCK: u64 = 18446744073709551614u64;
+
+public data SymByte [copy] {
+    kind: u8;
+    vreg: u32;
+    byte_or_lane: u8;
+}
+
+public data MatchVregResult [copy] {
+    matched: bool;
+    vreg: u32;
+}
+
+public data MatchHalfResult [copy] {
+    matched: bool;
+    vreg: u32;
+    is_upper: bool;
+}
+
+public data ConstPairResult [copy] {
+    matched: bool;
+    lo: u64;
+    hi: u64;
+}
+
+public data ByteInterval [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+// Mirrors `cleanup.rs::match_vec_lanes`: checks whether `slice[0..len]` matches
+// consecutive `VecLane(v, start_byte + i)` bytes for a single vector register `v`.
+public machine match_vec_lanes(
+    slice: @[SymByte],
+    len: u64,
+    start_byte: u8
+) -> MatchVregResult
+    requires len <= slice.length && len <= 16u64 && (start_byte as u64) + len <= 255u64
+{
+    match len == 0u64 {
+        true -> MatchVregResult { matched: false, vreg: 0u32 },
+        _ -> {
+            let first: SymByte = slice[0u64];
+            match first.kind == SYM_VEC_LANE && first.byte_or_lane == start_byte {
+                false -> MatchVregResult { matched: false, vreg: 0u32 },
+                _ -> {
+                    let ok: bool = check(slice, len, first.vreg, start_byte as u64, 1u64);
+                    match ok {
+                        true -> MatchVregResult { matched: true, vreg: first.vreg },
+                        _ -> MatchVregResult { matched: false, vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        len: u64,
+        vreg: u32,
+        start_u64: u64,
+        i: u64
+    ) -> bool
+        requires len <= slice.length && i <= len && len <= 16u64 && start_u64 <= 255u64 && start_u64 + len <= 255u64
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let sb: SymByte = slice[i];
+                let expected: u64 = start_u64 + i;
+                match sb.kind == SYM_VEC_LANE && sb.vreg == vreg && (sb.byte_or_lane as u64) == expected {
+                    true -> check(slice, len, vreg, start_u64, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::match_gpr_bytes`: checks whether `slice[0..len]` matches
+// consecutive `GprByte(g, i)` bytes starting at byte 0.
+public machine match_gpr_bytes(
+    slice: @[SymByte],
+    len: u64
+) -> MatchVregResult
+    requires len <= slice.length && len <= 8u64
+{
+    match len == 0u64 {
+        true -> MatchVregResult { matched: false, vreg: 0u32 },
+        _ -> {
+            let first: SymByte = slice[0u64];
+            match first.kind == SYM_GPR_BYTE && first.byte_or_lane == 0u8 {
+                false -> MatchVregResult { matched: false, vreg: 0u32 },
+                _ -> {
+                    let ok: bool = check(slice, len, first.vreg, 1u64);
+                    match ok {
+                        true -> MatchVregResult { matched: true, vreg: first.vreg },
+                        _ -> MatchVregResult { matched: false, vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        len: u64,
+        vreg: u32,
+        i: u64
+    ) -> bool
+        requires len <= slice.length && i <= len && len <= 8u64
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let sb: SymByte = slice[i];
+                match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == i {
+                    true -> check(slice, len, vreg, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::match_vec_half_bytes`: matches either lanes 0..8 or lanes 8..16.
+public machine match_vec_half_bytes(
+    slice: @[SymByte]
+) -> MatchHalfResult
+    requires slice.length >= 8u64
+{
+    let lo: MatchVregResult = match_vec_lanes(slice, 8u64, 0u8);
+    match lo.matched {
+        true -> MatchHalfResult { matched: true, vreg: lo.vreg, is_upper: false },
+        _ -> {
+            let hi: MatchVregResult = match_vec_lanes(slice, 8u64, 8u8);
+            match hi.matched {
+                true -> MatchHalfResult { matched: true, vreg: hi.vreg, is_upper: true },
+                _ -> MatchHalfResult { matched: false, vreg: 0u32, is_upper: false }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::extract_const_pair`: decodes 16 constant bytes into `(lo, hi)` u64s.
+public machine extract_const_pair(
+    slice: @[SymByte]
+) -> ConstPairResult
+    requires slice.length >= 16u64
+{
+    let all_const: bool = check_const(slice, 0u64);
+    match all_const {
+        false -> ConstPairResult { matched: false, lo: 0u64, hi: 0u64 },
+        _ -> {
+            let lo: u64 = read_le64(slice, 0u64, 0u64, 0u64);
+            let hi: u64 = read_le64(slice, 8u64, 0u64, 0u64);
+            ConstPairResult { matched: true, lo: lo, hi: hi }
+        }
+    }
+
+    machine check_const(
+        slice: @[SymByte],
+        i: u64
+    ) -> bool
+        requires slice.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true ->
+                match slice[i].kind == SYM_CONST {
+                    true -> check_const(slice, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine read_le64(
+        slice: @[SymByte],
+        base: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires slice.length >= 16u64 && base <= 8u64 && i <= 8u64
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            true -> {
+                let b: u64 = slice[base + i].byte_or_lane as u64;
+                let shift: u64 = i * 8u64;
+                let next_acc: u64 = acc | (b << shift);
+                read_le64(slice, base, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::intervals_cover_range` via allocation-free frontier expansion.
+public machine intervals_cover_range(
+    intervals: @[ByteInterval],
+    count: u64,
+    start: u64,
+    end: u64
+) -> bool
+    requires count <= intervals.length
+{
+    match start >= end || count == 0u64 {
+        true -> false,
+        _ -> expand(intervals, count, start, end, count)
+    }
+
+    machine sweep(
+        intervals: @[ByteInterval],
+        count: u64,
+        i: u64,
+        covered: u64
+    ) -> u64
+        requires count <= intervals.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let iv: ByteInterval = intervals[i];
+                let next_cov: u64 = match iv.lo <= covered && iv.hi > covered {
+                    true -> iv.hi,
+                    _ -> covered
+                };
+                sweep(intervals, count, i + 1u64, next_cov)
+            },
+            _ -> covered
+        }
+    }
+
+    machine expand(
+        intervals: @[ByteInterval],
+        count: u64,
+        covered: u64,
+        end: u64,
+        rem: u64
+    ) -> bool
+        requires count <= intervals.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next_cov: u64 = sweep(intervals, count, 0u64, covered);
+                match next_cov >= end {
+                    true -> true,
+                    _ ->
+                        match next_cov == covered {
+                            true -> false,
+                            _ -> expand(intervals, count, next_cov, end, rem - 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches::can_invert_fallthrough`.
+// `fallthrough_next[b]` is `NO_BLOCK` if block `b` has no conditional fallthrough.
+public machine can_invert_fallthrough(
+    block_id: u64,
+    old_nonzero: u64,
+    old_zero: u64,
+    entry_block: u64,
+    pred_counts: @[u64],
+    fallthrough_next: @[u64],
+    num_blocks: u64
+) -> bool
+    requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks
+{
+    let basic_bad: bool = old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
+    match basic_bad {
+        true -> false,
+        _ -> walk(block_id, old_nonzero, fallthrough_next, num_blocks, num_blocks + 1u64)
+    }
+
+    machine walk(
+        block_id: u64,
+        cursor: u64,
+        fallthrough_next: @[u64],
+        num_blocks: u64,
+        rem: u64
+    ) -> bool
+        requires num_blocks <= fallthrough_next.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match cursor == NO_BLOCK || cursor >= num_blocks {
+                    true -> true,
+                    _ ->
+                        match cursor == block_id {
+                            true -> false,
+                            _ -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, rem - 1u64)
+                        }
+                },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors the zero-allocation `vreg_single_block` state transition in `cleanup.rs`:
+// transitions NO_BLOCK -> b_idx -> MULTI_BLOCK on distinct block observations.
+public machine record_vreg_block(
+    prev_state: u64,
+    b_idx: u64
+) -> u64 {
+    match prev_state == NO_BLOCK {
+        true -> b_idx,
+        _ ->
+            match prev_state == b_idx {
+                true -> b_idx,
+                _ -> MULTI_BLOCK
+            }
+    }
+}
+
+public machine is_vreg_local_to_block(
+    state: u64,
+    b_idx: u64
+) -> bool {
+    state == b_idx && b_idx != NO_BLOCK && b_idx != MULTI_BLOCK
+}

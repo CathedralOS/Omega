@@ -1,0 +1,144 @@
+use cleanup.omg as cl;
+
+public trait CleanupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    require_true(actual == expected);
+}
+
+public machine test_symbolic_byte_matching_and_const_pairs()
+    satisfies CleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Upper half of vector vreg 7: VecLane(7, 8..16).
+    let vh: [|cl|::SymByte; 8] = [
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 8u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 9u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 10u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 11u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 12u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 13u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 14u8 },
+        |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 15u8 }
+    ];
+    let hr: |cl|::MatchHalfResult = |cl|::match_vec_half_bytes(@vh[..]);
+    assert_eq_bool(hr.matched, true);
+    assert_eq_u32(hr.vreg, 7u32);
+    assert_eq_bool(hr.is_upper, true);
+
+    // GPR 4-byte slice for gpr 12.
+    let gb: [|cl|::SymByte; 4] = [
+        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 1u8 },
+        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 2u8 },
+        |cl|::SymByte { kind: |cl|::SYM_GPR_BYTE, vreg: 12u32, byte_or_lane: 3u8 }
+    ];
+    let gr: |cl|::MatchVregResult = |cl|::match_gpr_bytes(@gb[..], 4u64);
+    assert_eq_bool(gr.matched, true);
+    assert_eq_u32(gr.vreg, 12u32);
+
+    // 16 constant bytes: lo = 0x0807060504030201, hi = 0x00000000000001ff.
+    let cb: [|cl|::SymByte; 16] = [
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 2u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 3u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 4u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 5u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 6u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 7u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 8u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 255u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 1u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 },
+        |cl|::SymByte { kind: |cl|::SYM_CONST, vreg: 0u32, byte_or_lane: 0u8 }
+    ];
+    let cp: |cl|::ConstPairResult = |cl|::extract_const_pair(@cb[..]);
+    assert_eq_bool(cp.matched, true);
+    assert_eq_u64(cp.lo, 0x0807060504030201u64);
+    assert_eq_u64(cp.hi, 511u64);
+}
+
+public machine test_interval_coverage_fallthrough_inversion_and_single_block_tracking()
+    satisfies CleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsorted intervals [8, 16) + [0, 8) cover [0, 16), but not [0, 20).
+    let ivs: [|cl|::ByteInterval; 2] = [
+        |cl|::ByteInterval { lo: 8u64, hi: 16u64 },
+        |cl|::ByteInterval { lo: 0u64, hi: 8u64 }
+    ];
+    assert_eq_bool(|cl|::intervals_cover_range(@ivs[..], 2u64, 0u64, 16u64), true);
+    assert_eq_bool(|cl|::intervals_cover_range(@ivs[..], 2u64, 0u64, 20u64), false);
+
+    // Fallthrough chain: 0 -> 1 -> NO_BLOCK, 2 -> 0 (cycle if 0 inverts to 2!).
+    let preds: [u64; 3] = [1u64, 1u64, 0u64];
+    let nexts: [u64; 3] = [1u64, |cl|::NO_BLOCK, 0u64];
+    // Inverting block 0's fallthrough to block 2 would create cycle 0 -> 2 -> 0: refuse!
+    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts[..], 3u64), false);
+
+    // Acyclic: 2 -> NO_BLOCK with pred_count[2] == 0: allowed!
+    let nexts_ok: [u64; 3] = [1u64, |cl|::NO_BLOCK, |cl|::NO_BLOCK];
+    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), true);
+
+    // Single-block vreg occurrence tracking.
+    let s0: u64 = |cl|::NO_BLOCK;
+    let s1: u64 = |cl|::record_vreg_block(s0, 3u64);
+    let s2: u64 = |cl|::record_vreg_block(s1, 3u64);
+    let s3: u64 = |cl|::record_vreg_block(s2, 4u64);
+    assert_eq_bool(|cl|::is_vreg_local_to_block(s2, 3u64), true);
+    assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 3u64), false);
+    assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 4u64), false);
+}

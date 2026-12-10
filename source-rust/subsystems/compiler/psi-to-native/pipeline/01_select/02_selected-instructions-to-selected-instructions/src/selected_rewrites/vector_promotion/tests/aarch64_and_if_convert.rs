@@ -722,8 +722,8 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         &HashMap::new(),
         &HashSet::new(),
         &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
+        |_| false,
+        |_| false,
     );
 
     assert!(
@@ -1840,15 +1840,14 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
     let slot_sizes: HashMap<LocalStorageSlotId, usize> = [(slot, 64)].into_iter().collect();
     let empty_non_escaping = HashSet::new();
     let empty_edge_reads = HashMap::new();
-    let empty_folded = HashSet::new();
     let post_multi_def = super::collect_multi_def_vregs(&func);
     super::dce_and_copy_prop(
         &mut func,
         &slot_sizes,
         &empty_non_escaping,
         &empty_edge_reads,
-        &post_multi_def,
-        &empty_folded,
+        |v| post_multi_def.contains(&v),
+        |_| false,
     );
 
     let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
@@ -3944,7 +3943,7 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
         },
     ]);
     assert!(
-        super::cleanup::fold_boolean_branches(&mut f_fold, &env, &HashSet::new()),
+        super::cleanup::fold_boolean_branches(&mut f_fold, &env, |_| false),
         "fold_boolean_branches must fold CompareI64 + MaterializeBooleanI64LessThan + BranchIfNonZeroI64"
     );
     assert_eq!(f_fold.blocks[0].instructions.len(), 1);
@@ -6465,10 +6464,10 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                     &slot_sizes,
                     &sa.non_escaping_slots,
                     &sa.structural_edge_read_slots,
-                    &multi_def,
-                    &HashSet::new(),
+                    |v| multi_def.contains(&v),
+                    |_| false,
                 );
-                super::reconcile_memory_accesses(func, &HashMap::new(), &HashSet::new());
+                super::reconcile_memory_accesses_with(func, |_| None, |_| false);
                 super::prune_dead_metadata(func);
             }
             changed
@@ -7860,10 +7859,10 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                 &slot_sizes,
                 &sa.non_escaping_slots,
                 &sa.structural_edge_read_slots,
-                &multi_def,
-                &HashSet::new(),
+                |v| multi_def.contains(&v),
+                |_| false,
             );
-            super::reconcile_memory_accesses(func, &HashMap::new(), &HashSet::new());
+            super::reconcile_memory_accesses_with(func, |_| None, |_| false);
             super::prune_dead_metadata(func);
             super::renumber_function(func);
         };

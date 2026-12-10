@@ -1790,23 +1790,21 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
     let empty_slots = HashMap::new();
     let empty_non_escaping = HashSet::new();
     let empty_edge_reads = HashMap::new();
-    let empty_multi_def = HashSet::new();
-    let empty_folded = HashSet::new();
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
         &empty_slots,
         &empty_non_escaping,
         &empty_edge_reads,
-        &empty_multi_def,
-        &empty_folded,
+        |_| false,
+        |_| false,
     );
     let hoisted = super::licm::hoist_loop_invariants(
         &mut func,
         &env,
         vec_class,
         |s| empty_slots.get(&s).copied().unwrap_or(0),
-        |v| empty_multi_def.contains(&v),
+        |_| false,
     );
     assert!(
         hoisted,
@@ -1817,8 +1815,8 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         &empty_slots,
         &empty_non_escaping,
         &empty_edge_reads,
-        &empty_multi_def,
-        &empty_folded,
+        |_| false,
+        |_| false,
     );
 
     let preheader_load64s = func.blocks[0]
@@ -2185,23 +2183,21 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
     let empty_slots = HashMap::new();
     let empty_non_escaping = HashSet::new();
     let empty_edge_reads = HashMap::new();
-    let empty_multi_def = HashSet::new();
-    let empty_folded = HashSet::new();
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
         &empty_slots,
         &empty_non_escaping,
         &empty_edge_reads,
-        &empty_multi_def,
-        &empty_folded,
+        |_| false,
+        |_| false,
     );
     let hoisted = super::licm::hoist_loop_invariants(
         &mut func,
         &env,
         vec_class,
         |s| empty_slots.get(&s).copied().unwrap_or(0),
-        |v| empty_multi_def.contains(&v),
+        |_| false,
     );
     assert!(
         !hoisted,
