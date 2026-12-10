@@ -1,0 +1,119 @@
+// Section, pool, bridge-relocation, and symbol-location records for published body objects.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/published/src/{sections.rs, entries.rs}` 1:1.
+
+public machine byte_literal_pool_symbol_name(
+) -> [u8; 23] {
+    "omega_byte_literal_pool"
+}
+
+public machine retained_entry_storage_symbol_name(
+) -> [u8; 28] {
+    "omega_retained_entry_storage"
+}
+
+public data BridgeCallRelocation [copy] {
+    offset: u64;
+    kind: u8;
+}
+
+public data ObjectFunctionLocation [copy] {
+    machine_id: u64;
+    symbol_index: u64;
+    text_offset: u64;
+    byte_count: u64;
+}
+
+public data ObjectByteLiteralAddress [copy] {
+    machine_id: u64;
+    literal_id: u64;
+    pool_offset: u64;
+    byte_count: u64;
+}
+
+public data ObjectCodeDescriptor [copy] {
+    machine_descriptor_id: u64;
+    symbol_index: u64;
+    data_offset: u64;
+    byte_count: u64;
+}
+
+public data NativeLayoutObject [copy] {
+    layout_hash: u64;
+    symbol_index: u64;
+    data_offset: u64;
+    byte_count: u64;
+}
+
+public data NameSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        false -> false,
+        true -> eq_loop(a, b, 0u64)
+    }
+
+    machine eq_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length
+        requires i <= a.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> eq_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `declare_image_residence_symbol` collision guard: returns false if `omega_retained_entry_storage` already exists.
+public machine can_declare_image_residence_symbol(
+    existing_names: @[NameSpan],
+    name_pool: @[u8]
+) -> bool
+    terminates?
+{
+    let target: [u8; 28] = retained_entry_storage_symbol_name();
+    scan(existing_names, name_pool, @target [..], 0u64)
+
+    machine scan(
+        rows: @[NameSpan],
+        pool: @[u8],
+        target: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let s: NameSpan = rows[i];
+                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                    true ->
+                        match bytes_eq(@pool[s.start..s.start + s.len], target) {
+                            true -> false,
+                            _ -> scan(rows, pool, target, i + 1u64)
+                        },
+                    _ -> scan(rows, pool, target, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}

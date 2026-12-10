@@ -305,15 +305,16 @@ fn callback_address_custody(
     {
         return Err(invalid());
     }
+    if placed.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut custody = Vec::with_capacity(placed.len());
     for (callback, placed) in record.call.callbacks.iter().zip(placed.iter()) {
-        if plan
+        let mut matching = plan
             .callback_materializations
             .iter()
-            .filter(|row| row.destination == callback.destination)
-            .count()
-            != 1
-        {
+            .filter(|row| row.destination == callback.destination);
+        if matching.next().is_none() || matching.next().is_some() {
             return Err(invalid());
         }
         if let machine_code::CallbackAddressDestination::RecordField { placements, .. } =

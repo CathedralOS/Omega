@@ -1,0 +1,247 @@
+use sections.omg as sec;
+use foreign_calls.omg as fc;
+
+public trait PublishedObjectTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+// Mirrors `physical_transport_uses_current_spans_after_relayout` and
+// `malformed_transport_cannot_hide_gaps_overlaps_or_duplicate_instruction_spans`.
+public machine test_instruction_sequence_resolution()
+    satisfies PublishedObjectTests::run
+    crashes? Trap
+    terminates?
+{
+    // Contiguous sequence [7, 0, 3] starting at 32 -> (32, 10).
+    let spans1: [|fc|::PlacedInstructionSpan; 3] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 32u64,
+            byte_count: 7u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 7u64,
+            section_offset: 39u64,
+            byte_count: 0u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 2u32,
+            function_offset: 7u64,
+            section_offset: 39u64,
+            byte_count: 3u64
+        }
+    ];
+    let seq3: [u32; 3] = [0u32, 1u32, 2u32];
+    let r1: |fc|::SpanResult = |fc|::resolve_instruction_sequence(@spans1[..], @seq3[..]);
+    require_true(r1.ok && r1.section_offset == 32u64 && r1.byte_count == 10u64);
+    require_true(|fc|::check_span_non_empty(@spans1[..], 0u32));
+    require_true(!|fc|::check_span_non_empty(@spans1[..], 1u32));
+    require_true(|fc|::check_span_before(@spans1[..], 0u32, 2u32));
+    require_true(!|fc|::check_span_before(@spans1[..], 2u32, 0u32));
+
+    // Relayout [2, 0, 3] starting at 1024 -> (1024, 5).
+    let spans2: [|fc|::PlacedInstructionSpan; 3] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 1024u64,
+            byte_count: 2u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 2u64,
+            section_offset: 1026u64,
+            byte_count: 0u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 2u32,
+            function_offset: 2u64,
+            section_offset: 1026u64,
+            byte_count: 3u64
+        }
+    ];
+    let r2: |fc|::SpanResult = |fc|::resolve_instruction_sequence(@spans2[..], @seq3[..]);
+    require_true(r2.ok && r2.section_offset == 1024u64 && r2.byte_count == 5u64);
+
+    // Overlap (35) and gap (37) must be refused.
+    let seq2: [u32; 2] = [0u32, 1u32];
+    let overlap: [|fc|::PlacedInstructionSpan; 2] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 32u64,
+            byte_count: 4u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 3u64,
+            section_offset: 35u64,
+            byte_count: 4u64
+        }
+    ];
+    require_true(!|fc|::resolve_instruction_sequence(@overlap[..], @seq2[..]).ok);
+
+    let gap: [|fc|::PlacedInstructionSpan; 2] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 32u64,
+            byte_count: 4u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 5u64,
+            section_offset: 37u64,
+            byte_count: 4u64
+        }
+    ];
+    require_true(!|fc|::resolve_instruction_sequence(@gap[..], @seq2[..]).ok);
+
+    // Duplicate instruction span must be refused.
+    let dup: [|fc|::PlacedInstructionSpan; 3] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 32u64,
+            byte_count: 4u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 4u64,
+            section_offset: 36u64,
+            byte_count: 4u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 32u64,
+            byte_count: 4u64
+        }
+    ];
+    require_true(!|fc|::resolve_instruction_sequence(@dup[..], @seq2[..]).ok);
+
+    // Overflowing span and empty sequence must be refused.
+    let ovf: [|fc|::PlacedInstructionSpan; 2] = [
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 0u32,
+            function_offset: 0u64,
+            section_offset: 18446744073709551615u64,
+            byte_count: 4u64
+        },
+        |fc|::PlacedInstructionSpan {
+            block_id: 0u32,
+            instruction_id: 1u32,
+            function_offset: 4u64,
+            section_offset: 36u64,
+            byte_count: 4u64
+        }
+    ];
+    require_true(!|fc|::resolve_instruction_sequence(@ovf[..], @seq2[..]).ok);
+    let empty_seq: [u32; 0] = [];
+    require_true(!|fc|::resolve_instruction_sequence(@spans1[..], @empty_seq[..]).ok);
+}
+
+public machine test_foreign_field_resolution_and_residence_collision()
+    satisfies PublishedObjectTests::run
+    crashes? Trap
+    terminates?
+{
+    let call_span: |fc|::PlacedInstructionSpan = |fc|::PlacedInstructionSpan {
+        block_id: 1u32,
+        instruction_id: 5u32,
+        function_offset: 16u64,
+        section_offset: 116u64,
+        byte_count: 4u64
+    };
+    let field_row: |fc|::UnresolvedForeignFieldView = |fc|::UnresolvedForeignFieldView {
+        caller_machine: 7u64,
+        invocation_site_kind: 0u8,
+        invocation_site_id: 99u64,
+        instruction_id: 5u32,
+        boundary_id: 42u64,
+        ordinal: 0u32,
+        block_id: 1u32,
+        call_section_offset: 116u64,
+        call_function_offset: 16u64,
+        call_byte_count: 4u64,
+        field_section_offset: 117u64,
+        state: |fc|::FIELD_STATE_IMPORT
+    };
+    let fields: [|fc|::UnresolvedForeignFieldView; 1] = [field_row];
+
+    let ok_res: |fc|::ResolvedFieldResult = |fc|::resolve_call_field_offsets(@fields[..], 7u64, 0u8, 99u64, |fc|::FIELD_STATE_IMPORT, call_span, 42u64, 0u32);
+    require_true(ok_res.status == |fc|::PLACE_OK && ok_res.text_offset == 117u64 && ok_res.return_text_offset == 120u64);
+
+    // State mismatch is refused.
+    let bad_state: |fc|::ResolvedFieldResult = |fc|::resolve_call_field_offsets(
+        @fields[..],
+        7u64,
+        0u8,
+        99u64,
+        |fc|::FIELD_STATE_FIXED_ACTIVATION,
+        call_span,
+        42u64,
+        0u32
+    );
+    require_true(bad_state.status == |fc|::PLACE_ERR_FIELD_MISMATCH);
+
+    // No-relocation call uses `call_span.section_offset` when no field matches.
+    let no_fields: [|fc|::UnresolvedForeignFieldView; 0] = [];
+    let direct_res: |fc|::ResolvedFieldResult = |fc|::resolve_call_field_offsets(
+        @no_fields[..],
+        7u64,
+        0u8,
+        99u64,
+        |fc|::FIELD_STATE_NONE,
+        call_span,
+        42u64,
+        0u32
+    );
+    require_true(direct_res.status == |fc|::PLACE_OK && direct_res.text_offset == 116u64 && direct_res.return_text_offset == 120u64);
+
+    // Residence symbol collision detection.
+    let pool: [u8; 32] = "mainomega_retained_entry_storage";
+    let ok_names: [|sec|::NameSpan; 1] = [|sec|::NameSpan { start: 0u64, len: 4u64 }];
+    let bad_names: [|sec|::NameSpan; 2] = [
+        |sec|::NameSpan { start: 0u64, len: 4u64 },
+        |sec|::NameSpan { start: 4u64, len: 28u64 }
+    ];
+    require_true(|sec|::can_declare_image_residence_symbol(@ok_names[..], @pool[..]));
+    require_true(!|sec|::can_declare_image_residence_symbol(@bad_names[..], @pool[..]));
+}
