@@ -2738,7 +2738,10 @@ impl<'env> EmitRows<'env> {
             } => {
                 let (key, row) = self.select_key?;
                 let kind = match transform {
-                    Some(transform) => SelectedInstructionKind::SelectTransformedI64 { condition: cond, transform },
+                    Some(transform) => SelectedInstructionKind::SelectTransformedI64 {
+                        condition: cond,
+                        transform,
+                    },
                     None => SelectedInstructionKind::SelectI64 { condition: cond },
                 };
                 make(
@@ -3936,6 +3939,103 @@ mod tests {
                     );
                 }
                 selected_instructions::verify_selected_function_invariants(&func).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn arithmetic_select_folds_only_encodable_arms_on_aarch64() {
+        use SelectedInstructionKind as K;
+        use selected_instructions::{SelectArmTransform as T, SelectI64Condition as C};
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            for (kind, immediate, expected) in [
+                (K::WrappingAddI64, 1, Some(T::Increment)),
+                (K::WrappingAddI64, 2, None),
+                (K::BitwiseNotI64, 0, Some(T::Invert)),
+                (K::WrappingSubtractI64, 0, Some(T::Negate)),
+                (K::WrappingSubtractI64, 1, None),
+            ] {
+                for on_true in [false, true] {
+                    let mut insts = Vec::new();
+                    let mut push = |kind, constraint, regs: &[u32]| {
+                        let row = env.constraint(constraint).unwrap();
+                        let regs = regs
+                            .iter()
+                            .copied()
+                            .map(VirtualRegisterId)
+                            .collect::<Vec<_>>();
+                        insts.push(SelectedInstruction {
+                            id: SelectedInstructionId(insts.len() as u32),
+                            kind,
+                            constraint,
+                            operands: make_operands(row, &regs),
+                            implicit_uses: row.implicit_uses.clone(),
+                            implicit_defs: row.implicit_defs.clone(),
+                            clobbers: row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        });
+                    };
+                    push(K::CompareI64, keys.compare_i64, &[0, 1]);
+                    if kind == K::BitwiseNotI64 {
+                        push(kind, keys.copy_i64, &[1, 3]);
+                    } else {
+                        push(
+                            K::MaterializeI64 {
+                                value: IntegerValue::Unsigned(immediate),
+                            },
+                            keys.materialize_i64,
+                            &[2],
+                        );
+                        if kind == K::WrappingAddI64 {
+                            push(kind, keys.add_i64, &[1, 2, 3]);
+                        } else {
+                            push(kind, keys.subtract_i64, &[2, 1, 3]);
+                        }
+                    }
+                    push(
+                        K::SelectI64 {
+                            condition: C::I64LessThan,
+                        },
+                        keys.select_i64.unwrap(),
+                        if on_true { &[3, 0, 4] } else { &[0, 3, 4] },
+                    );
+                    let (mut f, env, keys, class) =
+                        build_single_block_fn(target, 2, 3, insts, VirtualRegisterId(4));
+                    optimize_function_aegraph(&mut f, &env, &keys, class, None);
+                    let body = &f.blocks[0].instructions;
+                    if let Some(transform) =
+                        expected.filter(|_| target.architecture == Architecture::Aarch64)
+                    {
+                        assert_eq!(body.len(), 2, "{kind:?} {body:?}");
+                        assert_eq!(
+                            body[1].kind,
+                            K::SelectTransformedI64 {
+                                condition: if on_true {
+                                    C::I64GreaterOrEqual
+                                } else {
+                                    C::I64LessThan
+                                },
+                                transform
+                            }
+                        );
+                        assert_eq!(
+                            body[1]
+                                .operands
+                                .iter()
+                                .map(|o| o.virtual_register.0)
+                                .collect::<Vec<_>>(),
+                            [0, 1, 4]
+                        );
+                    } else {
+                        assert!(
+                            !body
+                                .iter()
+                                .any(|i| matches!(i.kind, K::SelectTransformedI64 { .. }))
+                        );
+                    }
+                }
             }
         }
     }

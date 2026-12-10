@@ -1391,7 +1391,9 @@ impl AeGraph {
                     None
                 }
             }
-            ENode::Select { transform: Some(_), .. } => None,
+            ENode::Select {
+                transform: Some(_), ..
+            } => None,
             ENode::Select {
                 true_val,
                 false_val,

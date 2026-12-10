@@ -859,7 +859,9 @@ fn collect_node_rewrites(
             }
         }
 
-        ENode::Select { transform: Some(_), .. } => {}
+        ENode::Select {
+            transform: Some(_), ..
+        } => {}
         ENode::Select {
             transform: None,
             cond,
@@ -880,17 +882,36 @@ fn collect_node_rewrites(
                 }
             } else if caps.has_select_transform {
                 use selected_instructions::SelectArmTransform;
-                for (cond, plain, arm) in [(cond, true_val, false_val), (cond.invert(), false_val, true_val)] {
+                for (cond, plain, arm) in [
+                    (cond, true_val, false_val),
+                    (cond.invert(), false_val, true_val),
+                ] {
                     for &id in eg.class_nodes(arm) {
+                        // Only these scalar producers fit the transformed arm.
+                        #[allow(clippy::wildcard_enum_match_arm)]
                         let (transform, input) = match eg.node(id) {
                             ENode::AddImm(x, 1) => (SelectArmTransform::Increment, x),
-                            ENode::Add(x, one) if eg.const_val(one) == Some(1) => (SelectArmTransform::Increment, x),
-                            ENode::Add(one, x) if eg.const_val(one) == Some(1) => (SelectArmTransform::Increment, x),
+                            ENode::Add(x, one) if eg.const_val(one) == Some(1) => {
+                                (SelectArmTransform::Increment, x)
+                            }
+                            ENode::Add(one, x) if eg.const_val(one) == Some(1) => {
+                                (SelectArmTransform::Increment, x)
+                            }
                             ENode::Not(x) => (SelectArmTransform::Invert, x),
-                            ENode::Sub(zero, x) if eg.const_val(zero) == Some(0) => (SelectArmTransform::Negate, x),
+                            ENode::Sub(zero, x) if eg.const_val(zero) == Some(0) => {
+                                (SelectArmTransform::Negate, x)
+                            }
                             _ => continue,
                         };
-                        equivs.push((class, ENode::Select { transform: Some(transform), cond, true_val: plain, false_val: input }));
+                        equivs.push((
+                            class,
+                            ENode::Select {
+                                transform: Some(transform),
+                                cond,
+                                true_val: plain,
+                                false_val: input,
+                            },
+                        ));
                     }
                 }
             }
