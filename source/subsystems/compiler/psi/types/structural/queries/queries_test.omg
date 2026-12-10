@@ -1,0 +1,395 @@
+use fields.omg as f;
+use queries.omg as q;
+use atomic_outcomes.omg as ao;
+
+public trait PsiTypesStructuralQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_decl(
+    id: u64,
+    shape_kind: u8
+) -> |f|::StructuralTypeDecl {
+    |f|::StructuralTypeDecl {
+        id: id,
+        identity: 0u32,
+        shape_kind: shape_kind,
+        multiplicity: |f|::MULT_AFFINE,
+        owns_linear_claim: false,
+        has_erased_lifetimes: false,
+        has_nominal_cleanup: false,
+        has_quotient_carrier: false,
+        has_scalar_restriction: false,
+        requires_len: 0u64,
+        scalar_tag: 0u32,
+        carrier: |f|::carrier_none(),
+        referent_or_element: 0u64,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    }
+}
+
+machine record_decl(
+    id: u64,
+    fields_start: u64,
+    fields_len: u64
+) -> |f|::StructuralTypeDecl {
+    mutable d: |f|::StructuralTypeDecl = empty_decl(id, |f|::SHAPE_RECORD);
+    d.fields_start = fields_start;
+    d.fields_len = fields_len;
+    d
+}
+
+machine struct_field(
+    id: u64,
+    identity: u32,
+    child_type: u64
+) -> |f|::StructuralFieldDecl {
+    |f|::StructuralFieldDecl {
+        id: id,
+        identity: identity,
+        erased: false,
+        field_type: |f|::field_type_structural(child_type),
+        has_storage_override: false
+    }
+}
+
+machine populate_chain_step(
+    types: @mutable [|f|::StructuralTypeDecl],
+    fields: @mutable [|f|::StructuralFieldDecl],
+    step: u64
+) -> bool
+    requires step <= 24u64
+    requires 64u64 <= types.length
+    requires 128u64 <= fields.length
+    terminates?
+{
+    transition step == 24u64 {
+        true -> true,
+        false -> {
+            let next_id: u64 = match step == 23u64 {
+                true -> 1u64,
+                false -> 101u64 + step
+            };
+            let f_pos: u64 = 10u64 + step;
+            fields[f_pos] = struct_field(1u64, 0u32, next_id);
+            types[6u64 + step] = record_decl(100u64 + step, f_pos, 1u64);
+            // Also populate the fanout children list starting at field index 40 (plain) and 70 (with ref).
+            fields[40u64 + step] = struct_field(step + 1u64, 0u32, 100u64 + step);
+            fields[70u64 + step] = struct_field(step + 1u64, 0u32, 100u64 + step);
+            populate_chain_step(types, fields, step + 1u64)
+        }
+    }
+}
+
+// Mirrors `queries.rs::contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap`.
+machine contains_walks_cycles_and_deep_chain_test()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|f|::StructuralTypeDecl; 64];
+    mutable cases: [|f|::StructuralCaseDecl; 8];
+    mutable fields: [|f|::StructuralFieldDecl; 128];
+
+    // 1 = PrimitiveScalar, 2 = TypeParameter, 3 = Reference, 4 = cycle_plain_a -> [5, 1],
+    // 5 = cycle_plain_b -> [4], 6 = cycle_with_ref -> [4, 3].
+    types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    types[1u64] = empty_decl(2u64, |f|::SHAPE_TYPE_PARAMETER);
+    types[2u64] = empty_decl(3u64, |f|::SHAPE_REFERENCE);
+
+    fields[0u64] = struct_field(1u64, 0u32, 5u64);
+    fields[1u64] = struct_field(2u64, 0u32, 1u64);
+    types[3u64] = record_decl(4u64, 0u64, 2u64);
+
+    fields[2u64] = struct_field(1u64, 0u32, 4u64);
+    types[4u64] = record_decl(5u64, 2u64, 1u64);
+
+    fields[3u64] = struct_field(1u64, 0u32, 4u64);
+    fields[4u64] = struct_field(2u64, 0u32, 3u64);
+    types[5u64] = record_decl(6u64, 3u64, 2u64);
+
+    _ = populate_chain_step(@mutable types[..], @mutable fields[..], 0u64);
+    // types[30] = 150 (wide plain: 24 children at fields[40..64])
+    types[30u64] = record_decl(150u64, 40u64, 24u64);
+    // types[31] = 151 (wide with ref: 24 children + ref 3 at fields[70..95])
+    fields[94u64] = struct_field(25u64, 0u32, 3u64);
+    types[31u64] = record_decl(151u64, 70u64, 25u64);
+    // types[32] = 152 (empty fixed array of Reference -> contains NO reference!)
+    mutable empty_arr: |f|::StructuralTypeDecl = empty_decl(152u64, |f|::SHAPE_FIXED_ARRAY);
+    empty_arr.referent_or_element = 3u64;
+    empty_arr.fixed_array_is_zero = true;
+    types[32u64] = empty_arr;
+    // types[33] = 153 (record with borrowed byte-sequence view field -> borrowed storage, not reference)
+    fields[96u64] = |f|::StructuralFieldDecl {
+        id: 1u64,
+        identity: 10u32,
+        erased: false,
+        field_type: |f|::field_type_byte_sequence(|f|::carrier_borrowed_view(|f|::ACCESS_SHARED_BORROW)),
+        has_storage_override: false
+    };
+    types[33u64] = record_decl(153u64, 96u64, 1u64);
+
+    let n: u64 = 34u64;
+    require_true(!|q|::structural_type_contains_reference(@types[..], n, @cases[..], @fields[..], 999u64) && !|q|::structural_type_contains_concrete_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        999u64
+    ) && !|q|::structural_type_has_borrowed_storage(@types[..], n, @cases[..], @fields[..], 999u64) && !|q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        1u64
+    ) && |q|::structural_type_contains_reference(@types[..], n, @cases[..], @fields[..], 2u64) && !|q|::structural_type_contains_concrete_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        2u64
+    ) && |q|::structural_type_has_borrowed_storage(@types[..], n, @cases[..], @fields[..], 2u64) && |q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        3u64
+    ) && |q|::structural_type_contains_concrete_reference(@types[..], n, @cases[..], @fields[..], 3u64) && !|q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        4u64
+    ) && !|q|::structural_type_contains_concrete_reference(@types[..], n, @cases[..], @fields[..], 5u64) && |q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        6u64
+    ) && |q|::structural_type_contains_concrete_reference(@types[..], n, @cases[..], @fields[..], 6u64) && !|q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        150u64
+    ) && !|q|::structural_type_contains_concrete_reference(@types[..], n, @cases[..], @fields[..], 150u64) && !|q|::structural_type_has_borrowed_storage(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        150u64
+    ) && |q|::structural_type_contains_reference(@types[..], n, @cases[..], @fields[..], 151u64) && |q|::structural_type_contains_concrete_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        151u64
+    ) && |q|::structural_type_has_borrowed_storage(@types[..], n, @cases[..], @fields[..], 151u64) && !|q|::structural_type_contains_reference(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        152u64
+    ) && !|q|::structural_type_contains_reference(@types[..], n, @cases[..], @fields[..], 153u64) && |q|::structural_type_has_borrowed_storage(
+        @types[..],
+        n,
+        @cases[..],
+        @fields[..],
+        153u64
+    ));
+}
+
+machine field_case_lookup_and_initializer_test()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|f|::StructuralTypeDecl; 4];
+    types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    types[1u64] = empty_decl(2u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    types[2u64] = empty_decl(2u64, |f|::SHAPE_OPAQUE);
+    types[3u64] = empty_decl(10u64, |f|::SHAPE_MIXED);
+    types[3u64].fields_start = 0u64;
+    types[3u64].fields_len = 3u64;
+    types[3u64].cases_start = 0u64;
+    types[3u64].cases_len = 1u64;
+
+    mutable fields: [|f|::StructuralFieldDecl; 6];
+    fields[0u64] = |f|::StructuralFieldDecl {
+        id: 1u64,
+        identity: 100u32,
+        erased: true,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+    fields[1u64] = |f|::StructuralFieldDecl {
+        id: 2u64,
+        identity: 101u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+    fields[2u64] = |f|::StructuralFieldDecl {
+        id: 3u64,
+        identity: 102u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+    // Case payload field at index 3
+    fields[3u64] = |f|::StructuralFieldDecl {
+        id: 4u64,
+        identity: 103u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(2u32),
+        has_storage_override: false
+    };
+    // Duplicate id test slice at [4..6]
+    fields[4u64] = |f|::StructuralFieldDecl {
+        id: 7u64,
+        identity: 200u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+    fields[5u64] = |f|::StructuralFieldDecl {
+        id: 7u64,
+        identity: 201u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+
+    mutable cases: [|f|::StructuralCaseDecl; 1];
+    cases[0u64] = |f|::StructuralCaseDecl {
+        id: 50u64,
+        identity: 500u32,
+        fields_start: 3u64,
+        fields_len: 1u64
+    };
+
+    mutable visiting: [u64; 1];
+    visiting[0u64] = 1u64;
+
+    let t0: |q|::InitializerTarget = |q|::structural_initializer_target(types[3u64], @cases[..], @fields[..], true, 50u64, 0u64, 2u64);
+    let t2: |q|::InitializerTarget = |q|::structural_initializer_target(types[3u64], @cases[..], @fields[..], true, 50u64, 2u64, 4u64);
+    let t_bad: |q|::InitializerTarget = |q|::structural_initializer_target(types[3u64], @cases[..], @fields[..], true, 50u64, 2u64, 99u64);
+
+    require_true(|q|::find_structural_type(@types[..], 4u64, 1u64) == 0u64 && |q|::find_structural_type(@types[..], 4u64, 10u64) == 3u64 && |q|::unique_structural_declaration(
+        @types[..],
+        4u64,
+        1u64,
+        @visiting[..],
+        1u64
+    ) == |q|::NOT_FOUND && |q|::unique_structural_declaration(@types[..], 4u64, 2u64, @visiting[..], 0u64) == |q|::NOT_FOUND && |q|::unique_structural_declaration(
+        @types[..],
+        4u64,
+        10u64,
+        @visiting[..],
+        0u64
+    ) == 3u64 && |q|::live_field(@fields[..], 0u64, 3u64, 100u32) == |q|::NOT_FOUND && |q|::live_field(@fields[..], 0u64, 3u64, 101u32) == 1u64
+        && |q|::live_field(@fields[..], 4u64, 2u64, 200u32) == |q|::NOT_FOUND && |q|::find_structural_case(@cases[..], 0u64, 1u64, 50u64) == 0u64
+        && t0.valid && !t0.has_case && t0.field_identity == 101u32 && t2.valid && t2.has_case && t2.case_id == 50u64 && t2.field_identity == 103u32
+        && !t_bad.valid);
+}
+
+// Mirrors `atomic_outcomes.rs::outcome_cannot_establish_another_multiplicity_or_declaration_predicate`
+// plus `fields.rs` carrier & leaf-declaration predicates.
+machine atomic_outcomes_and_field_carriers_test()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fields: [|f|::StructuralFieldDecl; 2];
+    fields[0u64] = |f|::StructuralFieldDecl {
+        id: 1u64,
+        identity: 0u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(7u32),
+        has_storage_override: false
+    };
+    fields[1u64] = |f|::StructuralFieldDecl {
+        id: 1u64,
+        identity: 0u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(7u32),
+        has_storage_override: false
+    };
+
+    mutable cases: [|f|::StructuralCaseDecl; 3];
+    cases[0u64] = |f|::StructuralCaseDecl {
+        id: 1u64,
+        identity: 0u32,
+        fields_start: 0u64,
+        fields_len: 1u64
+    };
+    cases[1u64] = |f|::StructuralCaseDecl {
+        id: 2u64,
+        identity: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    cases[2u64] = |f|::StructuralCaseDecl {
+        id: 3u64,
+        identity: 0u32,
+        fields_start: 1u64,
+        fields_len: 1u64
+    };
+
+    mutable decl: |f|::StructuralTypeDecl = empty_decl(1u64, |f|::SHAPE_SUM);
+    decl.multiplicity = |f|::MULT_UNRESTRICTED;
+    decl.cases_start = 0u64;
+    decl.cases_len = 3u64;
+
+    let custody: |ao|::AtomicOnceCustody = |ao|::AtomicOnceCustody { observation: |ao|::OBS_OBSERVING, canonical: true };
+    let ok_initial: bool = |ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+
+    decl.multiplicity = |f|::MULT_LINEAR;
+    let bad_linear: bool = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+
+    decl.multiplicity = |f|::MULT_UNRESTRICTED;
+    decl.requires_len = 1u64;
+    let bad_requires: bool = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+
+    let res_plain: |ao|::AtomicOnceResultSummary = |ao|::AtomicOnceResultSummary {
+        additional_input_quals_len: 0u64,
+        qual_establishments_len: 0u64,
+        is_unrestricted_plain: true,
+        is_affine_plain: false
+    };
+
+    let c_shared: |f|::ByteSequenceCarrier = |f|::carrier_borrowed_view(|f|::ACCESS_SHARED_BORROW);
+    let c_mut: |f|::ByteSequenceCarrier = |f|::carrier_borrowed_view(|f|::ACCESS_MUTABLE_BORROW);
+    let c_owned: |f|::ByteSequenceCarrier = |f|::carrier_bounded_owned(16u64);
+
+    mutable scalar_decl: |f|::StructuralTypeDecl = empty_decl(9u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    scalar_decl.scalar_tag = 7u32;
+
+    require_true(ok_initial && bad_linear && bad_requires && |ao|::atomic_once_result_is_plain(res_plain, custody) && |f|::carrier_is_borrowed(c_shared)
+        && |f|::carrier_is_shared_readable_view(c_shared) && !|f|::carrier_is_shared_readable_view(c_mut) && |f|::carrier_is_owned_or_shared(c_owned)
+        && !|f|::carrier_is_borrowed(c_owned) && |f|::field_declares_leaf(|f|::field_type_scalar(7u32), scalar_decl) && !|f|::field_declares_leaf(
+        |f|::field_type_scalar(8u32),
+        scalar_decl
+    ));
+}

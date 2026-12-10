@@ -58,6 +58,7 @@ pub fn live_field(
         || fields
             .iter()
             .filter(|candidate| candidate.id == field.id)
+            .take(2)
             .count()
             != 1
     {
@@ -180,16 +181,10 @@ impl SmallTypeSet {
         }
         let mut sorted = Vec::with_capacity(self.inline_len + 1);
         sorted.extend_from_slice(&self.inline[..self.inline_len]);
+        sorted.push(id);
         sorted.sort_unstable();
-        let inserted = match sorted.binary_search(&id) {
-            Ok(_) => false,
-            Err(pos) => {
-                sorted.insert(pos, id);
-                true
-            }
-        };
         self.overflow = Some(sorted);
-        inserted
+        true
     }
 }
 
@@ -284,10 +279,15 @@ fn step_contains_children(
     pending: &mut SmallTypeStack,
 ) -> bool {
     let mut push_fields = |fields: &[StructuralFieldDeclaration]| {
-        pending.extend(structural_children(fields));
-        fields
-            .iter()
-            .any(|field| !field.relevance.is_erased() && contains_field(&field.field_type))
+        for field in fields {
+            if !field.relevance.is_erased() && contains_field(&field.field_type) {
+                return true;
+            }
+            if let StructuralFieldType::Structural(child) = field.field_type {
+                pending.push(child);
+            }
+        }
+        false
     };
     match shape {
         // Generic values and borrowing opaque owners can retain references

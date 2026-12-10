@@ -1,0 +1,845 @@
+// Port of `source-rust/subsystems/compiler/psi/types/structural/queries.rs`.
+
+use fields.omg as f;
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const WALK_MODE_REFERENCE: u8 = 0u8;
+public const WALK_MODE_CONCRETE_REFERENCE: u8 = 1u8;
+public const WALK_MODE_BORROWED_STORAGE: u8 = 2u8;
+
+// O(1) slot fast-path when `types[id - 1].id == id` and monotonic, else linear scan.
+machine find_type_linear_step(
+    types: @[|f|::StructuralTypeDecl],
+    idx: u64,
+    len: u64,
+    id: u64
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            let d: |f|::StructuralTypeDecl = types[idx];
+            transition d.id == id {
+                true -> idx,
+                false -> find_type_linear_step(types, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+public machine find_structural_type(
+    types: @[|f|::StructuralTypeDecl],
+    len: u64,
+    id: u64
+) -> u64
+    requires len <= types.length
+    terminates?
+{
+    transition id >= 1u64 {
+        false -> find_type_linear_step(types, 0u64, len, id),
+        true -> {
+            let slot: u64 = id - 1u64;
+            transition slot < len {
+                false -> find_type_linear_step(types, 0u64, len, id),
+                true -> {
+                    let candidate: |f|::StructuralTypeDecl = types[slot];
+                    transition candidate.id == id {
+                        false -> find_type_linear_step(types, 0u64, len, id),
+                        true -> {
+                            transition slot == 0u64 {
+                                true -> slot,
+                                false -> {
+                                    let prev: |f|::StructuralTypeDecl = types[slot - 1u64];
+                                    transition prev.id < id {
+                                        true -> slot,
+                                        false -> find_type_linear_step(types, 0u64, len, id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_by_identity_step(
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    identity: u32,
+    require_live: bool
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> NOT_FOUND,
+        false -> {
+            let fd: |f|::StructuralFieldDecl = fields[idx];
+            let ok: bool = fd.identity == identity && (!require_live || !fd.erased);
+            transition ok {
+                true -> idx,
+                false -> field_by_identity_step(fields, idx + 1u64, end, identity, require_live)
+            }
+        }
+    }
+}
+
+public machine field_by_identity(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    identity: u32
+) -> u64
+    requires start <= fields.length
+    requires len <= fields.length - start
+    terminates?
+{
+    field_by_identity_step(fields, start, start + len, identity, false)
+}
+
+public machine live_field_by_identity(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    identity: u32
+) -> u64
+    requires start <= fields.length
+    requires len <= fields.length - start
+    terminates?
+{
+    field_by_identity_step(fields, start, start + len, identity, true)
+}
+
+machine count_field_id_capped_step(
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    target_id: u64,
+    seen: u64
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    requires seen <= 2u64
+    terminates?
+{
+    transition idx == end || seen == 2u64 {
+        true -> seen,
+        false -> {
+            let fd: |f|::StructuralFieldDecl = fields[idx];
+            let next_seen: u64 = match fd.id == target_id {
+                true -> seen + 1u64,
+                false -> seen
+            };
+            count_field_id_capped_step(fields, idx + 1u64, end, target_id, next_seen)
+        }
+    }
+}
+
+machine live_field_in_range(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    end: u64,
+    identity: u32
+) -> u64
+    requires start <= end
+    requires end <= fields.length
+    terminates?
+{
+    let first: u64 = field_by_identity_step(fields, start, end, identity, false);
+    transition first < end {
+        false -> NOT_FOUND,
+        true -> {
+            let fd: |f|::StructuralFieldDecl = fields[first];
+            let second: u64 = field_by_identity_step(fields, first + 1u64, end, identity, false);
+            transition second < end || fd.erased {
+                true -> NOT_FOUND,
+                false -> {
+                    let id_count: u64 = count_field_id_capped_step(fields, start, end, fd.id, 0u64);
+                    transition id_count == 1u64 {
+                        true -> first,
+                        false -> NOT_FOUND
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `queries.rs::live_field`: unique identity, non-erased, and unique field id (short-circuited at 2).
+public machine live_field(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    identity: u32
+) -> u64
+    requires start <= fields.length
+    requires len <= fields.length - start
+    terminates?
+{
+    live_field_in_range(fields, start, start + len, identity)
+}
+
+machine contains_u64_step(
+    items: @[u64],
+    idx: u64,
+    len: u64,
+    needle: u64
+) -> bool
+    requires idx <= len
+    requires len <= items.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == needle {
+                true -> true,
+                false -> contains_u64_step(items, idx + 1u64, len, needle)
+            }
+        }
+    }
+}
+
+public machine unique_structural_declaration(
+    types: @[|f|::StructuralTypeDecl],
+    len: u64,
+    id: u64,
+    visiting: @[u64],
+    visiting_len: u64
+) -> u64
+    requires len <= types.length
+    requires visiting_len <= visiting.length
+    terminates?
+{
+    transition contains_u64_step(visiting, 0u64, visiting_len, id) {
+        true -> NOT_FOUND,
+        false -> {
+            let first: u64 = find_type_linear_step(types, 0u64, len, id);
+            transition first < len {
+                false -> NOT_FOUND,
+                true -> {
+                    let second: u64 = find_type_linear_step(types, first + 1u64, len, id);
+                    transition second < len {
+                        true -> NOT_FOUND,
+                        false -> first
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_case_step(
+    cases: @[|f|::StructuralCaseDecl],
+    idx: u64,
+    end: u64,
+    id: u64
+) -> u64
+    requires idx <= end
+    requires end <= cases.length
+    terminates?
+{
+    transition idx == end {
+        true -> NOT_FOUND,
+        false -> {
+            let c: |f|::StructuralCaseDecl = cases[idx];
+            transition c.id == id {
+                true -> idx,
+                false -> find_case_step(cases, idx + 1u64, end, id)
+            }
+        }
+    }
+}
+
+public machine find_structural_case(
+    cases: @[|f|::StructuralCaseDecl],
+    start: u64,
+    len: u64,
+    id: u64
+) -> u64
+    requires start <= cases.length
+    requires len <= cases.length - start
+    terminates?
+{
+    find_case_step(cases, start, start + len, id)
+}
+
+// Fixed-capacity DFS workspace for structural-type containment walks (handles >16 nodes + cycles).
+public data WalkScratch [copy] {
+    pending: [u64; 64];
+    pending_len: u64;
+    visited: [u64; 64];
+    visited_len: u64;
+}
+
+machine scratch_push(
+    scratch: @mutable WalkScratch,
+    id: u64
+) {
+    let n: u64 = scratch.pending_len;
+    transition n < 64u64 {
+        true -> {
+            scratch.pending[n] = id;
+            scratch.pending_len = n + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+machine scratch_mark_visited(
+    scratch: @mutable WalkScratch,
+    id: u64
+) -> bool
+    terminates?
+{
+    let vlen: u64 = scratch.visited_len;
+    transition vlen <= 64u64 {
+        false -> false,
+        true -> {
+            transition contains_u64_step(@scratch.visited[..], 0u64, vlen, id) {
+                true -> false,
+                false -> {
+                    transition vlen < 64u64 {
+                        true -> {
+                            scratch.visited[vlen] = id;
+                            scratch.visited_len = vlen + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decl_matches_mode(
+    decl: |f|::StructuralTypeDecl,
+    mode: u8
+) -> bool {
+    match mode == WALK_MODE_BORROWED_STORAGE {
+        true -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
+        false -> decl.shape_kind == |f|::SHAPE_REFERENCE
+    }
+}
+
+machine maybe_push_structural_child(
+    scratch: @mutable WalkScratch,
+    ft: |f|::StructuralFieldType
+) {
+    transition ft.kind == |f|::FIELD_STRUCTURAL {
+        true -> {
+            scratch_push(scratch, ft.structural_id);
+        },
+        false -> {
+        }
+    }
+}
+
+machine maybe_push_if(
+    scratch: @mutable WalkScratch,
+    cond: bool,
+    id: u64
+) {
+    transition cond {
+        true -> {
+            scratch_push(scratch, id);
+        },
+        false -> {
+        }
+    }
+}
+
+machine scan_fields_step(
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    mode: u8,
+    scratch: @mutable WalkScratch
+) -> bool
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let fd: |f|::StructuralFieldDecl = fields[idx];
+            let field_hits: bool = mode == WALK_MODE_BORROWED_STORAGE && !fd.erased && |f|::field_has_borrowed_byte_view(fd.field_type);
+            transition field_hits {
+                true -> true,
+                false -> {
+                    maybe_push_structural_child(scratch, fd.field_type);
+                    scan_fields_step(fields, idx + 1u64, end, mode, scratch)
+                }
+            }
+        }
+    }
+}
+
+machine scan_fields_range(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    mode: u8,
+    scratch: @mutable WalkScratch
+) -> bool
+    terminates?
+{
+    transition start <= fields.length {
+        false -> false,
+        true -> {
+            transition len <= fields.length - start {
+                false -> false,
+                true -> scan_fields_step(fields, start, start + len, mode, scratch)
+            }
+        }
+    }
+}
+
+machine scan_cases_step(
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    mode: u8,
+    scratch: @mutable WalkScratch
+) -> bool
+    requires idx <= end
+    requires end <= cases.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let c: |f|::StructuralCaseDecl = cases[idx];
+            transition scan_fields_range(fields, c.fields_start, c.fields_len, mode, scratch) {
+                true -> true,
+                false -> scan_cases_step(cases, fields, idx + 1u64, end, mode, scratch)
+            }
+        }
+    }
+}
+
+machine scan_cases_range(
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    len: u64,
+    mode: u8,
+    scratch: @mutable WalkScratch
+) -> bool
+    terminates?
+{
+    transition start <= cases.length {
+        false -> false,
+        true -> {
+            transition len <= cases.length - start {
+                false -> false,
+                true -> scan_cases_step(cases, fields, start, start + len, mode, scratch)
+            }
+        }
+    }
+}
+
+machine step_decl_children(
+    decl: |f|::StructuralTypeDecl,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    mode: u8,
+    scratch: @mutable WalkScratch
+) -> bool
+    terminates?
+{
+    let k: u8 = decl.shape_kind;
+    transition k == |f|::SHAPE_TYPE_PARAMETER || k == |f|::SHAPE_BORROWING_OPAQUE {
+        true -> {
+            mode != WALK_MODE_CONCRETE_REFERENCE
+        },
+        false -> {
+            transition k == |f|::SHAPE_RECORD {
+                true -> scan_fields_range(fields, decl.fields_start, decl.fields_len, mode, scratch),
+                false -> {
+                    transition k == |f|::SHAPE_SUM {
+                        true -> scan_cases_range(cases, fields, decl.cases_start, decl.cases_len, mode, scratch),
+                        false -> {
+                            transition k == |f|::SHAPE_MIXED || k == |f|::SHAPE_TARGET_SUM {
+                                true -> {
+                                    transition scan_fields_range(fields, decl.fields_start, decl.fields_len, mode, scratch) {
+                                        true -> true,
+                                        false -> scan_cases_range(cases, fields, decl.cases_start, decl.cases_len, mode, scratch)
+                                    }
+                                },
+                                false -> {
+                                    transition k == |f|::SHAPE_FIXED_ARRAY {
+                                        true -> {
+                                            maybe_push_if(scratch, !decl.fixed_array_is_zero, decl.referent_or_element);
+                                            false
+                                        },
+                                        false -> {
+                                            maybe_push_if(
+                                                scratch,
+                                                k == |f|::SHAPE_ELEMENT_VIEW && mode != WALK_MODE_CONCRETE_REFERENCE,
+                                                decl.referent_or_element
+                                            );
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_loop(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    mode: u8,
+    scratch: @mutable WalkScratch,
+    fuel: u64
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    let plen: u64 = scratch.pending_len;
+    transition fuel == 0u64 || plen == 0u64 {
+        true -> false,
+        false -> {
+            transition plen <= 64u64 {
+                false -> false,
+                true -> {
+                    let top_idx: u64 = plen - 1u64;
+                    let current: u64 = scratch.pending[top_idx];
+                    scratch.pending_len = top_idx;
+                    transition !scratch_mark_visited(scratch, current) {
+                        true -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64),
+                        false -> {
+                            let found: u64 = find_structural_type(types, types_len, current);
+                            transition found < types_len {
+                                false -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64),
+                                true -> {
+                                    let decl: |f|::StructuralTypeDecl = types[found];
+                                    transition decl_matches_mode(decl, mode) {
+                                        true -> true,
+                                        false -> {
+                                            transition step_decl_children(decl, cases, fields, mode, scratch) {
+                                                true -> true,
+                                                false -> walk_loop(types, types_len, cases, fields, mode, scratch, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_structural_type(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64,
+    mode: u8
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    let root_idx: u64 = find_structural_type(types, types_len, root);
+    transition root_idx < types_len {
+        false -> false,
+        true -> {
+            let root_decl: |f|::StructuralTypeDecl = types[root_idx];
+            transition decl_matches_mode(root_decl, mode) {
+                true -> true,
+                false -> {
+                    mutable scratch: WalkScratch;
+                    transition step_decl_children(root_decl, cases, fields, mode, @mutable scratch) {
+                        true -> true,
+                        false -> {
+                            transition scratch.pending_len == 0u64 {
+                                true -> false,
+                                false -> {
+                                    _ = scratch_mark_visited(@mutable scratch, root);
+                                    walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 256u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine structural_type_contains_reference(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_REFERENCE)
+}
+
+public machine structural_type_contains_concrete_reference(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE)
+}
+
+public machine structural_type_has_borrowed_storage(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE)
+}
+
+// Initializer member queries (`structural_initializer_path` / `uninitialized_constructor_member`).
+public data RecordFieldInit [copy] {
+    field_id: u64;
+    is_uninitialized: bool;
+}
+
+public data InitializerTarget [copy] {
+    valid: bool;
+    has_case: bool;
+    case_id: u64;
+    field_identity: u32;
+}
+
+machine find_nth_live_field_step(
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    remaining: u64
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> NOT_FOUND,
+        false -> {
+            let fd: |f|::StructuralFieldDecl = fields[idx];
+            transition fd.erased {
+                true -> find_nth_live_field_step(fields, idx + 1u64, end, remaining),
+                false -> {
+                    transition remaining == 0u64 {
+                        true -> idx,
+                        false -> find_nth_live_field_step(fields, idx + 1u64, end, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_live_fields_step(
+    fields: @[|f|::StructuralFieldDecl],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx == end {
+        true -> acc,
+        false -> {
+            let fd: |f|::StructuralFieldDecl = fields[idx];
+            transition fd.erased {
+                true -> count_live_fields_step(fields, idx + 1u64, end, acc),
+                false -> {
+                    transition acc < end {
+                        true -> count_live_fields_step(fields, idx + 1u64, end, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_target_in_range(
+    fields: @[|f|::StructuralFieldDecl],
+    start: u64,
+    end: u64,
+    ordinal: u64,
+    has_case: bool,
+    case_id: u64,
+    expected_field_id: u64
+) -> InitializerTarget
+    requires start <= end
+    requires end <= fields.length
+    terminates?
+{
+    let invalid: InitializerTarget = InitializerTarget {
+        valid: false,
+        has_case: false,
+        case_id: 0u64,
+        field_identity: 0u32
+    };
+    let fidx: u64 = find_nth_live_field_step(fields, start, end, ordinal);
+    transition fidx < end {
+        false -> invalid,
+        true -> {
+            let fd: |f|::StructuralFieldDecl = fields[fidx];
+            transition fd.id == expected_field_id {
+                false -> invalid,
+                true -> InitializerTarget {
+                        valid: true,
+                        has_case: has_case,
+                        case_id: case_id,
+                        field_identity: fd.identity
+                    }
+            }
+        }
+    }
+}
+
+machine case_target_in_range(
+    cases: @[|f|::StructuralCaseDecl],
+    c_start: u64,
+    c_end: u64,
+    fields: @[|f|::StructuralFieldDecl],
+    selected_case: u64,
+    ordinal: u64,
+    expected_field_id: u64
+) -> InitializerTarget
+    requires c_start <= c_end
+    requires c_end <= cases.length
+    terminates?
+{
+    let invalid: InitializerTarget = InitializerTarget {
+        valid: false,
+        has_case: false,
+        case_id: 0u64,
+        field_identity: 0u32
+    };
+    let cidx: u64 = find_case_step(cases, c_start, c_end, selected_case);
+    transition cidx < c_end {
+        false -> invalid,
+        true -> {
+            let cd: |f|::StructuralCaseDecl = cases[cidx];
+            let p_start: u64 = cd.fields_start;
+            let p_len: u64 = cd.fields_len;
+            transition p_start <= fields.length {
+                false -> invalid,
+                true -> {
+                    transition p_len <= fields.length - p_start {
+                        false -> invalid,
+                        true -> field_target_in_range(fields, p_start, p_start + p_len, ordinal, true, selected_case, expected_field_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine structural_initializer_target(
+    decl: |f|::StructuralTypeDecl,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    has_selected_case: bool,
+    selected_case: u64,
+    ordinal: u64,
+    expected_field_id: u64
+) -> InitializerTarget
+    terminates?
+{
+    let invalid: InitializerTarget = InitializerTarget {
+        valid: false,
+        has_case: false,
+        case_id: 0u64,
+        field_identity: 0u32
+    };
+    let has_direct: bool = decl.shape_kind == |f|::SHAPE_RECORD || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let d_start: u64 = match has_direct {
+        true -> decl.fields_start,
+        false -> 0u64
+    };
+    let d_len: u64 = match has_direct {
+        true -> decl.fields_len,
+        false -> 0u64
+    };
+
+    transition d_start <= fields.length {
+        false -> invalid,
+        true -> {
+            transition d_len <= fields.length - d_start {
+                false -> invalid,
+                true -> {
+                    let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
+                    transition ordinal < direct_live {
+                        true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
+                        false -> {
+                            transition !has_selected_case {
+                                true -> invalid,
+                                false -> {
+                                    let c_start: u64 = decl.cases_start;
+                                    let c_len: u64 = decl.cases_len;
+                                    transition c_start <= cases.length {
+                                        false -> invalid,
+                                        true -> {
+                                            transition c_len <= cases.length - c_start {
+                                                false -> invalid,
+                                                true ->
+                                                    case_target_in_range(
+                                                        cases,
+                                                        c_start,
+                                                        c_start + c_len,
+                                                        fields,
+                                                        selected_case,
+                                                        ordinal - direct_live,
+                                                        expected_field_id
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
