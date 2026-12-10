@@ -991,14 +991,23 @@ machine OmegaScalarCompiler::prove_subword_sum_fits(
     machine check_right() {
         transition self.prove_bound(source, state_index, before, right, 0, ceiling, guard, truth) {
             1 -> search(0, ceiling)
-            _ -> return 0
+            _ -> check_midpoint(self.midpoint_upper_operand(source, state_index, before, left, right, guard, truth, 0, 0))
         }
     }
     machine search(low: i32, high: i32) {
         transition low < high {
             true -> probe(low, high, low + ((high - low) / 2))
-            _ -> return self.prove_bound(source, state_index, before, left, 0, ceiling - high, guard, truth)
+            _ -> check_left(high)
         }
+    }
+    machine check_left(high: i32) {
+        transition self.prove_bound(source, state_index, before, left, 0, ceiling - high, guard, truth) {
+            1 -> return 1
+            _ -> check_midpoint(self.midpoint_upper_operand(source, state_index, before, left, right, guard, truth, 0, 0))
+        }
+    }
+    machine check_midpoint(hi: i32) {
+        return (hi >= 0) && (self.prove_bound(source, state_index, before, hi, 0, ceiling, guard, truth) == 1);
     }
     machine probe(low: i32, high: i32, mid: i32) {
         transition self.prove_bound(source, state_index, before, right, 0, mid, guard, truth) {

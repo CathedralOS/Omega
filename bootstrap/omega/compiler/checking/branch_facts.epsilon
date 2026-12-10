@@ -475,7 +475,9 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
 }
 
 // Walk backward from before to the start of the active arm of test, refusing
-// any intervening write, overlapping call effect, or inner branch control.
+// any intervening write, overlapping call effect, or unsupported control transfer.
+// Stepping across an inner statement match checks assignments and call effects
+// from all of its arms conservatively.
 machine OmegaScalarCompiler::preserve_statement_arm_place(
     @mutable self, state: i32, first_statement: i32, test: i32, test_offset: i32,
     truth: i32, before: i32, root: i32, offset: i32
@@ -496,6 +498,11 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     machine statement(cursor: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::MatchOtherwise -> otherwise(cursor, row)
+            OmegaStatementKind::MatchTest -> step(cursor - 1)
+            OmegaStatementKind::MatchEnd -> step(cursor - 1)
+            OmegaStatementKind::ArmJoin -> step(cursor - 1)
+            OmegaStatementKind::ArmResult -> step(cursor - 1)
+            OmegaStatementKind::JoinedResult -> step(cursor - 1)
             OmegaStatementKind::LocalData -> step(cursor - 1)
             OmegaStatementKind::Call -> step(cursor - 1)
             OmegaStatementKind::Discard -> step(cursor - 1)
@@ -507,6 +514,12 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     machine otherwise(cursor: i32, row: OmegaStatementSyntax) {
         transition (truth == 0) && (row.item_index == test) {
             true -> return self.call_effects.preserves_since(state, cursor + 1, before, root, offset)
+            _ -> inner_otherwise(cursor, row)
+        }
+    }
+    machine inner_otherwise(cursor: i32, row: OmegaStatementSyntax) {
+        transition row.item_index > test {
+            true -> step(cursor - 1)
             _ -> return 0
         }
     }
@@ -521,7 +534,7 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
 }
 
 // An immutable by-value integer retains a learned bound across enclosing
-// statement matches. A mutable or borrowed place retains the active arm's
+// statement matches. A mutable or borrowed place retains an enclosing arm's
 // bound only while no intervening write or call overlaps it.
 machine OmegaScalarCompiler::statement_arm_goal(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, kind: i32,
@@ -558,10 +571,7 @@ machine OmegaScalarCompiler::statement_arm_walk(
         }
     }
     machine outer(test: i32) {
-        transition immutable == 1 {
-            true -> next(self.enclosing_match_edges[test])
-            _ -> return 0
-        }
+        transition true { true -> next(self.enclosing_match_edges[test]) }
     }
 }
 

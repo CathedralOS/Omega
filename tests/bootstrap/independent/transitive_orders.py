@@ -4782,6 +4782,231 @@ machine main() -> u8 terminates? { mutable p: Pool; mutable s: [u32; 1]; let _: 
     )
 
 
+def nested_match_arm_and_unsigned_midpoint_cases():
+    pos_src = rb"""
+data SetBuf {
+    len: u64;
+    spilled: bool;
+    items: [u64; 256];
+    buckets: [u32; 64];
+}
+
+machine spill_only(s: @mutable SetBuf) {
+    s.buckets[0] = 1u32;
+    s.spilled = true;
+}
+
+machine insert_nested(s: @mutable SetBuf, val: u64) -> bool {
+    match s.len >= 256u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled {
+                true -> spill_only(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            match s.spilled {
+                true -> {
+                    s.items[idx] = val;
+                    s.len = idx + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine bsearch_u64(arr: @[u64; 256], target: u64, lo: u64, hi: u64) -> bool
+    requires lo <= hi && hi <= 256u64
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = arr[mid];
+            match v == target {
+                true -> true,
+                _ -> match v < target {
+                    true -> bsearch_u64(arr, target, mid + 1u64, hi),
+                    _ -> bsearch_u64(arr, target, lo, mid)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bsearch_u32_shr(arr: @[u64; 256], target: u64, lo: u32, hi: u32) -> bool
+    requires lo <= hi && hi <= 256u32
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u32 = lo + ((hi - lo) >> 1u32);
+            let v: u64 = arr[mid as u64];
+            match v == target {
+                true -> true,
+                _ -> match v < target {
+                    true -> bsearch_u32_shr(arr, target, mid + 1u32, hi),
+                    _ -> bsearch_u32_shr(arr, target, lo, mid)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine unbounded_mid_step(lo: u64, hi: u64) -> u64
+    requires lo < hi
+{
+    let mid: u64 = lo + ((hi - lo) / 2u64);
+    hi - (mid + 1u64)
+}
+
+machine mid_u32_incl(lo: u32, hi: u32) -> u32
+    requires lo <= hi
+{
+    lo + ((hi - lo) / 2u32)
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable sb: SetBuf;
+    sb.len = 0u64;
+    sb.spilled = false;
+    let ok1: bool = insert_nested(@mutable sb, 10u64);
+    let ok2: bool = insert_nested(@mutable sb, 20u64);
+    let ok3: bool = insert_nested(@mutable sb, 30u64);
+    let f1: bool = bsearch_u64(@sb.items, 20u64, 0u64, 3u64);
+    let f2: bool = !bsearch_u64(@sb.items, 25u64, 0u64, 3u64);
+    let f3: bool = bsearch_u32_shr(@sb.items, 30u64, 0u32, 3u32);
+    let rem: u64 = unbounded_mid_step(10u64, 20u64);
+    let m32: u32 = mid_u32_incl(100u32, 200u32);
+    match ok1 && ok2 && ok3 && sb.len == 3u64 && f1 && f2 && f3 && rem == 4u64 && m32 == 150u32 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_nested_assign = rb"""
+data SetBuf { len: u64; spilled: bool; items: [u64; 256]; }
+machine bad(s: @mutable SetBuf, val: u64) -> bool {
+    match s.len >= 256u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled {
+                true -> { s.len = 256u64; },
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            s.items[idx] = val;
+            true
+        }
+    }
+}
+machine main() -> u8 { mutable s: SetBuf; let _: bool = bad(@mutable s, 1u64); 0 }
+"""
+
+    neg_nested_call_clobber = rb"""
+data SetBuf { len: u64; spilled: bool; items: [u64; 256]; }
+machine clobber(s: @mutable SetBuf) { s.len = 256u64; }
+machine bad(s: @mutable SetBuf, val: u64) -> bool {
+    match s.len >= 256u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled {
+                true -> clobber(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            s.items[idx] = val;
+            true
+        }
+    }
+}
+machine main() -> u8 { mutable s: SetBuf; let _: bool = bad(@mutable s, 1u64); 0 }
+"""
+
+    neg_mid_div_one = rb"""
+machine bad(arr: @[u64; 256], lo: u64, hi: u64) -> u64
+    requires lo < hi && hi <= 256u64
+{
+    let mid: u64 = lo + ((hi - lo) / 1u64);
+    arr[mid]
+}
+machine main() -> u8 { mutable a: [u64; 256]; let _: u64 = bad(@a, 0u64, 256u64); 0 }
+"""
+
+    neg_mid_shr_zero = rb"""
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(lo: u64, hi: u64) -> u64
+    requires lo < hi && hi <= 256u64
+{
+    let mid: u64 = lo + ((hi - lo) >> 0u64);
+    need_le(mid + 1u64, hi)
+}
+machine main() -> u8 { let _: u64 = bad(0u64, 10u64); 0 }
+"""
+
+    neg_mid_inclusive_oob = rb"""
+machine bad(arr: @[u64; 256], lo: u64, hi: u64) -> u64
+    requires lo <= hi && hi <= 256u64
+{
+    let mid: u64 = lo + ((hi - lo) / 2u64);
+    arr[mid]
+}
+machine main() -> u8 { mutable a: [u64; 256]; let _: u64 = bad(@a, 256u64, 256u64); 0 }
+"""
+
+    neg_mid_wrong_base = rb"""
+machine bad(lo: u64, hi: u64, other: u64) -> u64
+    requires other <= hi && lo <= hi
+{
+    lo + ((hi - other) / 2u64)
+}
+machine main() -> u8 { let _: u64 = bad(1u64, 2u64, 0u64); 0 }
+"""
+
+    neg_mid_mutated_hi = rb"""
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(lo: u64) -> u64
+    requires lo < 10u64
+{
+    mutable hi: u64 = 10u64;
+    let mid: u64 = lo + ((hi - lo) / 2u64);
+    hi = 0u64;
+    need_le(mid + 1u64, hi)
+}
+machine main() -> u8 { let _: u64 = bad(0u64); 0 }
+"""
+
+    return (
+        [
+            ("nested-match-arm-and-unsigned-midpoint",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("nested-match-inner-arm-mutates-field-refused",
+             encode([("app", 0)], [], [(0, neg_nested_assign)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nested-match-inner-call-clobbers-field-refused",
+             encode([("app", 0)], [], [(0, neg_nested_call_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-divisor-one-index-oob-refused",
+             encode([("app", 0)], [], [(0, neg_mid_div_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-shift-zero-step-oob-refused",
+             encode([("app", 0)], [], [(0, neg_mid_shr_zero)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-inclusive-lo-hi-index-oob-refused",
+             encode([("app", 0)], [], [(0, neg_mid_inclusive_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-wrong-subtrahend-refused",
+             encode([("app", 0)], [], [(0, neg_mid_wrong_base)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-mutated-hi-after-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_mid_mutated_hi)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -4914,4 +5139,7 @@ if __name__ == "__main__":
     ef_pos, ef_neg = effectful_stable_guard_entry_ceiling_and_field_sum_cases()
     programs.extend(ef_pos)
     refusals.extend(ef_neg)
+    nm_mid_pos, nm_mid_neg = nested_match_arm_and_unsigned_midpoint_cases()
+    programs.extend(nm_mid_pos)
+    refusals.extend(nm_mid_neg)
     run_cases(__doc__, programs, refusals)

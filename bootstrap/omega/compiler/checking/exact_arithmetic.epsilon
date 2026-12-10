@@ -517,9 +517,16 @@ machine OmegaScalarCompiler::wide_sum_fits(@mutable self, source: @[u8], state: 
         transition retry { 1 -> exact(right, left, 0) _ -> exact_upper() }
     }
     machine exact_upper() {
-        return omega_word_upper_fits(omega_u64_add_upper(
+        transition omega_word_upper_fits(omega_u64_add_upper(
             self.expr_u64_upper(source, state, before, left, guard, truth, 16),
-            self.expr_u64_upper(source, state, before, right, guard, truth, 16)), width);
+            self.expr_u64_upper(source, state, before, right, guard, truth, 16)), width) {
+            1 -> return 1
+            _ -> midpoint_fits(self.midpoint_upper_operand(source, state, before, left, right, guard, truth, 0, 0))
+        }
+    }
+    machine midpoint_fits(hi: i32) {
+        return (hi >= 0) && (omega_unsigned_width(self.cell_types[49152 + hi]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + hi]) <= width);
     }
 }
 
@@ -1081,9 +1088,9 @@ machine OmegaScalarCompiler::expr_u64_upper(
     }
     machine binary(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return omega_word_upper_min(carrier, omega_u64_add_upper(
+            OmegaBinaryOperatorKind::Add -> add_upper(carrier, row, omega_word_upper_min(carrier, omega_u64_add_upper(
                 self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
-                self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
+                self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1))))
             OmegaBinaryOperatorKind::Multiply -> return omega_word_upper_min(carrier, omega_u64_mul_upper(
                 self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
                 self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
@@ -1102,6 +1109,22 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaBinaryOperatorKind::Divide -> divide(carrier, row)
             OmegaBinaryOperatorKind::Modulo -> modulo(carrier, row)
             _ -> return carrier
+        }
+    }
+    machine add_upper(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax, best: OmegaWordUpper) {
+        let hi_strict: i32 = self.midpoint_upper_operand(source, state_index, before, row.left, row.right, guard, truth, 1, 0);
+        transition hi_strict >= 0 {
+            true -> return omega_word_upper_min(best, omega_u64_sub_small(
+                self.expr_u64_upper(source, state_index, before, hi_strict, guard, truth, depth - 1), 1))
+            _ -> add_upper_incl(row, best,
+                self.midpoint_upper_operand(source, state_index, before, row.left, row.right, guard, truth, 0, 0))
+        }
+    }
+    machine add_upper_incl(row: OmegaBinaryExpressionSyntax, best: OmegaWordUpper, hi_incl: i32) {
+        transition hi_incl >= 0 {
+            true -> return omega_word_upper_min(best,
+                self.expr_u64_upper(source, state_index, before, hi_incl, guard, truth, depth - 1))
+            _ -> return best
         }
     }
     machine subtract(carrier: OmegaWordUpper, row: OmegaBinaryExpressionSyntax) {
@@ -1236,5 +1259,69 @@ machine omega_u64_sub_wide(value: OmegaWordUpper, sub_low: i32, sub_high: i32) -
         let d3: i32 = ((high >> 16) & 65535) - ((sub_high >> 16) & 65535) - b2;
         let r3: i32 = d3 & 65535;
         return OmegaWordUpper::AtMost((r1 << 16) | r0, (r3 << 16) | r2);
+    }
+}
+
+// For unsigned `lo + ((hi - lo) / d)` (or `>> k`), when `lo <= hi` and `d >= 1`
+// the sum stays in `[lo, hi]` with no overflow. When `lo < hi` and `d >= 2`
+// (or `k >= 1`), `floor((hi - lo) / d) <= hi - lo - 1`, so the sum is strictly
+// below `hi`. Returns the upper endpoint expression `hi`, or -1 if unproved.
+machine OmegaScalarCompiler::midpoint_upper_operand(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32,
+    strict_needed: i32, require_stable: i32
+) -> i32 {
+    transition true { true -> check(left, right, 1) }
+    machine check(a: i32, b: i32, retry: i32) {
+        let q: i32 = self.immutable_value_source(b);
+        transition self.value_kinds[q] {
+            OmegaCheckedValueKind::WordOperation -> op_width(a, b, q, retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine op_width(a: i32, b: i32, q: i32, retry: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + q]) > 0 {
+            true -> op_kind(a, b, q, self.parser.binary_expressions[self.parser.expressions[q].payload0], retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine op_kind(a: i32, b: i32, q: i32, qrow: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition qrow.operator {
+            OmegaBinaryOperatorKind::Divide -> check_div(a, b, q, qrow, self.interval_literal(qrow.right), retry)
+            OmegaBinaryOperatorKind::ShiftRight -> check_shr(a, b, q, qrow, self.interval_literal(qrow.right), retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine check_div(a: i32, b: i32, q: i32, qrow: OmegaBinaryExpressionSyntax, divisor: i32, retry: i32) {
+        transition ((strict_needed == 1) && (divisor >= 2)) || ((strict_needed == 0) && (divisor >= 1)) {
+            true -> check_diff(a, b, q, qrow, self.immutable_value_source(qrow.left), retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine check_shr(a: i32, b: i32, q: i32, qrow: OmegaBinaryExpressionSyntax, shift: i32, retry: i32) {
+        transition ((strict_needed == 1) && (shift >= 1)) || ((strict_needed == 0) && (shift >= 0)) {
+            true -> check_diff(a, b, q, qrow, self.immutable_value_source(qrow.left), retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine check_diff(a: i32, b: i32, q: i32, qrow: OmegaBinaryExpressionSyntax, diff: i32, retry: i32) {
+        transition self.value_kinds[diff] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(a, (require_stable == 1) || (q != b) || (diff != qrow.left),
+                self.parser.binary_expressions[self.value_payloads[diff]], retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine check_sub(a: i32, need_stable: i32, srow: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition ((need_stable == 0) ||
+            (((self.immutable_integer_place(state, srow.left) == 1) || (self.interval_literal(srow.left) >= 0)) &&
+             ((self.immutable_integer_place(state, srow.right) == 1) || (self.interval_literal(srow.right) >= 0)))) &&
+            (self.same_unsigned_value(a, srow.right) == 1) &&
+            (self.prove_actual_scalar_order(source, state, before, srow.right, srow.left, guard, truth, strict_needed) == 1) {
+            true -> return srow.left
+            _ -> swapped(retry)
+        }
+    }
+    machine swapped(retry: i32) {
+        transition retry { 1 -> check(right, left, 0) _ -> return -1 }
     }
 }
