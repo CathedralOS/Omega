@@ -4,6 +4,7 @@ use relative_branches.omg as rb;
 use jump_threading.omg as jt;
 use branch_patching.omg as bp;
 use ordinary_order.omg as oo;
+use text_placement.omg as tplace;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -486,4 +487,88 @@ public machine test_branch_patching_widening_and_order()
     require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
     // Single-entry policy rejects multi-block function.
     require_true(!|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, true, @mutable order_out[..]));
+}
+
+public machine test_text_placement_dense_calls_trampolines_and_fields()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Dense function offset placement + alignment & duplicate detection.
+    let ids: [u32; 3] = [0u32, 2u32, 1u32];
+    let sizes: [u64; 3] = [16u64, 12u64, 8u64];
+    mutable out_offs: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable by_id: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r_a64: |tplace|::PlaceOffsetsResult = |tplace|::place_function_offsets_dense(
+        |tp|::ARCH_AARCH64,
+        @ids[..],
+        @sizes[..],
+        @mutable out_offs[..],
+        @mutable by_id[..]
+    );
+    require_true(r_a64.status == |tplace|::TP_OK && r_a64.total_bytes == 36u64 && r_a64.section_alignment == 4u64);
+    require_true(out_offs[0u64] == 0u64 && out_offs[1u64] == 16u64 && out_offs[2u64] == 28u64 && by_id[2u64] == 16u64 && by_id[1u64] == 28u64);
+
+    // Unaligned AArch64 span rejects; duplicate machine ID rejects.
+    let bad_sizes: [u64; 3] = [16u64, 10u64, 8u64];
+    require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_AARCH64, @ids[..], @bad_sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_MISALIGNED);
+    let dup_ids: [u32; 3] = [0u32, 2u32, 2u32];
+    require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_X86_64, @dup_ids[..], @sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_DUPLICATE_FUNCTION);
+
+    // 2. Acyclic multi-hop trampoline chain vs cycle detection.
+    let tramps: [|tplace|::TrampolinePair; 3] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 5u32 },
+        |tplace|::TrampolinePair { from_machine: 3u32, to_machine: 4u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@tramps[..], 1u32) == 5u32);
+    require_true(|tplace|::resolve_trampoline_chain(@tramps[..], 9u32) == 9u32);
+    let cyc: [|tplace|::TrampolinePair; 2] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 1u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@cyc[..], 1u32) == 1u32);
+
+    // 3. Patch internal calls on x86-64 (CALL rel32 forward + backward) and AArch64 (BL imm26 forward + backward).
+    mutable x64_buf: [u8; 8] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0u8];
+    let px_fwd: |tplace|::PatchCallResult = |tplace|::patch_internal_machine_call(
+        |tp|::ARCH_X86_64,
+        |tplace|::CALL_KIND_X86_CALL32,
+        @mutable x64_buf[..],
+        1u64,
+        100u64,
+        146u64
+    );
+    // ref = 100 + 1 + 5 = 106, disp = 146 - 106 = 40
+    require_true(px_fwd.status == |tplace|::TP_OK && px_fwd.displacement == 40i32 && x64_buf[2u64] == 40u8);
+    // Re-patching non-zero field rejects!
+    require_true(|tplace|::patch_internal_machine_call(|tp|::ARCH_X86_64, |tplace|::CALL_KIND_X86_CALL32, @mutable x64_buf[..], 1u64, 100u64, 146u64).status == |tplace|::TP_ERR_SOURCE_SHAPE);
+
+    mutable a64_buf: [u8; 4] = [0u8, 0u8, 0u8, 0x94u8];
+    let pa_back: |tplace|::PatchCallResult = |tplace|::patch_internal_machine_call(
+        |tp|::ARCH_AARCH64,
+        |tplace|::CALL_KIND_AARCH64_BL26,
+        @mutable a64_buf[..],
+        0u64,
+        32u64,
+        16u64
+    );
+    require_true(pa_back.status == |tplace|::TP_OK && pa_back.displacement == -16i32 && a64_buf[0u64] == 0xfcu8 && a64_buf[3u64] == 0x97u8);
+
+    // 4. Address-field placeholder check + unchanged-bytes envelope + requirements classifier.
+    let x64_addr_insn: [u8; 7] = [0x48u8, 0x8du8, 0x05u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|tplace|::check_address_fields(@x64_addr_insn[..], 0u64, 7u64, |tplace|::ADDR_FIELD_X86_REL32, 3u64, 0u64) == |tplace|::TP_OK);
+    let a64_addr_insn: [u8; 8] = [0u8, 0u8, 0u8, 0x90u8, 0u8, 0u8, 0u8, 0x91u8];
+    require_true(|tplace|::check_address_fields(@a64_addr_insn[..], 0u64, 8u64, |tplace|::ADDR_FIELD_AARCH64_PAGE, 0u64, 4u64) == |tplace|::TP_OK);
+
+    let orig_b: [u8; 8] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0u8];
+    let p_starts: [u64; 1] = [2u64];
+    let p_ends: [u64; 1] = [6u64];
+    require_true(|tplace|::validate_unchanged_bytes(@orig_b[..], @x64_buf[..], @p_starts[..], @p_ends[..]) == |tplace|::TP_OK);
+    x64_buf[0u64] = 0x91u8;
+    require_true(|tplace|::validate_unchanged_bytes(@orig_b[..], @x64_buf[..], @p_starts[..], @p_ends[..]) == |tplace|::TP_ERR_ARTIFACT_MISMATCH);
+
+    require_true(|tplace|::classify_relocation_requirements(false, false, false) == |tplace|::REQ_PROVEN_NONE);
+    require_true(|tplace|::classify_relocation_requirements(true, false, false) == |tplace|::REQ_FOREIGN_IMPORTS);
+    require_true(|tplace|::classify_relocation_requirements(true, true, false) == |tplace|::REQ_OBJECT_SYMBOLS);
 }

@@ -34,8 +34,80 @@ use machine_code::{
 use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId};
-use std::collections::{BTreeMap, BTreeSet};
 use target::Architecture;
+
+/// Dense O(1) offset table for `MachineId` (falling back to a sorted `Vec`
+/// only for huge sparse synthetic IDs >= 65_536), eliminating `BTreeMap` and
+/// `BTreeSet` allocations plus O(F^2) linear scans in `place` and `validate`.
+struct MachineOffsetTable {
+    dense: Vec<u64>,
+    sparse: Vec<(MachineId, u64)>,
+}
+
+impl MachineOffsetTable {
+    const MAX_DENSE_SLOTS: usize = 65_536;
+    const UNSET: u64 = u64::MAX;
+
+    fn for_machines(machines: impl Iterator<Item = MachineId> + Clone) -> Self {
+        let mut count = 0usize;
+        let mut max_id = 0usize;
+        for machine in machines {
+            count += 1;
+            let raw = machine.get() as usize;
+            if raw > max_id {
+                max_id = raw;
+            }
+        }
+        if count > 0 && max_id < Self::MAX_DENSE_SLOTS {
+            Self {
+                dense: vec![Self::UNSET; max_id + 1],
+                sparse: Vec::new(),
+            }
+        } else {
+            Self {
+                dense: Vec::new(),
+                sparse: Vec::with_capacity(count),
+            }
+        }
+    }
+
+    fn insert(&mut self, machine: MachineId, offset: u64) -> bool {
+        let raw = machine.get() as usize;
+        if offset != Self::UNSET && raw < self.dense.len() {
+            if self.dense[raw] != Self::UNSET {
+                return false;
+            }
+            self.dense[raw] = offset;
+            return true;
+        }
+        match self.sparse.binary_search_by_key(&machine, |&(id, _)| id) {
+            Ok(_) => false,
+            Err(slot) => {
+                self.sparse.insert(slot, (machine, offset));
+                true
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, machine: MachineId) -> Option<u64> {
+        let raw = machine.get() as usize;
+        if let Some(&offset) = self.dense.get(raw)
+            && offset != Self::UNSET
+        {
+            return Some(offset);
+        }
+        self.sparse
+            .binary_search_by_key(&machine, |&(id, _)| id)
+            .ok()
+            .map(|idx| self.sparse[idx].1)
+    }
+
+    #[inline]
+    fn contains(&self, machine: MachineId) -> bool {
+        self.get(machine).is_some()
+    }
+}
 
 pub fn validate_optimized_fixed_frame_text_section<Contracts>(
     staged: &PlacedFunctionText<Contracts>,

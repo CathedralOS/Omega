@@ -49,7 +49,7 @@ fn foreign_call_replay_keeps_the_callback_placement() {
                 invocation_site: site,
                 offset: 0,
                 bytes: &bytes,
-                fixup: fixup.clone(),
+                fixup: &fixup,
             },
             Architecture::X86_64,
             section_offset,

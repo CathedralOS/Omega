@@ -1,0 +1,538 @@
+// Relocation-free dense text-section placement, internal call displacement
+// patching, trampoline chain resolution, address-field checking, and unchanged
+// byte verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/text_placement/{text_placement.rs,place.rs,validate.rs}` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const TP_OK: u8 = 0u8;
+public const TP_ERR_UNSUPPORTED_ARCH: u8 = 1u8;
+public const TP_ERR_DUPLICATE_FUNCTION: u8 = 2u8;
+public const TP_ERR_MISALIGNED: u8 = 3u8;
+public const TP_ERR_OVERFLOW: u8 = 4u8;
+public const TP_ERR_SOURCE_SHAPE: u8 = 5u8;
+public const TP_ERR_OUT_OF_RANGE: u8 = 6u8;
+public const TP_ERR_ARTIFACT_MISMATCH: u8 = 7u8;
+public const TP_ERR_CAPACITY: u8 = 8u8;
+
+public const CALL_KIND_X86_CALL32: u8 = 1u8;
+public const CALL_KIND_X86_JMP32: u8 = 2u8;
+public const CALL_KIND_AARCH64_BL26: u8 = 3u8;
+public const CALL_KIND_AARCH64_B26: u8 = 4u8;
+
+public const ADDR_FIELD_X86_REL32: u8 = 1u8;
+public const ADDR_FIELD_AARCH64_PAGE: u8 = 2u8;
+
+public const REQ_PROVEN_NONE: u8 = 0u8;
+public const REQ_FOREIGN_IMPORTS: u8 = 1u8;
+public const REQ_OBJECT_SYMBOLS: u8 = 2u8;
+
+public const OFFSET_UNSET: u64 = 18446744073709551615u64;
+
+public data PlaceOffsetsResult [copy] {
+    status: u8;
+    total_bytes: u64;
+    section_alignment: u64;
+}
+
+public data PatchCallResult [copy] {
+    status: u8;
+    displacement: i32;
+}
+
+public data TrampolinePair [copy] {
+    from_machine: u32;
+    to_machine: u32;
+}
+
+public machine text_section_alignment(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true -> 1u64,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> 4u64,
+                false -> 0u64
+            }
+    }
+}
+
+public machine classify_relocation_requirements(
+    has_foreign: bool,
+    has_fixed_activation: bool,
+    has_image_addresses: bool
+) -> u8
+    reaches none
+{
+    match has_image_addresses || has_fixed_activation {
+        true -> REQ_OBJECT_SYMBOLS,
+        false ->
+            match has_foreign {
+                true -> REQ_FOREIGN_IMPORTS,
+                false -> REQ_PROVEN_NONE
+            }
+    }
+}
+
+// Places functions densely in validated order using an O(1) dense
+// `offset_by_machine` table (replacing `BTreeMap` + redundant `BTreeSet`),
+// enforcing per-architecture alignment and rejecting duplicate machine IDs.
+public machine place_function_offsets_dense(
+    arch: u8,
+    machine_ids: @[u32],
+    byte_counts: @[u64],
+    out_offsets: @mutable [u64],
+    offset_by_machine: @mutable [u64]
+) -> PlaceOffsetsResult
+    reaches none
+{
+    let align: u64 = text_section_alignment(arch);
+    match align == 0u64 {
+        true -> PlaceOffsetsResult {
+                status: TP_ERR_UNSUPPORTED_ARCH,
+                total_bytes: 0u64,
+                section_alignment: 0u64
+            },
+        false ->
+            match machine_ids.length == byte_counts.length && out_offsets.length >= machine_ids.length {
+                false -> PlaceOffsetsResult {
+                        status: TP_ERR_CAPACITY,
+                        total_bytes: 0u64,
+                        section_alignment: align
+                    },
+                true -> {
+                    let _z: u64 = clear_offsets(offset_by_machine, 0u64);
+                    place_loop(align, machine_ids, byte_counts, out_offsets, offset_by_machine, 0u64, 0u64)
+                }
+            }
+    }
+
+    machine clear_offsets(
+        buf: @mutable [u64],
+        idx: u64
+    ) -> u64
+        requires idx <= buf.length
+        reaches none
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> idx,
+            true -> {
+                buf[idx] = OFFSET_UNSET;
+                clear_offsets(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine place_loop(
+        align: u64,
+        ids: @[u32],
+        lens: @[u64],
+        out: @mutable [u64],
+        by_id: @mutable [u64],
+        idx: u64,
+        next_off: u64
+    ) -> PlaceOffsetsResult
+        requires align > 0u64 && ids.length == lens.length && out.length >= ids.length && idx <= ids.length
+        reaches none
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> PlaceOffsetsResult {
+                    status: TP_OK,
+                    total_bytes: next_off,
+                    section_alignment: align
+                },
+            true -> {
+                let mid: u64 = ids[idx] as u64;
+                let sz: u64 = lens[idx];
+                match mid < by_id.length {
+                    false -> PlaceOffsetsResult {
+                            status: TP_ERR_CAPACITY,
+                            total_bytes: 0u64,
+                            section_alignment: align
+                        },
+                    true ->
+                        match by_id[mid] != OFFSET_UNSET {
+                            true -> PlaceOffsetsResult {
+                                    status: TP_ERR_DUPLICATE_FUNCTION,
+                                    total_bytes: 0u64,
+                                    section_alignment: align
+                                },
+                            false ->
+                                match next_off % align != 0u64 || sz % align != 0u64 {
+                                    true -> PlaceOffsetsResult {
+                                            status: TP_ERR_MISALIGNED,
+                                            total_bytes: 0u64,
+                                            section_alignment: align
+                                        },
+                                    false -> {
+                                        let sum: |cb|::OptU64 = checked_add_u64(next_off, sz);
+                                        match !sum.some || sum.value == OFFSET_UNSET {
+                                            true -> PlaceOffsetsResult {
+                                                    status: TP_ERR_OVERFLOW,
+                                                    total_bytes: 0u64,
+                                                    section_alignment: align
+                                                },
+                                            false -> {
+                                                by_id[mid] = next_off;
+                                                out[idx] = next_off;
+                                                place_loop(align, ids, lens, out, by_id, idx + 1u64, sum.value)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine checked_add_u64(
+        a: u64,
+        b: u64
+    ) -> |cb|::OptU64
+        reaches none
+    {
+        match a <= 18446744073709551615u64 - b {
+            true -> |cb|::OptU64 { some: true, value: a + b },
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+// Chases a direct tail-call trampoline chain up to `trampolines.length` hops,
+// returning `start_machine` unchanged if a cycle is detected.
+public machine resolve_trampoline_chain(
+    trampolines: @[TrampolinePair],
+    start_machine: u32
+) -> u32
+    reaches none
+{
+    step(trampolines, start_machine, start_machine, 0u64)
+
+    machine find_next(
+        pairs: @[TrampolinePair],
+        cur: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= pairs.length
+        ensures result <= pairs.length
+        reaches none
+        terminates by pairs.length - idx
+    {
+        transition idx < pairs.length {
+            false -> pairs.length,
+            true ->
+                match pairs[idx].from_machine == cur {
+                    true -> idx,
+                    false -> find_next(pairs, cur, idx + 1u64)
+                }
+        }
+    }
+
+    machine step(
+        pairs: @[TrampolinePair],
+        start: u32,
+        cur: u32,
+        hops: u64
+    ) -> u32
+        requires hops <= pairs.length
+        reaches none
+        terminates by pairs.length - hops
+    {
+        let found: u64 = find_next(pairs, cur, 0u64);
+        transition found < pairs.length && hops < pairs.length {
+            false -> cur,
+            true -> {
+                let nxt: u32 = pairs[found].to_machine;
+                match nxt == start {
+                    true -> start,
+                    false -> step(pairs, start, nxt, hops + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Validates the canonical unresolved placeholder for an internal machine call
+// or tail-jump and patches its displacement in place (`place.rs::resolve`).
+public machine patch_internal_machine_call(
+    arch: u8,
+    kind: u8,
+    fn_bytes: @mutable [u8],
+    instr_off: u64,
+    fn_sec_off: u64,
+    callee_sec_off: u64
+) -> PatchCallResult
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 && (kind == CALL_KIND_X86_CALL32 || kind == CALL_KIND_X86_JMP32) {
+        true -> patch_x64_call(kind, fn_bytes, instr_off, fn_sec_off, callee_sec_off),
+        false ->
+            match arch == |tp|::ARCH_AARCH64 && (kind == CALL_KIND_AARCH64_BL26 || kind == CALL_KIND_AARCH64_B26) {
+                true -> patch_a64_call(kind, fn_bytes, instr_off, fn_sec_off, callee_sec_off),
+                false -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 }
+            }
+    }
+
+    machine patch_x64_call(
+        k: u8,
+        buf: @mutable [u8],
+        off: u64,
+        sec_off: u64,
+        callee_off: u64
+    ) -> PatchCallResult
+        reaches none
+    {
+        let expected_op: u8 = match k == CALL_KIND_X86_CALL32 {
+            true -> 0xe8u8,
+            false -> 0xe9u8
+        };
+        match buf.length >= 5u64 && off <= buf.length - 5u64 && off <= 18446744073709551610u64 {
+            false -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
+            true ->
+                match buf[off] != expected_op || buf[off + 1u64] != 0u8 || buf[off + 2u64] != 0u8 || buf[off + 3u64] != 0u8 || buf[off + 4u64] != 0u8 {
+                    true -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
+                    false -> {
+                        let ref_local: u64 = off + 5u64;
+                        match sec_off <= 18446744073709551615u64 - ref_local {
+                            false -> PatchCallResult { status: TP_ERR_OVERFLOW, displacement: 0i32 },
+                            true -> {
+                                let ref_sec: u64 = sec_off + ref_local;
+                                match callee_off >= ref_sec {
+                                    true -> {
+                                        let diff: u64 = callee_off - ref_sec;
+                                        match diff > 2147483647u64 {
+                                            true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
+                                            false -> {
+                                                let raw: u32 = diff as u32;
+                                                let b: [u8; 4] = |cb|::u32_to_le_bytes(raw);
+                                                buf[off + 1u64] = b[0];
+                                                buf[off + 2u64] = b[1];
+                                                buf[off + 3u64] = b[2];
+                                                buf[off + 4u64] = b[3];
+                                                PatchCallResult { status: TP_OK, displacement: diff as i32 }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let back: u64 = ref_sec - callee_off;
+                                        match back == 0u64 || back > 2147483648u64 {
+                                            true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
+                                            false -> {
+                                                let raw: u32 = (4294967296u64 - back) as u32;
+                                                let b: [u8; 4] = |cb|::u32_to_le_bytes(raw);
+                                                buf[off + 1u64] = b[0];
+                                                buf[off + 2u64] = b[1];
+                                                buf[off + 3u64] = b[2];
+                                                buf[off + 4u64] = b[3];
+                                                let disp_i32: i32 = match back == 2147483648u64 {
+                                                    true -> -2147483648i32,
+                                                    false -> -(back as i32)
+                                                };
+                                                PatchCallResult { status: TP_OK, displacement: disp_i32 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine patch_a64_call(
+        k: u8,
+        buf: @mutable [u8],
+        off: u64,
+        sec_off: u64,
+        callee_off: u64
+    ) -> PatchCallResult
+        reaches none
+    {
+        let op_word: u32 = match k == CALL_KIND_AARCH64_BL26 {
+            true -> 0x94000000u32,
+            false -> 0x14000000u32
+        };
+        match buf.length >= 4u64 && off <= buf.length - 4u64 && sec_off <= 18446744073709551615u64 - off {
+            false -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
+            true -> {
+                let word: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
+                match word != op_word {
+                    true -> PatchCallResult { status: TP_ERR_SOURCE_SHAPE, displacement: 0i32 },
+                    false -> {
+                        let call_sec: u64 = sec_off + off;
+                        match callee_off >= call_sec {
+                            true -> {
+                                let diff: u64 = callee_off - call_sec;
+                                let w_fwd: u64 = diff >> 2u64;
+                                match diff % 4u64 != 0u64 || diff >= 134217728u64 || w_fwd >= 33554432u64 {
+                                    true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
+                                    false -> {
+                                        let imm: u32 = w_fwd as u32;
+                                        let enc: [u8; 4] = |cb|::u32_to_le_bytes(op_word | imm);
+                                        buf[off] = enc[0];
+                                        buf[off + 1u64] = enc[1];
+                                        buf[off + 2u64] = enc[2];
+                                        buf[off + 3u64] = enc[3];
+                                        PatchCallResult { status: TP_OK, displacement: diff as i32 }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let back: u64 = call_sec - callee_off;
+                                let words_back: u64 = back >> 2u64;
+                                match back == 0u64 || back % 4u64 != 0u64 || back > 134217728u64 || words_back == 0u64 || words_back > 33554432u64 {
+                                    true -> PatchCallResult { status: TP_ERR_OUT_OF_RANGE, displacement: 0i32 },
+                                    false -> {
+                                        let imm: u32 = (67108864u64 - words_back) as u32;
+                                        let enc: [u8; 4] = |cb|::u32_to_le_bytes(op_word | imm);
+                                        buf[off] = enc[0];
+                                        buf[off + 1u64] = enc[1];
+                                        buf[off + 2u64] = enc[2];
+                                        buf[off + 3u64] = enc[3];
+                                        PatchCallResult { status: TP_OK, displacement: -(back as i32) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verifies canonical unbound relocation placeholder fields for image-address
+// instructions (`place.rs::check_address_fields`).
+public machine check_address_fields(
+    fn_bytes: @[u8],
+    instr_off: u64,
+    instr_len: u64,
+    field_kind: u8,
+    patch0: u64,
+    patch1: u64
+) -> u8
+    reaches none
+{
+    match instr_len <= fn_bytes.length && instr_off <= fn_bytes.length - instr_len {
+        false -> TP_ERR_SOURCE_SHAPE,
+        true -> {
+            let instr_end: u64 = instr_off + instr_len;
+            match field_kind == ADDR_FIELD_X86_REL32 {
+                true ->
+                    match patch0 >= instr_off && instr_end >= 4u64 && patch0 <= instr_end - 4u64 && fn_bytes.length >= 4u64 && patch0 <= fn_bytes.length - 4u64 {
+                        false -> TP_ERR_SOURCE_SHAPE,
+                        true ->
+                            match fn_bytes[patch0] == 0u8 && fn_bytes[patch0 + 1u64] == 0u8 && fn_bytes[patch0 + 2u64] == 0u8 && fn_bytes[patch0 + 3u64] == 0u8 {
+                                true -> TP_OK,
+                                false -> TP_ERR_SOURCE_SHAPE
+                            }
+                    },
+                false ->
+                    match field_kind == ADDR_FIELD_AARCH64_PAGE {
+                        false -> TP_ERR_SOURCE_SHAPE,
+                        true ->
+                            match patch0 >= instr_off && patch1 >= instr_off && instr_end >= 4u64 && patch0 <= instr_end - 4u64 && patch1 <= instr_end - 4u64
+                                    && fn_bytes.length >= 4u64 && patch0 <= fn_bytes.length - 4u64 && patch1 <= fn_bytes.length - 4u64 {
+                                false -> TP_ERR_SOURCE_SHAPE,
+                                true -> {
+                                    let w0: u32 = |cb|::u32_from_le_bytes(
+                                        fn_bytes[patch0],
+                                        fn_bytes[patch0 + 1u64],
+                                        fn_bytes[patch0 + 2u64],
+                                        fn_bytes[patch0 + 3u64]
+                                    );
+                                    let w1: u32 = |cb|::u32_from_le_bytes(
+                                        fn_bytes[patch1],
+                                        fn_bytes[patch1 + 1u64],
+                                        fn_bytes[patch1 + 2u64],
+                                        fn_bytes[patch1 + 3u64]
+                                    );
+                                    match (w0 & 0x9fffffe0u32) == 0x90000000u32 && (w1 & 0xfffffc00u32) == 0x91000000u32 {
+                                        true -> TP_OK,
+                                        false -> TP_ERR_SOURCE_SHAPE
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Verifies byte-for-byte identity between `source` and `candidate` outside the
+// sorted, non-overlapping patch spans `[patch_starts[i]..patch_ends[i])`
+// (`validate.rs::unchanged_bytes`).
+public machine validate_unchanged_bytes(
+    source: @[u8],
+    candidate: @[u8],
+    patch_starts: @[u64],
+    patch_ends: @[u64]
+) -> u8
+    reaches none
+{
+    match source.length != candidate.length || patch_starts.length != patch_ends.length {
+        true -> TP_ERR_ARTIFACT_MISMATCH,
+        false -> walk(source, candidate, patch_starts, patch_ends, 0u64, 0u64)
+    }
+
+    machine eq_range(
+        a: @[u8],
+        b: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires a.length == b.length && lo <= hi && hi <= a.length
+        reaches none
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            false -> true,
+            true ->
+                match a[lo] == b[lo] {
+                    true -> eq_range(a, b, lo + 1u64, hi),
+                    false -> false
+                }
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        cand: @[u8],
+        starts: @[u64],
+        ends: @[u64],
+        idx: u64,
+        cursor: u64
+    ) -> u8
+        requires src.length == cand.length && starts.length == ends.length && idx <= starts.length && cursor <= src.length
+        reaches none
+        terminates by starts.length - idx
+    {
+        transition idx < starts.length {
+            false ->
+                match eq_range(src, cand, cursor, src.length) {
+                    true -> TP_OK,
+                    false -> TP_ERR_ARTIFACT_MISMATCH
+                },
+            true -> {
+                let s: u64 = starts[idx];
+                let e: u64 = ends[idx];
+                match s >= cursor && s <= src.length && e >= s && e <= src.length {
+                    false -> TP_ERR_ARTIFACT_MISMATCH,
+                    true ->
+                        match eq_range(src, cand, cursor, s) {
+                            false -> TP_ERR_ARTIFACT_MISMATCH,
+                            true -> walk(src, cand, starts, ends, idx + 1u64, e)
+                        }
+                }
+            }
+        }
+    }
+}

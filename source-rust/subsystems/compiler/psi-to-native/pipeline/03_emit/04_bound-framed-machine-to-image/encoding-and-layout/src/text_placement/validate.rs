@@ -25,7 +25,9 @@ pub(super) fn check_placed_section(
     {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    let mut offsets = Vec::with_capacity(fragments.functions.len());
+    let mut offsets = MachineOffsetTable::for_machines(
+        fragments.functions.iter().map(|function| function.machine),
+    );
     let mut extent = 0;
     for function in &fragments.functions {
         record_source_function(
@@ -38,18 +40,13 @@ pub(super) fn check_placed_section(
         )?;
     }
 
-    let entry = lookup_function_offset(&offsets, fragments.entry)
+    let entry = offsets
+        .get(fragments.entry)
         .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
     if section.semantic_entry_offset != entry || section.byte_count != extent {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
     check_placed_functions(fragments, section, &offsets, alignment)
-}
-
-fn lookup_function_offset(offsets: &[(MachineId, u64)], machine: MachineId) -> Option<u64> {
-    offsets
-        .iter()
-        .find_map(|&(candidate, offset)| (candidate == machine).then_some(offset))
 }
 
 pub(super) fn placed_call_state(
@@ -68,13 +65,21 @@ pub(super) fn placed_call_state(
 fn expected_requirements(
     fragments: &FunctionFragmentEmissionPlan,
 ) -> TextSectionRelocationRequirements {
-    let rows = || fragments.instructions();
-    let has_foreign = rows().any(|row| row.normalized_foreign_call_fixup.is_some());
-    let has_literals = rows().any(|row| row.image_address_fixup.is_some());
-    let has_fixed = rows().any(|row| row.normalized_foreign_call_fixup.as_ref().is_some_and(|fixup| fixup.state == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1));
-    if has_literals || has_fixed {
-        TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1
-    } else if has_foreign {
+    let mut has_foreign = false;
+    for row in fragments.instructions() {
+        if row.image_address_fixup.is_some() {
+            return TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1;
+        }
+        if let Some(fixup) = &row.normalized_foreign_call_fixup {
+            if fixup.state
+                == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            {
+                return TextSectionRelocationRequirements::UnresolvedObjectSymbolFieldsV1;
+            }
+            has_foreign = true;
+        }
+    }
+    if has_foreign {
         TextSectionRelocationRequirements::UnresolvedNormalizedForeignImportFieldsV1
     } else {
         TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1
@@ -82,19 +87,18 @@ fn expected_requirements(
 }
 
 fn record_source_function(
-    offsets: &mut Vec<(MachineId, u64)>,
+    offsets: &mut MachineOffsetTable,
     extent: &mut u64,
     machine: MachineId,
     count: u64,
     bytes: &[u8],
     alignment: u64,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
-    if lookup_function_offset(offsets, machine).is_some() {
+    if !offsets.insert(machine, *extent) {
         return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
             machine,
         ));
     }
-    offsets.push((machine, *extent));
     if count != bytes.len() as u64 {
         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
     }
@@ -108,7 +112,7 @@ fn record_source_function(
 fn check_placed_functions(
     fragments: &FunctionFragmentEmissionPlan,
     section: &RelocationFreeTextSectionPlacement,
-    offsets: &[(MachineId, u64)],
+    offsets: &MachineOffsetTable,
     alignment: u64,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let mut resolutions = section.resolved_internal_machine_calls.iter();
@@ -121,7 +125,8 @@ fn check_placed_functions(
         .zip(&section.functions)
         .enumerate()
     {
-        let offset = lookup_function_offset(offsets, source.machine)
+        let offset = offsets
+            .get(source.machine)
             .ok_or(RelocationFreeTextSectionPlacementError::ArtifactMismatch)?;
         check_function_span(placed, index, source.machine, offset, source.byte_count)?;
         if placed.blocks.len() != source.blocks.len() {
@@ -304,7 +309,7 @@ fn check_placed_functions(
                             invocation_site,
                             offset: source_row.offset,
                             bytes: &source_row.bytes,
-                            fixup: fixup.clone(),
+                            fixup,
                         },
                         fragments.target.architecture,
                         offset,
@@ -364,19 +369,19 @@ fn check_internal_call(
     call: Call<'_>,
     architecture: Architecture,
     section_offset: u64,
-    offsets: &[(MachineId, u64)],
+    offsets: &MachineOffsetTable,
     trampolines: &[(MachineId, MachineId)],
     candidate_bytes: &[u8],
     row: &PlacedInternalMachineCallResolution,
 ) -> Result<(u64, u64), RelocationFreeTextSectionPlacementError> {
     let fixup = call.fixup;
-    if lookup_function_offset(offsets, call.callee).is_none() {
+    if !offsets.contains(call.callee) {
         return Err(
             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
         );
     }
     let effective_callee = resolve_trampoline_target(trampolines, call.callee);
-    let callee_offset = lookup_function_offset(offsets, effective_callee).ok_or(
+    let callee_offset = offsets.get(effective_callee).ok_or(
         RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(effective_callee),
     )?;
     if fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
@@ -485,7 +490,7 @@ pub(super) struct ForeignCall<'a> {
     pub(super) invocation_site: semantic_vocabulary::InvocationSite,
     pub(super) offset: u64,
     pub(super) bytes: &'a [u8],
-    pub(super) fixup: FunctionFragmentNormalizedForeignCallFixup,
+    pub(super) fixup: &'a FunctionFragmentNormalizedForeignCallFixup,
 }
 
 fn callback_matches_fragment(

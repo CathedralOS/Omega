@@ -61,10 +61,12 @@ pub(crate) fn place_fixed_frame(
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
         }
     };
-    let mut offsets = BTreeMap::new();
+    let mut offsets = MachineOffsetTable::for_machines(
+        fragments.functions.iter().map(|function| function.machine),
+    );
     let mut next_offset = 0_u64;
     for function in &fragments.functions {
-        if offsets.insert(function.machine, next_offset).is_some() {
+        if !offsets.insert(function.machine, next_offset) {
             return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
                 function.machine,
             ));
@@ -82,8 +84,8 @@ pub(crate) fn place_fixed_frame(
             .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
     }
 
-    let semantic_entry_offset = *offsets
-        .get(&fragments.entry)
+    let semantic_entry_offset = offsets
+        .get(fragments.entry)
         .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
     let trampolines = direct_tail_call_trampolines(fragments);
     let mut bytes = Vec::with_capacity(
@@ -94,15 +96,11 @@ pub(crate) fn place_fixed_frame(
     let mut resolved = Vec::new();
     let mut unresolved_foreign = Vec::new();
     let mut unresolved_addresses = Vec::new();
-    let mut seen_entry = BTreeSet::new();
 
     for (source_function_index, function) in fragments.functions.iter().enumerate() {
-        if !seen_entry.insert(function.machine) {
-            return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
-                function.machine,
-            ));
-        }
-        let section_offset = offsets[&function.machine];
+        let section_offset = offsets
+            .get(function.machine)
+            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
         let start = bytes.len();
         bytes.extend_from_slice(&function.bytes);
         let function_bytes = &mut bytes[start..];
@@ -159,7 +157,7 @@ pub(crate) fn place_fixed_frame(
                             );
                         }
                     }
-                    if !offsets.contains_key(&callee) {
+                    if !offsets.contains(callee) {
                         return Err(
                             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
                                 callee,
@@ -167,7 +165,7 @@ pub(crate) fn place_fixed_frame(
                         );
                     }
                     let effective_callee = resolve_trampoline_target(&trampolines, callee);
-                    let callee_section_offset = *offsets.get(&effective_callee).ok_or(
+                    let callee_section_offset = offsets.get(effective_callee).ok_or(
                         RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
                             effective_callee,
                         ),
@@ -238,23 +236,7 @@ pub(crate) fn place_fixed_frame(
         });
     }
 
-    let source_fixups = fragments
-        .instructions()
-        .filter(|instruction| instruction.internal_machine_fixup.is_some())
-        .count();
-    let source_foreign = fragments
-        .instructions()
-        .filter(|instruction| instruction.normalized_foreign_call_fixup.is_some())
-        .count();
-    let source_addresses = fragments
-        .instructions()
-        .filter(|instruction| instruction.image_address_fixup.is_some())
-        .count();
-    if resolved.len() != source_fixups
-        || unresolved_foreign.len() != source_foreign
-        || unresolved_addresses.len() != source_addresses
-        || usize_to_u64(bytes.len())? != next_offset
-    {
+    if usize_to_u64(bytes.len())? != next_offset {
         return Err(RelocationFreeTextSectionPlacementError::UnresolvedInternalMachineFixups);
     }
 
@@ -522,66 +504,73 @@ pub(super) fn resolve_foreign(
     }
     let section_at = |offset| section_coordinate(function_section_offset, offset);
     let mut cursor = 0_u64;
-    let mut check_group =
-        |callback: &machine_code::FunctionFragmentCallbackMaterialization,
-         patch_offsets: &[u64]|
-         -> Result<(), RelocationFreeTextSectionPlacementError> {
-            let group_start = instruction_offset
-                .checked_add(cursor)
-                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-            let group_end = cursor
-                .checked_add(callback.code_byte_count)
-                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-            let group = usize::try_from(group_end)
-                .ok()
-                .and_then(|end| instruction_bytes.get(cursor as usize..end))
-                .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
-            if callback.code_function_offset != group_start {
-                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-            }
-            let absolute: Vec<u64> = match callback.encoding {
-                machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
-                    patch_function_offset,
-                } => vec![patch_function_offset],
-                machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+    let mut check_group = |callback: &machine_code::FunctionFragmentCallbackMaterialization,
+                           patch_offsets: &[u64]|
+     -> Result<(), RelocationFreeTextSectionPlacementError> {
+        let group_start = instruction_offset
+            .checked_add(cursor)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+        let group_end = cursor
+            .checked_add(callback.code_byte_count)
+            .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+        let group = usize::try_from(group_end)
+            .ok()
+            .and_then(|end| instruction_bytes.get(cursor as usize..end))
+            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+        if callback.code_function_offset != group_start {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        let (absolute_buf, absolute_len) = match callback.encoding {
+            machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                patch_function_offset,
+            } => ([patch_function_offset, 0], 1usize),
+            machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                page_patch_function_offset,
+                page_offset_patch_function_offset,
+            } => (
+                [
                     page_patch_function_offset,
                     page_offset_patch_function_offset,
-                } => vec![page_patch_function_offset, page_offset_patch_function_offset],
-            };
-            if absolute.len() != patch_offsets.len()
-                || !absolute
-                    .iter()
-                    .zip(patch_offsets)
-                    .all(|(absolute, relative)| *absolute == group_start + relative)
-            {
-                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-            }
-            // The encoded recipe is already carried by the current form.
-            // Placement only needs the declared, still-unbound relocation fields.
-            for (index, offset) in patch_offsets.iter().enumerate() {
-                let field = usize::try_from(*offset)
-                    .ok()
-                    .and_then(|start| start.checked_add(4).and_then(|end| group.get(start..end)))
-                    .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
-                let value =
-                    u32::from_le_bytes(field.try_into().map_err(|_| {
-                        RelocationFreeTextSectionPlacementError::SourceShapeMismatch
-                    })?);
-                let mask = match architecture {
-                    Architecture::X86_64 => u32::MAX,
-                    Architecture::Aarch64 if index == 0 => 0x60ff_ffe0,
-                    Architecture::Aarch64 => 0x003f_fc00,
-                    Architecture::Wasm32 | Architecture::Wasm64 => {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                    }
-                };
-                if value & mask != 0 {
+                ],
+                2usize,
+            ),
+        };
+        let absolute = &absolute_buf[..absolute_len];
+        if absolute.len() != patch_offsets.len()
+            || !absolute
+                .iter()
+                .zip(patch_offsets)
+                .all(|(absolute, relative)| *absolute == group_start + relative)
+        {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        // The encoded recipe is already carried by the current form.
+        // Placement only needs the declared, still-unbound relocation fields.
+        for (index, offset) in patch_offsets.iter().enumerate() {
+            let field = usize::try_from(*offset)
+                .ok()
+                .and_then(|start| start.checked_add(4).and_then(|end| group.get(start..end)))
+                .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+            let value = u32::from_le_bytes(
+                field
+                    .try_into()
+                    .map_err(|_| RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?,
+            );
+            let mask = match architecture {
+                Architecture::X86_64 => u32::MAX,
+                Architecture::Aarch64 if index == 0 => 0x60ff_ffe0,
+                Architecture::Aarch64 => 0x003f_fc00,
+                Architecture::Wasm32 | Architecture::Wasm64 => {
                     return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
                 }
+            };
+            if value & mask != 0 {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            cursor = group_end;
-            Ok(())
-        };
+        }
+        cursor = group_end;
+        Ok(())
+    };
     let kind = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
