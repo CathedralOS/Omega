@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use verified_optimization_input_test.omg as voit;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_verified_optimization_input" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|voit|::VerifiedOptInputTests::run, |voit|::with_verified_opt_input_bufs>();
+}

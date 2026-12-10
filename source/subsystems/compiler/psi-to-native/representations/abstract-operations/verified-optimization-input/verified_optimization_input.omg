@@ -1,0 +1,657 @@
+// VerifiedPsiOptimizationInput and AdmittedLoweringFacts: single-owner custody
+// over lowered cleanup rosters, borrowed storage, target selection, native
+// execution scope, and evidence seals.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/lib.rs` 1:1.
+
+use borrowed_storage.omg as bs;
+use private_entries.omg as pe;
+use emission_admission.omg as ea;
+
+public const EVIDENCE_NO_SEALS: u8 = 0u8;
+public const EVIDENCE_RETAINED: u8 = 1u8;
+public const EVIDENCE_RETAINED_SHARED: u8 = 2u8;
+
+public const VOI_OK: u8 = 0u8;
+public const VOI_ERR_PSI_MISMATCH: u8 = 1u8;
+public const VOI_ERR_DUP_MACHINE: u8 = 2u8;
+public const VOI_ERR_ABSENT_MACHINE: u8 = 3u8;
+public const VOI_ERR_DUP_SOURCE_CLEANUP: u8 = 4u8;
+public const VOI_ERR_DUP_LOWERED_CLEANUP: u8 = 5u8;
+public const VOI_ERR_CLEANUP_DIFFERS: u8 = 6u8;
+public const VOI_ERR_BORROWED_STORAGE: u8 = 7u8;
+public const VOI_ERR_TARGET_PSI_MISMATCH: u8 = 8u8;
+public const VOI_ERR_SCALAR_MISMATCH: u8 = 9u8;
+public const VOI_ERR_SCOPE_MISMATCH: u8 = 10u8;
+public const VOI_ERR_ENTRY_CALL_MISMATCH: u8 = 11u8;
+public const VOI_ERR_EXCLUSION_SCOPE_MISMATCH: u8 = 12u8;
+public const VOI_ERR_LOWERING_CONTEXT_MISMATCH: u8 = 13u8;
+public const VOI_ERR_NO_TARGET_CUSTODY: u8 = 14u8;
+public const VOI_ERR_TARGET_DRIFT: u8 = 15u8;
+public const VOI_ERR_CAPACITY: u8 = 16u8;
+
+public data CleanupActionSpec [copy] {
+    edge_id: u64;
+    ordinal: u32;
+    subject_id: u64;
+    requirement_id: u64;
+}
+
+public data PlanCleanupFunctionSpec [copy] {
+    machine_id: u64;
+    lowered_cleanups_start: u64;
+    lowered_cleanups_len: u64;
+}
+
+public data SourceCleanupMachineSpec [copy] {
+    machine_id: u64;
+    source_cleanups_start: u64;
+    source_cleanups_len: u64;
+}
+
+public data NativeLoweringSelectionSpec [copy] {
+    has_selection: bool;
+    target_psi_digest: u64;
+    target_id: u64;
+    has_scalar_apps: bool;
+    scalar_terminal_digest: u64;
+    scalar_has_target: bool;
+    scalar_target_id: u64;
+    has_entry_call: bool;
+    entry_call_digest: u64;
+    has_scope: bool;
+    scope_artifact_digest: u64;
+    scope_target_psi_digest: u64;
+    scope_entry_id: u64;
+    scope_target_id: u64;
+    scope_provider_closure_digest: u64;
+    scope_has_entry_call: bool;
+    scope_entry_call_digest: u64;
+    scope_owner_tag: u64;
+    provider_closure_digest: u64;
+}
+
+public data VerifiedOptInputState [copy] {
+    status: u8;
+    plan_psi_digest: u64;
+    plan_entry_id: u64;
+    artifact_digest: u64;
+    borrowed_storage: |bs|::AdmittedBorrowedStorageSummary;
+    has_target_context: bool;
+    target_context_psi_digest: u64;
+    target_context_target_id: u64;
+    has_scope: bool;
+    scope_artifact_digest: u64;
+    scope_target_psi_digest: u64;
+    scope_entry_id: u64;
+    scope_target_id: u64;
+    scope_provider_closure_digest: u64;
+    scope_owner_tag: u64;
+    has_provider_closure: bool;
+    provider_closure_digest: u64;
+    has_entry_call: bool;
+    entry_call_digest: u64;
+    evidence_kind: u8;
+    evidence_seal_count: u64;
+}
+
+machine cleanup_dup_before_loop(
+    actions: @[CleanupActionSpec],
+    start: u64,
+    len: u64,
+    i: u64,
+    j: u64
+) -> bool
+    requires start <= actions.length && len <= actions.length - start && i < len && j <= i
+    terminates?
+{
+    transition j < i {
+        true -> {
+            let a: CleanupActionSpec = actions[start + j];
+            let b: CleanupActionSpec = actions[start + i];
+            transition a.edge_id == b.edge_id && a.ordinal == b.ordinal {
+                true -> true,
+                _ -> cleanup_dup_before_loop(actions, start, len, i, j + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_no_dup_cleanups_loop(
+    actions: @[CleanupActionSpec],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= actions.length && len <= actions.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let dup: bool = cleanup_dup_before_loop(actions, start, len, i, 0u64);
+            transition dup {
+                true -> false,
+                _ -> check_no_dup_cleanups_loop(actions, start, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine cleanup_action_in_slice_loop(
+    target: CleanupActionSpec,
+    actions: @[CleanupActionSpec],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= actions.length && len <= actions.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let a: CleanupActionSpec = actions[start + i];
+            let same: bool = a.edge_id == target.edge_id && a.ordinal == target.ordinal && a.subject_id == target.subject_id && a.requirement_id == target.requirement_id;
+            transition same {
+                true -> true,
+                _ -> cleanup_action_in_slice_loop(target, actions, start, len, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine all_cleanups_present_loop(
+    lhs: @[CleanupActionSpec],
+    l_start: u64,
+    l_len: u64,
+    rhs: @[CleanupActionSpec],
+    r_start: u64,
+    r_len: u64,
+    i: u64
+) -> bool
+    requires l_start <= lhs.length && l_len <= lhs.length - l_start && i <= l_len
+    requires r_start <= rhs.length && r_len <= rhs.length - r_start
+    terminates?
+{
+    transition i < l_len {
+        true -> {
+            let found: bool = cleanup_action_in_slice_loop(lhs[l_start + i], rhs, r_start, r_len, 0u64);
+            transition !found {
+                true -> false,
+                _ -> all_cleanups_present_loop(lhs, l_start, l_len, rhs, r_start, r_len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine fn_dup_machine_before_loop(
+    fns: @[PlanCleanupFunctionSpec],
+    i: u64,
+    j: u64
+) -> bool
+    requires i < fns.length && j <= i
+    terminates?
+{
+    transition j < i {
+        true -> {
+            transition fns[j].machine_id == fns[i].machine_id {
+                true -> true,
+                _ -> fn_dup_machine_before_loop(fns, i, j + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine find_source_cleanup_machine_loop(
+    machines: @[SourceCleanupMachineSpec],
+    machine_id: u64,
+    i: u64
+) -> u64
+    requires i <= machines.length
+    terminates?
+{
+    transition i < machines.length {
+        true -> {
+            transition machines[i].machine_id == machine_id {
+                true -> i,
+                _ -> find_source_cleanup_machine_loop(machines, machine_id, i + 1u64)
+            }
+        },
+        _ -> machines.length
+    }
+}
+
+machine validate_cleanup_source_loop(
+    plan_fns: @[PlanCleanupFunctionSpec],
+    source_machines: @[SourceCleanupMachineSpec],
+    source_cleanups: @[CleanupActionSpec],
+    lowered_cleanups: @[CleanupActionSpec],
+    fi: u64
+) -> u8
+    requires fi <= plan_fns.length
+    terminates?
+{
+    transition fi < plan_fns.length {
+        true -> {
+            let dup_m: bool = fn_dup_machine_before_loop(plan_fns, fi, 0u64);
+            transition dup_m {
+                true -> VOI_ERR_DUP_MACHINE,
+                _ -> {
+                    let f: PlanCleanupFunctionSpec = plan_fns[fi];
+                    let sidx: u64 = find_source_cleanup_machine_loop(source_machines, f.machine_id, 0u64);
+                    transition sidx >= source_machines.length {
+                        true -> VOI_ERR_ABSENT_MACHINE,
+                        _ -> {
+                            let sm: SourceCleanupMachineSpec = source_machines[sidx];
+                            let ss: u64 = sm.source_cleanups_start;
+                            let sl: u64 = sm.source_cleanups_len;
+                            let ls: u64 = f.lowered_cleanups_start;
+                            let ll: u64 = f.lowered_cleanups_len;
+                            transition ss > source_cleanups.length || ls > lowered_cleanups.length {
+                                true -> VOI_ERR_CAPACITY,
+                                _ -> {
+                                    transition sl > source_cleanups.length - ss || ll > lowered_cleanups.length - ls {
+                                        true -> VOI_ERR_CAPACITY,
+                                        _ -> {
+                                            let src_ok: bool = check_no_dup_cleanups_loop(source_cleanups, ss, sl, 0u64);
+                                            transition !src_ok {
+                                                true -> VOI_ERR_DUP_SOURCE_CLEANUP,
+                                                _ -> {
+                                                    let low_ok: bool = check_no_dup_cleanups_loop(lowered_cleanups, ls, ll, 0u64);
+                                                    transition !low_ok {
+                                                        true -> VOI_ERR_DUP_LOWERED_CLEANUP,
+                                                        _ -> {
+                                                            transition sl != ll {
+                                                                true -> VOI_ERR_CLEANUP_DIFFERS,
+                                                                _ -> {
+                                                                    let eq_cleanups: bool = all_cleanups_present_loop(
+                                                                        lowered_cleanups,
+                                                                        ls,
+                                                                        ll,
+                                                                        source_cleanups,
+                                                                        ss,
+                                                                        sl,
+                                                                        0u64
+                                                                    );
+                                                                    transition !eq_cleanups {
+                                                                        true -> VOI_ERR_CLEANUP_DIFFERS,
+                                                                        _ ->
+                                                                            validate_cleanup_source_loop(
+                                                                                plan_fns,
+                                                                                source_machines,
+                                                                                source_cleanups,
+                                                                                lowered_cleanups,
+                                                                                fi + 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> VOI_OK
+    }
+}
+
+public machine validate_cleanup_source(
+    plan_fns: @[PlanCleanupFunctionSpec],
+    source_machines: @[SourceCleanupMachineSpec],
+    source_cleanups: @[CleanupActionSpec],
+    lowered_cleanups: @[CleanupActionSpec]
+) -> u8
+    terminates?
+{
+    validate_cleanup_source_loop(plan_fns, source_machines, source_cleanups, lowered_cleanups, 0u64)
+}
+
+machine voi_err(
+    status: u8
+) -> VerifiedOptInputState {
+    VerifiedOptInputState {
+        status: status,
+        plan_psi_digest: 0u64,
+        plan_entry_id: 0u64,
+        artifact_digest: 0u64,
+        borrowed_storage: |bs|::AdmittedBorrowedStorageSummary {
+            status: |bs|::BS_OK,
+            root_count: 0u64,
+            sealed_layout_count: 0u64,
+            sealed_digest: 0u64
+        },
+        has_target_context: false,
+        target_context_psi_digest: 0u64,
+        target_context_target_id: 0u64,
+        has_scope: false,
+        scope_artifact_digest: 0u64,
+        scope_target_psi_digest: 0u64,
+        scope_entry_id: 0u64,
+        scope_target_id: 0u64,
+        scope_provider_closure_digest: 0u64,
+        scope_owner_tag: 0u64,
+        has_provider_closure: false,
+        provider_closure_digest: 0u64,
+        has_entry_call: false,
+        entry_call_digest: 0u64,
+        evidence_kind: EVIDENCE_NO_SEALS,
+        evidence_seal_count: 0u64
+    }
+}
+
+public machine require_native_scope(
+    state: VerifiedOptInputState,
+    provider_closure_digest: u64
+) -> u8 {
+    let ok: bool = !state.has_scope || (state.scope_artifact_digest == state.artifact_digest && state.scope_target_psi_digest == state.plan_psi_digest
+        && state.scope_entry_id == state.plan_entry_id && state.has_target_context && state.scope_target_id == state.target_context_target_id
+        && state.scope_provider_closure_digest == provider_closure_digest);
+    match ok {
+        true -> VOI_OK,
+        _ -> VOI_ERR_SCOPE_MISMATCH
+    }
+}
+
+public machine lowered_verified_input(
+    plan_psi_digest: u64,
+    plan_entry_id: u64,
+    artifact_psi_digest: u64,
+    artifact_digest: u64,
+    plan_fns: @[PlanCleanupFunctionSpec],
+    source_machines: @[SourceCleanupMachineSpec],
+    source_cleanups: @[CleanupActionSpec],
+    lowered_cleanups: @[CleanupActionSpec],
+    types: @[|bs|::StructuralTypeEntry],
+    boundaries: @[|bs|::PlanBoundaryEntry],
+    boundary_params: @[|bs|::BoundaryStructuralParam],
+    storage_fns: @[|bs|::PlanFunctionStorageEntry],
+    owned_param_types: @[u64],
+    mat_result_types: @[u64],
+    selection: NativeLoweringSelectionSpec,
+    bs_scratch: @mutable |bs|::BorrowedStorageScratch
+) -> VerifiedOptInputState
+    terminates?
+{
+    transition plan_psi_digest != artifact_psi_digest {
+        true -> voi_err(VOI_ERR_PSI_MISMATCH),
+        _ -> {
+            let cl_st: u8 = validate_cleanup_source(plan_fns, source_machines, source_cleanups, lowered_cleanups);
+            transition cl_st != VOI_OK {
+                true -> voi_err(cl_st),
+                _ -> {
+                    let bsum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan(
+                        types,
+                        boundaries,
+                        boundary_params,
+                        storage_fns,
+                        owned_param_types,
+                        mat_result_types,
+                        bs_scratch
+                    );
+                    transition bsum.status != |bs|::BS_OK {
+                        true -> voi_err(VOI_ERR_BORROWED_STORAGE),
+                        _ -> {
+                            transition !selection.has_selection {
+                                true ->
+                                    VerifiedOptInputState {
+                                        status: VOI_OK,
+                                        plan_psi_digest: plan_psi_digest,
+                                        plan_entry_id: plan_entry_id,
+                                        artifact_digest: artifact_digest,
+                                        borrowed_storage: bsum,
+                                        has_target_context: false,
+                                        target_context_psi_digest: 0u64,
+                                        target_context_target_id: 0u64,
+                                        has_scope: false,
+                                        scope_artifact_digest: 0u64,
+                                        scope_target_psi_digest: 0u64,
+                                        scope_entry_id: 0u64,
+                                        scope_target_id: 0u64,
+                                        scope_provider_closure_digest: 0u64,
+                                        scope_owner_tag: 0u64,
+                                        has_provider_closure: false,
+                                        provider_closure_digest: 0u64,
+                                        has_entry_call: false,
+                                        entry_call_digest: 0u64,
+                                        evidence_kind: EVIDENCE_NO_SEALS,
+                                        evidence_seal_count: 0u64
+                                    },
+                                _ -> {
+                                    transition selection.target_psi_digest != plan_psi_digest {
+                                        true -> voi_err(VOI_ERR_TARGET_PSI_MISMATCH),
+                                        _ -> {
+                                            let scalar_bad: bool = selection.has_scalar_apps && (selection.scalar_terminal_digest != plan_psi_digest
+                                                || !selection.scalar_has_target || selection.scalar_target_id != selection.target_id);
+                                            transition scalar_bad {
+                                                true -> voi_err(VOI_ERR_SCALAR_MISMATCH),
+                                                _ -> {
+                                                    let candidate: VerifiedOptInputState = VerifiedOptInputState {
+                                                        status: VOI_OK,
+                                                        plan_psi_digest: plan_psi_digest,
+                                                        plan_entry_id: plan_entry_id,
+                                                        artifact_digest: artifact_digest,
+                                                        borrowed_storage: bsum,
+                                                        has_target_context: true,
+                                                        target_context_psi_digest: selection.target_psi_digest,
+                                                        target_context_target_id: selection.target_id,
+                                                        has_scope: selection.has_scope,
+                                                        scope_artifact_digest: selection.scope_artifact_digest,
+                                                        scope_target_psi_digest: selection.scope_target_psi_digest,
+                                                        scope_entry_id: selection.scope_entry_id,
+                                                        scope_target_id: selection.scope_target_id,
+                                                        scope_provider_closure_digest: selection.scope_provider_closure_digest,
+                                                        scope_owner_tag: selection.scope_owner_tag,
+                                                        has_provider_closure: true,
+                                                        provider_closure_digest: selection.provider_closure_digest,
+                                                        has_entry_call: selection.has_entry_call,
+                                                        entry_call_digest: selection.entry_call_digest,
+                                                        evidence_kind: EVIDENCE_NO_SEALS,
+                                                        evidence_seal_count: 0u64
+                                                    };
+                                                    let scope_st: u8 = require_native_scope(candidate, selection.provider_closure_digest);
+                                                    transition scope_st != VOI_OK {
+                                                        true -> voi_err(scope_st),
+                                                        _ -> {
+                                                            let entry_call_bad: bool = selection.has_scope && (selection.scope_has_entry_call != selection.has_entry_call
+                                                                || (selection.has_entry_call && selection.scope_entry_call_digest != selection.entry_call_digest));
+                                                            transition entry_call_bad {
+                                                                true -> voi_err(VOI_ERR_ENTRY_CALL_MISMATCH),
+                                                                _ -> candidate
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_selected_providers(
+    state: @mutable VerifiedOptInputState,
+    provider_closure_digest: u64
+) -> u8 {
+    let cur: VerifiedOptInputState = $state;
+    let st: u8 = require_native_scope(cur, provider_closure_digest);
+    transition st != VOI_OK {
+        true -> st,
+        _ -> {
+            mutable next: VerifiedOptInputState = cur;
+            next.has_provider_closure = true;
+            next.provider_closure_digest = provider_closure_digest;
+            $state = next;
+            VOI_OK
+        }
+    }
+}
+
+public machine validate_behavior_exclusions_scope(
+    state: VerifiedOptInputState,
+    has_semantic_exclusions: bool,
+    providers_digest: u64,
+    profile_target_id: u64
+) -> u8 {
+    transition !has_semantic_exclusions || !state.has_scope {
+        true -> VOI_OK,
+        _ ->
+            match state.scope_provider_closure_digest == providers_digest && state.scope_target_id == profile_target_id {
+                true -> VOI_OK,
+                _ -> VOI_ERR_EXCLUSION_SCOPE_MISMATCH
+            }
+    }
+}
+
+public machine require_target(
+    state: VerifiedOptInputState,
+    target_id: u64
+) -> u8 {
+    transition state.has_target_context {
+        true ->
+            match state.target_context_psi_digest == state.plan_psi_digest && state.target_context_target_id == target_id {
+                true -> VOI_OK,
+                _ -> VOI_ERR_TARGET_DRIFT
+            },
+        _ ->
+            match state.has_scope {
+                true -> VOI_ERR_NO_TARGET_CUSTODY,
+                _ -> VOI_OK
+            }
+    }
+}
+
+public machine require_lowering_context(
+    state: VerifiedOptInputState,
+    plan_psi_digest: u64,
+    plan_entry_id: u64,
+    artifact_psi_digest: u64,
+    target_id: u64
+) -> u8 {
+    transition state.plan_psi_digest != plan_psi_digest || state.plan_entry_id != plan_entry_id || artifact_psi_digest != state.plan_psi_digest {
+        true -> VOI_ERR_LOWERING_CONTEXT_MISMATCH,
+        _ -> require_target(state, target_id)
+    }
+}
+
+public machine native_execution_scope_for(
+    state: VerifiedOptInputState,
+    terminal_digest: u64,
+    target_id: u64,
+    entry_id: u64,
+    provider_closure_digest: u64
+) -> u8 {
+    transition !state.has_scope {
+        true -> VOI_OK,
+        _ -> {
+            transition !state.has_target_context {
+                true -> VOI_ERR_NO_TARGET_CUSTODY,
+                _ -> {
+                    let ok: bool = state.plan_psi_digest == terminal_digest && state.target_context_psi_digest == terminal_digest && state.target_context_target_id == target_id
+                        && state.plan_entry_id == entry_id && state.has_provider_closure && state.provider_closure_digest == provider_closure_digest;
+                    match ok {
+                        true -> VOI_OK,
+                        _ -> VOI_ERR_SCOPE_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_evidence_seals(
+    state: @mutable VerifiedOptInputState,
+    kind: u8,
+    seal_count: u64
+) {
+    mutable next: VerifiedOptInputState = $state;
+    next.evidence_kind = kind;
+    next.evidence_seal_count = seal_count;
+    $state = next;
+}
+
+public machine check_emission_ownership(
+    state: VerifiedOptInputState,
+    original_entry_id: u64,
+    identities_digest: u64,
+    entry_has_body: bool,
+    has_entry_decl: bool,
+    entry_decl_id: u64,
+    target_entry_ok: bool,
+    callbacks_digest: u64,
+    interrupts_digest: u64,
+    carried: |ea|::EmissionAdmissionFacts
+) -> bool {
+    let owner: |ea|::EmissionOwnerInput = |ea|::EmissionOwnerInput {
+        terminal_digest: state.plan_psi_digest,
+        entry_machine_id: state.plan_entry_id,
+        original_entry_id: original_entry_id,
+        identities_digest: identities_digest,
+        entry_has_body: entry_has_body,
+        has_entry_declaration: has_entry_decl,
+        entry_declaration_id: entry_decl_id,
+        has_target_context: state.has_target_context,
+        target_context_terminal_digest: state.target_context_psi_digest,
+        target_context_target_id: state.target_context_target_id,
+        target_context_entry_ok: target_entry_ok,
+        has_native_scope: state.has_scope,
+        native_scope_owner_tag: state.scope_owner_tag,
+        has_provider_closure: state.has_provider_closure,
+        provider_closure_digest: state.provider_closure_digest,
+        native_callbacks_digest: callbacks_digest,
+        installed_interrupts_digest: interrupts_digest
+    };
+    |ea|::owns_emission_admission(owner, carried)
+}
+
+public machine private_entry_roots_wrapper(
+    machines: @[|pe|::ModuleMachineEntry],
+    boundary_calls: @[|pe|::BoundaryCallOpSpec],
+    requested_ids: @[u64],
+    workers: @[|pe|::PreparedWorkerSpec],
+    admitted_helpers: @[|pe|::AdmittedInterruptHelperSpec],
+    installed_helper_groups: @[|pe|::InstalledHelperRootGroup],
+    installed_helper_entries: @[u64],
+    callbacks: @[|pe|::AdmittedCallbackEntrySpec],
+    interrupt_entries: @[|pe|::AdmittedInterruptEntrySpec],
+    scratch: @mutable |pe|::PrivateEntriesScratch,
+    out_roots: @mutable [|pe|::CallableInvocationRootSlice],
+    out_root_count: @mutable u64,
+    out_flat_entries: @mutable [u64],
+    out_flat_count: @mutable u64
+) -> u8
+    terminates?
+{
+    |pe|::private_entry_roots_for_machines(
+        machines,
+        boundary_calls,
+        requested_ids,
+        workers,
+        admitted_helpers,
+        installed_helper_groups,
+        installed_helper_entries,
+        callbacks,
+        interrupt_entries,
+        scratch,
+        out_roots,
+        out_root_count,
+        out_flat_entries,
+        out_flat_count
+    )
+}

@@ -76,26 +76,27 @@ fn validate_cleanup_source(
 ) -> Result<(), &'static str> {
     use std::collections::{BTreeMap, BTreeSet};
     use terminal_psi::TerminalAffineCleanupAction::InvokeOwned;
-    let mut functions = BTreeSet::new();
+    let mut functions = (plan.functions.len() > 1).then(BTreeSet::new);
     let mut actual = BTreeMap::new();
     let mut expected = BTreeMap::new();
     for function in &plan.functions {
-        if !functions.insert(function.machine) {
+        if let Some(seen) = &mut functions
+            && !seen.insert(function.machine)
+        {
             return Err("lowered cleanup custody repeats a machine");
         }
         let source = module
             .machine(function.machine)
             .ok_or("lowered cleanup custody names an absent source machine")?;
+        expected.clear();
+        actual.clear();
         for block in &source.blocks {
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 for (ordinal, action) in actions.iter().enumerate() {
                     if let InvokeOwned(cleanup) = action {
                         let ordinal = u32::try_from(ordinal)
                             .map_err(|_| "source cleanup ordinal exceeds canonical bound")?;
-                        if expected
-                            .insert((function.machine, edge, ordinal), cleanup)
-                            .is_some()
-                        {
+                        if expected.insert((edge, ordinal), cleanup).is_some() {
                             return Err("source cleanup custody repeats an action owner");
                         }
                     }
@@ -109,10 +110,7 @@ fn validate_cleanup_source(
                         if let InvokeOwned(cleanup) = action {
                             let ordinal = u32::try_from(ordinal)
                                 .map_err(|_| "lowered cleanup ordinal exceeds canonical bound")?;
-                            if actual
-                                .insert((function.machine, edge, ordinal), cleanup)
-                                .is_some()
-                            {
+                            if actual.insert((edge, ordinal), cleanup).is_some() {
                                 return Err("lowered cleanup custody repeats an action owner");
                             }
                         }
@@ -120,11 +118,11 @@ fn validate_cleanup_source(
                 }
             }
         }
-    }
-    if actual != expected {
-        return Err(
-            "lowered cleanup differs from the authorized source action, subject or requirement evidence",
-        );
+        if actual != expected {
+            return Err(
+                "lowered cleanup differs from the authorized source action, subject or requirement evidence",
+            );
+        }
     }
     Ok(())
 }
@@ -366,11 +364,11 @@ impl VerifiedPsiOptimizationInput {
         }
     }
 
-    pub fn scalar_applications(&self) -> Option<&AdmittedScalarApplications> {
+    pub const fn scalar_applications(&self) -> Option<&AdmittedScalarApplications> {
         self.scalar_applications.as_ref()
     }
 
-    pub fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
+    pub const fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
         self.selected_program_entry_call.as_ref()
     }
     /// Split the verified input into its abstract plan and the admitted facts
@@ -403,11 +401,13 @@ impl VerifiedPsiOptimizationInput {
         &self.context
     }
 
-    pub fn target_context(&self) -> Option<&TerminalTargetContext> {
+    pub const fn target_context(&self) -> Option<&TerminalTargetContext> {
         self.target_context.as_ref()
     }
 
-    pub fn selected_provider_requirement_identities(&self) -> &terminal_psi::TerminalIdentityTable {
+    pub const fn selected_provider_requirement_identities(
+        &self,
+    ) -> &terminal_psi::TerminalIdentityTable {
         &self.selected_provider_requirement_identities
     }
 

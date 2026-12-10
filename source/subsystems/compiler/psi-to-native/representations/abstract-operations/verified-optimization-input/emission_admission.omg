@@ -1,0 +1,100 @@
+// Emission admission summary and owner verification after executable source
+// graphs are dropped.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input/src/emission_admission.rs` 1:1.
+
+public data EmissionAdmissionFacts [copy] {
+    has_deployment: bool;
+    deployment_terminal_digest: u64;
+    deployment_target_id: u64;
+    deployment_entry_ok: bool;
+    entry_has_body: bool;
+    terminal_digest: u64;
+    entry_machine_id: u64;
+    original_entry_id: u64;
+    identities_digest: u64;
+    has_entry_declaration: bool;
+    entry_declaration_id: u64;
+    has_native_scope: bool;
+    native_scope_owner_tag: u64;
+    has_provider_closure: bool;
+    provider_closure_digest: u64;
+    native_callbacks_digest: u64;
+    installed_interrupts_digest: u64;
+}
+
+public data EmissionOwnerInput [copy] {
+    terminal_digest: u64;
+    entry_machine_id: u64;
+    original_entry_id: u64;
+    identities_digest: u64;
+    entry_has_body: bool;
+    has_entry_declaration: bool;
+    entry_declaration_id: u64;
+    has_target_context: bool;
+    target_context_terminal_digest: u64;
+    target_context_target_id: u64;
+    target_context_entry_ok: bool;
+    has_native_scope: bool;
+    native_scope_owner_tag: u64;
+    has_provider_closure: bool;
+    provider_closure_digest: u64;
+    native_callbacks_digest: u64;
+    installed_interrupts_digest: u64;
+}
+
+public machine build_emission_admission(
+    owner: EmissionOwnerInput
+) -> EmissionAdmissionFacts {
+    EmissionAdmissionFacts {
+        has_deployment: owner.has_target_context,
+        deployment_terminal_digest: match owner.has_target_context {
+            true -> owner.target_context_terminal_digest,
+            _ -> 0u64
+        },
+        deployment_target_id: match owner.has_target_context {
+            true -> owner.target_context_target_id,
+            _ -> 0u64
+        },
+        deployment_entry_ok: owner.has_target_context && owner.target_context_entry_ok,
+        entry_has_body: owner.entry_has_body,
+        terminal_digest: owner.terminal_digest,
+        entry_machine_id: owner.entry_machine_id,
+        original_entry_id: owner.original_entry_id,
+        identities_digest: owner.identities_digest,
+        has_entry_declaration: owner.has_entry_declaration,
+        entry_declaration_id: owner.entry_declaration_id,
+        has_native_scope: owner.has_native_scope,
+        native_scope_owner_tag: owner.native_scope_owner_tag,
+        has_provider_closure: owner.has_provider_closure,
+        provider_closure_digest: owner.provider_closure_digest,
+        native_callbacks_digest: owner.native_callbacks_digest,
+        installed_interrupts_digest: owner.installed_interrupts_digest
+    }
+}
+
+public machine emission_admission_eq(
+    a: EmissionAdmissionFacts,
+    b: EmissionAdmissionFacts
+) -> bool {
+    a.has_deployment == b.has_deployment && (!a.has_deployment || (a.deployment_terminal_digest == b.deployment_terminal_digest && a.deployment_target_id == b.deployment_target_id
+        && a.deployment_entry_ok == b.deployment_entry_ok)) && a.entry_has_body == b.entry_has_body && a.terminal_digest == b.terminal_digest
+        && a.entry_machine_id == b.entry_machine_id && a.original_entry_id == b.original_entry_id && a.identities_digest == b.identities_digest
+        && a.has_entry_declaration == b.has_entry_declaration && (!a.has_entry_declaration || a.entry_declaration_id == b.entry_declaration_id)
+        && a.has_native_scope == b.has_native_scope && (!a.has_native_scope || a.native_scope_owner_tag == b.native_scope_owner_tag) && a.has_provider_closure == b.has_provider_closure
+        && (!a.has_provider_closure || a.provider_closure_digest == b.provider_closure_digest) && a.native_callbacks_digest == b.native_callbacks_digest
+        && a.installed_interrupts_digest == b.installed_interrupts_digest
+}
+
+// Explicit audit retains the exact lowering owner that issued these records.
+// Equal reached IDs from independent provider selections have distinct owner tags.
+public machine owns_emission_admission(
+    owner: EmissionOwnerInput,
+    carried: EmissionAdmissionFacts
+) -> bool {
+    let same_scope: bool = carried.has_native_scope == owner.has_native_scope && (!owner.has_native_scope || carried.native_scope_owner_tag == owner.native_scope_owner_tag);
+    transition !same_scope || carried.entry_machine_id != owner.entry_machine_id || carried.terminal_digest != owner.terminal_digest || carried.has_provider_closure != owner.has_provider_closure
+            || (owner.has_provider_closure && carried.provider_closure_digest != owner.provider_closure_digest) {
+        true -> false,
+        _ -> emission_admission_eq(carried, build_emission_admission(owner))
+    }
+}
