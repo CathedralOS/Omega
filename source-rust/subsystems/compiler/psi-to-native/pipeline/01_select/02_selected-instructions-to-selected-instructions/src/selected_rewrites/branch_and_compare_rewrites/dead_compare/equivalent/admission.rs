@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{
@@ -48,10 +46,10 @@ fn sides_equal(
     function: &SelectedFunction,
     victim: (VirtualRegisterId, CompareRight),
     shadow: (VirtualRegisterId, CompareRight),
-    audited: &mut BTreeSet<VirtualRegisterId>,
+    audited: &mut Vec<VirtualRegisterId>,
 ) -> bool {
     let left_equal = if victim.0 == shadow.0 {
-        audited.insert(victim.0);
+        audited.push(victim.0);
         true
     } else {
         matches!(
@@ -69,7 +67,7 @@ fn sides_equal(
         (CompareRight::Register(victim_register), CompareRight::Register(shadow_register))
             if victim_register == shadow_register =>
         {
-            audited.insert(victim_register);
+            audited.push(victim_register);
             true
         }
         (victim_right, shadow_right) => matches!(

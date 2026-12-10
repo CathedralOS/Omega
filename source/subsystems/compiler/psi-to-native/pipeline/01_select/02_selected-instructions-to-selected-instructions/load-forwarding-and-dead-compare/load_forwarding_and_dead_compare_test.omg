@@ -1,0 +1,162 @@
+use {wire}/codec_bytes.omg as cb;
+use forwarding_index.omg as fi;
+use dead_compare_admission.omg as dc;
+
+public trait LoadForwardingAndDeadCompareTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_forwarding_index_rows_and_constants()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
+    mutable rows: [|fi|::InstAccessEntry; 5] = [
+        |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 4u64 },
+        |fi|::InstAccessEntry { instruction_id: 10u32, row_position: 1u64 },
+        |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 0u64 },
+        |fi|::InstAccessEntry { instruction_id: 30u32, row_position: 3u64 },
+        |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 2u64 }
+    ];
+    |fi|::sort_instruction_rows(@mutable rows[..], 5u64);
+    let r10: |fi|::RowSpan = |fi|::lookup_instruction_rows(@rows[..], 5u64, 10u32);
+    let r20: |fi|::RowSpan = |fi|::lookup_instruction_rows(@rows[..], 5u64, 20u32);
+    let r99: |fi|::RowSpan = |fi|::lookup_instruction_rows(@rows[..], 5u64, 99u32);
+    require_true(r10.start == 0u64 && r10.len == 1u64 && rows[r10.start].row_position == 1u64);
+    require_true(r20.start == 1u64 && r20.len == 3u64 && rows[1u64].row_position == 0u64 && rows[2u64].row_position == 2u64 && rows[3u64].row_position == 4u64);
+    require_true(r99.len == 0u64);
+
+    // Constant carriers: ValueId 7 is unique (42), ValueId 5 is ambiguous (duplicate), ValueId 9 has no literal.
+    mutable carriers: [|fi|::ConstantCarrier; 4] = [
+        |fi|::ConstantCarrier { value_id: 7u32, has_literal: true, literal: 42u64 },
+        |fi|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 },
+        |fi|::ConstantCarrier { value_id: 9u32, has_literal: false, literal: 0u64 },
+        |fi|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 }
+    ];
+    |fi|::sort_constant_carriers(@mutable carriers[..], 4u64);
+    let c7: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 4u64, 7u32);
+    let c5: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 4u64, 5u32);
+    let c9: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 4u64, 9u32);
+    require_true(c7.some && c7.value == 42u64);
+    require_true(!c5.some && !c9.some);
+    require_true(|fi|::constant_lookup_steps(0u64) == 2u64);
+    require_true(|fi|::constant_lookup_steps(8u64) == 6u64);
+}
+
+public machine test_dead_compare_units_sides_and_liveness()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+    terminates?
+{
+    let a2: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64);
+    let a1: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64_ZERO);
+    let a0: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_OTHER);
+    require_true(a2.some && a2.value == 2u64 && a1.some && a1.value == 1u64 && !a0.some);
+
+    // Deduplicated unit collection.
+    let defs: [u32; 2] = [10u32, 3u32];
+    let clobs: [u32; 2] = [10u32, 7u32];
+    mutable units: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let u_res: |cb|::OptU64 = |dc|::collect_unique_units(@defs[..], 2u64, @clobs[..], 2u64, @mutable units[..]);
+    require_true(u_res.some && u_res.value == 3u64 && units[0u64] == 3u32 && units[1u64] == 7u32 && units[2u64] == 10u32);
+
+    // Equivalent compare side matching: same left register + equal materialized right literal.
+    let victim: |dc|::CompareSides = |dc|::CompareSides {
+        left_reg: 4u32,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |dc|::RIGHT_LITERAL,
+        right_reg: 0u32,
+        right_has_bits: true,
+        right_bits: 0u64
+    };
+    let shadow: |dc|::CompareSides = |dc|::CompareSides {
+        left_reg: 4u32,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |dc|::RIGHT_REGISTER,
+        right_reg: 9u32,
+        right_has_bits: true,
+        right_bits: 0u64
+    };
+    let m: |dc|::SideMatchResult = |dc|::sides_equal(victim, shadow);
+    require_true(m.equal && m.audited_count == 1u64 && m.audited_0 == 4u32);
+
+    // Forward dead-unit CFG audit:
+    //   B0 (inst 0 = compare, inst 1 = nop) -> B1, B2
+    //   B1 (inst 2 = kill, inst 3 = use) -> dead (killed before use!)
+    //   B2 (inst 4 = nop) -> B3 (inst 5 = kill) -> dead!
+    let blocks: [|dc|::UnitAuditBlock; 4] = [
+        |dc|::UnitAuditBlock {
+            inst_start: 0u64,
+            inst_len: 2u64,
+            succ_0: 1u64,
+            succ_1: 2u64,
+            succ_count: 2u64
+        },
+        |dc|::UnitAuditBlock {
+            inst_start: 2u64,
+            inst_len: 2u64,
+            succ_0: 0u64,
+            succ_1: 0u64,
+            succ_count: 0u64
+        },
+        |dc|::UnitAuditBlock {
+            inst_start: 4u64,
+            inst_len: 1u64,
+            succ_0: 3u64,
+            succ_1: 0u64,
+            succ_count: 1u64
+        },
+        |dc|::UnitAuditBlock {
+            inst_start: 5u64,
+            inst_len: 1u64,
+            succ_0: 0u64,
+            succ_1: 0u64,
+            succ_count: 0u64
+        }
+    ];
+    let safe_insts: [|dc|::UnitAuditInst; 6] = [
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
+        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true }
+    ];
+    require_true(|dc|::audit_dead_unit(@blocks[..], 4u64, @safe_insts[..], 6u64, 0u64, 1u64));
+
+    // If B3 uses the unit before killing it, audit must reject!
+    let live_insts: [|dc|::UnitAuditInst; 6] = [
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: true },
+        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: false, kills_unit: false },
+        |dc|::UnitAuditInst { uses_unit: true, kills_unit: false }
+    ];
+    require_true(!|dc|::audit_dead_unit(@blocks[..], 4u64, @live_insts[..], 6u64, 0u64, 1u64));
+}

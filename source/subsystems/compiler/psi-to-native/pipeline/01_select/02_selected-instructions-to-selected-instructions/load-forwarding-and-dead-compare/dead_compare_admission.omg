@@ -1,0 +1,407 @@
+// Dead, redundant, and equivalent compare admission helpers:
+// canonical compare arity, flat sorted unit collection, forward dead-unit
+// liveness audit, and equivalent compare side matching.
+// Mirrors `selected_rewrites/branch_and_compare_rewrites/dead_compare/`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const MAX_AUDIT_BLOCKS: u64 = 16u64;
+public const MAX_AUDIT_UNITS: u64 = 16u64;
+
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_COMPARE_I64: u8 = 1u8;
+public const KIND_COMPARE_I64_IMM: u8 = 2u8;
+public const KIND_COMPARE_I64_ZERO: u8 = 3u8;
+
+public const RIGHT_REGISTER: u8 = 0u8;
+public const RIGHT_LITERAL: u8 = 1u8;
+
+public data CompareSides [copy] {
+    left_reg: u32;
+    left_has_bits: bool;
+    left_bits: u64;
+    right_kind: u8;
+    right_reg: u32;
+    right_has_bits: bool;
+    right_bits: u64;
+}
+
+public data SideMatchResult [copy] {
+    equal: bool;
+    audited_count: u64;
+    audited_0: u32;
+    audited_1: u32;
+}
+
+public data UnitAuditInst [copy] {
+    uses_unit: bool;
+    kills_unit: bool;
+}
+
+public data UnitAuditBlock [copy] {
+    inst_start: u64;
+    inst_len: u64;
+    succ_0: u64;
+    succ_1: u64;
+    succ_count: u64;
+}
+
+// Mirrors `dead_compare/admission.rs::compare_operand_arity`.
+public machine compare_operand_arity(
+    kind: u8
+) -> |cb|::OptU64 {
+    match kind == KIND_COMPARE_I64 {
+        true -> |cb|::OptU64 { some: true, value: 2u64 },
+        _ ->
+            match kind == KIND_COMPARE_I64_IMM || kind == KIND_COMPARE_I64_ZERO {
+                true -> |cb|::OptU64 { some: true, value: 1u64 },
+                _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            }
+    }
+}
+
+// Collects sorted, deduplicated register unit IDs from `implicit_defs` and `clobbers`.
+// Mirrors `dead_compare/admission.rs::compare_units`.
+public machine collect_unique_units(
+    implicit_defs: @[u32],
+    def_count: u64,
+    clobbers: @[u32],
+    clob_count: u64,
+    out_units: @mutable [u32]
+) -> |cb|::OptU64
+    requires def_count <= implicit_defs.length && clob_count <=
+    clobbers.length
+{
+    let r1: |cb|::OptU64 = push_all(implicit_defs, 0u64, def_count, out_units, 0u64);
+    match !r1.some {
+        true -> r1,
+        _ -> push_all(clobbers, 0u64, clob_count, out_units, r1.value)
+    }
+
+    machine contains_unit(
+        buf: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        val: u32
+    ) -> bool
+        requires lo <= hi && hi <= buf.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u32 = buf[mid];
+                match cur == val {
+                    true -> true,
+                    _ ->
+                        match cur < val {
+                            true -> contains_unit(buf, mid + 1u64, hi, rem - 1u64, val),
+                            _ -> contains_unit(buf, lo, mid, rem - 1u64, val)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine insert_sorted(
+        buf: @mutable [u32],
+        pos: u64,
+        val: u32
+    )
+        requires pos < buf.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: u32 = buf[pos - 1u64];
+                match prev > val {
+                    true -> {
+                        buf[pos] = prev;
+                        insert_sorted(buf, pos - 1u64, val)
+                    },
+                    _ -> {
+                        buf[pos] = val;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = val;
+            }
+        }
+    }
+
+    machine push_all(
+        src: @[u32],
+        i: u64,
+        n: u64,
+        out_units: @mutable [u32],
+        written: u64
+    ) -> |cb|::OptU64
+        requires n <= src.length && i <= n && written <= out_units.length
+        ensures result.value <= out_units.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let val: u32 = src[i];
+                match contains_unit(out_units, 0u64, written, written, val) {
+                    true -> push_all(src, i + 1u64, n, out_units, written),
+                    _ ->
+                        match written >= out_units.length {
+                            true -> |cb|::OptU64 { some: false, value: written },
+                            _ -> {
+                                insert_sorted(out_units, written, val);
+                                push_all(src, i + 1u64, n, out_units, written + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
+
+// Mirrors `dead_compare/equivalent/admission.rs::sides_equal`:
+// checks whether `victim` and `shadow` compare identical values (either by matching
+// register ID — recorded for path stability audit — or equal materialized literal bits).
+public machine sides_equal(
+    victim: CompareSides,
+    shadow: CompareSides
+) -> SideMatchResult {
+    let left_same_reg: bool = victim.left_reg == shadow.left_reg;
+    let left_ok: bool = left_same_reg || (victim.left_has_bits && shadow.left_has_bits && victim.left_bits == shadow.left_bits);
+    match !left_ok {
+        true -> SideMatchResult {
+                equal: false,
+                audited_count: 0u64,
+                audited_0: 0u32,
+                audited_1: 0u32
+            },
+        _ -> {
+            let right_same_reg: bool = victim.right_kind == RIGHT_REGISTER && shadow.right_kind == RIGHT_REGISTER && victim.right_reg == shadow.right_reg;
+            let right_ok: bool = right_same_reg || (victim.right_has_bits && shadow.right_has_bits && victim.right_bits == shadow.right_bits);
+            match !right_ok {
+                true -> SideMatchResult {
+                        equal: false,
+                        audited_count: 0u64,
+                        audited_0: 0u32,
+                        audited_1: 0u32
+                    },
+                _ ->
+                    match left_same_reg && right_same_reg {
+                        true ->
+                            match victim.left_reg == victim.right_reg {
+                                true -> SideMatchResult {
+                                        equal: true,
+                                        audited_count: 1u64,
+                                        audited_0: victim.left_reg,
+                                        audited_1: 0u32
+                                    },
+                                _ -> SideMatchResult {
+                                        equal: true,
+                                        audited_count: 2u64,
+                                        audited_0: victim.left_reg,
+                                        audited_1: victim.right_reg
+                                    }
+                            },
+                        _ ->
+                            match left_same_reg {
+                                true -> SideMatchResult {
+                                        equal: true,
+                                        audited_count: 1u64,
+                                        audited_0: victim.left_reg,
+                                        audited_1: 0u32
+                                    },
+                                _ ->
+                                    match right_same_reg {
+                                        true -> SideMatchResult {
+                                                equal: true,
+                                                audited_count: 1u64,
+                                                audited_0: victim.right_reg,
+                                                audited_1: 0u32
+                                            },
+                                        _ -> SideMatchResult {
+                                                equal: true,
+                                                audited_count: 0u64,
+                                                audited_0: 0u32,
+                                                audited_1: 0u32
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Forward CFG liveness audit: returns `true` iff no path from `(start_block, start_pos)`
+// reaches an instruction with `uses_unit` before an instruction with `kills_unit`.
+// Mirrors `dead_compare/admission.rs::audit_dead_unit`.
+public machine audit_dead_unit(
+    blocks: @[UnitAuditBlock],
+    block_count: u64,
+    insts: @[UnitAuditInst],
+    inst_count: u64,
+    start_block: u64,
+    start_pos: u64
+) -> bool
+    requires block_count <=
+    blocks.length && inst_count <= insts.length
+{
+    match block_count == 0u64 || block_count > MAX_AUDIT_BLOCKS || start_block >= block_count {
+        true -> false,
+        _ -> run_bounded(blocks, block_count, insts, inst_count, start_block, start_pos)
+    }
+
+    machine run_bounded(
+        blocks: @[UnitAuditBlock],
+        block_count: u64,
+        insts: @[UnitAuditInst],
+        inst_count: u64,
+        start_block: u64,
+        start_pos: u64
+    ) -> bool
+        requires block_count > 0u64 && block_count <= MAX_AUDIT_BLOCKS && block_count <=
+        blocks.length && inst_count <= insts.length && start_block < block_count
+    {
+        // First scan the tail of `start_block` from `start_pos`.
+        let b0: UnitAuditBlock = blocks[start_block];
+        let clamped_pos: u64 = match start_pos > b0.inst_len {
+            true -> b0.inst_len,
+            _ -> start_pos
+        };
+        let tail: u8 = scan_block_insts(insts, inst_count, b0.inst_start, b0.inst_len, clamped_pos);
+        // 0 = live (continue to successors), 1 = killed (safe), 2 = used (reject!).
+        match tail == 2u8 {
+            true -> false,
+            _ ->
+                match tail == 1u8 {
+                    true -> true,
+                    _ -> {
+                        mutable visited_head: [bool; 16];
+                        mutable queue: [u64; 16];
+                        let q1: u64 = enqueue_succs(b0, block_count, @mutable visited_head, @mutable queue, 0u64);
+                        bfs(blocks, block_count, insts, inst_count, @mutable visited_head, @mutable queue, 0u64, q1, MAX_AUDIT_BLOCKS)
+                    }
+                }
+        }
+    }
+
+    machine scan_block_insts(
+        insts: @[UnitAuditInst],
+        inst_count: u64,
+        inst_start: u64,
+        inst_len: u64,
+        pos: u64
+    ) -> u8
+        requires inst_count <= insts.length && pos <= inst_len
+        terminates by inst_len - pos
+    {
+        transition pos < inst_len {
+            true ->
+                match pos <= 18446744073709551615u64 - inst_start {
+                    true -> {
+                        let idx: u64 = inst_start + pos;
+                        match idx < inst_count && idx < insts.length {
+                            true -> {
+                                let row: UnitAuditInst = insts[idx];
+                                match row.uses_unit {
+                                    true -> 2u8,
+                                    _ ->
+                                        match row.kills_unit {
+                                            true -> 1u8,
+                                            _ -> scan_block_insts(insts, inst_count, inst_start, inst_len, pos + 1u64)
+                                        }
+                                }
+                            },
+                            _ -> 0u8
+                        }
+                    },
+                    _ -> 0u8
+                },
+            _ -> 0u8
+        }
+    }
+
+    machine push_succ(
+        target: u64,
+        block_count: u64,
+        visited_head: @mutable [bool; 16],
+        queue: @mutable [u64; 16],
+        q_len: u64
+    ) -> u64
+        requires block_count <= MAX_AUDIT_BLOCKS && q_len <= MAX_AUDIT_BLOCKS
+        ensures result >= q_len && result <= MAX_AUDIT_BLOCKS
+    {
+        match target < block_count && !visited_head[target] && q_len < MAX_AUDIT_BLOCKS {
+            true -> {
+                visited_head[target] = true;
+                queue[q_len] = target;
+                q_len + 1u64
+            },
+            _ -> q_len
+        }
+    }
+
+    machine enqueue_succs(
+        blk: UnitAuditBlock,
+        block_count: u64,
+        visited_head: @mutable [bool; 16],
+        queue: @mutable [u64; 16],
+        q_len: u64
+    ) -> u64
+        requires block_count <= MAX_AUDIT_BLOCKS && q_len <= MAX_AUDIT_BLOCKS
+        ensures result >= q_len && result <= MAX_AUDIT_BLOCKS
+    {
+        let q1: u64 = match blk.succ_count >= 1u64 {
+            true -> push_succ(blk.succ_0, block_count, visited_head, queue, q_len),
+            _ -> q_len
+        };
+        match blk.succ_count >= 2u64 {
+            true -> push_succ(blk.succ_1, block_count, visited_head, queue, q1),
+            _ -> q1
+        }
+    }
+
+    machine bfs(
+        blocks: @[UnitAuditBlock],
+        block_count: u64,
+        insts: @[UnitAuditInst],
+        inst_count: u64,
+        visited_head: @mutable [bool; 16],
+        queue: @mutable [u64; 16],
+        q_head: u64,
+        q_len: u64,
+        rem: u64
+    ) -> bool
+        requires block_count <= MAX_AUDIT_BLOCKS && block_count <=
+        blocks.length && inst_count <= insts.length && q_head <= q_len && q_len <= MAX_AUDIT_BLOCKS
+        terminates by rem
+    {
+        transition q_head < q_len && rem > 0u64 {
+            true -> {
+                let b_idx: u64 = queue[q_head];
+                match b_idx >= block_count {
+                    true -> false,
+                    _ -> {
+                        let blk: UnitAuditBlock = blocks[b_idx];
+                        let status: u8 = scan_block_insts(insts, inst_count, blk.inst_start, blk.inst_len, 0u64);
+                        match status == 2u8 {
+                            true -> false,
+                            _ -> {
+                                let next_len: u64 = match status == 1u8 {
+                                    true -> q_len,
+                                    _ -> enqueue_succs(blk, block_count, visited_head, queue, q_len)
+                                };
+                                bfs(blocks, block_count, insts, inst_count, visited_head, queue, q_head + 1u64, next_len, rem - 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}

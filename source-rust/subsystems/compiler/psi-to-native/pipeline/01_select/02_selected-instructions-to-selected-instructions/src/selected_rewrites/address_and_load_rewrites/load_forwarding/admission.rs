@@ -109,11 +109,11 @@ pub(crate) fn admit<'source>(
         None => cached_index.insert(Box::new(ForwardingIndex::build(function, work)?)),
     };
     work.scan(1)?;
-    let positions = index
-        .rows_by_instruction
-        .get(&load)
-        .ok_or(StoredLoadForwardingError::UnsupportedInstruction)?;
-    let &[load_access] = positions.as_slice() else {
+    let positions = index.rows_for(load);
+    if positions.is_empty() {
+        return Err(StoredLoadForwardingError::UnsupportedInstruction);
+    }
+    let &[(_, load_access)] = positions else {
         return Err(StoredLoadForwardingError::UnsupportedPair);
     };
     let read = &function.memory_accesses[load_access];
@@ -1017,14 +1017,15 @@ fn candidate_accesses<'function>(
 ) -> Result<CandidateAccesses<'function>, StoredLoadForwardingError> {
     work.scan(1)?;
     let mut result = CandidateAccesses::default();
-    let Some(positions) = index.rows_by_instruction.get(&candidate.id) else {
+    let positions = index.rows_for(candidate.id);
+    if positions.is_empty() {
         return Ok(result);
-    };
+    }
     work.scan(positions.len())?;
     let instruction_rows = || {
         positions
             .iter()
-            .map(|&position| &function.memory_accesses[position])
+            .map(|&(_, position)| &function.memory_accesses[position])
     };
     for access in instruction_rows() {
         result.single = (!result.has_row).then_some(access);
