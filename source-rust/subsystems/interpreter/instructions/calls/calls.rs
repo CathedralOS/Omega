@@ -294,144 +294,121 @@ impl<'artifact> TerminalExecution<'artifact> {
         });
         let program = std::sync::Arc::clone(&self.program);
         let boundary_declaration = program.verified_boundary_machine(&boundary)?;
-        if let Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(control)) =
-            boundary_declaration
-                .declaration
-                .as_ref()
-                .map(|row| row.execution)
-        {
-            return self.execute_activation_call(operation, control, boundary_declaration);
-        }
-        if boundary_declaration
-            .declaration
-            .as_ref()
-            .map(|row| row.execution)
-            == Some(terminal_psi::CheckedBoundaryExecution::EmptyRunRelease)
-        {
-            self.release_empty_run(operation, boundary_declaration)?;
-            return Ok(OperationFlow::Advance);
-        }
-        if let Some(terminal_psi::CheckedBoundaryExecution::RunPartition(partition)) =
-            boundary_declaration
-                .declaration
-                .as_ref()
-                .map(|row| row.execution)
-        {
-            self.partition_run(operation, partition, boundary_declaration)?;
-            return Ok(OperationFlow::Advance);
-        }
-        if let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
-            boundary_declaration
-                .declaration
-                .as_ref()
-                .map(|row| row.execution)
-        {
-            self.run_slice(operation, slice_op, boundary_declaration)?;
-            return Ok(OperationFlow::Advance);
-        }
-        if let Some(terminal_psi::CheckedBoundaryExecution::ByteRun(byte_op)) = boundary_declaration
+        if let Some(execution) = boundary_declaration
             .declaration
             .as_ref()
             .map(|row| row.execution)
         {
-            self.byte_run(operation, byte_op, boundary_declaration, handler)?;
-            return Ok(OperationFlow::Advance);
-        }
-        if let Some(terminal_psi::CheckedBoundaryExecution::ZeroedRun { element }) =
-            boundary_declaration
-                .declaration
-                .as_ref()
-                .map(|row| row.execution)
-        {
-            self.zeroed_run(operation, element, boundary_declaration, handler)?;
-            return Ok(OperationFlow::Advance);
-        }
-        if boundary_declaration
-            .declaration
-            .as_ref()
-            .is_some_and(|callable| callable.execution.static_interrupt_operation().is_some())
-        {
-            return Err(malformed());
-        }
-        if let Some(placement_operation) = boundary_declaration
-            .declaration
-            .as_ref()
-            .and_then(|declaration| declaration.execution.placement_operation())
-        {
-            let plan = program
-                .access_lifecycle_plans()
-                .iter()
-                .find(|plan| plan.boundary == boundary)
-                .ok_or(malformed())?;
-            match placement_operation {
-                terminal_psi::TerminalAccessLifecycleOperation::View => {
-                    self.establish_access_view(operation, plan)?;
+            match execution {
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(control) => {
+                    return self.execute_activation_call(operation, control, boundary_declaration);
+                }
+                terminal_psi::CheckedBoundaryExecution::EmptyRunRelease => {
+                    self.release_empty_run(operation, boundary_declaration)?;
                     return Ok(OperationFlow::Advance);
                 }
-                terminal_psi::TerminalAccessLifecycleOperation::Initialize => {
-                    let [storage_argument, value, profile_argument] =
-                        structural_arguments.as_slice()
-                    else {
-                        return Err(malformed());
-                    };
-                    let storage = self.resolve_live_projection(
-                        storage_argument.place,
-                        &storage_argument.path,
-                        storage_argument.access,
-                    )?;
-                    let profile = self.resolve_live_projection(
-                        profile_argument.place,
-                        &profile_argument.path,
-                        profile_argument.access,
-                    )?;
-                    let (binding, supplied) =
-                        self.lifecycle_profile(plan, 0, &storage, &profile)?;
-                    let image =
-                        crate::storage::provider_storage::value_image::prepare(self, plan, value)?;
-                    let mut prepared = self.provider_storage.prepare_initial_image(
-                        binding,
-                        supplied,
-                        &plan.placement,
-                        image,
-                    )?;
-                    if matches!(
-                        plan.storage.owner,
-                        terminal_psi::TerminalAccessOwner::Run { .. }
-                    ) && plan.placement.layout().size != Some(binding.length)
-                        && prepared.is_ok()
-                    {
-                        prepared = Err(crate::storage::provider_storage::initialization::InitializationRejection::IncompatibleSupply);
+                terminal_psi::CheckedBoundaryExecution::RunPartition(partition) => {
+                    self.partition_run(operation, partition, boundary_declaration)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op) => {
+                    self.run_slice(operation, slice_op, boundary_declaration)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                terminal_psi::CheckedBoundaryExecution::ByteRun(byte_op) => {
+                    self.byte_run(operation, byte_op, boundary_declaration, handler)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                terminal_psi::CheckedBoundaryExecution::ZeroedRun { element } => {
+                    self.zeroed_run(operation, element, boundary_declaration, handler)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                _ if execution.static_interrupt_operation().is_some() => {
+                    return Err(malformed());
+                }
+                _ => {}
+            }
+            if let Some(placement_operation) = execution.placement_operation() {
+                let plan = program
+                    .access_lifecycle_plans()
+                    .iter()
+                    .find(|plan| plan.boundary == boundary)
+                    .ok_or(malformed())?;
+                match placement_operation {
+                    terminal_psi::TerminalAccessLifecycleOperation::View => {
+                        self.establish_access_view(operation, plan)?;
+                        return Ok(OperationFlow::Advance);
                     }
-                    match prepared {
-                        Err(rejection) => self.reject_access_transfer(
-                            operation,
-                            boundary_declaration,
-                            plan,
-                            rejection,
-                        )?,
-                        Ok(prepared) => self.complete_access_initialization(
-                            operation,
-                            boundary_declaration,
-                            plan,
-                            prepared,
-                        )?,
+                    terminal_psi::TerminalAccessLifecycleOperation::Initialize => {
+                        let [storage_argument, value, profile_argument] =
+                            structural_arguments.as_slice()
+                        else {
+                            return Err(malformed());
+                        };
+                        let storage = self.resolve_live_projection(
+                            storage_argument.place,
+                            &storage_argument.path,
+                            storage_argument.access,
+                        )?;
+                        let profile = self.resolve_live_projection(
+                            profile_argument.place,
+                            &profile_argument.path,
+                            profile_argument.access,
+                        )?;
+                        let (binding, supplied) =
+                            self.lifecycle_profile(plan, 0, &storage, &profile)?;
+                        let image = crate::storage::provider_storage::value_image::prepare(
+                            self, plan, value,
+                        )?;
+                        let mut prepared = self.provider_storage.prepare_initial_image(
+                            binding,
+                            supplied,
+                            &plan.placement,
+                            image,
+                        )?;
+                        if matches!(
+                            plan.storage.owner,
+                            terminal_psi::TerminalAccessOwner::Run { .. }
+                        ) && plan.placement.layout().size != Some(binding.length)
+                            && prepared.is_ok()
+                        {
+                            prepared = Err(crate::storage::provider_storage::initialization::InitializationRejection::IncompatibleSupply);
+                        }
+                        match prepared {
+                            Err(rejection) => self.reject_access_transfer(
+                                operation,
+                                boundary_declaration,
+                                plan,
+                                rejection,
+                            )?,
+                            Ok(prepared) => self.complete_access_initialization(
+                                operation,
+                                boundary_declaration,
+                                plan,
+                                prepared,
+                            )?,
+                        }
+                        return Ok(OperationFlow::Advance);
                     }
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::TerminalAccessLifecycleOperation::MoveOut => {
-                    self.extract_access_resident(operation, boundary_declaration, plan)?;
-                    return Ok(OperationFlow::Advance);
-                }
-                terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
-                    self.relocate_access_run(operation, boundary_declaration, plan)?;
-                    return Ok(OperationFlow::Advance);
+                    terminal_psi::TerminalAccessLifecycleOperation::MoveOut => {
+                        self.extract_access_resident(operation, boundary_declaration, plan)?;
+                        return Ok(OperationFlow::Advance);
+                    }
+                    terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
+                        self.relocate_access_run(operation, boundary_declaration, plan)?;
+                        return Ok(OperationFlow::Advance);
+                    }
                 }
             }
         }
-        let scalar_arguments = scalar_argument_ids
-            .iter()
-            .map(|argument| self.scalar_value(*argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        let scalar_arguments = if scalar_argument_ids.is_empty() {
+            Vec::new()
+        } else {
+            scalar_argument_ids
+                .iter()
+                .map(|argument| self.scalar_value(*argument))
+                .collect::<Result<Vec<_>, _>>()?
+        };
         bind_boundary_arguments(&boundary_declaration.scalar_parameters, &scalar_arguments)?;
         let supply = self.boundary_supplies.get(&boundary).copied();
         if supply == Some(crate::boundary::effects::AdmittedBoundarySupply::DeferredComponent) {
@@ -453,44 +430,67 @@ impl<'artifact> TerminalExecution<'artifact> {
             Some(crate::boundary::effects::AdmittedBoundarySupply::CheckedProvider(_))
         ) || (supply.is_none() && self.program.has_provider(&boundary))
         {
-            let owned_arrays = boundary_declaration
+            let types = self.structural_types();
+            let mut owned_arrays = Vec::new();
+            let mut opaque_positions = Vec::new();
+            for (position, parameter) in boundary_declaration
                 .structural_parameters
                 .iter()
                 .enumerate()
-                .filter(|(_, parameter)| {
-                    parameter.access == StructuralAccess::Owned
-                        && terminal_semantics::scalar_array_leaf_shape(
-                            self.structural_types().values(),
-                            parameter.structural_type,
-                        )
-                        .is_some()
-                })
-                .map(|(position, _)| position)
-                .collect::<Vec<_>>();
-            let opaque_positions = (0..boundary_declaration.structural_parameters.len())
-                .filter(|position| !owned_arrays.contains(position))
-                .collect::<Vec<_>>();
-            let opaque_parameters = select_positions(
-                &boundary_declaration.structural_parameters,
-                &opaque_positions,
-            )?;
-            let boundary_arguments = self.prepare_boundary_arguments(
-                &opaque_parameters,
-                &select_positions(structural_arguments, &opaque_positions)?,
-            )?;
-            bind_active_structural_arguments(
-                &opaque_parameters,
-                &boundary_arguments.values,
-                &self.structural_types(),
-                &self.array_initialization.cases(&self.structural_cases),
-                self.account.as_ref(),
-            )?;
-            validate_boundary_requirements(boundary_declaration, |index| {
-                opaque_positions
-                    .iter()
-                    .position(|position| *position == index)
-                    .and_then(|position| boundary_arguments.values.get(position))
-            })?;
+            {
+                if parameter.access == StructuralAccess::Owned
+                    && terminal_semantics::scalar_array_leaf_shape(
+                        types.values(),
+                        parameter.structural_type,
+                    )
+                    .is_some()
+                {
+                    owned_arrays.push(position);
+                } else {
+                    opaque_positions.push(position);
+                }
+            }
+            let cases = self.array_initialization.cases(&self.structural_cases);
+            let boundary_arguments = if owned_arrays.is_empty() {
+                let args = self.prepare_boundary_arguments(
+                    &boundary_declaration.structural_parameters,
+                    structural_arguments,
+                )?;
+                bind_active_structural_arguments(
+                    &boundary_declaration.structural_parameters,
+                    &args.values,
+                    &types,
+                    &cases,
+                    self.account.as_ref(),
+                )?;
+                validate_boundary_requirements(boundary_declaration, |index| {
+                    args.values.get(index)
+                })?;
+                args
+            } else {
+                let opaque_parameters = select_positions(
+                    &boundary_declaration.structural_parameters,
+                    &opaque_positions,
+                )?;
+                let args = self.prepare_boundary_arguments(
+                    &opaque_parameters,
+                    &select_positions(structural_arguments, &opaque_positions)?,
+                )?;
+                bind_active_structural_arguments(
+                    &opaque_parameters,
+                    &args.values,
+                    &types,
+                    &cases,
+                    self.account.as_ref(),
+                )?;
+                validate_boundary_requirements(boundary_declaration, |index| {
+                    opaque_positions
+                        .iter()
+                        .position(|position| *position == index)
+                        .and_then(|position| args.values.get(position))
+                })?;
+                args
+            };
             let Some(crate::boundary::effects::AdmittedBoundarySupply::CheckedProvider(callee_id)) =
                 supply
             else {
@@ -499,13 +499,23 @@ impl<'artifact> TerminalExecution<'artifact> {
                 ));
             };
             let callee = self.program.verified_machine(callee_id)?;
-            let mut prepared_arguments = boundary_arguments.into_call_arguments(
-                &select_positions(&callee.structural_parameters, &opaque_positions)?,
-                &self.structural_types(),
-                &self.array_initialization.cases(&self.structural_cases),
-                None,
-                self.account.as_ref(),
-            )?;
+            let mut prepared_arguments = if owned_arrays.is_empty() {
+                boundary_arguments.into_call_arguments(
+                    &callee.structural_parameters,
+                    &types,
+                    &cases,
+                    None,
+                    self.account.as_ref(),
+                )?
+            } else {
+                boundary_arguments.into_call_arguments(
+                    &select_positions(&callee.structural_parameters, &opaque_positions)?,
+                    &types,
+                    &cases,
+                    None,
+                    self.account.as_ref(),
+                )?
+            };
             for position in owned_arrays {
                 let formal = callee
                     .structural_parameters
@@ -1005,10 +1015,14 @@ impl<'artifact> TerminalExecution<'artifact> {
         program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => Call { callee, ref arguments, .. });
-        let arguments = arguments
-            .iter()
-            .map(|argument| self.scalar_value(*argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        let arguments = if arguments.is_empty() {
+            Vec::new()
+        } else {
+            arguments
+                .iter()
+                .map(|argument| self.scalar_value(*argument))
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let callee_id = callee;
         let callee = program.verified_machine(callee_id)?;
         if !callee.structural_parameters.is_empty()

@@ -1,0 +1,139 @@
+use call_dispatch.omg as cd;
+use component_dispatch.omg as comp;
+
+public trait CallsAndComponentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_direct_call_roles_and_provider_partition()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let role_ok: bool = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
+        |cd|::ROLE_STRUCTURAL,
+        |cd|::ROLE_UNIT
+    ) == |cd|::ROLE_MISSING_STRUCTURAL_RESULT && |cd|::direct_call_role_matches(|cd|::ROLE_SCALAR, |cd|::ROLE_UNIT) == |cd|::ROLE_MALFORMED;
+
+    let owned_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: true };
+    let shared_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: false, is_scalar_array: true };
+    let owned_rec: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: false };
+    let pad: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: false, is_scalar_array: false };
+
+    let part: |cd|::ProviderPartition = |cd|::partition_provider_parameters([owned_rec, owned_arr, shared_arr, owned_arr, pad, pad, pad, pad], 4u64);
+
+    assert_true(role_ok && part.owned_array_count == 2u64 && part.owned_array_positions[0u64] == 1u64 && part.owned_array_positions[1u64] == 3u64
+        && part.opaque_count == 2u64 && part.opaque_positions[0u64] == 0u64 && part.opaque_positions[1u64] == 2u64);
+}
+
+machine test_boundary_wait_suspension_and_park_reuse()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_crossing: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, false, false, 0u64, 5u64);
+    let fresh_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 5u64);
+    let reuse_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(
+        false,
+        false,
+        true,
+        fresh_park.has_park,
+        fresh_park.park_id,
+        fresh_park.next_park_cursor
+    );
+    let pending_host: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(true, false, true, true, 6u64, 6u64);
+    let ready_done: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(true, true, true, true, 6u64, 6u64);
+
+    assert_true(no_crossing.status == |cd|::WAIT_REJECTED_NO_CROSSING && fresh_park.status == |cd|::WAIT_AWAITING_EFFECT && fresh_park.has_park
+        && fresh_park.park_id == 6u64 && fresh_park.next_park_cursor == 6u64 && reuse_park.status == |cd|::WAIT_AWAITING_EFFECT && reuse_park.park_id == 6u64
+        && reuse_park.next_park_cursor == 6u64 && pending_host.status == |cd|::WAIT_HOST_PENDING && !pending_host.has_park && ready_done.status == |cd|::WAIT_ADVANCE
+        && !ready_done.has_park);
+}
+
+machine test_component_result_custody_and_empty_argument()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let linear_ok: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+        provider_matches: true,
+        candidate_matches: true,
+        same_instance_namespace: false,
+        type_and_identity_match: true,
+        owns_linear_claim: true,
+        receiver_is_linear: true,
+        provider_owns_linear: true,
+        both_no_code_affine_cleanup: false,
+        result_place_occupied: false,
+        result_place_claimed: false,
+        result_place_in_affine_frontier: false,
+        returned_claim_count: 1u64,
+        returned_claim_is_whole: true,
+        returned_claim_matches_value: true,
+        op_result_claim_count: 1u64,
+        op_result_claim_is_whole: true
+    };
+    let same_ns_bad: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+        provider_matches: true,
+        candidate_matches: true,
+        same_instance_namespace: true,
+        type_and_identity_match: true,
+        owns_linear_claim: true,
+        receiver_is_linear: true,
+        provider_owns_linear: true,
+        both_no_code_affine_cleanup: false,
+        result_place_occupied: false,
+        result_place_claimed: false,
+        result_place_in_affine_frontier: false,
+        returned_claim_count: 1u64,
+        returned_claim_is_whole: true,
+        returned_claim_matches_value: true,
+        op_result_claim_count: 1u64,
+        op_result_claim_is_whole: true
+    };
+    let busy_frontier: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+        provider_matches: true,
+        candidate_matches: true,
+        same_instance_namespace: false,
+        type_and_identity_match: true,
+        owns_linear_claim: false,
+        receiver_is_linear: false,
+        provider_owns_linear: false,
+        both_no_code_affine_cleanup: true,
+        result_place_occupied: false,
+        result_place_claimed: false,
+        result_place_in_affine_frontier: true,
+        returned_claim_count: 0u64,
+        returned_claim_is_whole: false,
+        returned_claim_matches_value: false,
+        op_result_claim_count: 0u64,
+        op_result_claim_is_whole: false
+    };
+
+    assert_true(|comp|::component_result_custody_check(linear_ok) == |comp|::COMP_OK && |comp|::component_result_custody_check(same_ns_bad) == |comp|::COMP_ISOLATION_REJECT
+        && |comp|::component_result_custody_check(busy_frontier) == |comp|::COMP_PLACE_BUSY_REJECT && |comp|::shared_empty_argument_prepare(true, false, false) == |comp|::EMPTY_ARG_SKIP
+        && |comp|::shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK && |comp|::shared_empty_argument_establish(
+        true,
+        true,
+        true,
+        42u64,
+        42u64
+    ) == |comp|::EMPTY_ARG_OK && |comp|::shared_empty_argument_establish(true, true, true, 42u64, 99u64) == |comp|::EMPTY_ARG_CONFLICT);
+}

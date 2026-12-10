@@ -1,0 +1,8 @@
+use calls_and_components_test.omg as cctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_calls_and_components" };
+    _ = builder.tests.group::<|cctest|::CallsAndComponentsTests::run>();
+}
