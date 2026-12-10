@@ -207,6 +207,49 @@ reaches |process_authority|::StandardError terminates? {
     }
 }
 
+public machine report_load_fail_pool(
+    path: @[u8],
+    pool: @|pl_pool|::ProjectPool,
+    stage: u8,
+    ts: @|lex|::TokenStream,
+    prog: @|pops|::ProgramArena
+)
+reaches |process_authority|::StandardError terminates? {
+    transition {
+        stage == |loader|::LOAD_ERR_UNDECLARED_DEP -> report_undeclared_dep(path, pool),
+        stage == |loader|::LOAD_ERR_GIT_SOURCE -> report_git_source(path, pool),
+        _ -> report_load_fail(path, stage, pool.err_is_sum_case_call, ts, prog)
+    }
+
+    machine write_pool_span(pool: @|pl_pool|::ProjectPool, s: u64, l: u64, fallback: @[u8])
+    reaches |process_authority|::StandardError terminates? {
+        transition l > 0 && s <= |loader|::POOL_CAP && l <= |loader|::POOL_CAP - s {
+            true -> |stderr_svc|::ErrorConsole::write(@pool.buf[s .. s + l]),
+            _ -> |stderr_svc|::ErrorConsole::write(fallback)
+        }
+    }
+
+    machine report_undeclared_dep(path: @[u8], pool: @|pl_pool|::ProjectPool)
+    reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("error: check ");
+        |stderr_svc|::ErrorConsole::write(path);
+        |stderr_svc|::ErrorConsole::write(" (err=39, stage=index, pos=0): no direct product dependency named `");
+        write_pool_span(pool, pool.err_dep_pkg_s, pool.err_dep_pkg_l, "unknown");
+        |stderr_svc|::ErrorConsole::write("` supplies `");
+        write_pool_span(pool, pool.err_dep_rel_s, pool.err_dep_rel_l, "unknown");
+        |stderr_svc|::ErrorConsole::write_line("`");
+    }
+
+    machine report_git_source(path: @[u8], pool: @|pl_pool|::ProjectPool)
+    reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("error: check ");
+        |stderr_svc|::ErrorConsole::write(path);
+        |stderr_svc|::ErrorConsole::write(" (err=39, stage=check, pos=0): source adapter failed for product dependency row 0 of package `");
+        write_pool_span(pool, pool.err_dep_pkg_s, pool.err_dep_pkg_l, "unknown");
+        |stderr_svc|::ErrorConsole::write_line("`: git command failed with status Some(128)");
+    }
+}
+
 // --- Leaf Hex, Path, Hash, and Decl Lookup Helpers ---
 
 public machine root_uses_system_import(
@@ -817,7 +860,7 @@ reaches |fsauth|::FilesystemContentRead
                 _ -> {}
             };
             mutable chk_pos: u64 = 0;
-            let cyc_bad: bool = !is_non_terminal && rc == 0 && !|bchk|::pol_check_provider_cycles(prog_src, prog, @pol.prov, @mutable chk_pos);
+            let cyc_bad: bool = !is_non_terminal && rc == 0 && !|bchk|::pol_check_provider_cycles_cfg(bsrc, cfg, prog_src, prog, @pol.prov, @mutable chk_pos);
             let cp_err: u8 = match !is_non_terminal && rc == 0 && !cyc_bad {
                 true -> |bchk|::pol_check_calling_policies(prog_src, prog, @pol.prov, @mutable chk_pos),
                 _ -> 0
@@ -1051,11 +1094,35 @@ reaches |process_authority|::StandardOutput
                 1
             },
             _ -> {
-                match res.host_err != 0 {
-                    true -> |lr_hlp|::report_err_simple("run", path, "psi host service call rejected or failed"),
-                    _ -> |lr_hlp|::report_err_simple("run", path, "psi interpreter faulted")
-                };
-                1
+                let is_trap: bool = res.host_err == 0 && is_psi_trap(pm, @exec_st);
+                transition {
+                    res.host_err != 0 -> {
+                        |lr_hlp|::report_err_simple("run", path, "psi host service call rejected or failed");
+                        1
+                    },
+                    is_trap -> {
+                        |stderr_svc|::ErrorConsole::write_line("Psi crash: Trap");
+                        203
+                    },
+                    _ -> {
+                        |lr_hlp|::report_err_simple("run", path, "psi interpreter faulted");
+                        1
+                    }
+                }
+            }
+        }
+        machine is_psi_trap(pm: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState) -> bool terminates? {
+            transition st.frame_depth > 0 && st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES {
+                true -> chk_f(pm, st, st.frame_depth - 1),
+                _ -> false
+            }
+            machine chk_f(pm: @|pw_cod|::PsiModule, st: @|pw_cod|::PsiExecState, f: u64) -> bool
+            requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
+                let bslot: u64 = st.frame_blk[f];
+                transition bslot < |pw_cod|::PSI_MAX_BLKS {
+                    true -> (st.frame_pc[f] >= pm.blk_op_count[bslot] && pm.blk_term_tag[bslot] == |pw_cod|::P_TERM_CRASH),
+                    _ -> false
+                }
             }
         }
     }

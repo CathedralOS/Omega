@@ -38,6 +38,8 @@ public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = 8;
 public const LOAD_ERR_BUILD_RECEIVER: u8 = 9;
 public const LOAD_ERR_MISSING_SUCCESSOR_ENTRY: u8 = 10;
 public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = 11;
+public const LOAD_ERR_UNDECLARED_DEP: u8 = 12;
+public const LOAD_ERR_GIT_SOURCE: u8 = 13;
 
 public data ScanOutput [copy] {
     case Product(bundled_index: bool);
@@ -128,6 +130,10 @@ public data ProjectPool {
     err_stage: u8;
     err_file_idx: u64;
     err_is_sum_case_call: bool;
+    err_dep_pkg_s: u64;
+    err_dep_pkg_l: u64;
+    err_dep_rel_s: u64;
+    err_dep_rel_l: u64;
     ok: bool;
 }
 
@@ -182,6 +188,8 @@ public data BuildParseInfo [copy] {
     has_pkg_name: bool;
     pkg_name_s: u64;
     pkg_name_l: u64;
+    app_name_s: u64;
+    app_name_l: u64;
     is_package: bool;
     is_non_app_product: bool;
     is_application: bool;
@@ -231,6 +239,10 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.err_stage = LOAD_ERR_NONE;
     pool.err_file_idx = 0;
     pool.err_is_sum_case_call = false;
+    pool.err_dep_pkg_s = 0;
+    pool.err_dep_pkg_l = 0;
+    pool.err_dep_rel_s = 0;
+    pool.err_dep_rel_l = 0;
     pool.ok = true;
 
     machine clear_target_entries(pool: @mutable ProjectPool, i: u64) terminates? {

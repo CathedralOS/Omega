@@ -265,7 +265,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         136 -> "invalid foreign binding declaration",
         137 -> "dereference of inert foreign pointer forbidden",
         138 -> "opaque foreign type is unbound",
-        139 -> "opaque foreign type must be inert",
+        139 -> "opaque type cannot contain fields with independent ownership or cleanup",
         140 -> "invalid foreign callback slot",
         141 -> "foreign callback re-entrancy cycle detected",
         142 -> "assumed contract feature has been removed",

@@ -994,6 +994,134 @@ public machine pol_check_provider_cycles(
     }
 }
 
+public machine pol_check_provider_cycles_cfg(
+    bsrc: @[u8],
+    cfg: @|sa_cor|::BuildConfig,
+    psrc: @[u8],
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    out_pos: @mutable u64
+) -> bool terminates? {
+    transition pol_check_provider_cycles(psrc, prog, prov, out_pos) {
+        true -> walk_tgts(bsrc, cfg, psrc, prog, prov, out_pos, 1),
+        _ -> false
+    }
+
+    machine walk_tgts(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, out_pos: @mutable u64, tgt: u8
+    ) -> bool terminates? {
+        transition tgt <= 6 {
+            true -> {
+                let skip: bool = tgt == prov.active_target || !has_sel_for_tgt(cfg, tgt, 0);
+                transition skip {
+                    true -> walk_tgts(bsrc, cfg, psrc, prog, prov, out_pos, tgt + 1),
+                    _ -> check_one_tgt(bsrc, cfg, psrc, prog, prov, out_pos, tgt)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine has_sel_for_tgt(cfg: @|sa_cor|::BuildConfig, tgt: u8, k: u64) -> bool terminates? {
+        transition k < cfg.sel_prov_count && k < 64 {
+            true -> match |sa_cor|::is_m_reachable(cfg, cfg.sel_owner_m[k]) && cfg.sel_target[k] == tgt {
+                true -> true,
+                _ -> has_sel_for_tgt(cfg, tgt, k + 1)
+            },
+            _ -> false
+        }
+    }
+
+    machine check_one_tgt(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, out_pos: @mutable u64, tgt: u8
+    ) -> bool
+    requires tgt <= 6 terminates? {
+        mutable tprov: |ptab|::ProviderTable;
+        |arena|::reset_providers(@mutable tprov, tgt);
+        copy_base_provs(prov, @mutable tprov, tgt, 1);
+        bind_cfg_for_tgt(bsrc, cfg, psrc, prog, @mutable tprov, tgt, 0);
+        transition pol_check_provider_cycles(psrc, prog, @tprov, out_pos) {
+            true -> walk_tgts(bsrc, cfg, psrc, prog, prov, out_pos, tgt + 1),
+            _ -> false
+        }
+    }
+
+    machine copy_base_provs(src_p: @|ptab|::ProviderTable, dst_p: @mutable |ptab|::ProviderTable, tgt: u8, k: u64) terminates? {
+        transition k <= src_p.count && k < |ptab|::MAX_PROVIDERS {
+            true -> {
+                let tid: u8 = src_p.target_id[k];
+                match tid == 0 || tid == tgt {
+                    true -> {
+                        let _ok: bool = |arena|::bind_provider(dst_p, src_p.slot_decl[k], src_p.slot_arg_hash[k], tid, src_p.prov_kind[k], src_p.prov_decl[k]);
+                    },
+                    _ -> {}
+                };
+                copy_base_provs(src_p, dst_p, tgt, k + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_sat_for_slot(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, uidx: u64, ns: u64, nl: u64,
+        slot_did: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64
+    ) -> u64 terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let hit: bool = d.kind == |arena|::DECL_SATISFIES
+                    && d.const_val == slot_did
+                    && |sa_bld|::pol_decl_in_ref_scope(bsrc, cfg, al0, uidx, psrc, prog, d.file_id)
+                    && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
+                transition hit {
+                    true -> did,
+                    _ -> find_sat_for_slot(bsrc, cfg, al0, uidx, ns, nl, slot_did, psrc, prog, did + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine bind_cfg_for_tgt(
+        bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena,
+        dst_p: @mutable |ptab|::ProviderTable, tgt: u8, k: u64
+    ) terminates? {
+        transition k < cfg.sel_prov_count && k < 64 {
+            true -> {
+                let raw_t: u8 = cfg.sel_target[k];
+                let bt: u8 = match raw_t > 250 { true -> 0u8, _ -> raw_t };
+                match |sa_cor|::is_m_reachable(cfg, cfg.sel_owner_m[k]) && (bt == 0 || bt == tgt) {
+                    true -> {
+                        let s_al: u64 = cfg.sel_slot_alias_len[k];
+                        let s_u: u64 = match s_al > 0 { true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_slot_alias_start[k], s_al, 0), _ -> 16 };
+                        let i_al: u64 = cfg.sel_impl_alias_len[k];
+                        let i_u: u64 = match i_al > 0 { true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.sel_impl_alias_start[k], i_al, 0), _ -> 16 };
+                        let s_did: u64 = match s_al == 0 || s_u < 16 {
+                            true -> |sa_bld|::pol_find_slot_decl(bsrc, cfg, s_al, s_u, cfg.sel_slot_name_start[k], cfg.sel_slot_name_len[k], psrc, prog, 1),
+                            _ -> 0
+                        };
+                        let i_did: u64 = match s_did > 0 && (i_al == 0 || i_u < 16) {
+                            true -> find_sat_for_slot(bsrc, cfg, i_al, i_u, cfg.sel_impl_name_start[k], cfg.sel_impl_name_len[k], s_did, psrc, prog, 1),
+                            _ -> 0
+                        };
+                        match s_did > 0 && i_did > 0 && !|sa_cor|::pol_has_prov_binding(dst_p, s_did, bt) {
+                            true -> {
+                                let _ok: bool = |arena|::bind_provider(dst_p, s_did, 0, bt, |arena|::PROV_CHECKED, i_did);
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                bind_cfg_for_tgt(bsrc, cfg, psrc, prog, dst_p, tgt, k + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 // --- Calling-policy validation (`|calling|::Calling<Policy>`) ---
 // Returns 0 = ok, 14 = missing policy helper provider, 15 = policy rejected boundary,
 // 16 = policy accepted invalid placement byte coverage.

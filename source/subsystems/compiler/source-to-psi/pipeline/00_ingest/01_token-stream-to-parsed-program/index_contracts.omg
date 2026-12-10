@@ -1448,3 +1448,286 @@ machine find_unproved_width_pos(src: @[u8], prog: @|pops|::ProgramArena) -> u64 
         }
     }
 }
+
+data OpaqueWorkQ {
+    n: u64;
+    s: [u64; 32];
+    l: [u64; 32];
+    fid: [u64; 32];
+}
+
+// Validate `satisfies OpaqueRepresentation<Opaque, Carrier>` declarations:
+// the representation carrier must be recursively inert (no `dropped by` cleanup,
+// no `boundary data`, no `[linear]` multiplicity, and `[copy]` whenever `Opaque`
+// is `[copy]`). Uses a flat tail-recursive BFS worklist.
+public machine validate_opaque_representations(src: @[u8], prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    walk_sat(src, prog, 1)
+
+    machine walk_sat(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64) -> bool terminates? {
+        transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
+            true -> step_sat(src, prog, i),
+            _ -> true
+        }
+    }
+
+    machine step_sat(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64) -> bool
+    requires i < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[i];
+        transition d.kind == |arena|::DECL_SATISFIES {
+            true -> check_sat(src, prog, i),
+            _ -> walk_sat(src, prog, i + 1)
+        }
+    }
+
+    machine is_opaque_repr_name(src: @[u8], s0: u64, l0: u64) -> bool terminates? {
+        transition s0 <= src.length && l0 <= src.length - s0 && l0 >= 20 {
+            true -> chk_tail(src, s0, l0),
+            _ -> false
+        }
+        machine chk_tail(src: @[u8], s0: u64, l0: u64) -> bool
+        requires s0 <= src.length, l0 <= src.length - s0, l0 >= 20 terminates? {
+            let tail_s: u64 = s0 + (l0 - 20);
+            let ends_ok: bool = |icor|::span_eq_lit(src, tail_s, 20, "OpaqueRepresentation");
+            let bnd_ok: bool = l0 == 20 || (tail_s >= 2 && tail_s <= src.length && src[tail_s - 1] == 58 && src[tail_s - 2] == 58);
+            ends_ok && bnd_ok
+        }
+    }
+
+    machine check_sat(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64) -> bool
+    requires i < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[i];
+        let tdid: u64 = d.const_val;
+        let resolved_hit: bool = tdid > 0 && tdid < |arena|::MAX_DECLS
+            && |icor|::span_eq_lit(src, prog.decls[tdid].name_start, prog.decls[tdid].name_len, "OpaqueRepresentation");
+        let raw_sp: |icor|::NameArgsSpan = match !resolved_hit && tdid == 0 && d.alias_type_len > 0 {
+            true -> |icor|::split_name_and_args(src, d.alias_type_start, d.alias_type_len),
+            _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
+        };
+        let raw_hit: bool = !resolved_hit && tdid == 0 && is_opaque_repr_name(src, raw_sp.name_s, raw_sp.name_l);
+        let a_s: u64 = match resolved_hit { true -> d.alias_type_start, _ -> raw_sp.args_s };
+        let a_l: u64 = match resolved_hit { true -> d.alias_type_len, _ -> raw_sp.args_l };
+        transition (resolved_hit || raw_hit) && a_l > 0 && a_s <= src.length && a_l <= src.length - a_s {
+            true -> validate_pair(src, prog, i, d.file_id, a_s, a_s + a_l, d.name_start),
+            _ -> walk_sat(src, prog, i + 1)
+        }
+    }
+
+    machine find_top_sep(src: @[u8], i: u64, e: u64, sep: u8, depth: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition i < e {
+            true -> step_sep(src, i, e, sep, depth),
+            _ -> e
+        }
+    }
+
+    machine step_sep(src: @[u8], i: u64, e: u64, sep: u8, depth: u64) -> u64
+    requires i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        let nd: u64 = match b {
+            60 -> match depth < 64 { true -> depth + 1, _ -> depth },
+            40 -> match depth < 64 { true -> depth + 1, _ -> depth },
+            91 -> match depth < 64 { true -> depth + 1, _ -> depth },
+            62 -> match depth > 0 { true -> depth - 1, _ -> 0 },
+            41 -> match depth > 0 { true -> depth - 1, _ -> 0 },
+            93 -> match depth > 0 { true -> depth - 1, _ -> 0 },
+            _ -> depth
+        };
+        transition depth == 0 && b == sep {
+            true -> i,
+            _ -> find_top_sep(src, i + 1, e, sep, nd)
+        }
+    }
+
+    machine q_push(q: @mutable OpaqueWorkQ, s: u64, l: u64, fid: u64) terminates? {
+        let idx: u64 = q.n;
+        match l > 0 && idx < 32 {
+            true -> write_q(q, idx, s, l, fid),
+            _ -> {}
+        };
+        machine write_q(q: @mutable OpaqueWorkQ, idx: u64, s: u64, l: u64, fid: u64)
+        requires idx < 32 terminates? {
+            q.s[idx] = s;
+            q.l[idx] = l;
+            q.fid[idx] = fid;
+            q.n = idx + 1;
+        }
+    }
+
+    machine push_csv(src: @[u8], s: u64, e: u64, fid: u64, q: @mutable OpaqueWorkQ)
+    requires s <= e, e <= src.length terminates? {
+        transition s < e {
+            true -> step_csv(src, s, e, fid, q),
+            _ -> {}
+        }
+    }
+
+    machine step_csv(src: @[u8], s: u64, e: u64, fid: u64, q: @mutable OpaqueWorkQ)
+    requires s < e, e <= src.length terminates? {
+        let c: u64 = find_top_sep(src, s, e, 44, 0);
+        let seg_l: u64 = match c >= s && c <= e { true -> c - s, _ -> 0 };
+        q_push(q, s, seg_l, fid);
+        transition c >= s && c < e {
+            true -> push_csv(src, c + 1, e, fid, q),
+            _ -> {}
+        }
+    }
+
+    machine push_members(prog: @|pops|::ProgramArena, fid: u64, first: u64, cnt: u64, k: u64, q: @mutable OpaqueWorkQ) terminates? {
+        transition k < cnt && k < |arena|::MAX_MEMBERS && first <= |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS - first {
+            true -> step_mem(prog, fid, first, cnt, k, q),
+            _ -> {}
+        }
+    }
+
+    machine step_mem(prog: @|pops|::ProgramArena, fid: u64, first: u64, cnt: u64, k: u64, q: @mutable OpaqueWorkQ)
+    requires k < |arena|::MAX_MEMBERS, first <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS - first terminates? {
+        let m: |ptab|::Member = prog.members[first + k];
+        q_push(q, m.type_start, m.type_len, fid);
+        push_members(prog, fid, first, cnt, k + 1, q)
+    }
+
+    machine push_variants(prog: @|pops|::ProgramArena, fid: u64, first: u64, cnt: u64, k: u64, q: @mutable OpaqueWorkQ) terminates? {
+        transition k < cnt && k < |arena|::MAX_VARIANTS && first <= |arena|::MAX_VARIANTS && k < |arena|::MAX_VARIANTS - first {
+            true -> step_var(prog, fid, first, cnt, k, q),
+            _ -> {}
+        }
+    }
+
+    machine step_var(prog: @|pops|::ProgramArena, fid: u64, first: u64, cnt: u64, k: u64, q: @mutable OpaqueWorkQ)
+    requires k < |arena|::MAX_VARIANTS, first <= |arena|::MAX_VARIANTS, k < |arena|::MAX_VARIANTS - first terminates? {
+        let v: |ptab|::Variant = prog.variants[first + k];
+        push_members(prog, fid, v.first_field, v.field_count, 0, q);
+        push_variants(prog, fid, first, cnt, k + 1, q)
+    }
+
+    machine validate_pair(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64, afid: u64, a_s: u64, a_e: u64, err_pos: u64) -> bool
+    requires i < |arena|::MAX_DECLS, a_s <= a_e, a_e <= src.length terminates? {
+        let comma: u64 = find_top_sep(src, a_s, a_e, 44, 0);
+        transition comma >= a_s && comma < a_e {
+            true -> check_carrier_pair(src, prog, i, afid, a_s, comma, a_e, err_pos),
+            _ -> walk_sat(src, prog, i + 1)
+        }
+    }
+
+    machine check_carrier_pair(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64, afid: u64, a_s: u64, comma: u64, a_e: u64, err_pos: u64) -> bool
+    requires i < |arena|::MAX_DECLS, a_s <= comma, comma < a_e, a_e <= src.length terminates? {
+        let op_s: u64 = |icor|::trim_span_start(src, a_s, comma);
+        let op_e: u64 = |icor|::trim_span_end(src, a_s, comma);
+        let op_l: u64 = match op_e >= op_s { true -> op_e - op_s, _ -> 0 };
+        let op_sp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, op_s, op_l);
+        let op_did: u64 = match op_sp.name_l > 0 {
+            true -> |icor|::lookup_decl_qual_or_scoped(src, prog, afid, |arena|::DECL_DATA, op_sp.name_s, op_sp.name_l),
+            _ -> 0
+        };
+        let need_copy: bool = op_did > 0 && op_did < |arena|::MAX_DECLS
+            && (prog.decls[op_did].copy_kind == |arena|::COPY_COPY || (prog.decls[op_did].flags & |arena|::FLAG_COPY) != 0);
+        let ok: bool = run_carrier_bfs(src, prog, need_copy, comma + 1, a_e - (comma + 1), afid);
+        transition ok {
+            true -> walk_sat(src, prog, i + 1),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_OPAQUE_NOT_INERT, err_pos)
+        }
+    }
+
+    machine run_carrier_bfs(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, c_s: u64, c_l: u64, afid: u64) -> bool terminates? {
+        mutable q: OpaqueWorkQ;
+        q.n = 0;
+        q_push(@mutable q, c_s, c_l, afid);
+        run_bfs(src, prog, need_copy, @mutable q, 0)
+    }
+
+    machine run_bfs(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64) -> bool terminates? {
+        transition h < q.n && h < 32 {
+            true -> step_bfs(src, prog, need_copy, q, h),
+            _ -> true
+        }
+    }
+
+    machine step_bfs(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64) -> bool
+    requires h < 32 terminates? {
+        let s0: u64 = q.s[h];
+        let l0: u64 = q.l[h];
+        let fid: u64 = q.fid[h];
+        transition s0 <= src.length && l0 <= src.length - s0 {
+            true -> trim_item(src, prog, need_copy, q, h, fid, s0, s0 + l0),
+            _ -> run_bfs(src, prog, need_copy, q, h + 1)
+        }
+    }
+
+    machine trim_item(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64, fid: u64, s0: u64, e0: u64) -> bool
+    requires h < 32, s0 <= e0, e0 <= src.length terminates? {
+        let s: u64 = |icor|::trim_span_start(src, s0, e0);
+        let e: u64 = |icor|::trim_span_end(src, s0, e0);
+        transition s < e && e <= src.length {
+            true -> process_item(src, prog, need_copy, q, h, fid, s, e),
+            _ -> run_bfs(src, prog, need_copy, q, h + 1)
+        }
+    }
+
+    machine process_item(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64, fid: u64, s: u64, e: u64) -> bool
+    requires h < 32, s < e, e <= src.length terminates? {
+        let b0: u8 = src[s];
+        let last: u8 = src[e - 1];
+        transition {
+            b0 == 39 || (b0 >= 48 && b0 <= 57) -> run_bfs(src, prog, need_copy, q, h + 1),
+            b0 == 40 && last == 41 && e - s >= 2 -> {
+                push_csv(src, s + 1, e - 1, fid, q);
+                run_bfs(src, prog, need_copy, q, h + 1)
+            },
+            b0 == 91 && last == 93 && e - s >= 2 -> {
+                let semi: u64 = find_top_sep(src, s + 1, e - 1, 59, 0);
+                let el: u64 = match semi >= s + 1 && semi <= e - 1 { true -> semi - (s + 1), _ -> 0 };
+                q_push(q, s + 1, el, fid);
+                run_bfs(src, prog, need_copy, q, h + 1)
+            },
+            _ -> process_named(src, prog, need_copy, q, h, fid, s, e - s)
+        }
+    }
+
+    machine process_named(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64, fid: u64, s: u64, l: u64) -> bool
+    requires h < 32 terminates? {
+        let sp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, s, l);
+        match sp.args_l > 0 && sp.args_s <= src.length && sp.args_l <= src.length - sp.args_s {
+            true -> push_csv(src, sp.args_s, sp.args_s + sp.args_l, fid, q),
+            _ -> {}
+        };
+        let d_data: u64 = match sp.name_l > 0 {
+            true -> |icor|::lookup_decl_qual_or_scoped(src, prog, fid, |arena|::DECL_DATA, sp.name_s, sp.name_l),
+            _ -> 0
+        };
+        let d_alias: u64 = match sp.name_l > 0 && d_data == 0 {
+            true -> |icor|::lookup_decl_qual_or_scoped(src, prog, fid, |arena|::DECL_ALIAS, sp.name_s, sp.name_l),
+            _ -> 0
+        };
+        transition {
+            d_data > 0 && d_data < |arena|::MAX_DECLS -> check_decl_node(src, prog, need_copy, q, h, d_data),
+            d_alias > 0 && d_alias < |arena|::MAX_DECLS -> push_alias_node(src, prog, need_copy, q, h, d_alias),
+            _ -> run_bfs(src, prog, need_copy, q, h + 1)
+        }
+    }
+
+    machine push_alias_node(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64, did: u64) -> bool
+    requires h < 32, did < |arena|::MAX_DECLS terminates? {
+        let ad: |ptab|::Decl = prog.decls[did];
+        q_push(q, ad.alias_type_start, ad.alias_type_len, ad.file_id);
+        run_bfs(src, prog, need_copy, q, h + 1)
+    }
+
+    machine check_decl_node(src: @[u8], prog: @|pops|::ProgramArena, need_copy: bool, q: @mutable OpaqueWorkQ, h: u64, did: u64) -> bool
+    requires h < 32, did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        let has_drop: bool = d.alias_type_len > 0;
+        let is_bnd: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
+        let is_lin: bool = d.copy_kind == |arena|::COPY_LINEAR || (d.flags & |arena|::FLAG_LINEAR) != 0;
+        let is_cp: bool = d.copy_kind == |arena|::COPY_COPY || (d.flags & |arena|::FLAG_COPY) != 0;
+        transition has_drop || is_bnd || is_lin || (need_copy && !is_cp) {
+            true -> false,
+            _ -> {
+                match (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+                    true -> push_variants(prog, d.file_id, d.first_member, d.member_count, 0, q),
+                    _ -> push_members(prog, d.file_id, d.first_member, d.member_count, 0, q)
+                };
+                run_bfs(src, prog, need_copy, q, h + 1)
+            }
+        }
+    }
+}

@@ -289,7 +289,7 @@ reaches |process_authority|::StandardOutput
                     true -> report_stream_summary(pool, true),
                     _ -> {}
                 };
-                |lr_pol|::report_load_fail(path, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, pool.err_is_sum_case_call, ts, prog);
+                |lr_pol|::report_load_fail_pool(path, pool, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, ts, prog);
                 1
             }
         };
@@ -857,9 +857,9 @@ reaches |process_authority|::StandardOutput
         let eff_dmask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
-        let req_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, plan.target);
-        let req_ens: u64  = |lr_hlp|::target_entry_name_start_for(pool, plan.target);
-        let req_enl: u64  = |lr_hlp|::target_entry_name_len_for(pool, plan.target);
+        let req_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, eff_tgt);
+        let req_ens: u64  = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
+        let req_enl: u64  = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
         let bld_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, eff_tgt);
         let bld_ens: u64  = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
         let bld_enl: u64  = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
@@ -1101,7 +1101,7 @@ reaches |process_exit|::ProcessExit
         let in_l: u64 = plan.input_len as u64;
         let out_s: u64 = plan.output_start as u64;
         let out_l: u64 = plan.output_len as u64;
-        let budget: u64 = match plan.has_psi_work_budget { true -> plan.psi_work_budget, _ -> 100000 };
+        let budget: u64 = match plan.has_psi_work_budget { true -> plan.psi_work_budget, _ -> 10000000 };
         transition {
             !is_file_cmd -> fail_usage(64, "error: unsupported or retired command"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
