@@ -675,27 +675,26 @@ fn collect_const_u64(
 
 pub(super) fn eliminate_dead_local_stores_cfg(
     function: &mut SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    local_slots: &HashSet<LocalStorageSlotId>,
+    slot_sizes: &SlotMap<usize>,
+    local_slots: &FlatSet<LocalStorageSlotId>,
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
-    structural_edge_read_slots: &HashMap<usize, HashSet<LocalStorageSlotId>>,
+    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     const_u64: &StampMap<usize>,
     protected_origin_insts: &StampSet,
 ) -> bool {
     if local_slots.is_empty() || function.blocks.is_empty() {
         return false;
     }
-    let mut slots: Vec<LocalStorageSlotId> = local_slots
+    let slots: Vec<LocalStorageSlotId> = local_slots
         .iter()
         .copied()
         .filter(|s| slot_sizes.get(s).copied().unwrap_or(0) > 0)
         .collect();
-    slots.sort();
     if slots.is_empty() {
         return false;
     }
 
-    let mut slot_base: HashMap<LocalStorageSlotId, (usize, usize)> = HashMap::new();
+    let mut slot_base: SlotMap<(usize, usize)> = SlotMap::new();
     let mut total_bytes = 0usize;
     for s in slots {
         let sz = slot_sizes[&s];
@@ -1011,7 +1010,7 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
 /// overwritten by subsequent stores in the same entry block is dead and removed.
 pub(super) fn eliminate_entry_block_dead_zero_init(
     function: &mut SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     const_u64: &StampMap<usize>,
@@ -1037,7 +1036,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
         return false;
     }
 
-    let mut forbidden_slots: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut forbidden_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
     for settlement in &function.boundary_settlements {
         if let selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
             operation,
@@ -1100,7 +1099,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     };
 
     // Forward scan in the entry block to find each slot's earliest escape point.
-    let mut first_escape: HashMap<LocalStorageSlotId, usize> = HashMap::new();
+    let mut first_escape: SlotMap<usize> = SlotMap::new();
     for (i_pos, inst) in entry_block.instructions.iter().enumerate() {
         if let Some(s) = inst.kind.local_slot()
             && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
@@ -1144,7 +1143,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
         });
     let can_transfer_work = can_transfer_to_term || has_transfer_host;
 
-    let mut overwritten: HashMap<LocalStorageSlotId, Vec<(usize, usize)>> = HashMap::new();
+    let mut overwritten: SlotMap<Vec<(usize, usize)>> = SlotMap::new();
     let mut removed = vec![false; inst_count];
 
     for (i_pos, inst) in entry_block.instructions.iter().enumerate().rev() {
@@ -1440,9 +1439,9 @@ pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
 
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    non_escaping_slots: &HashSet<LocalStorageSlotId>,
-    structural_edge_read_slots: &HashMap<usize, HashSet<LocalStorageSlotId>>,
+    slot_sizes: &SlotMap<usize>,
+    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
+    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
 ) {
@@ -1459,9 +1458,9 @@ pub(super) fn dce_and_copy_prop(
 
 pub(super) fn dce_and_copy_prop_with_policy(
     function: &mut SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    non_escaping_slots: &HashSet<LocalStorageSlotId>,
-    structural_edge_read_slots: &HashMap<usize, HashSet<LocalStorageSlotId>>,
+    slot_sizes: &SlotMap<usize>,
+    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
+    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
     allow_store_forwarding: bool,
@@ -1674,7 +1673,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 break;
             }
         }
-        let mut escaped_slots: HashSet<FrameStorageSlotId> = HashSet::new();
+        let mut escaped_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
         for block in &function.blocks {
             for inst in &block.instructions {
                 for (pos, op) in inst.operands.iter().enumerate() {

@@ -33,7 +33,8 @@ use selected_instructions::{
     VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
-use std::collections::{BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::{HashMap, HashSet};
 
 const MAX_TRACKED_SLOT_BYTES: usize = 512;
 const MAX_EXTERNAL_COALESCE_WINDOW: usize = 24;
@@ -831,8 +832,8 @@ use packed_inst_promotion::can_promote_packed_keys;
 fn collect_slot_raw_read_blocks(
     function: &SelectedFunction,
     slot_analysis: &SlotAnalysis,
-) -> HashMap<LocalStorageSlotId, HashSet<usize>> {
-    let mut raw_read_blocks: HashMap<LocalStorageSlotId, HashSet<usize>> = HashMap::new();
+) -> SlotMap<FlatSet<usize>> {
+    let mut raw_read_blocks: SlotMap<FlatSet<usize>> = SlotMap::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         if let Some(edge_reads) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
             for &slot in edge_reads {
@@ -1054,12 +1055,12 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
 
 fn compute_chunk_liveness(
     function: &SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     slot_analysis: &SlotAnalysis,
     packed_keys: &PackedRegKeys,
     cfg: &CfgInfo,
 ) -> (Vec<(LocalStorageSlotId, u32)>, Vec<Vec<bool>>) {
-    let mut touched: BTreeSet<(LocalStorageSlotId, u32)> = BTreeSet::new();
+    let mut touched: FlatSet<(LocalStorageSlotId, u32)> = FlatSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::PackedLoad128 { byte_offset }
@@ -1121,7 +1122,7 @@ fn compute_chunk_liveness(
     if m == 0 || n == 0 {
         return (chunks, vec![Vec::new(); n]);
     }
-    let mut slot_chunk_indices: HashMap<LocalStorageSlotId, Vec<usize>> = HashMap::new();
+    let mut slot_chunk_indices: SlotMap<Vec<usize>> = SlotMap::new();
     for (ci, &(slot, _)) in chunks.iter().enumerate() {
         slot_chunk_indices.entry(slot).or_default().push(ci);
     }
@@ -1136,11 +1137,8 @@ fn compute_chunk_liveness(
         if lo >= hi {
             return 0;
         }
-        let mut mask = 0u16;
-        for b in lo..hi {
-            mask |= 1u16 << (b - c_off);
-        }
-        mask
+        let width = hi - lo;
+        (((1u32 << width) - 1) as u16) << (lo - c_off)
     };
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -1390,7 +1388,7 @@ fn promote_function(
         renumber_function(function);
         multi_def_vregs_pre = collect_multi_def_vregs(function);
     }
-    let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+    let slot_sizes: SlotMap<usize> = function
         .local_storage_slots
         .iter()
         .map(|slot| (slot.id, slot.byte_size as usize))
@@ -1599,15 +1597,10 @@ fn promote_function(
         }
     }
 
-    let mut slot_chunk_lookup: HashMap<(LocalStorageSlotId, u32), usize> = HashMap::new();
-    for (ci, &chunk) in chunks.iter().enumerate() {
-        slot_chunk_lookup.insert(chunk, ci);
-    }
-
     let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
     let mut mem_delete: InstSet = InstSet::new();
     let mut folded_ext_load_groups: Vec<FoldedExtLoadGroup> = Vec::new();
-    let mut forwarded_state: HashMap<usize, SavedBlockCtxState> = HashMap::new();
+    let mut forwarded_state: Vec<Option<SavedBlockCtxState>> = vec![None; n];
 
     let mut vreg_use_blocks: VregMap<usize> = VregMap::new();
     let mut record_vreg_use = |vreg: VirtualRegisterId, b_idx: usize| {
@@ -1708,7 +1701,7 @@ fn promote_function(
             &mut rehomed_origins,
         );
 
-        if let Some(saved) = forwarded_state.remove(&block_idx) {
+        if let Some(saved) = forwarded_state[block_idx].take() {
             ctx.restore_state(saved);
             ctx.ext_store_info.clear();
         } else {
@@ -1743,14 +1736,14 @@ fn promote_function(
         let mut out = ctx.promote_block_body(&block)?;
 
         if let Some(target_idx) = linear_forward_target[block_idx] {
-            forwarded_state.insert(target_idx, ctx.save_state());
+            forwarded_state[target_idx] = Some(ctx.save_state());
             ctx.pending_vec_writes.clear();
         } else {
             let mut epilogue: Vec<SelectedInstruction> = Vec::new();
             // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
             //    caching per `(slot, offset)` so multi-edge terminators share one resolved value.
-            let mut resolved_chunks: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-                HashMap::new();
+            let mut resolved_chunks: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+                FlatMap::new();
             let mut resolved_edges: Vec<(usize, Vec<(&VecBlockParam, VirtualRegisterId)>)> =
                 Vec::new();
             for &(edge_ord, succ_idx) in &cfg.succs[block_idx] {
@@ -1802,7 +1795,7 @@ fn promote_function(
                     let mut c_off = (entry.offset / 16) * 16;
                     let entry_end = entry.offset.saturating_add(entry.len);
                     while c_off < entry_end {
-                        if let Some(&ci) = slot_chunk_lookup.get(&(slot, c_off)) {
+                        if let Ok(ci) = chunks.binary_search(&(slot, c_off)) {
                             for &(_, succ_idx) in &cfg.succs[block_idx] {
                                 if chunk_live_in[succ_idx][ci]
                                     && !block_vec_params[succ_idx]
@@ -1916,10 +1909,10 @@ fn promote_function(
                 // so a multi-successor block emits at most one `PackedCopy128Reg` per chunk.
                 // Emitting separate copies per edge would make both copies live at the terminator
                 // and interfere whenever the two successors later merge into the same home.
-                let mut chunk_succ_params: HashMap<
+                let mut chunk_succ_params: FlatMap<
                     (LocalStorageSlotId, u32),
                     Vec<VirtualRegisterId>,
-                > = HashMap::new();
+                > = FlatMap::new();
                 for (_, pairs) in &resolved_edges {
                     for &(vp, _) in pairs {
                         chunk_succ_params
@@ -1928,8 +1921,8 @@ fn promote_function(
                             .push(vp.param_vreg);
                     }
                 }
-                let mut chunk_final_arg: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-                    HashMap::new();
+                let mut chunk_final_arg: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+                    FlatMap::new();
                 used_arg_chunk.clear();
 
                 for (edge_ord, pairs) in resolved_edges {
@@ -2427,7 +2420,7 @@ fn promote_function(
         gpr64_class,
         |v| post_addr_multi_def.contains(&v),
     ) | address_cse::split_aarch64_large_address_offsets(function, environment);
-    let mut post_addr_mem_remap = HashMap::new();
+    let mut post_addr_mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
     let post_mem_multi_def = collect_multi_def_vregs(function);
     let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands(
         function,
@@ -2485,8 +2478,8 @@ fn promote_function(
         } else {
             pre_ext_multi_def
         };
-        let empty_non_escaping = HashSet::new();
-        let empty_edge_reads = HashMap::new();
+        let empty_non_escaping = FlatSet::new();
+        let empty_edge_reads = FlatMap::new();
         dce_and_copy_prop(
             function,
             &slot_sizes,
@@ -2573,13 +2566,13 @@ pub(crate) fn fold_constant_branches_in_function(
 }
 
 fn run_baseline_dce(function: &mut SelectedFunction) {
-    let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+    let slot_sizes: SlotMap<usize> = function
         .local_storage_slots
         .iter()
         .map(|s| (s.id, s.byte_size as usize))
         .collect();
-    let empty_non_escaping = HashSet::new();
-    let empty_edge_reads = HashMap::new();
+    let empty_non_escaping = FlatSet::new();
+    let empty_edge_reads = FlatMap::new();
     let post_multi_def = collect_multi_def_vregs(function);
     cleanup::dce_and_copy_prop_with_policy(
         function,
@@ -2904,7 +2897,7 @@ fn fuse_movemask_bitwise_ops(
             // Maps a single-use GPR holding a movemask value to
             // `(source_vec, indices_to_delete_if_fused)`.
             mm_defs.clear();
-            let mut fused_at: HashMap<
+            let mut fused_at: FlatMap<
                 usize,
                 (
                     Vec<usize>,
@@ -2915,7 +2908,7 @@ fn fuse_movemask_bitwise_ops(
                     VirtualRegisterId,
                     VirtualRegisterId,
                 ),
-            > = HashMap::new();
+            > = FlatMap::new();
             deleted.clear();
 
             for (i_idx, inst) in block.instructions.iter().enumerate() {
@@ -3086,7 +3079,9 @@ mod strength_reduce;
 mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
-use block_state::{BlockCtx, InstMap, InstSet, SavedBlockCtxState, VregMap, VregSet};
+use block_state::{
+    BlockCtx, FlatMap, FlatSet, InstMap, InstSet, SavedBlockCtxState, SlotMap, VregMap, VregSet,
+};
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
     is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,

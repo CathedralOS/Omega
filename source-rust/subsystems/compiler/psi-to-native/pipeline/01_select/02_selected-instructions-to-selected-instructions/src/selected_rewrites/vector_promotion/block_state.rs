@@ -265,6 +265,10 @@ impl<K: Ord, V> FlatMap<K, V> {
         Self::default()
     }
 
+    pub(super) fn contains_key(&self, key: &K) -> bool {
+        self.entries.binary_search_by(|(k, _)| k.cmp(key)).is_ok()
+    }
+
     pub(super) fn get(&self, key: &K) -> Option<&V> {
         self.entries
             .binary_search_by(|(k, _)| k.cmp(key))
@@ -299,6 +303,21 @@ impl<K: Ord, V> FlatMap<K, V> {
         self.entries.clear();
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn remove(&mut self, key: &K) -> Option<V> {
+        self.entries
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|i| self.entries.remove(i).1)
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
     pub(super) fn keys(&self) -> impl Iterator<Item = K> + '_
     where
         K: Copy,
@@ -311,11 +330,95 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 }
 
+impl<K: Ord, V> FromIterator<(K, V)> for FlatMap<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut map = Self::new();
+        for (k, v) in iter {
+            map.insert(k, v);
+        }
+        map
+    }
+}
+
 impl<K: Ord, V> std::ops::Index<&K> for FlatMap<K, V> {
     type Output = V;
 
     fn index(&self, key: &K) -> &Self::Output {
         self.get(key).expect("missing key in FlatMap")
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct FlatSet<K> {
+    entries: Vec<K>,
+}
+
+impl<K> Default for FlatSet<K> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord> FlatSet<K> {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn contains(&self, key: &K) -> bool {
+        self.entries.binary_search(key).is_ok()
+    }
+
+    pub(super) fn insert(&mut self, key: K) -> bool {
+        match self.entries.binary_search(&key) {
+            Ok(_) => false,
+            Err(i) => {
+                self.entries.insert(i, key);
+                true
+            }
+        }
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, K> {
+        self.entries.iter()
+    }
+
+    pub(super) fn extend<I: IntoIterator<Item = K>>(&mut self, iter: I) {
+        self.entries.extend(iter);
+        self.entries.sort();
+        self.entries.dedup();
+    }
+}
+
+impl<K: Ord> FromIterator<K> for FlatSet<K> {
+    fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
+        let mut entries: Vec<K> = iter.into_iter().collect();
+        entries.sort();
+        entries.dedup();
+        Self { entries }
+    }
+}
+
+impl<K> IntoIterator for FlatSet<K> {
+    type Item = K;
+    type IntoIter = std::vec::IntoIter<K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a, K> IntoIterator for &'a FlatSet<K> {
+    type Item = &'a K;
+    type IntoIter = std::slice::Iter<'a, K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
     }
 }
 
@@ -326,9 +429,9 @@ pub(super) struct BlockCtx<'a> {
     pub(super) vec128_class: RegisterClassId,
     pub(super) gpr64_class: RegisterClassId,
     pub(super) current_block_idx: usize,
-    pub(super) local_slots: &'a HashSet<LocalStorageSlotId>,
-    pub(super) raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
-    pub(super) structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
+    pub(super) local_slots: &'a FlatSet<LocalStorageSlotId>,
+    pub(super) raw_read_blocks: &'a SlotMap<FlatSet<usize>>,
+    pub(super) structural_edge_read_slots: &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     pub(super) multi_def_vregs: &'a VregSet,
     pub(super) vreg_use_blocks: &'a VregMap<usize>,
     pub(super) next_inst_id: &'a mut u32,
@@ -492,10 +595,10 @@ impl<'a> BlockCtx<'a> {
         vec128_class: RegisterClassId,
         gpr64_class: RegisterClassId,
         current_block_idx: usize,
-        local_slots: &'a HashSet<LocalStorageSlotId>,
-        slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-        raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
-        structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
+        local_slots: &'a FlatSet<LocalStorageSlotId>,
+        slot_sizes: &SlotMap<usize>,
+        raw_read_blocks: &'a SlotMap<FlatSet<usize>>,
+        structural_edge_read_slots: &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
         multi_def_vregs: &'a VregSet,
         vreg_use_blocks: &'a VregMap<usize>,
         next_inst_id: &'a mut u32,

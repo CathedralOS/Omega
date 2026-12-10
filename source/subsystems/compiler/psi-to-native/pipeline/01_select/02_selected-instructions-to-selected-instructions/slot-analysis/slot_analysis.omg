@@ -225,3 +225,180 @@ public machine propagate_local_ptrs(
         }
     }
 }
+
+machine safe_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a <= 1000000000u32 && b <= 1000000000u32 {
+        true -> a + b,
+        _ -> 4294967295u32
+    }
+}
+
+machine low_bits_16(
+    n: u32
+) -> u32 {
+    match n >= 16u32 {
+        true -> 65535u32,
+        _ -> {
+            let b: u32 = 1u32 << n;
+            match b > 0u32 {
+                true -> b - 1u32,
+                _ -> 0u32
+            }
+        }
+    }
+}
+
+/// 1:1 port of O(1) 16-byte chunk overlap bitmask from `compute_chunk_liveness`.
+public machine overlap_mask_16(
+    chunk_offset: u32,
+    access_offset: u32,
+    access_size: u32
+) -> u16 {
+    let chunk_end: u32 = safe_add_u32(chunk_offset, 16u32);
+    let access_end: u32 = safe_add_u32(access_offset, access_size);
+    let lo: u32 = match chunk_offset >= access_offset {
+        true -> chunk_offset,
+        _ -> access_offset
+    };
+    let hi: u32 = match chunk_end <= access_end {
+        true -> chunk_end,
+        _ -> access_end
+    };
+    match lo >= hi {
+        true -> 0u16,
+        _ -> {
+            let lo_bit: u32 = lo - chunk_offset;
+            let hi_bit: u32 = hi - chunk_offset;
+            let raw: u32 = (low_bits_16(hi_bit) ^ low_bits_16(lo_bit)) & 65535u32;
+            raw as u16
+        }
+    }
+}
+
+/// 1:1 port of `FlatSet::contains` via binary search over sorted dense keys.
+public machine flat_set_contains(
+    entries: @[u64],
+    len: u64,
+    key: u64
+) -> bool
+    requires len <= entries.length
+{
+    search(entries, 0u64, len, key, len)
+
+    machine search(
+        entries: @[u64],
+        lo: u64,
+        hi: u64,
+        key: u64,
+        fuel: u64
+    ) -> bool
+        requires lo <= hi && hi <= entries.length
+        terminates by fuel
+    {
+        transition fuel > 0u64 && lo < hi {
+            false -> false,
+            _ -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: u64 = entries[mid];
+                match cur == key {
+                    true -> true,
+                    _ ->
+                        match cur < key {
+                            true -> search(entries, mid + 1u64, hi, key, fuel - 1u64),
+                            _ -> search(entries, lo, mid, key, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `FlatSet::insert` maintaining sorted deduplicated order.
+public machine flat_set_insert(
+    entries: @mutable [u64],
+    len: u64,
+    key: u64
+) -> u64
+    requires len <= entries.length
+    ensures result <= entries.length
+{
+    let pos: u64 = find_pos(entries, len, key, 0u64);
+    match pos < len {
+        true ->
+            match entries[pos] == key {
+                true -> len,
+                _ ->
+                    match len < entries.length {
+                        true -> {
+                            shift_right(entries, pos, len);
+                            entries[pos] = key;
+                            len + 1u64
+                        },
+                        _ -> len
+                    }
+            },
+        _ ->
+            match len < entries.length {
+                true -> {
+                    entries[len] = key;
+                    len + 1u64
+                },
+                _ -> len
+            }
+    }
+
+    machine find_pos(
+        entries: @[u64],
+        len: u64,
+        key: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= len && len <= entries.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> idx,
+            _ ->
+                match entries[idx] < key {
+                    true -> find_pos(entries, len, key, idx + 1u64),
+                    _ -> idx
+                }
+        }
+    }
+
+    machine shift_right(
+        entries: @mutable [u64],
+        pos: u64,
+        cursor: u64
+    )
+        requires pos <= cursor && cursor < entries.length
+        terminates by cursor - pos
+    {
+        transition cursor > pos {
+            false -> {
+            },
+            _ -> {
+                entries[cursor] = entries[cursor - 1u64];
+                shift_right(entries, pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `clear_dead_edge_transfer_structural_bindings` slot-pruning predicate.
+public machine can_clear_dead_edge_transfer_binding(
+    slot_id: u64,
+    non_escaping_mask: u64,
+    accessed_mask: u64
+) -> bool {
+    match slot_id < 64u64 {
+        false -> false,
+        _ -> {
+            let bit: u64 = 1u64 << slot_id;
+            (non_escaping_mask & bit) != 0u64 && (accessed_mask & bit) == 0u64
+        }
+    }
+}

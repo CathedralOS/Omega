@@ -101,3 +101,31 @@ public machine test_pointer_propagation_and_bounds_escape()
     assert_eq_u64(origins[3u64].offset, 24u64);
     assert_eq_u64(origins[4u64].slot, |sa|::NO_SLOT);
 }
+
+public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
+    satisfies SlotAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|sa|::overlap_mask_16(16u32, 16u32, 16u32) == 65535u16);
+    require_true(|sa|::overlap_mask_16(16u32, 16u32, 4u32) == 15u16);
+    require_true(|sa|::overlap_mask_16(16u32, 24u32, 8u32) == 65280u16);
+    require_true(|sa|::overlap_mask_16(16u32, 12u32, 8u32) == 15u16);
+    require_true(|sa|::overlap_mask_16(16u32, 32u32, 8u32) == 0u16);
+
+    mutable set_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n1: u64 = |sa|::flat_set_insert(@mutable set_buf[..], 0u64, 30u64);
+    let n2: u64 = |sa|::flat_set_insert(@mutable set_buf[..], n1, 10u64);
+    let n3: u64 = |sa|::flat_set_insert(@mutable set_buf[..], n2, 20u64);
+    let n4: u64 = |sa|::flat_set_insert(@mutable set_buf[..], n3, 10u64);
+    assert_eq_u64(n4, 3u64);
+    assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 10u64), true);
+    assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 20u64), true);
+    assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 30u64), true);
+    assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 15u64), false);
+
+    // Slot 0 non-escaping & unaccessed -> clearable; slot 1 non-escaping & accessed -> keep; slot 2 escaping -> keep.
+    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(0u64, 3u64, 2u64), true);
+    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(1u64, 3u64, 2u64), false);
+    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(2u64, 3u64, 2u64), false);
+}
