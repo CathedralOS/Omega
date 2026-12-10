@@ -1,0 +1,150 @@
+// 1:1 Omega port of backward block-transfer liveness fixed-point and
+// `BorrowedAddressLiveness::is_live` from
+// `psi/semantics/src/storage/plain_affine/walk/liveness.rs`.
+
+public const MAX_BLOCKS: u64 = 64u64;
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of the backward block-transfer fixed-point in `liveness::live_entries`:
+/// `live[b] = uses[b] | (union_{s in succs[b]} live[s] & ~defs[b])`.
+public machine compute_live_entries(
+    block_count: u64,
+    uses_masks: @[u64],
+    def_masks: @[u64],
+    succ_masks: @[u64],
+    live_out: @mutable [u64]
+)
+    requires block_count <= MAX_BLOCKS
+        && block_count <= uses_masks.length
+        && block_count <= def_masks.length
+        && block_count <= succ_masks.length
+        && block_count <= live_out.length
+{
+    zero_live(block_count, live_out, 0u64);
+    rounds(block_count, uses_masks, def_masks, succ_masks, live_out, 0u64);
+
+    machine zero_live(
+        block_count: u64,
+        live_out: @mutable [u64],
+        i: u64
+    )
+        requires block_count <= live_out.length && i <= block_count
+        terminates by block_count - i
+    {
+        transition i < block_count {
+            true -> {
+                live_out[i] = 0u64;
+                zero_live(block_count, live_out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine union_succs(
+        block_count: u64,
+        succ_mask: u64,
+        live_out: @[u64],
+        s: u64,
+        acc: u64
+    ) -> u64
+        requires block_count <= MAX_BLOCKS && block_count <= live_out.length && s <= block_count
+        terminates by block_count - s
+    {
+        transition s < block_count {
+            true -> {
+                let next_acc: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
+                    true -> acc | live_out[s],
+                    _ -> acc
+                };
+                union_succs(block_count, succ_mask, live_out, s + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine sweep(
+        block_count: u64,
+        uses_masks: @[u64],
+        def_masks: @[u64],
+        succ_masks: @[u64],
+        live_out: @mutable [u64],
+        b: u64,
+        changed: bool
+    ) -> bool
+        requires block_count <= MAX_BLOCKS
+            && block_count <= uses_masks.length
+            && block_count <= def_masks.length
+            && block_count <= succ_masks.length
+            && block_count <= live_out.length
+            && b <= block_count
+        terminates by block_count - b
+    {
+        transition b < block_count {
+            true -> {
+                let out_union: u64 = union_succs(block_count, succ_masks[b], live_out, 0u64, 0u64);
+                let before: u64 = (out_union & ~def_masks[b]) | uses_masks[b];
+                let did_change: bool = live_out[b] != before;
+                live_out[b] = before;
+                sweep(block_count, uses_masks, def_masks, succ_masks, live_out, b + 1u64, changed || did_change)
+            },
+            _ -> changed
+        }
+    }
+
+    machine rounds(
+        block_count: u64,
+        uses_masks: @[u64],
+        def_masks: @[u64],
+        succ_masks: @[u64],
+        live_out: @mutable [u64],
+        iter: u64
+    )
+        requires block_count <= MAX_BLOCKS
+            && block_count <= uses_masks.length
+            && block_count <= def_masks.length
+            && block_count <= succ_masks.length
+            && block_count <= live_out.length
+            && iter <= block_count + 1u64
+        terminates by block_count + 1u64 - iter
+    {
+        transition iter < block_count + 1u64 {
+            true -> {
+                let changed: bool = sweep(block_count, uses_masks, def_masks, succ_masks, live_out, 0u64, false);
+                match changed {
+                    true -> rounds(block_count, uses_masks, def_masks, succ_masks, live_out, iter + 1u64),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+/// 1:1 port of `BorrowedAddressLiveness::is_live`.
+public machine borrowed_address_is_live(
+    block_end: u32,
+    has_last_use: bool,
+    last_use_pos: u32,
+    query_pos: u32
+) -> u32 {
+    // Returns 0 = out-of-range (None), 1 = dead (Some(false)), 2 = live (Some(true)).
+    match query_pos > block_end {
+        true -> 0u32,
+        _ ->
+            match has_last_use && query_pos <= last_use_pos {
+                true -> 2u32,
+                _ -> 1u32
+            }
+    }
+}

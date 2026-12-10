@@ -1,0 +1,152 @@
+use permissions.omg as pm;
+use liveness.omg as lv;
+
+public trait PlainAffineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_permissions_and_disposition()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // declared_multiplicity & required_parameter_multiplicity.
+    require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_OWNED) == |pm|::MULT_LINEAR);
+    require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
+    require_true(|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(!|pm|::requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(!|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_SHARED_BORROW, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+
+    // Catalog of 4 types:
+    // 1: affine with nominal cleanup (valid) -> disposition true
+    // 2: linear type -> disposition false
+    // 3: record containing type 1 (no-code=false, nontrivial child) -> disposition true
+    // 4: copyable record containing type 1 (invalid: copyable parent erases affine child!)
+    let t1: |pm|::TypePermDesc = |pm|::TypePermDesc {
+        id: 1u64,
+        shape: |pm|::SHAPE_OTHER,
+        multiplicity: |pm|::MULT_AFFINE,
+        is_copyable: false,
+        has_nominal_cleanup: true,
+        nominal_cleanup_valid: true,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_literal_array_len: false,
+        array_element: 0u64,
+        has_erased_field: false,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t2: |pm|::TypePermDesc = |pm|::TypePermDesc {
+        id: 2u64,
+        shape: |pm|::SHAPE_OTHER,
+        multiplicity: |pm|::MULT_LINEAR,
+        is_copyable: false,
+        has_nominal_cleanup: false,
+        nominal_cleanup_valid: false,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_literal_array_len: false,
+        array_element: 0u64,
+        has_erased_field: false,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+    let t3: |pm|::TypePermDesc = |pm|::TypePermDesc {
+        id: 3u64,
+        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |pm|::MULT_AFFINE,
+        is_copyable: false,
+        has_nominal_cleanup: false,
+        nominal_cleanup_valid: false,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_literal_array_len: false,
+        array_element: 0u64,
+        has_erased_field: false,
+        child_start: 0u64,
+        child_len: 1u64
+    };
+    let t4_bad: |pm|::TypePermDesc = |pm|::TypePermDesc {
+        id: 4u64,
+        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |pm|::MULT_UNRESTRICTED,
+        is_copyable: true,
+        has_nominal_cleanup: false,
+        nominal_cleanup_valid: false,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_literal_array_len: false,
+        array_element: 0u64,
+        has_erased_field: false,
+        child_start: 0u64,
+        child_len: 1u64
+    };
+
+    let ok_types: [|pm|::TypePermDesc; 3] = [t1, t2, t3];
+    let bad_types: [|pm|::TypePermDesc; 4] = [t1, t2, t3, t4_bad];
+    let children: [u64; 1] = [1u64];
+
+    require_true(|pm|::validate_type_permissions(@ok_types[..], 3u64, @children[..]) == |pm|::PERM_OK);
+    require_true(|pm|::validate_type_permissions(@bad_types[..], 4u64, @children[..]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+
+    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 1u64) == |pm|::DISP_TRUE);
+    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 2u64) == |pm|::DISP_FALSE);
+    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64) == |pm|::DISP_TRUE);
+}
+
+public machine test_backward_liveness_and_borrowed_address()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // 3-block loop: 0 -> 1, 1 -> {1, 2}, 2 -> exit.
+    // Block 0 defines p0; Block 1 uses p1 (defined nowhere locally) and defines p2; Block 2 uses p0 and p2.
+    let uses_m: [u64; 3] = [
+        0u64,
+        |lv|::bit_u64(1u64),
+        |lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)
+    ];
+    let defs_m: [u64; 3] = [|lv|::bit_u64(0u64), |lv|::bit_u64(2u64), 0u64];
+    let succs_m: [u64; 3] = [
+        |lv|::bit_u64(1u64),
+        |lv|::bit_u64(1u64) | |lv|::bit_u64(2u64),
+        0u64
+    ];
+    mutable live: [u64; 3] = [0u64, 0u64, 0u64];
+    |lv|::compute_live_entries(3u64, @uses_m[..], @defs_m[..], @succs_m[..], @mutable live[..]);
+    // Block 2 entry: {p0, p2}; Block 1 entry: {p0, p1} (p2 killed by block 1 def); Block 0 entry: {p1} (p0 killed by block 0 def).
+    require_true(live[2u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)));
+    require_true(live[1u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(1u64)));
+    require_true(live[0u64] == |lv|::bit_u64(1u64));
+
+    // BorrowedAddressLiveness::is_live checks.
+    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 3u32) == 2u32);
+    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 4u32) == 1u32);
+    require_true(|lv|::borrowed_address_is_live(5u32, false, 0u32, 0u32) == 1u32);
+    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 6u32) == 0u32);
+}
