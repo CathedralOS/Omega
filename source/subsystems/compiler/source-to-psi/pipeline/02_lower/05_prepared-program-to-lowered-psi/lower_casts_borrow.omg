@@ -1505,10 +1505,9 @@ public machine emit_arr_dot_probe(
 
 // --- Expression lowering (bidirectional expected_ty, left-associative + / -) ---
 
-// Lower a borrow/reborrow expression: `@[mutable|write] x`, `@[mutable|write] x.f`, `@[mutable|write] $r`, `@[mutable|write] r.f`.
-// The member table describes every variant. Borrow payload storage only
+// The member table describes every variant. Access payload storage only
 // after the checker has proved that the member's variant is active.
-machine prove_array_case(
+machine prove_projected_case(
     prog: @|pops|::ProgramArena,
     root_ty: u16,
     fp: |lcor|::FieldPathResult,
@@ -2646,22 +2645,18 @@ public machine lower_borrow_expr(
             true -> m_base,
             _ -> fp.type_id
         };
+        let case_ok: bool = fp.ok && !is_bitfield_borrow && prove_projected_case(prog, rec_bty, fp, pid, is_rb, pos, ir);
         let cur_ic: u64 = ir.inst_count;
         let is_sl_full: bool = fp.ok && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_DOT2
             && |lcor|::tok_kind(ts, fp.next_tok + 2) == |lex|::TOK_RBRACKET;
         let is_sl_rng: bool = fp.ok && !is_sl_full && fp.next_tok < 4090 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
+            !case_ok -> |lcor|::err_expr_d(ir, 125, pos),
             fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                match prove_array_case(prog, rec_bty, fp, pid, is_rb, pos, ir) {
-                    true -> emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
-                    _ -> |lcor|::err_expr_d(ir, 125, pos)
-                },
+                emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
-                match prove_array_case(prog, rec_bty, fp, pid, is_rb, pos, ir) {
-                    true -> emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
-                    _ -> |lcor|::err_expr_d(ir, 125, pos)
-                },
+                emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 -> {
                 let loan: |lcor|::ExprResult = emit_op(fp.next_tok, op, bty, projected, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir);
                 match array && arr_mask != 0 && loan.val_id > 0 && loan.val_id < |fir|::MAX_VALS {
@@ -3913,6 +3908,7 @@ machine lower_field_read_mode(
         };
         let is_some_borrow: bool = fw_k >= |arena|::SOME_FW_BORROW && fw_k <= |arena|::SOME_FW_BORROW_WRITE;
         let do_move: bool = (force_move || |lcor|::type_copy_kind(prog, fp.type_id) != |arena|::COPY_COPY) && !(is_some_borrow && !force_move);
+        let case_ok: bool = fp.ok && prove_projected_case(prog, rec_ty, fp, pid, is_deref, pos, ir);
         let cur_ic: u64 = ir.inst_count;
         // An atomic field has a receiver and an element type even though reading
         // the field by value has no scalar type.
@@ -3947,6 +3943,7 @@ machine lower_field_read_mode(
             fp.next_tok
         ) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, fp.next_tok + 1)) && cur_ic < 1016;
         transition {
+            !case_ok -> |lcor|::err_expr_d(ir, 203, pos),
             lend -> read_argument_field(src, prog, ts, fp, pos, pid, rec_ty, is_deref, expected_ty, fidx, fw_k, owner_did, is_bits, ir),
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
@@ -4181,7 +4178,7 @@ machine lower_field_read_mode(
                 _ -> fp2.leaf_slot
             };
             let dm2: bool = force_move || |lcor|::type_copy_kind(prog, fp2.type_id) != |arena|::COPY_COPY;
-            transition st > 0 && tmp_p < 128 {
+            transition st > 0 && tmp_p < 128 && prove_projected_case(prog, next_rec, fp2, tmp_p, true, pos, ir) {
                 true ->
                     finish_fr(
                         src,
