@@ -35,6 +35,9 @@ pub struct ClosedTerminalModule {
 /// what they mean; it changes only who may execute them.
 impl PartialEq for ClosedTerminalModule {
     fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.module, &other.module) && Arc::ptr_eq(&self.bytes, &other.bytes) {
+            return true;
+        }
         self.identity == other.identity
             && self.bytes == other.bytes
             && self.types == other.types

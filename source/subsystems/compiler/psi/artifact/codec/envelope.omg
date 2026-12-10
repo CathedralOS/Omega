@@ -1,0 +1,870 @@
+// Canonical Terminal artifact envelope (`PSIART\0\0` v3/v4) and BLAKE3 manifest
+// identity commitments.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/codec/codec.rs` and
+// `source-rust/subsystems/compiler/psi/artifact/wire/src/sections/artifact_manifest.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/cursor.omg as cur;
+use {wire}/digest_encoder.omg as de;
+use closed_module.omg as cm;
+
+public const ARTIFACT_FORMAT_MARKER: u16 = 3u16;
+public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4u16;
+public const MANIFEST_FORMAT_MARKER: u16 = 4u16;
+
+public const ENV_OK: u8 = 0u8;
+public const ENV_INVALID_MAGIC: u8 = 1u8;
+public const ENV_INVALID_PUBLICATION: u8 = 2u8;
+public const ENV_UNSUPPORTED_FORMAT_MARKER: u8 = 3u8;
+public const ENV_INVALID_DEBUG_TAG: u8 = 4u8;
+public const ENV_SECTION_TOO_LONG: u8 = 5u8;
+public const ENV_UNEXPECTED_END: u8 = 6u8;
+public const ENV_TRAILING_BYTES: u8 = 7u8;
+public const ENV_NON_CANONICAL_SECTIONS: u8 = 8u8;
+public const ENV_INPUT_TOO_LARGE: u8 = 9u8;
+public const ENV_LOAD_WORK_EXHAUSTED: u8 = 10u8;
+public const ENV_BUFFER_TOO_SMALL: u8 = 11u8;
+
+public data EnvelopeSlices [copy] {
+    marker: u16;
+    semantic_start: u64;
+    semantic_len: u64;
+    optimization_start: u64;
+    optimization_len: u64;
+    has_debug: bool;
+    debug_start: u64;
+    debug_len: u64;
+    has_publication: bool;
+    publication_start: u64;
+    publication_len: u64;
+    pub_metadata_start: u64;
+    pub_metadata_len: u64;
+    has_pub_evidence: bool;
+    pub_evidence_start: u64;
+    pub_evidence_len: u64;
+}
+
+public data EnvelopeDecodeResult [copy] {
+    status: u8;
+    unsupported_marker: u16;
+    invalid_debug_tag: u8;
+    trailing_bytes: u64;
+    account: |cm|::LoadAccount;
+    slices: EnvelopeSlices;
+}
+
+public data EnvelopeEncodeResult [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data TerminalArtifactManifest [copy] {
+    semantic: |cm|::TerminalPsiIdentity;
+    optimization: [u8; 32];
+    has_installation: bool;
+    installation: [u8; 32];
+    has_debug: bool;
+    debug: [u8; 32];
+    has_publication: bool;
+    publication: [u8; 32];
+    identity: [u8; 32];
+}
+
+public machine envelope_is_resource_refusal(
+    status: u8
+) -> bool {
+    status == ENV_INPUT_TOO_LARGE || status == ENV_LOAD_WORK_EXHAUSTED
+}
+
+machine empty_slices(
+) -> EnvelopeSlices {
+    EnvelopeSlices {
+        marker: 0u16,
+        semantic_start: 0u64,
+        semantic_len: 0u64,
+        optimization_start: 0u64,
+        optimization_len: 0u64,
+        has_debug: false,
+        debug_start: 0u64,
+        debug_len: 0u64,
+        has_publication: false,
+        publication_start: 0u64,
+        publication_len: 0u64,
+        pub_metadata_start: 0u64,
+        pub_metadata_len: 0u64,
+        has_pub_evidence: false,
+        pub_evidence_start: 0u64,
+        pub_evidence_len: 0u64
+    }
+}
+
+machine snap_acct(
+    acct: @|cm|::LoadAccount
+) -> |cm|::LoadAccount {
+    |cm|::LoadAccount { limit: acct.limit, used: acct.used }
+}
+
+machine decode_err(
+    status: u8,
+    account: |cm|::LoadAccount
+) -> EnvelopeDecodeResult {
+    EnvelopeDecodeResult {
+        status: status,
+        unsupported_marker: 0u16,
+        invalid_debug_tag: 0u8,
+        trailing_bytes: 0u64,
+        account: account,
+        slices: empty_slices()
+    }
+}
+
+machine check_artifact_magic(
+    bytes: @[u8],
+    start: u64
+) -> bool
+    requires start <= bytes.length && bytes.length - start >= 8u64
+{
+    let s: @[u8] = @bytes[start..start + 8u64];
+    s[0u64] == 80u8 && s[1u64] == 83u8 && s[2u64] == 73u8 && s[3u64] == 65u8 && s[4u64] == 82u8 && s[5u64] == 84u8 && s[6u64] == 0u8 && s[7u64] == 0u8
+}
+
+public machine envelope_encoded_len(
+    semantic_len: u64,
+    optimization_len: u64,
+    has_debug: bool,
+    debug_len: u64,
+    has_publication: bool,
+    publication_len: u64
+) -> u64 {
+    let debug_header: u64 = match has_debug {
+        true -> 9u64,
+        _ -> 1u64
+    };
+    let pub_header: u64 = match has_publication {
+        true -> 8u64,
+        _ -> 0u64
+    };
+    let dlen: u64 = match has_debug {
+        true -> debug_len,
+        _ -> 0u64
+    };
+    let plen: u64 = match has_publication {
+        true -> publication_len,
+        _ -> 0u64
+    };
+    let h0: u64 = 8u64 + 2u64 + 16u64 + debug_header + pub_header;
+    let s0: u64 = saturating_add_u64(h0, semantic_len);
+    let s1: u64 = saturating_add_u64(s0, optimization_len);
+    let s2: u64 = saturating_add_u64(s1, dlen);
+    saturating_add_u64(s2, plen)
+}
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        _ -> 18446744073709551615u64
+    }
+}
+
+public machine encode_publication_section(
+    metadata_bytes: @[u8],
+    has_evidence: bool,
+    evidence_bytes: @[u8],
+    out: @mutable [u8]
+) -> EnvelopeEncodeResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(out, 0u64, metadata_bytes.length);
+    match w0.ok {
+        false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+        _ -> {
+            let w1: |cb|::WriteResult = |cb|::write_bytes(out, w0.next_pos, metadata_bytes);
+            match w1.ok {
+                false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                _ ->
+                    match has_evidence {
+                        true -> {
+                            let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, evidence_bytes);
+                            match w2.ok {
+                                true -> EnvelopeEncodeResult { status: ENV_OK, written: w2.next_pos },
+                                _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
+                            }
+                        },
+                        _ -> EnvelopeEncodeResult { status: ENV_OK, written: w1.next_pos }
+                    }
+            }
+        }
+    }
+}
+
+public machine envelope_encode(
+    semantic_bytes: @[u8],
+    optimization_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8],
+    has_publication: bool,
+    publication_bytes: @[u8],
+    out: @mutable [u8]
+) -> EnvelopeEncodeResult
+    terminates?
+{
+    let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+    let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @magic[..]);
+    match w0.ok {
+        false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+        _ -> {
+            let marker: u16 = match has_publication {
+                true -> PUBLISHED_ARTIFACT_FORMAT_MARKER,
+                _ -> ARTIFACT_FORMAT_MARKER
+            };
+            let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, marker);
+            match w1.ok {
+                false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                _ -> {
+                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, semantic_bytes.length);
+                    match w2.ok {
+                        false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                        _ -> {
+                            let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, optimization_bytes.length);
+                            match w3.ok {
+                                false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                                _ ->
+                                    write_debug_and_pub_headers(
+                                        semantic_bytes,
+                                        optimization_bytes,
+                                        has_debug,
+                                        debug_bytes,
+                                        has_publication,
+                                        publication_bytes,
+                                        out,
+                                        w3.next_pos
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_debug_and_pub_headers(
+        semantic_bytes: @[u8],
+        optimization_bytes: @[u8],
+        has_debug: bool,
+        debug_bytes: @[u8],
+        has_publication: bool,
+        publication_bytes: @[u8],
+        out: @mutable [u8],
+        pos: u64
+    ) -> EnvelopeEncodeResult
+        terminates?
+    {
+        let w_dbg: |cb|::WriteResult = match has_debug {
+            true -> {
+                let wt: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
+                match wt.ok {
+                    true -> |cb|::write_u64(out, wt.next_pos, debug_bytes.length),
+                    _ -> wt
+                }
+            },
+            _ -> |cb|::write_byte(out, pos, 0u8)
+        };
+        match w_dbg.ok {
+            false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+            _ -> {
+                let w_pub: |cb|::WriteResult = match has_publication {
+                    true -> |cb|::write_u64(out, w_dbg.next_pos, publication_bytes.length),
+                    _ -> w_dbg
+                };
+                match w_pub.ok {
+                    false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                    _ -> write_payloads(semantic_bytes, optimization_bytes, has_debug, debug_bytes, has_publication, publication_bytes, out, w_pub.next_pos)
+                }
+            }
+        }
+    }
+
+    machine write_payloads(
+        semantic_bytes: @[u8],
+        optimization_bytes: @[u8],
+        has_debug: bool,
+        debug_bytes: @[u8],
+        has_publication: bool,
+        publication_bytes: @[u8],
+        out: @mutable [u8],
+        pos: u64
+    ) -> EnvelopeEncodeResult
+        terminates?
+    {
+        let w0: |cb|::WriteResult = |cb|::write_bytes(out, pos, semantic_bytes);
+        match w0.ok {
+            false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+            _ -> {
+                let w1: |cb|::WriteResult = |cb|::write_bytes(out, w0.next_pos, optimization_bytes);
+                match w1.ok {
+                    false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                    _ -> {
+                        let w2: |cb|::WriteResult = match has_debug {
+                            true -> |cb|::write_bytes(out, w1.next_pos, debug_bytes),
+                            _ -> w1
+                        };
+                        match w2.ok {
+                            false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+                            _ -> {
+                                let w3: |cb|::WriteResult = match has_publication {
+                                    true -> |cb|::write_bytes(out, w2.next_pos, publication_bytes),
+                                    _ -> w2
+                                };
+                                match w3.ok {
+                                    true -> EnvelopeEncodeResult { status: ENV_OK, written: w3.next_pos },
+                                    _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine envelope_decode_within(
+    encoded: @[u8],
+    limits: |cm|::PsiLoadLimits
+) -> EnvelopeDecodeResult {
+    let opened: |cm|::LoadOpenResult = |cm|::load_account_open(limits, encoded.length);
+    match opened.status != |cm|::LOAD_OK {
+        true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
+        _ -> {
+            mutable acct: |cm|::LoadAccount = opened.account;
+            mutable cursor: |cur|::Cursor = |cur|::cursor_new();
+            let magic_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, @mutable cursor, 8u64);
+            match !magic_tk.ok {
+                true -> decode_err(ENV_UNEXPECTED_END, acct),
+                _ ->
+                    match magic_tk.start <= encoded.length && encoded.length - magic_tk.start >= 8u64 {
+                        true ->
+                            match !check_artifact_magic(encoded, magic_tk.start) {
+                                true -> decode_err(ENV_INVALID_MAGIC, acct),
+                                _ -> decode_after_magic(encoded, @mutable cursor, @mutable acct)
+                            },
+                        _ -> decode_err(ENV_UNEXPECTED_END, acct)
+                    }
+            }
+        }
+    }
+
+    machine decode_after_magic(
+        encoded: @[u8],
+        cursor: @mutable |cur|::Cursor,
+        acct: @mutable |cm|::LoadAccount
+    ) -> EnvelopeDecodeResult {
+        let marker_res: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, cursor);
+        match !marker_res.ok {
+            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+            _ -> {
+                let marker: u16 = marker_res.value;
+                match marker != ARTIFACT_FORMAT_MARKER && marker != PUBLISHED_ARTIFACT_FORMAT_MARKER {
+                    true ->
+                        EnvelopeDecodeResult {
+                            status: ENV_UNSUPPORTED_FORMAT_MARKER,
+                            unsupported_marker: marker,
+                            invalid_debug_tag: 0u8,
+                            trailing_bytes: 0u64,
+                            account: snap_acct(acct),
+                            slices: empty_slices()
+                        },
+                    _ -> decode_lengths(encoded, cursor, acct, marker)
+                }
+            }
+        }
+    }
+
+    machine decode_lengths(
+        encoded: @[u8],
+        cursor: @mutable |cur|::Cursor,
+        acct: @mutable |cm|::LoadAccount,
+        marker: u16
+    ) -> EnvelopeDecodeResult {
+        let sem_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+        match !sem_len_res.ok {
+            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+            _ -> {
+                let opt_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+                match !opt_len_res.ok {
+                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                    _ -> {
+                        let dbg_tag_res: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
+                        match !dbg_tag_res.ok {
+                            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                            _ ->
+                                match dbg_tag_res.value {
+                                    0u8 -> decode_pub_header(encoded, cursor, acct, marker, sem_len_res.value, opt_len_res.value, false, 0u64),
+                                    1u8 -> {
+                                        let dbg_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+                                        match dbg_len_res.ok {
+                                            true ->
+                                                decode_pub_header(encoded, cursor, acct, marker, sem_len_res.value, opt_len_res.value, true, dbg_len_res.value),
+                                            _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+                                        }
+                                    },
+                                    _ ->
+                                        EnvelopeDecodeResult {
+                                            status: ENV_INVALID_DEBUG_TAG,
+                                            unsupported_marker: 0u16,
+                                            invalid_debug_tag: dbg_tag_res.value,
+                                            trailing_bytes: 0u64,
+                                            account: snap_acct(acct),
+                                            slices: empty_slices()
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_pub_header(
+        encoded: @[u8],
+        cursor: @mutable |cur|::Cursor,
+        acct: @mutable |cm|::LoadAccount,
+        marker: u16,
+        sem_len: u64,
+        opt_len: u64,
+        has_debug: bool,
+        dbg_len: u64
+    ) -> EnvelopeDecodeResult {
+        match marker == PUBLISHED_ARTIFACT_FORMAT_MARKER {
+            true -> {
+                let pub_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+                match pub_len_res.ok {
+                    true -> take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, true, pub_len_res.value),
+                    _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+                }
+            },
+            _ -> take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, false, 0u64)
+        }
+    }
+
+    machine take_sections(
+        encoded: @[u8],
+        cursor: @mutable |cur|::Cursor,
+        acct: @mutable |cm|::LoadAccount,
+        marker: u16,
+        sem_len: u64,
+        opt_len: u64,
+        has_debug: bool,
+        dbg_len: u64,
+        has_pub: bool,
+        pub_len: u64
+    ) -> EnvelopeDecodeResult {
+        let sem_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, sem_len);
+        match !sem_tk.ok {
+            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+            _ -> {
+                let opt_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, opt_len);
+                match !opt_tk.ok {
+                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                    _ -> {
+                        let dbg_tk: |cur|::TakeRangeResult = match has_debug {
+                            true -> |cur|::cursor_take(encoded, cursor, dbg_len),
+                            _ -> |cur|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                        };
+                        match !dbg_tk.ok {
+                            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                            _ -> {
+                                let pub_tk: |cur|::TakeRangeResult = match has_pub {
+                                    true -> |cur|::cursor_take(encoded, cursor, pub_len),
+                                    _ -> |cur|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                                };
+                                match !pub_tk.ok {
+                                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                                    _ ->
+                                        finish_sections(
+                                            encoded,
+                                            cursor,
+                                            acct,
+                                            marker,
+                                            sem_tk.start,
+                                            sem_len,
+                                            opt_tk.start,
+                                            opt_len,
+                                            has_debug,
+                                            dbg_tk.start,
+                                            dbg_len,
+                                            has_pub,
+                                            pub_tk.start,
+                                            pub_len
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_sections(
+        encoded: @[u8],
+        cursor: @mutable |cur|::Cursor,
+        acct: @mutable |cm|::LoadAccount,
+        marker: u16,
+        sem_start: u64,
+        sem_len: u64,
+        opt_start: u64,
+        opt_len: u64,
+        has_debug: bool,
+        dbg_start: u64,
+        dbg_len: u64,
+        has_pub: bool,
+        pub_start: u64,
+        pub_len: u64
+    ) -> EnvelopeDecodeResult {
+        let rem: u64 = |cur|::cursor_remaining(encoded, cursor);
+        match rem != 0u64 {
+            true ->
+                EnvelopeDecodeResult {
+                    status: ENV_TRAILING_BYTES,
+                    unsupported_marker: 0u16,
+                    invalid_debug_tag: 0u8,
+                    trailing_bytes: rem,
+                    account: snap_acct(acct),
+                    slices: empty_slices()
+                },
+            _ -> {
+                // Pay for parsing and canonical re-encoding of companion sections
+                // before reading them (`2 * companion_bytes`).
+                let c0: u64 = saturating_add_u64(opt_len, dbg_len);
+                let companion_bytes: u64 = saturating_add_u64(c0, pub_len);
+                let companion_cost: u64 = match companion_bytes <= 9223372036854775807u64 {
+                    true -> companion_bytes * 2u64,
+                    _ -> 18446744073709551615u64
+                };
+                let charge_st: u8 = |cm|::load_account_charge(acct, companion_cost);
+                match charge_st != |cm|::LOAD_OK {
+                    true -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+                    _ ->
+                        parse_publication_subsections(
+                            encoded,
+                            acct,
+                            marker,
+                            sem_start,
+                            sem_len,
+                            opt_start,
+                            opt_len,
+                            has_debug,
+                            dbg_start,
+                            dbg_len,
+                            has_pub,
+                            pub_start,
+                            pub_len
+                        )
+                }
+            }
+        }
+    }
+
+    machine parse_publication_subsections(
+        encoded: @[u8],
+        acct: @mutable |cm|::LoadAccount,
+        marker: u16,
+        sem_start: u64,
+        sem_len: u64,
+        opt_start: u64,
+        opt_len: u64,
+        has_debug: bool,
+        dbg_start: u64,
+        dbg_len: u64,
+        has_pub: bool,
+        pub_start: u64,
+        pub_len: u64
+    ) -> EnvelopeDecodeResult {
+        match !has_pub {
+            true ->
+                EnvelopeDecodeResult {
+                    status: ENV_OK,
+                    unsupported_marker: 0u16,
+                    invalid_debug_tag: 0u8,
+                    trailing_bytes: 0u64,
+                    account: snap_acct(acct),
+                    slices: EnvelopeSlices {
+                        marker: marker,
+                        semantic_start: sem_start,
+                        semantic_len: sem_len,
+                        optimization_start: opt_start,
+                        optimization_len: opt_len,
+                        has_debug: has_debug,
+                        debug_start: dbg_start,
+                        debug_len: dbg_len,
+                        has_publication: false,
+                        publication_start: 0u64,
+                        publication_len: 0u64,
+                        pub_metadata_start: 0u64,
+                        pub_metadata_len: 0u64,
+                        has_pub_evidence: false,
+                        pub_evidence_start: 0u64,
+                        pub_evidence_len: 0u64
+                    }
+                },
+            _ ->
+                match pub_start <= encoded.length && pub_len <= encoded.length - pub_start {
+                    true -> {
+                        let pub_slice: @[u8] = @encoded[pub_start..pub_start + pub_len];
+                        mutable fcur: |cur|::Cursor = |cur|::cursor_new();
+                        let meta_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(pub_slice, @mutable fcur);
+                        match !meta_len_res.ok {
+                            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                            _ -> {
+                                let meta_tk: |cur|::TakeRangeResult = |cur|::cursor_take(pub_slice, @mutable fcur, meta_len_res.value);
+                                match !meta_tk.ok {
+                                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
+                                    _ ->
+                                        match meta_tk.start <= pub_len && fcur.offset <= pub_len {
+                                            true -> {
+                                                let ev_rem: u64 = |cur|::cursor_remaining(pub_slice, @fcur);
+                                                let has_ev: bool = ev_rem > 0u64;
+                                                let ev_start: u64 = match has_ev {
+                                                    true -> pub_start + fcur.offset,
+                                                    _ -> 0u64
+                                                };
+                                                EnvelopeDecodeResult {
+                                                    status: ENV_OK,
+                                                    unsupported_marker: 0u16,
+                                                    invalid_debug_tag: 0u8,
+                                                    trailing_bytes: 0u64,
+                                                    account: snap_acct(acct),
+                                                    slices: EnvelopeSlices {
+                                                        marker: marker,
+                                                        semantic_start: sem_start,
+                                                        semantic_len: sem_len,
+                                                        optimization_start: opt_start,
+                                                        optimization_len: opt_len,
+                                                        has_debug: has_debug,
+                                                        debug_start: dbg_start,
+                                                        debug_len: dbg_len,
+                                                        has_publication: true,
+                                                        publication_start: pub_start,
+                                                        publication_len: pub_len,
+                                                        pub_metadata_start: pub_start + meta_tk.start,
+                                                        pub_metadata_len: meta_len_res.value,
+                                                        has_pub_evidence: has_ev,
+                                                        pub_evidence_start: ev_start,
+                                                        pub_evidence_len: ev_rem
+                                                    }
+                                                }
+                                            },
+                                            _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+                }
+        }
+    }
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine hash_domain(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |de|::dde_init(enc, domain);
+    |de|::dde_bytes(enc, bytes);
+    |de|::dde_finish(enc)
+}
+
+machine compute_artifact_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: |cm|::TerminalPsiIdentity,
+    optimization: [u8; 32],
+    has_installation: bool,
+    installation: [u8; 32],
+    has_debug: bool,
+    debug: [u8; 32]
+) -> [u8; 32]
+    terminates?
+{
+    mutable buf: [u8; 134];
+    let w0: |cb|::WriteResult = |cb|::write_u16(@mutable buf[..], 0u64, MANIFEST_FORMAT_MARKER);
+    let w1: |cb|::WriteResult = |cb|::write_u16(@mutable buf[..], w0.next_pos, semantic.vocabulary_marker);
+    let w2: |cb|::WriteResult = |cb|::write_bytes(@mutable buf[..], w1.next_pos, @semantic.program_fingerprint[..]);
+    let w3: |cb|::WriteResult = |cb|::write_bytes(@mutable buf[..], w2.next_pos, @optimization[..]);
+    let w4: |cb|::WriteResult = match has_installation {
+        true -> {
+            let wt: |cb|::WriteResult = |cb|::write_byte(@mutable buf[..], w3.next_pos, 1u8);
+            |cb|::write_bytes(@mutable buf[..], wt.next_pos, @installation[..])
+        },
+        _ -> |cb|::write_byte(@mutable buf[..], w3.next_pos, 0u8)
+    };
+    let w5: |cb|::WriteResult = match has_debug {
+        true -> {
+            let wt: |cb|::WriteResult = |cb|::write_byte(@mutable buf[..], w4.next_pos, 1u8);
+            |cb|::write_bytes(@mutable buf[..], wt.next_pos, @debug[..])
+        },
+        _ -> |cb|::write_byte(@mutable buf[..], w4.next_pos, 0u8)
+    };
+    let n: u64 = match w5.next_pos <= 134u64 {
+        true -> w5.next_pos,
+        _ -> 134u64
+    };
+    let dom: [u8; 31] = "psi-terminal-artifact-manifest\0";
+    hash_domain(enc, @dom[..], @buf[0u64..n])
+}
+
+public machine manifest_build(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: |cm|::TerminalPsiIdentity,
+    optimization: [u8; 32],
+    has_installation: bool,
+    installation_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8]
+) -> TerminalArtifactManifest
+    terminates?
+{
+    let inst_dom: [u8; 34] = "psi-terminal-installation-section\0";
+    let dbg_dom: [u8; 27] = "psi-terminal-debug-section\0";
+    let inst_fp: [u8; 32] = match has_installation {
+        true -> hash_domain(enc, @inst_dom[..], installation_bytes),
+        _ -> zero_digest()
+    };
+    let dbg_fp: [u8; 32] = match has_debug {
+        true -> hash_domain(enc, @dbg_dom[..], debug_bytes),
+        _ -> zero_digest()
+    };
+    let id: [u8; 32] = compute_artifact_identity(enc, semantic, optimization, has_installation, inst_fp, has_debug, dbg_fp);
+    TerminalArtifactManifest {
+        semantic: semantic,
+        optimization: optimization,
+        has_installation: has_installation,
+        installation: inst_fp,
+        has_debug: has_debug,
+        debug: dbg_fp,
+        has_publication: false,
+        publication: zero_digest(),
+        identity: id
+    }
+}
+
+public machine manifest_with_publication(
+    enc: @mutable |de|::DomainDigestEncoder,
+    base_manifest: TerminalArtifactManifest,
+    publication_section: @[u8]
+) -> TerminalArtifactManifest
+    terminates?
+{
+    let pub_dom: [u8; 24] = "psi-publication-section\0";
+    let art_dom: [u8; 23] = "psi-published-artifact\0";
+    let pub_fp: [u8; 32] = hash_domain(enc, @pub_dom[..], publication_section);
+    let base_id: [u8; 32] = match base_manifest.has_publication {
+        true ->
+            compute_artifact_identity(
+                enc,
+                base_manifest.semantic,
+                base_manifest.optimization,
+                base_manifest.has_installation,
+                base_manifest.installation,
+                base_manifest.has_debug,
+                base_manifest.debug
+            ),
+        _ -> base_manifest.identity
+    };
+    mutable subject: [u8; 64];
+    let w0: |cb|::WriteResult = |cb|::write_bytes(@mutable subject[..], 0u64, @base_id[..]);
+    _ = |cb|::write_bytes(@mutable subject[..], w0.next_pos, @pub_fp[..]);
+    let pub_id: [u8; 32] = hash_domain(enc, @art_dom[..], @subject[..]);
+    TerminalArtifactManifest {
+        semantic: base_manifest.semantic,
+        optimization: base_manifest.optimization,
+        has_installation: base_manifest.has_installation,
+        installation: base_manifest.installation,
+        has_debug: base_manifest.has_debug,
+        debug: base_manifest.debug,
+        has_publication: true,
+        publication: pub_fp,
+        identity: pub_id
+    }
+}
+
+public machine manifest_eq(
+    a: @TerminalArtifactManifest,
+    b: @TerminalArtifactManifest
+) -> bool {
+    let inst_ok: bool = a.has_installation == b.has_installation && (!a.has_installation || |cm|::digest32_eq(@a.installation, @b.installation));
+    let dbg_ok: bool = a.has_debug == b.has_debug && (!a.has_debug || |cm|::digest32_eq(@a.debug, @b.debug));
+    let pub_ok: bool = a.has_publication == b.has_publication && (!a.has_publication || |cm|::digest32_eq(@a.publication, @b.publication));
+    |cm|::psi_identity_eq(@a.semantic, @b.semantic) && |cm|::digest32_eq(@a.optimization, @b.optimization) && inst_ok && dbg_ok && pub_ok && |cm|::digest32_eq(
+        @a.identity,
+        @b.identity
+    )
+}
+
+public machine manifest_validate_with_publication(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: |cm|::TerminalPsiIdentity,
+    optimization: [u8; 32],
+    has_installation: bool,
+    installation_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8],
+    has_publication: bool,
+    publication_section: @[u8],
+    expected: @TerminalArtifactManifest
+) -> bool
+    terminates?
+{
+    let base: TerminalArtifactManifest = manifest_build(enc, semantic, optimization, has_installation, installation_bytes, has_debug, debug_bytes);
+    let rebuilt: TerminalArtifactManifest = match has_publication {
+        true -> manifest_with_publication(enc, base, publication_section),
+        _ -> base
+    };
+    manifest_eq(@rebuilt, expected)
+}

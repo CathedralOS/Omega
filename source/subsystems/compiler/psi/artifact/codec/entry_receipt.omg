@@ -1,0 +1,285 @@
+// Program-entry terminal receipts and application root custody attachment.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/codec/entry_receipt/`
+// (`entry_receipt.rs` and `application.rs`) in the self-host Omega subset.
+
+use {psi_publication_records}/checked_program_entry.omg as cpe;
+use closed_module.omg as cm;
+
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_ERR_MULTIPLICITY: u8 = 1u8;
+public const ENTRY_ERR_NON_UNIT: u8 = 2u8;
+public const ENTRY_ERR_MISSING_DECL: u8 = 3u8;
+public const ENTRY_ERR_CUSTODY_MISMATCH: u8 = 4u8;
+public const ENTRY_ERR_NOT_PORTABLE: u8 = 5u8;
+public const ENTRY_ERR_CALLBACK_ROOT: u8 = 6u8;
+public const ENTRY_ERR_INVALID_RECEIPT: u8 = 7u8;
+
+public const MAX_ATTACHED_ROOTS: u64 = 64u64;
+
+public data EntryMachineDesc [copy] {
+    resolved_count: u64;
+    machine_id: u64;
+    is_unit_result: bool;
+    is_structural_result: bool;
+    is_uefi_physical_image: bool;
+    has_source_decl: bool;
+    source_decl_id: u32;
+}
+
+public data TerminalAdmissionRoot [copy] {
+    ok: bool;
+    error_code: u8;
+    machine_id: u64;
+}
+
+public data ProgramEntryReceiptRequest [copy] {
+    present: bool;
+    entry: EntryMachineDesc;
+    source_signature_identity: [u8; 32];
+    artifact_ok: bool;
+    artifact_error: u8;
+    artifact_semantic: |cm|::TerminalPsiIdentity;
+}
+
+public data AttachedApplicationRoots [copy] {
+    status: u8;
+    root_count: u64;
+    roots: [TerminalAdmissionRoot; 64];
+    entry_receipt: ProgramEntryReceiptRequest;
+}
+
+public data TerminalApplicationCustody [copy] {
+    has_entry: bool;
+    entry_ok: bool;
+    entry: EntryMachineDesc;
+    has_entry_identity: bool;
+    entry_identity: [u8; 32];
+    has_composition: bool;
+    has_physical_adapter: bool;
+    physical_adapter: EntryMachineDesc;
+}
+
+public machine is_uefi_physical_image_schema(
+    trait_name: @[u8]
+) -> bool {
+    let expected: [u8; 39] = "targets::uefi_x86_64::UefiPhysicalImage";
+    match trait_name.length == 39u64 {
+        true -> cmp_bytes(trait_name, @expected[..], 0u64),
+        _ -> false
+    }
+
+    machine cmp_bytes(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == b.length && i <= a.length
+        terminates by a.length - i
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_bytes(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine prepare_program_entry_receipt(
+    entry: EntryMachineDesc,
+    source_machine_name: @[u8],
+    source_signature_identity: [u8; 32],
+    artifact_semantic: |cm|::TerminalPsiIdentity,
+    out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
+) -> u8
+    terminates?
+{
+    match entry.resolved_count != 1u64 {
+        true -> ENTRY_ERR_MULTIPLICITY,
+        _ -> {
+            let is_uefi: bool = entry.is_structural_result && entry.is_uefi_physical_image;
+            match !entry.is_unit_result && !is_uefi {
+                true -> ENTRY_ERR_NON_UNIT,
+                _ ->
+                    match !entry.has_source_decl {
+                        true -> ENTRY_ERR_MISSING_DECL,
+                        _ -> {
+                            let ok: bool = |cpe|::receipt_new(
+                                source_signature_identity,
+                                source_machine_name,
+                                entry.source_decl_id,
+                                artifact_semantic.program_fingerprint,
+                                entry.machine_id,
+                                out
+                            );
+                            match ok {
+                                true -> ENTRY_OK,
+                                _ -> ENTRY_ERR_INVALID_RECEIPT
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine custody_prepare(
+    entry_ok: bool,
+    entry: EntryMachineDesc,
+    has_entry_identity: bool,
+    entry_identity: [u8; 32],
+    has_composition: bool,
+    has_physical_adapter: bool,
+    physical_adapter: EntryMachineDesc
+) -> TerminalApplicationCustody {
+    match !has_entry_identity && !has_composition {
+        true ->
+            TerminalApplicationCustody {
+                has_entry: false,
+                entry_ok: false,
+                entry: entry,
+                has_entry_identity: false,
+                entry_identity: entry_identity,
+                has_composition: false,
+                has_physical_adapter: false,
+                physical_adapter: physical_adapter
+            },
+        _ ->
+            TerminalApplicationCustody {
+                has_entry: true,
+                entry_ok: entry_ok,
+                entry: entry,
+                has_entry_identity: has_entry_identity,
+                entry_identity: entry_identity,
+                has_composition: has_composition,
+                has_physical_adapter: has_physical_adapter,
+                physical_adapter: physical_adapter
+            }
+    }
+}
+
+machine project_root(
+    desc: EntryMachineDesc
+) -> TerminalAdmissionRoot {
+    match desc.resolved_count == 1u64 && desc.machine_id != 0u64 {
+        true -> TerminalAdmissionRoot { ok: true, error_code: ENTRY_OK, machine_id: desc.machine_id },
+        _ -> TerminalAdmissionRoot {
+                ok: false,
+                error_code: ENTRY_ERR_MULTIPLICITY,
+                machine_id: 0u64
+            }
+    }
+}
+
+public machine attach_application_roots(
+    custody: @TerminalApplicationCustody,
+    view: @|cm|::ClosedTerminalModuleMeta,
+    artifact_ok: bool,
+    artifact_error: u8,
+    artifact_meta: @|cm|::ClosedTerminalModuleMeta,
+    callback_roots: @[TerminalAdmissionRoot],
+    out: @mutable AttachedApplicationRoots
+) -> u8 {
+    out.root_count = 0u64;
+    out.entry_receipt = ProgramEntryReceiptRequest {
+        present: false,
+        entry: custody.entry,
+        source_signature_identity: custody.entry_identity,
+        artifact_ok: false,
+        artifact_error: ENTRY_OK,
+        artifact_semantic: artifact_meta.identity
+    };
+    match !custody.has_entry {
+        true -> {
+            out.status = ENTRY_OK;
+            ENTRY_OK
+        },
+        _ ->
+            match !custody.entry_ok {
+                true -> {
+                    out.status = ENTRY_ERR_MISSING_DECL;
+                    ENTRY_ERR_MISSING_DECL
+                },
+                _ ->
+                    match artifact_ok && !|cm|::closed_same_custody(artifact_meta, view) {
+                        true -> {
+                            out.status = ENTRY_ERR_CUSTODY_MISMATCH;
+                            ENTRY_ERR_CUSTODY_MISMATCH
+                        },
+                        _ -> {
+                            match custody.has_composition {
+                                true -> {
+                                    out.roots[0u64] = project_root(custody.entry);
+                                    out.root_count = 1u64;
+                                    let after_cb: u64 = copy_callbacks(out, callback_roots, 0u64, 1u64);
+                                    out.root_count = after_cb;
+                                    match custody.has_physical_adapter && after_cb < MAX_ATTACHED_ROOTS {
+                                        true -> {
+                                            out.roots[after_cb] = project_root(custody.physical_adapter);
+                                            out.root_count = after_cb + 1u64;
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                            match custody.has_entry_identity {
+                                true -> {
+                                    out.entry_receipt = ProgramEntryReceiptRequest {
+                                        present: true,
+                                        entry: custody.entry,
+                                        source_signature_identity: custody.entry_identity,
+                                        artifact_ok: artifact_ok,
+                                        artifact_error: artifact_error,
+                                        artifact_semantic: artifact_meta.identity
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                            out.status = ENTRY_OK;
+                            ENTRY_OK
+                        }
+                    }
+            }
+    }
+
+    machine copy_callbacks(
+        out: @mutable AttachedApplicationRoots,
+        callbacks: @[TerminalAdmissionRoot],
+        i: u64,
+        pos: u64
+    ) -> u64
+        requires i <= callbacks.length && pos <= MAX_ATTACHED_ROOTS
+        terminates by callbacks.length - i
+    {
+        transition i < callbacks.length && pos < MAX_ATTACHED_ROOTS {
+            true -> {
+                out.roots[pos] = callbacks[i];
+                copy_callbacks(out, callbacks, i + 1u64, pos + 1u64)
+            },
+            _ -> pos
+        }
+    }
+}
+
+public machine check_entry_receipt_request(
+    req: @ProgramEntryReceiptRequest,
+    source_machine_name: @[u8],
+    out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
+) -> u8
+    terminates?
+{
+    match !req.present {
+        true -> ENTRY_ERR_MISSING_DECL,
+        _ ->
+            match !req.artifact_ok {
+                true -> req.artifact_error,
+                _ -> prepare_program_entry_receipt(req.entry, source_machine_name, req.source_signature_identity, req.artifact_semantic, out)
+            }
+    }
+}
