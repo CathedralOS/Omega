@@ -161,6 +161,7 @@ fn make_test_return_operands(
 }
 
 mod aarch64_and_if_convert;
+mod aarch64_bitops_pack;
 mod dce_and_gpr_pairs;
 mod interleave_and_shuffle;
 mod licm_tests;
