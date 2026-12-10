@@ -979,8 +979,11 @@ public machine lower_expr_top(
     };
     let is_blk_susp: bool = k == |lex|::TOK_BLOCKS && k1 != |lex|::TOK_LPAREN && i < 4093 && (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_SUSPENDS
         || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_SUSPENDS);
-    transition k == |lex|::TOK_SUSPENDS || is_blk_susp || k == |lex|::TOK_SUSPEND || ((k == |lex|::TOK_BLOCK || k == |lex|::TOK_BLOCKS) && k1 != |lex|::TOK_LPAREN) {
-        true -> do_ack_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+    transition {
+        k == |lex|::TOK_LBRACKET && i < 4093 && expected_ty == |fir|::TY_ARRAY && ir.ret_type == expected_ty && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS ->
+            lower_row_return(src, prog, mono, ts, i + 1, |lcor|::tok_abs_start(ts, i, base), base, ir),
+        k == |lex|::TOK_SUSPENDS || is_blk_susp || k == |lex|::TOK_SUSPEND || ((k == |lex|::TOK_BLOCK || k == |lex|::TOK_BLOCKS) && k1 != |lex|::TOK_LPAREN) ->
+            do_ack_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir),
         _ -> lower_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir)
     }
     machine do_ack_expr(
@@ -1039,6 +1042,96 @@ public machine lower_expr_top(
 
 // Tail-position transition arm evaluator: allows a nested `transition` arm via lower_nested_match
 // while keeping `transition` disallowed in non-tail expression positions.
+// A returned row literal has the same storage geometry as a named row literal.
+machine lower_row_return(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    first: u64,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires ir.decl_id > 0, ir.decl_id < |arena|::MAX_DECLS
+    terminates?
+{
+    let decl: |ptab|::Decl = prog.decls[ir.decl_id];
+    let start: u64 = decl.ret_type_start;
+    let len: u64 = decl.ret_type_len;
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> resolve_geometry(src, prog, mono, ts, first, pos, base, start, len, ir),
+        _ -> |lcor|::err_expr_d(ir, 186, pos)
+    }
+    machine resolve_geometry(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        first: u64,
+        pos: u64,
+        base: u64,
+        start: u64,
+        len: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires start <= src.length, len <= src.length - start
+        terminates?
+    {
+        let subst: |mcor|::TypeSubst = mono.cur_subst;
+        let depth: u64 = mono.cur_depth;
+        let outer: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, start, len, @subst, depth);
+        mutable types: |lex|::TokenStream;
+        let valid: bool = outer.ok && outer.type_id == |fir|::TY_ARRAY && outer.elem_type == |fir|::TY_ARRAY && outer.array_len > 0 && outer.array_len <= 128
+            && |lex|::lex_slice(@src[start..start + len], @mutable types) && |lcor|::tok_kind(@types, 1) == |lex|::TOK_LBRACKET;
+        let semi: u64 = match valid {
+            true -> find_arr_semi(@types, 2, 0),
+            _ -> 0
+        };
+        let inner_start: u64 = |lcor|::tok_abs_start(@types, 2, start);
+        let inner_end: u64 = |lcor|::tok_abs_start(@types, semi, start);
+        transition valid && semi > 2 && inner_end > inner_start && inner_end <= src.length && outer.array_len <= 128 {
+            true -> {
+                let inner: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, inner_start, inner_end - inner_start, @subst, depth);
+                transition inner.ok && inner.type_id == |fir|::TY_ARRAY && inner.array_len > 0 && inner.array_len <= 128 {
+                    true -> {
+                        let row: RowArrayInit = alloc_row_array(src, ts, first, pos, 0, 0, outer.array_len, inner.elem_type, inner.array_len, base, ir);
+                        let after: u16 = |lcor|::tok_kind(ts, row.next_tok);
+                        transition row.next_tok > 0 && (after == |lex|::TOK_RBRACE || after == |lex|::TOK_MACHINE) {
+                            true -> read_row(row, pos, ir),
+                            _ -> |lcor|::err_expr_d(ir, 186, pos)
+                        }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 186, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 186, pos)
+        }
+    }
+
+    machine read_row(
+        row: RowArrayInit,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_ARRAY, row.place_id, 0, 0, pos, ir);
+        transition value > 0 && value < |fir|::MAX_VALS {
+            true -> {
+                ir.vals[value].kind = |fir|::VAL_READ_PLACE;
+                ir.val_elem_types[value] = |fir|::TY_ARRAY;
+                |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |fir|::TY_ARRAY,
+                    next_tok: row.next_tok
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 186, pos)
+        }
+    }
+}
+
 machine lower_transition_arm_expr(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2680,6 +2773,183 @@ data ConstArraySource [copy] {
     written: bool;
 }
 
+data RowArrayInit [copy] {
+    place_id: u64;
+    next_tok: u64;
+}
+
+machine alloc_row_array(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    first: u64,
+    pos: u64,
+    name_len: u64,
+    mut_flag: u8,
+    rows: u64,
+    ety: u16,
+    cols: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> RowArrayInit
+    requires rows <= 128, cols <= 128
+    terminates?
+{
+    let size: u64 = |fir|::scalar_byte_size(ety);
+    let scalar: bool = |fir|::int_bit_width(ety) > 0 || |fir|::is_float_type(ety) || ety == |fir|::TY_BOOL;
+    transition scalar && size > 0 && size <= 8 && rows * cols <= 128 {
+        true -> {
+            let pid: u64 = |fir|::push_place_sized(
+                ir,
+                |fir|::Place {
+                    kind: |fir|::PLACE_LOCAL,
+                    mutable_flag: mut_flag,
+                    copy_kind: |arena|::COPY_COPY,
+                    lifetime_origin: 0,
+                    type_id: |fir|::TY_ARRAY,
+                    elem_type: |fir|::TY_ARRAY,
+                    name_start: pos,
+                    name_len: name_len,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: rows
+                },
+                rows * cols * size,
+                size,
+                pos
+            );
+            transition pid > 0 && pid < |fir|::MAX_PLACES {
+                true -> {
+                    ir.place_inner_arr_len[pid] = cols;
+                    ir.place_inner_elem_ty[pid] = ety;
+                    let next: u64 = copy_rows(src, ts, first, 0, rows, cols, ety, size, pid, pos, base, ir);
+                    match next > 0 && name_len > 0 {
+                        true -> |fir|::index_place(src, ir, pid),
+                        _ -> {
+                        }
+                    };
+                    RowArrayInit { place_id: pid, next_tok: next }
+                },
+                _ -> fail_row(ir, pos)
+            }
+        },
+        _ -> fail_row(ir, pos)
+    }
+
+    machine fail_row(
+        ir: @mutable |fir|::FlatIR,
+        pos: u64
+    ) -> RowArrayInit
+        terminates?
+    {
+        _ = |lcor|::fail_zero_d(ir, 186, pos);
+        RowArrayInit { place_id: 0, next_tok: 0 }
+    }
+
+    machine copy_rows(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        row: u64,
+        rows: u64,
+        cols: u64,
+        ety: u16,
+        stride: u64,
+        dst: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> u64
+        requires rows <= 128, cols <= 128, stride <= 8
+        terminates?
+    {
+        let token: u16 = |lcor|::tok_kind(ts, cur);
+        let row_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
+        let source: u64 = match token == |lex|::TOK_IDENT && row < rows && cur < 4093 {
+            true -> |lcor|::lookup_place(src, ir, row_pos, |lcor|::tok_len(ts, cur)),
+            _ -> 0
+        };
+        transition {
+            row == rows && cur < 4093 && token == |lex|::TOK_RBRACKET -> (cur + 1),
+            source > 0 && source < |fir|::MAX_PLACES && row < rows && cur < 4093 -> {
+                let place: |fir|::Place = ir.places[source];
+                let ending: u16 = |lcor|::tok_kind(ts, cur + 1);
+                let next: u64 = match ending == |lex|::TOK_COMMA {
+                    true -> cur + 2,
+                    _ -> cur + 1
+                };
+                transition place.type_id == |fir|::TY_ARRAY && place.elem_type == ety && place.field_count == cols && (ending == |lex|::TOK_COMMA
+                        || ending == |lex|::TOK_RBRACKET) && copy_leaves(source, dst, row, 0, cols, ety, stride, row_pos, ir) {
+                    true -> copy_rows(src, ts, next, row + 1, rows, cols, ety, stride, dst, pos, base, ir),
+                    _ -> |lcor|::fail_zero_d(ir, 186, row_pos)
+                }
+            },
+            _ -> |lcor|::fail_zero_d(ir, 186, row_pos)
+        }
+    }
+
+    machine copy_leaves(
+        source: u64,
+        dst: u64,
+        row: u64,
+        col: u64,
+        cols: u64,
+        ety: u16,
+        stride: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires row < 128, cols <= 128, stride <= 8
+        terminates?
+    {
+        transition col < cols {
+            true -> {
+                let index: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, col, pos, ir);
+                let value: u64 = match index > 0 {
+                    true -> |lcor|::emit_val_inst_local(|fir|::OP_INDEX_READ, ety, source, index, 0, pos, ir),
+                    _ -> 0
+                };
+                let offset: u64 = (row * cols + col) * stride;
+                let written: bool = value > 0 && |fir|::push_inst(
+                    ir,
+                    |fir|::Inst {
+                        op: |fir|::OP_FIELD_WRITE,
+                        type_id: ety,
+                        dst: dst,
+                        arg0: value,
+                        arg1: row,
+                        imm: offset,
+                        src_tok: pos
+                    },
+                    pos
+                ) > 0;
+                transition written {
+                    true -> copy_leaves(source, dst, row, col + 1, cols, ety, stride, pos, ir),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_arr_semi(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let k: u16 = |lcor|::tok_kind(ts, cur);
+    transition {
+        cur >= 4088 || cur > ts.count || k == |lex|::TOK_EOF -> 0,
+        k == |lex|::TOK_SEMI && depth == 0 -> cur,
+        (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 -> find_arr_semi(ts, cur + 1, depth + 1),
+        (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 -> find_arr_semi(ts, cur + 1, depth - 1),
+        k == |lex|::TOK_RBRACKET && depth == 0 -> 0,
+        _ -> find_arr_semi(ts, cur + 1, depth)
+    }
+}
+
 // Lower a local fixed array declaration and its initializer.
 machine lower_let_array(
     src: @[u8],
@@ -2902,8 +3172,13 @@ machine lower_let_array(
                 alloc_arr(src, prog, term_i + 1, n_pos, n_len, mut_flag, arr_ty, ety, arr_len, in_ety, in_len, ir),
             arr_dm == 0 && arr_len <= 2048 && ety == |fir|::TY_U8 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_STRING && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI ->
                 alloc_str_arr(src, ts, term_i + 1, term_i + 3, n_pos, n_len, mut_flag, arr_len, base, ir),
-            arr_dm == 0 && ety == |fir|::TY_ARRAY && arr_len > 0 && arr_len <= 128 && in_len > 0 && in_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET ->
-                alloc_row_array(src, ts, term_i + 2, n_pos, n_len, mut_flag, arr_len, in_ety, in_len, base, ir),
+            arr_dm == 0 && ety == |fir|::TY_ARRAY && arr_len > 0 && arr_len <= 128 && in_len > 0 && in_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET -> {
+                let row: RowArrayInit = alloc_row_array(src, ts, term_i + 2, n_pos, n_len, mut_flag, arr_len, in_ety, in_len, base, ir);
+                transition row.next_tok > 0 && row.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, row.next_tok) == |lex|::TOK_SEMI {
+                    true -> (row.next_tok + 1),
+                    _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
+                }
+            },
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET ->
                 alloc_lit_arr(src, prog, mono, prov, ts, term_i + 2, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI && |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, term_i + 1, base), |lcor|::tok_len(ts, term_i + 1)) == 0 ->
@@ -2915,149 +3190,6 @@ machine lower_let_array(
             |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ ->
                 alloc_expr_arr(src, prog, mono, prov, ts, term_i + 1, n_pos, n_len, mut_flag, arr_ty, ety, arr_len, in_ety, in_len, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
-        }
-    }
-    machine alloc_row_array(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        first: u64,
-        pos: u64,
-        name_len: u64,
-        mut_flag: u8,
-        rows: u64,
-        ety: u16,
-        cols: u64,
-        base: u64,
-        ir: @mutable |fir|::FlatIR
-    ) -> u64
-        requires rows <= 128, cols <= 128
-        terminates?
-    {
-        let size: u64 = |fir|::scalar_byte_size(ety);
-        let scalar: bool = |fir|::int_bit_width(ety) > 0 || |fir|::is_float_type(ety) || ety == |fir|::TY_BOOL;
-        transition scalar && size > 0 && size <= 8 && rows * cols <= 128 {
-            true -> {
-                let pid: u64 = |fir|::push_place_sized(
-                    ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
-                        mutable_flag: mut_flag,
-                        copy_kind: |arena|::COPY_COPY,
-                        lifetime_origin: 0,
-                        type_id: |fir|::TY_ARRAY,
-                        elem_type: |fir|::TY_ARRAY,
-                        name_start: pos,
-                        name_len: name_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: rows
-                    },
-                    rows * cols * size,
-                    size,
-                    pos
-                );
-                transition pid > 0 && pid < |fir|::MAX_PLACES {
-                    true -> {
-                        ir.place_inner_arr_len[pid] = cols;
-                        ir.place_inner_elem_ty[pid] = ety;
-                        let next: u64 = copy_rows(src, ts, first, 0, rows, cols, ety, size, pid, pos, base, ir);
-                        match next > 0 {
-                            true -> |fir|::index_place(src, ir, pid),
-                            _ -> {
-                            }
-                        };
-                        next
-                    },
-                    _ -> 0
-                }
-            },
-            _ -> |lcor|::fail_zero_d(ir, 186, pos)
-        }
-
-        machine copy_rows(
-            src: @[u8],
-            ts: @|lex|::TokenStream,
-            cur: u64,
-            row: u64,
-            rows: u64,
-            cols: u64,
-            ety: u16,
-            stride: u64,
-            dst: u64,
-            pos: u64,
-            base: u64,
-            ir: @mutable |fir|::FlatIR
-        ) -> u64
-            requires rows <= 128, cols <= 128, stride <= 8
-            terminates?
-        {
-            let token: u16 = |lcor|::tok_kind(ts, cur);
-            let row_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
-            let source: u64 = match token == |lex|::TOK_IDENT && row < rows && cur < 4093 {
-                true -> |lcor|::lookup_place(src, ir, row_pos, |lcor|::tok_len(ts, cur)),
-                _ -> 0
-            };
-            transition {
-                row == rows && cur < 4093 && token == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI -> (cur + 2),
-                source > 0 && source < |fir|::MAX_PLACES && row < rows && cur < 4093 -> {
-                    let place: |fir|::Place = ir.places[source];
-                    let ending: u16 = |lcor|::tok_kind(ts, cur + 1);
-                    let next: u64 = match ending == |lex|::TOK_COMMA {
-                        true -> cur + 2,
-                        _ -> cur + 1
-                    };
-                    transition place.type_id == |fir|::TY_ARRAY && place.elem_type == ety && place.field_count == cols && (ending == |lex|::TOK_COMMA
-                            || ending == |lex|::TOK_RBRACKET) && copy_leaves(source, dst, row, 0, cols, ety, stride, row_pos, ir) {
-                        true -> copy_rows(src, ts, next, row + 1, rows, cols, ety, stride, dst, pos, base, ir),
-                        _ -> |lcor|::fail_zero_d(ir, 186, row_pos)
-                    }
-                },
-                _ -> |lcor|::fail_zero_d(ir, 186, row_pos)
-            }
-        }
-
-        machine copy_leaves(
-            source: u64,
-            dst: u64,
-            row: u64,
-            col: u64,
-            cols: u64,
-            ety: u16,
-            stride: u64,
-            pos: u64,
-            ir: @mutable |fir|::FlatIR
-        ) -> bool
-            requires row < 128, cols <= 128, stride <= 8
-            terminates?
-        {
-            transition col < cols {
-                true -> {
-                    let index: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, col, pos, ir);
-                    let value: u64 = match index > 0 {
-                        true -> |lcor|::emit_val_inst_local(|fir|::OP_INDEX_READ, ety, source, index, 0, pos, ir),
-                        _ -> 0
-                    };
-                    let offset: u64 = (row * cols + col) * stride;
-                    let written: bool = value > 0 && |fir|::push_inst(
-                        ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_FIELD_WRITE,
-                            type_id: ety,
-                            dst: dst,
-                            arg0: value,
-                            arg1: row,
-                            imm: offset,
-                            src_tok: pos
-                        },
-                        pos
-                    ) > 0;
-                    transition written {
-                        true -> copy_leaves(source, dst, row, col + 1, cols, ety, stride, pos, ir),
-                        _ -> false
-                    }
-                },
-                _ -> true
-            }
         }
     }
     machine find_arr_term(
@@ -3124,23 +3256,6 @@ machine lower_let_array(
             b == |fir|::TY_SLICE -> 8,
             |fir|::is_simd_type(b) -> 16,
             _ -> |fir|::scalar_align(b)
-        }
-    }
-    machine find_arr_semi(
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        depth: u64
-    ) -> u64
-        terminates?
-    {
-        let k: u16 = |lcor|::tok_kind(ts, cur);
-        transition {
-            cur >= 4088 || cur > ts.count || k == |lex|::TOK_EOF -> 0,
-            k == |lex|::TOK_SEMI && depth == 0 -> cur,
-            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 -> find_arr_semi(ts, cur + 1, depth + 1),
-            (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 -> find_arr_semi(ts, cur + 1, depth - 1),
-            k == |lex|::TOK_RBRACKET && depth == 0 -> 0,
-            _ -> find_arr_semi(ts, cur + 1, depth)
         }
     }
     machine alloc_expr_arr(
