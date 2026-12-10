@@ -2123,99 +2123,118 @@ impl<'a> Printer<'a> {
         if start >= end {
             return;
         }
-        let mut cur = start;
-        let mut i = start;
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
-        let mut angle = 0usize;
-        while i < end {
-            let kind = self.tokens[i].kind;
-            if paren == 0 && bracket == 0 && brace == 0 && angle == 0 {
-                if kind == TokenKind::Punctuation(PunctuationKind::Comma) {
-                    if cur < i {
-                        self.scratch_items.push((cur, i, Some(i)));
+        let mut item_start = start;
+        let mut token_index = start;
+        let mut parenthesis_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        let mut generic_depth = 0usize;
+        while token_index < end {
+            let token_kind = self.tokens[token_index].kind;
+            if parenthesis_depth == 0
+                && bracket_depth == 0
+                && brace_depth == 0
+                && generic_depth == 0
+            {
+                if token_kind == TokenKind::Punctuation(PunctuationKind::Comma) {
+                    if item_start < token_index {
+                        self.scratch_items
+                            .push((item_start, token_index, Some(token_index)));
                     }
-                    cur = i + 1;
-                    i += 1;
+                    item_start = token_index + 1;
+                    token_index += 1;
                     continue;
                 }
                 if matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(
                         PunctuationKind::LeftParen
                             | PunctuationKind::LeftBracket
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let m = self.delim_match[i];
-                    if m != 0 {
-                        let close = (m - 1) as usize;
-                        if close < end {
-                            i = close + 1;
+                    let encoded_closing_index = self.delim_match[token_index];
+                    if encoded_closing_index != 0 {
+                        let closing_index = (encoded_closing_index - 1) as usize;
+                        if closing_index < end {
+                            token_index = closing_index + 1;
                             continue;
                         }
                     }
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren = paren.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                    bracket = bracket.saturating_sub(1)
+                    bracket_depth = bracket_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+                TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
-                    brace = brace.saturating_sub(1)
+                    brace_depth = brace_depth.saturating_sub(1)
                 }
-                TokenKind::Punctuation(PunctuationKind::Less) if self.generic_close[i] != 0 => {
-                    angle += 1
+                TokenKind::Punctuation(PunctuationKind::Less)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth += 1
                 }
-                TokenKind::Punctuation(PunctuationKind::Greater) if self.generic_close[i] != 0 => {
-                    angle = angle.saturating_sub(1)
+                TokenKind::Punctuation(PunctuationKind::Greater)
+                    if self.generic_close[token_index] != 0 =>
+                {
+                    generic_depth = generic_depth.saturating_sub(1)
                 }
                 _ => {}
             }
-            i += 1;
+            token_index += 1;
         }
-        if cur < end {
-            self.scratch_items.push((cur, end, None));
+        if item_start < end {
+            self.scratch_items.push((item_start, end, None));
         }
     }
 
     fn split_transition_arms_into(&mut self, start: usize, end: usize) {
-        let mut pos = start;
-        while pos < end {
-            let Some(arrow) = self.find_top_level(pos, end, PunctuationKind::Arrow) else {
-                self.scratch_items.push((pos, end, None));
+        let mut arm_start = start;
+        while arm_start < end {
+            let Some(arrow_index) = self.find_top_level(arm_start, end, PunctuationKind::Arrow)
+            else {
+                self.scratch_items.push((arm_start, end, None));
                 break;
             };
             // Check if RHS begins directly with `{ ... }`.
-            if arrow + 1 < end
-                && self.tokens[arrow + 1].kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-                && let Some(rbrace) = self.find_matching_delim(arrow + 1, end)
+            if arrow_index + 1 < end
+                && self.tokens[arrow_index + 1].kind
+                    == TokenKind::Punctuation(PunctuationKind::LeftBrace)
+                && let Some(closing_brace_index) = self.find_matching_delim(arrow_index + 1, end)
             {
-                if rbrace + 1 < end
-                    && self.tokens[rbrace + 1].kind
+                if closing_brace_index + 1 < end
+                    && self.tokens[closing_brace_index + 1].kind
                         == TokenKind::Punctuation(PunctuationKind::Comma)
                 {
-                    self.scratch_items.push((pos, rbrace + 1, Some(rbrace + 1)));
-                    pos = rbrace + 2;
+                    self.scratch_items.push((
+                        arm_start,
+                        closing_brace_index + 1,
+                        Some(closing_brace_index + 1),
+                    ));
+                    arm_start = closing_brace_index + 2;
                 } else {
-                    self.scratch_items.push((pos, rbrace + 1, None));
-                    pos = rbrace + 1;
+                    self.scratch_items
+                        .push((arm_start, closing_brace_index + 1, None));
+                    arm_start = closing_brace_index + 1;
                 }
                 continue;
             }
             // Otherwise scan for top-level `,`.
-            if let Some(comma) = self.find_top_level(arrow + 1, end, PunctuationKind::Comma) {
-                self.scratch_items.push((pos, comma, Some(comma)));
-                pos = comma + 1;
+            if let Some(comma_index) =
+                self.find_top_level(arrow_index + 1, end, PunctuationKind::Comma)
+            {
+                self.scratch_items
+                    .push((arm_start, comma_index, Some(comma_index)));
+                arm_start = comma_index + 1;
             } else {
-                self.scratch_items.push((pos, end, None));
+                self.scratch_items.push((arm_start, end, None));
                 break;
             }
         }
