@@ -13,7 +13,7 @@ pub(crate) enum BraceStyle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamLayout {
+pub(crate) enum ParameterLayout {
     /// Parameters stack vertically, one per indented line.
     Vertical,
 }
@@ -36,17 +36,17 @@ pub(crate) struct FormatRules {
     pub indent_width: usize,
     pub max_width: usize,
     pub array_width: usize,
-    pub chain_width: usize,
+    pub chain_wrap_width: usize,
     pub max_blank_lines: usize,
-    pub machine_braces: BraceStyle,
-    pub control_braces: BraceStyle,
-    pub decl_braces: BraceStyle,
-    pub param_layout: ParamLayout,
+    pub machine_brace_style: BraceStyle,
+    pub control_flow_brace_style: BraceStyle,
+    pub declaration_brace_style: BraceStyle,
+    pub parameter_layout: ParameterLayout,
     /// Break empty `()` across two lines when followed by `-> RetType`
     /// (`machine f(\n) -> bool {`), keeping `machine f() {` compact when
     /// neither parameters nor a return type are present.
-    pub break_empty_params_before_return: bool,
-    pub clause_indent: usize,
+    pub break_empty_parameters_before_return_type: bool,
+    pub clause_indent_width: usize,
     pub trailing_comma: TrailingComma,
     pub redundant_import_alias: RedundantImportAlias,
 }
@@ -57,14 +57,14 @@ impl Default for FormatRules {
             indent_width: 4,
             max_width: 160,
             array_width: 64,
-            chain_width: 64,
+            chain_wrap_width: 64,
             max_blank_lines: 1,
-            machine_braces: BraceStyle::HybridByClauses,
-            control_braces: BraceStyle::SameLine,
-            decl_braces: BraceStyle::HybridByClauses,
-            param_layout: ParamLayout::Vertical,
-            break_empty_params_before_return: true,
-            clause_indent: 4,
+            machine_brace_style: BraceStyle::HybridByClauses,
+            control_flow_brace_style: BraceStyle::SameLine,
+            declaration_brace_style: BraceStyle::HybridByClauses,
+            parameter_layout: ParameterLayout::Vertical,
+            break_empty_parameters_before_return_type: true,
+            clause_indent_width: 4,
             trailing_comma: TrailingComma::Never,
             redundant_import_alias: RedundantImportAlias::Strip,
         }

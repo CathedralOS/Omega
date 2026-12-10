@@ -4,7 +4,7 @@
 //! so every code token and comment is emitted verbatim from the original
 //! source slice while enforcing `FormatRules`.
 
-use super::rules::{BraceStyle, FormatRules, ParamLayout, RedundantImportAlias, TrailingComma};
+use super::rules::{BraceStyle, FormatRules, ParameterLayout, RedundantImportAlias, TrailingComma};
 use super::stream::{CodeToken, Comment, TokenModel};
 use source_syntax::tokens::{CommentKind, KeywordKind, PunctuationKind, TokenKind};
 
@@ -514,14 +514,14 @@ impl<'a> Printer<'a> {
                 let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
                 self.emit_leading_comments_and_blank(
                     clause_start_index,
-                    indent + self.rules.clause_indent,
+                    indent + self.rules.clause_indent_width,
                     false,
                 );
-                self.start_line(indent + self.rules.clause_indent);
+                self.start_line(indent + self.rules.clause_indent_width);
                 self.format_clause(
                     clause_start_index,
                     clause_end_index,
-                    indent + self.rules.clause_indent,
+                    indent + self.rules.clause_indent_width,
                 );
                 if clause_end_index > clause_start_index {
                     self.emit_trailing_comment(clause_end_index - 1);
@@ -579,7 +579,7 @@ impl<'a> Printer<'a> {
                     self.start_line(indent);
                     self.emit_token_text(open_brace_index);
                 } else {
-                    match self.rules.machine_braces {
+                    match self.rules.machine_brace_style {
                         BraceStyle::HybridByClauses if has_clauses => {
                             self.start_line(indent);
                             self.emit_token_text(open_brace_index);
@@ -682,7 +682,7 @@ impl<'a> Printer<'a> {
 
         if end_parameter_index == first_parameter_index && !has_internal_comments {
             self.scratch_items.truncate(first_parameter_index);
-            if has_return && self.rules.break_empty_params_before_return {
+            if has_return && self.rules.break_empty_parameters_before_return_type {
                 self.emit_token_text(open_paren_index);
                 self.push_newline();
                 self.start_line(indent);
@@ -694,8 +694,8 @@ impl<'a> Printer<'a> {
             return;
         }
 
-        match self.rules.param_layout {
-            ParamLayout::Vertical => {
+        match self.rules.parameter_layout {
+            ParameterLayout::Vertical => {
                 self.emit_token_text(open_paren_index);
                 self.emit_trailing_comment(open_paren_index);
                 self.push_newline();
@@ -878,7 +878,7 @@ impl<'a> Printer<'a> {
             self.start_line(indent);
             self.emit_token_text(open_brace_index);
         } else {
-            match self.rules.control_braces {
+            match self.rules.control_flow_brace_style {
                 BraceStyle::SameLine | BraceStyle::HybridByClauses => {
                     self.out.push(' ');
                     self.emit_token_text(open_brace_index);
@@ -1236,14 +1236,14 @@ impl<'a> Printer<'a> {
             let (clause_start_index, clause_end_index) = self.scratch_clauses[clause_index];
             self.emit_leading_comments_and_blank(
                 clause_start_index,
-                indent + self.rules.clause_indent,
+                indent + self.rules.clause_indent_width,
                 false,
             );
-            self.start_line(indent + self.rules.clause_indent);
+            self.start_line(indent + self.rules.clause_indent_width);
             self.format_clause(
                 clause_start_index,
                 clause_end_index,
-                indent + self.rules.clause_indent,
+                indent + self.rules.clause_indent_width,
             );
             if clause_end_index > clause_start_index {
                 self.emit_trailing_comment(clause_end_index - 1);
@@ -1277,7 +1277,7 @@ impl<'a> Printer<'a> {
             self.start_line(indent);
             self.emit_token_text(open_brace_index);
         } else {
-            match self.rules.decl_braces {
+            match self.rules.declaration_brace_style {
                 BraceStyle::HybridByClauses if has_clauses => {
                     self.start_line(indent);
                     self.emit_token_text(open_brace_index);
@@ -1495,10 +1495,10 @@ impl<'a> Printer<'a> {
                 continue;
             }
 
-            // Break long chains (`chain_width`) before `.` if we're already past `chain_width`
+            // Break long chains (`chain_wrap_width`) before `.` if we're already past `chain_wrap_width`
             // on the current expression or if `col()` would exceed `max_width`.
             if token.kind == TokenKind::Punctuation(PunctuationKind::Dot)
-                && self.col() > indent + self.rules.chain_width
+                && self.col() > indent + self.rules.chain_wrap_width
                 && token_index + 1 < end_token_index
                 && self.tokens[token_index + 1].kind == TokenKind::Identifier
             {
