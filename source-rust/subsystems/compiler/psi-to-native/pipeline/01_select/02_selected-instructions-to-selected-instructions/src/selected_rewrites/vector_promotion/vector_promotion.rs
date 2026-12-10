@@ -154,7 +154,15 @@ pub(crate) fn promote_and_simplify_with_ranges(
     let gpr64_class = copy_row.operands[0].class;
     let run = |function: &mut SelectedFunction| {
         let ranges = proved_value_ranges.machine(function.machine);
-        promote_function(function, environment, &keys, &packed_keys, vec128_class, gpr64_class, ranges)
+        promote_function(
+            function,
+            environment,
+            &keys,
+            &packed_keys,
+            vec128_class,
+            gpr64_class,
+            ranges,
+        )
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
@@ -1334,9 +1342,13 @@ fn promote_function(
     }
 
     let mut multi_def_vregs_pre = collect_multi_def_vregs(function);
-    cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+    cleanup::fold_scalar_immediates(function, environment, keys, |v| {
+        multi_def_vregs_pre.contains(&v)
+    });
     if cleanup::fold_boolean_branches(function, environment, &multi_def_vregs_pre) {
-        cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
+            multi_def_vregs_pre.contains(&v)
+        });
     }
     if cleanup::fold_constant_branches(function, environment, keys, &multi_def_vregs_pre, true) {
         let copy_i64_row = environment
@@ -2145,7 +2157,7 @@ fn promote_function(
         &mut next_inst_id,
         &mut next_vreg_id,
     );
-    cleanup::fold_scalar_immediates(function, environment, keys, &post_multi_def);
+    cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
     cleanup::fold_boolean_branches(function, environment, &post_multi_def);
     cleanup::fold_constant_branches(function, environment, keys, &post_multi_def, true);
     dce_and_copy_prop(
@@ -2240,7 +2252,9 @@ fn promote_function(
         crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
     if threaded || threaded_after || function.blocks.len() != blocks_before {
         let post_contract_multi_def = collect_multi_def_vregs(function);
-        cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
+        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
+            post_contract_multi_def.contains(&v)
+        });
         cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def);
         dce_and_copy_prop(
             function,
@@ -2250,7 +2264,9 @@ fn promote_function(
             &post_contract_multi_def,
             &folded_ext_load_ids,
         );
-        cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
+        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
+            post_contract_multi_def.contains(&v)
+        });
         if cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def)
             | cleanup::fold_constant_branches(
                 function,
@@ -2357,10 +2373,20 @@ fn promote_function(
         &post_mem_multi_def,
         &mut post_addr_mem_remap,
     );
-    let strength_reduced = crate::aegraph::optimize_function_aegraph(function, environment, keys, gpr64_class, proved_value_ranges)
-        | strength_reduce::strength_reduce_constant_multiplies(function, environment, keys, gpr64_class)
-        | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
-        | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+    let strength_reduced =
+        crate::aegraph::optimize_function_aegraph(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+        ) | strength_reduce::strength_reduce_constant_multiplies(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+        ) | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
+            | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
     let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
     if cse_addr || strength_reduced {
@@ -2588,10 +2614,24 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            let strength_reduced = crate::aegraph::optimize_function_aegraph(function, environment, &keys, gpr64_class, proved_value_ranges.machine(function.machine))
-                | strength_reduce::strength_reduce_constant_multiplies(function, environment, &keys, gpr64_class)
-                | strength_reduce::fuse_shifted_alu_and_adds(function, environment, &keys, gpr64_class)
-                | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
+            let strength_reduced =
+                crate::aegraph::optimize_function_aegraph(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                    proved_value_ranges.machine(function.machine),
+                ) | strength_reduce::strength_reduce_constant_multiplies(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                ) | strength_reduce::fuse_shifted_alu_and_adds(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 run_baseline_dce(function);
                 reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
@@ -2605,7 +2645,13 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
             let ext_multi_def = collect_multi_def_vregs(function);
-            if cleanup::eliminate_redundant_extensions(function, environment, &keys, &ext_multi_def, proved_value_ranges.machine(function.machine)) {
+            if cleanup::eliminate_redundant_extensions(
+                function,
+                environment,
+                &keys,
+                &ext_multi_def,
+                proved_value_ranges.machine(function.machine),
+            ) {
                 run_baseline_dce(function);
                 reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
                 prune_dead_metadata(function);

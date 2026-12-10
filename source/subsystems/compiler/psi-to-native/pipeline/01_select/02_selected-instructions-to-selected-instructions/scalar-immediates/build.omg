@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use scalar_immediates_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scalar_immediates" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = builder.tests.group::<|test|::ScalarImmediatesTests::run>();
+}

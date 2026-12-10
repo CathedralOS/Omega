@@ -1,5 +1,158 @@
 use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance};
 use super::*;
+use selected_instructions::scratch::StampMap;
+
+struct MultiDefLookup<F>(F);
+
+impl<F: Fn(VirtualRegisterId) -> bool> MultiDefLookup<F> {
+    #[inline]
+    fn contains(&self, v: &VirtualRegisterId) -> bool {
+        (self.0)(*v)
+    }
+}
+
+/// Generation-stamped O(1) map keyed by dense `VirtualRegisterId`.
+struct VregStampMap<V>(StampMap<V>);
+
+impl<V> VregStampMap<V> {
+    #[inline]
+    fn with_capacity(cap: usize) -> Self {
+        Self(StampMap::with_capacity(cap))
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[inline]
+    fn insert(&mut self, key: VirtualRegisterId, value: V) -> Option<V> {
+        self.0.insert(key.0, value)
+    }
+
+    #[inline]
+    fn get(&self, key: &VirtualRegisterId) -> Option<&V> {
+        self.0.get(key.0)
+    }
+
+    #[inline]
+    fn contains_key(&self, key: &VirtualRegisterId) -> bool {
+        self.0.contains_key(key.0)
+    }
+
+    #[inline]
+    fn remove(&mut self, key: &VirtualRegisterId) -> Option<V> {
+        self.0.remove(key.0)
+    }
+
+    #[inline]
+    fn get_or_insert_with(
+        &mut self,
+        key: VirtualRegisterId,
+        default: impl FnOnce() -> V,
+    ) -> &mut V {
+        self.0.get_or_insert_with(key.0, default)
+    }
+}
+
+/// Generation-stamped O(1) set keyed by dense `VirtualRegisterId` with O(1) `remove` and `clear`.
+struct VregStampSet(StampMap<()>);
+
+impl VregStampSet {
+    #[inline]
+    fn with_capacity(cap: usize) -> Self {
+        Self(StampMap::with_capacity(cap))
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[inline]
+    fn insert(&mut self, key: VirtualRegisterId) -> bool {
+        self.0.insert(key.0, ()).is_none()
+    }
+
+    #[inline]
+    fn contains(&self, key: &VirtualRegisterId) -> bool {
+        self.0.contains_key(key.0)
+    }
+
+    #[inline]
+    fn remove(&mut self, key: &VirtualRegisterId) -> bool {
+        self.0.remove(key.0).is_some()
+    }
+}
+
+/// Records the first `(block, inst)` site folding a virtual register, with O(1)
+/// deduplication via `StampMap` and deterministic sorted iteration.
+struct FirstFoldMap {
+    seen: StampMap<()>,
+    entries: Vec<(VirtualRegisterId, (usize, usize))>,
+}
+
+impl FirstFoldMap {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            seen: StampMap::with_capacity(cap),
+            entries: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn insert_first(&mut self, key: VirtualRegisterId, site: (usize, usize)) {
+        if self.seen.insert(key.0, ()).is_none() {
+            self.entries.push((key, site));
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn into_sorted(mut self) -> Vec<(VirtualRegisterId, (usize, usize))> {
+        self.entries.sort_unstable_by_key(|&(v, _)| v);
+        self.entries
+    }
+}
+
+/// Reusable per-block `(lhs, rhs) -> dst` cache for `ByteViewAddress` reassociation.
+struct BvaCache {
+    entries: Vec<((VirtualRegisterId, VirtualRegisterId), VirtualRegisterId)>,
+}
+
+impl BvaCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[inline]
+    fn get(&self, key: &(VirtualRegisterId, VirtualRegisterId)) -> Option<&VirtualRegisterId> {
+        self.entries
+            .iter()
+            .find_map(|(k, v)| (k == key).then_some(v))
+    }
+
+    #[inline]
+    fn insert_first(
+        &mut self,
+        key: (VirtualRegisterId, VirtualRegisterId),
+        dst: VirtualRegisterId,
+    ) {
+        if !self.entries.iter().any(|(k, _)| *k == key) {
+            self.entries.push((key, dst));
+        }
+    }
+}
 
 /// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
 /// - `MultiplyI64` / `WrappingAddI64` / `WrappingSubtractI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
@@ -12,8 +165,10 @@ pub(super) fn fold_scalar_immediates(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) {
+    let multi_def_vregs = MultiDefLookup(is_multi_def);
+    let vreg_cap = function.virtual_registers.len();
     let mat_row = environment.constraint(keys.materialize_i64);
     let copy_row = environment.constraint(keys.copy_i64);
     let ext_row = environment.constraint(keys.extend_integer_word);
@@ -40,7 +195,7 @@ pub(super) fn fold_scalar_immediates(
                 .iter()
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
     };
-    let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let mut def_counts: VregStampMap<usize> = VregStampMap::with_capacity(vreg_cap);
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -48,14 +203,15 @@ pub(super) fn fold_scalar_immediates(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    *def_counts.entry(op.virtual_register).or_insert(0) += 1;
+                    *def_counts.get_or_insert_with(op.virtual_register, || 0) += 1;
                 }
             }
         }
     }
-    let mut global_consts: HashMap<VirtualRegisterId, u64> = HashMap::new();
-    let mut global_masked_mod64: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-    let mut mask6_defs: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
+    let mut global_consts: VregStampMap<u64> = VregStampMap::with_capacity(vreg_cap);
+    let mut global_masked_mod64: VregStampMap<VirtualRegisterId> =
+        VregStampMap::with_capacity(vreg_cap);
+    let mut mask6_defs: VregStampMap<(usize, usize)> = VregStampMap::with_capacity(vreg_cap);
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
             let has_fixed_or_tied = inst
@@ -99,23 +255,31 @@ pub(super) fn fold_scalar_immediates(
         }
     }
 
-    let mut const_defs: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
-    let mut folded_into: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
-    let mut folded_mask6_into: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
+    let mut const_defs: VregStampMap<(usize, usize)> = VregStampMap::with_capacity(vreg_cap);
+    let mut folded_into = FirstFoldMap::with_capacity(vreg_cap);
+    let mut folded_mask6_into = FirstFoldMap::with_capacity(vreg_cap);
+
+    let mut consts: VregStampMap<u64> = VregStampMap::with_capacity(vreg_cap);
+    let mut clean_bits: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
+    let mut u8_clean = VregStampSet::with_capacity(vreg_cap);
+    let mut u16_clean = VregStampSet::with_capacity(vreg_cap);
+    let mut u32_clean = VregStampSet::with_capacity(vreg_cap);
+    let mut masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::with_capacity(vreg_cap);
+    let mut linear_offset: VregStampMap<(VirtualRegisterId, u64)> =
+        VregStampMap::with_capacity(vreg_cap);
+    let mut indexed_bva = BvaCache::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-        let mut consts: HashMap<VirtualRegisterId, u64> = HashMap::new();
-        let mut clean_bits: HashMap<VirtualRegisterId, u8> = HashMap::new();
-        let mut u8_clean: HashSet<VirtualRegisterId> = HashSet::new();
-        let mut u16_clean: HashSet<VirtualRegisterId> = HashSet::new();
-        let mut u32_clean: HashSet<VirtualRegisterId> = HashSet::new();
-        let mut masked_mod64: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-        let mut linear_offset: HashMap<VirtualRegisterId, (VirtualRegisterId, u64)> =
-            HashMap::new();
-        let mut indexed_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
-            HashMap::new();
+        consts.clear();
+        clean_bits.clear();
+        u8_clean.clear();
+        u16_clean.clear();
+        u32_clean.clear();
+        masked_mod64.clear();
+        linear_offset.clear();
+        indexed_bva.clear();
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
-            let get_const = |v: VirtualRegisterId, consts: &HashMap<VirtualRegisterId, u64>| {
+            let get_const = |v: VirtualRegisterId, consts: &VregStampMap<u64>| {
                 consts.get(&v).or_else(|| global_consts.get(&v)).copied()
             };
             let mut rewrite = |inst: &mut SelectedInstruction,
@@ -130,9 +294,7 @@ pub(super) fn fold_scalar_immediates(
                     ) && const_defs.contains_key(&op.virtual_register)
                         && !vregs.contains(&op.virtual_register)
                     {
-                        folded_into
-                            .entry(op.virtual_register)
-                            .or_insert((b_idx, i_idx));
+                        folded_into.insert_first(op.virtual_register, (b_idx, i_idx));
                     }
                 }
                 inst.kind = kind;
@@ -1873,8 +2035,8 @@ pub(super) fn fold_scalar_immediates(
                                 }
                             }
                             if !multi_def_vregs.contains(&lhs) && !multi_def_vregs.contains(&rhs) {
-                                indexed_bva.entry((lhs, rhs)).or_insert(dst);
-                                indexed_bva.entry((rhs, lhs)).or_insert(dst);
+                                indexed_bva.insert_first((lhs, rhs), dst);
+                                indexed_bva.insert_first((rhs, lhs), dst);
                             }
                         }
                     }
@@ -2022,7 +2184,7 @@ pub(super) fn fold_scalar_immediates(
                     if let Some(&(mask_b, _)) = mask6_defs.get(&rhs)
                         && mask_b == b_idx
                     {
-                        folded_mask6_into.entry(rhs).or_insert((b_idx, i_idx));
+                        folded_mask6_into.insert_first(rhs, (b_idx, i_idx));
                     }
                 }
             }
@@ -2045,9 +2207,7 @@ pub(super) fn fold_scalar_immediates(
 
     if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
         let used = collect_used_vregs(function);
-        let mut folded_into_sorted: Vec<_> = folded_into.into_iter().collect();
-        folded_into_sorted.sort_unstable_by_key(|&(v, _)| v);
-        for (const_vreg, (cons_b, cons_i)) in folded_into_sorted {
+        for (const_vreg, (cons_b, cons_i)) in folded_into.into_sorted() {
             if used.contains(&const_vreg) || multi_def_vregs.contains(&const_vreg) {
                 continue;
             }
@@ -2075,9 +2235,7 @@ pub(super) fn fold_scalar_immediates(
             merged_work.extend(std::mem::take(&mut cons.provenance.work));
             cons.provenance.work = merged_work;
         }
-        let mut folded_mask6_sorted: Vec<_> = folded_mask6_into.into_iter().collect();
-        folded_mask6_sorted.sort_unstable_by_key(|&(v, _)| v);
-        for (mask_vreg, (cons_b, cons_i)) in folded_mask6_sorted {
+        for (mask_vreg, (cons_b, cons_i)) in folded_mask6_into.into_sorted() {
             if used.contains(&mask_vreg) || multi_def_vregs.contains(&mask_vreg) {
                 continue;
             }

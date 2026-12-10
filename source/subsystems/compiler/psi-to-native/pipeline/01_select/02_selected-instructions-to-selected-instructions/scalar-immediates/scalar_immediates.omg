@@ -1,0 +1,489 @@
+// Generation-stamped intra-block scalar constant/immediate folding,
+// bit-cleanliness tracking, linear offset reassociation, and `& 63` shift-mask elision.
+// Mirrors `selected_rewrites/vector_promotion/scalar_immediates.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+
+public const MAX_VREGS: u64 = 32u64;
+
+public const OP_NOP: u8 = 0u8;
+public const OP_MAT_I64: u8 = 1u8;
+public const OP_COPY_I64: u8 = 2u8;
+public const OP_ADD_WRAP: u8 = 3u8;
+public const OP_SUB_WRAP: u8 = 4u8;
+public const OP_MUL_I64: u8 = 5u8;
+public const OP_ADDR_OFFSET: u8 = 6u8;
+public const OP_SUB_IMM: u8 = 7u8;
+public const OP_CMP_I64: u8 = 8u8;
+public const OP_CMP_ZERO: u8 = 9u8;
+public const OP_CMP_IMM: u8 = 10u8;
+public const OP_AND_MASK6: u8 = 11u8;
+public const OP_SHL_I64: u8 = 12u8;
+
+public data StampU64Table {
+    generation: u32;
+    stamps: [u32; 32];
+    values: [u64; 32];
+}
+
+public data ScalarInst [copy] {
+    op: u8;
+    lhs: u32;
+    rhs: u32;
+    dst: u32;
+    imm: u64;
+}
+
+public machine bit_width_u64(
+    v: u64
+) -> u8 {
+    step(v, 64u8, 0u8)
+
+    machine step(
+        v: u64,
+        rem: u8,
+        acc: u8
+    ) -> u8
+        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+        ensures result <= 64u8
+        terminates by rem
+    {
+        transition v > 0u64 && rem > 0u8 {
+            true -> step(v / 2u64, rem - 1u8, acc + 1u8),
+            _ -> acc
+        }
+    }
+}
+
+public machine admits_unsigned_imm12(
+    arch: u8,
+    val: u64
+) -> bool {
+    match arch == |tp|::ARCH_AARCH64 {
+        true -> val <= 4095u64,
+        _ ->
+            match arch == |tp|::ARCH_X86_64 {
+                true -> val <= 2147483647u64,
+                _ -> false
+            }
+    }
+}
+
+public machine stamp_clear(
+    table: @mutable StampU64Table
+) {
+    match table.generation == 4294967295u32 {
+        true -> {
+            zero_stamps(table, 0u64);
+            table.generation = 1u32;
+        },
+        _ -> {
+            table.generation = table.generation + 1u32;
+        }
+    }
+
+    machine zero_stamps(
+        table: @mutable StampU64Table,
+        i: u64
+    )
+        requires i <= MAX_VREGS
+        terminates by MAX_VREGS - i
+    {
+        transition i < MAX_VREGS {
+            true -> {
+                table.stamps[i] = 0u32;
+                zero_stamps(table, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine stamp_insert(
+    table: @mutable StampU64Table,
+    vreg: u32,
+    val: u64
+) {
+    let idx: u64 = vreg as u64;
+    match idx < MAX_VREGS {
+        true -> {
+            table.stamps[idx] = table.generation;
+            table.values[idx] = val;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stamp_remove(
+    table: @mutable StampU64Table,
+    vreg: u32
+) {
+    let idx: u64 = vreg as u64;
+    match idx < MAX_VREGS {
+        true -> {
+            table.stamps[idx] = 0u32;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stamp_get(
+    table: @StampU64Table,
+    vreg: u32
+) -> |cb|::OptU64 {
+    let idx: u64 = vreg as u64;
+    match idx < MAX_VREGS && table.stamps[idx] == table.generation && table.generation != 0u32 {
+        true -> |cb|::OptU64 { some: true, value: table.values[idx] },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine wrapping_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match b <= 18446744073709551615u64 - a {
+        true -> a + b,
+        _ -> {
+            let over: u64 = b - (18446744073709551615u64 - a);
+            match over >= 1u64 {
+                true -> over - 1u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine wrapping_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a - b,
+        _ -> {
+            let d: u64 = b - a;
+            match d >= 1u64 {
+                true -> (18446744073709551615u64 - d) + 1u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+// Intra-block scalar immediate folding pass using generation-stamped O(1) vreg tables.
+// Returns the number of rewritten instructions.
+public machine fold_block_scalar_immediates(
+    arch: u8,
+    insts: @mutable [ScalarInst],
+    count: u64,
+    consts: @mutable StampU64Table,
+    clean_bits: @mutable StampU64Table,
+    masked_mod64: @mutable StampU64Table
+) -> u64
+    requires count <= insts.length
+{
+    stamp_clear(consts);
+    stamp_clear(clean_bits);
+    stamp_clear(masked_mod64);
+    scan(arch, insts, 0u64, count, consts, clean_bits, masked_mod64, 0u64)
+
+    machine scan(
+        arch: u8,
+        insts: @mutable [ScalarInst],
+        i: u64,
+        n: u64,
+        consts: @mutable StampU64Table,
+        clean_bits: @mutable StampU64Table,
+        masked_mod64: @mutable StampU64Table,
+        rewrites: u64
+    ) -> u64
+        requires n <= insts.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let ins: ScalarInst = insts[i];
+                let delta: u64 = process_one(arch, insts, i, ins, consts, clean_bits, masked_mod64);
+                let next_rw: u64 = match delta == 1u64 && rewrites < 18446744073709551615u64 {
+                    true -> rewrites + 1u64,
+                    _ -> rewrites
+                };
+                scan(arch, insts, i + 1u64, n, consts, clean_bits, masked_mod64, next_rw)
+            },
+            _ -> rewrites
+        }
+    }
+
+    machine process_one(
+        arch: u8,
+        insts: @mutable [ScalarInst],
+        i: u64,
+        ins: ScalarInst,
+        consts: @mutable StampU64Table,
+        clean_bits: @mutable StampU64Table,
+        masked_mod64: @mutable StampU64Table
+    ) -> u64
+        requires i < insts.length
+        ensures result <= 1u64
+    {
+        match ins.op == OP_MAT_I64 {
+            true -> {
+                stamp_insert(consts, ins.dst, ins.imm);
+                stamp_insert(clean_bits, ins.dst, bit_width_u64(ins.imm) as u64);
+                stamp_remove(masked_mod64, ins.dst);
+                0u64
+            },
+            _ ->
+                match ins.op == OP_COPY_I64 {
+                    true -> {
+                        let c: |cb|::OptU64 = stamp_get(consts, ins.lhs);
+                        match c.some {
+                            true -> {
+                                stamp_insert(consts, ins.dst, c.value);
+                            },
+                            _ -> {
+                                stamp_remove(consts, ins.dst);
+                            }
+                        };
+                        let cb_opt: |cb|::OptU64 = stamp_get(clean_bits, ins.lhs);
+                        match cb_opt.some {
+                            true -> {
+                                stamp_insert(clean_bits, ins.dst, cb_opt.value);
+                            },
+                            _ -> {
+                                stamp_remove(clean_bits, ins.dst);
+                            }
+                        };
+                        stamp_remove(masked_mod64, ins.dst);
+                        0u64
+                    },
+                    _ ->
+                        match ins.op == OP_AND_MASK6 {
+                            true -> {
+                                stamp_remove(consts, ins.dst);
+                                stamp_insert(clean_bits, ins.dst, 6u64);
+                                stamp_insert(masked_mod64, ins.dst, ins.lhs as u64);
+                                0u64
+                            },
+                            _ ->
+                                match ins.op == OP_ADD_WRAP {
+                                    true -> fold_add(arch, insts, i, ins, consts, clean_bits, masked_mod64),
+                                    _ ->
+                                        match ins.op == OP_SUB_WRAP {
+                                            true -> fold_sub(arch, insts, i, ins, consts, clean_bits, masked_mod64),
+                                            _ ->
+                                                match ins.op == OP_CMP_I64 {
+                                                    true -> fold_cmp(arch, insts, i, ins, consts),
+                                                    _ ->
+                                                        match ins.op == OP_SHL_I64 {
+                                                            true -> fold_shl(insts, i, ins, consts, clean_bits, masked_mod64),
+                                                            _ -> 0u64
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine fold_add(
+        arch: u8,
+        insts: @mutable [ScalarInst],
+        i: u64,
+        ins: ScalarInst,
+        consts: @mutable StampU64Table,
+        clean_bits: @mutable StampU64Table,
+        masked_mod64: @mutable StampU64Table
+    ) -> u64
+        requires i < insts.length
+        ensures result <= 1u64
+    {
+        let lc: |cb|::OptU64 = stamp_get(consts, ins.lhs);
+        let rc: |cb|::OptU64 = stamp_get(consts, ins.rhs);
+        stamp_remove(masked_mod64, ins.dst);
+        match lc.some && rc.some {
+            true -> {
+                let sum: u64 = wrapping_add_u64(lc.value, rc.value);
+                insts[i] = ScalarInst { op: OP_MAT_I64, lhs: 0u32, rhs: 0u32, dst: ins.dst, imm: sum };
+                stamp_insert(consts, ins.dst, sum);
+                stamp_insert(clean_bits, ins.dst, bit_width_u64(sum) as u64);
+                1u64
+            },
+            _ -> {
+                stamp_remove(consts, ins.dst);
+                stamp_remove(clean_bits, ins.dst);
+                let has_const: bool = lc.some || rc.some;
+                let base_reg: u32 = match rc.some {
+                    true -> ins.lhs,
+                    _ -> ins.rhs
+                };
+                let cval: u64 = match rc.some {
+                    true -> rc.value,
+                    _ -> lc.value
+                };
+                match has_const && cval == 0u64 {
+                    true -> {
+                        insts[i] = ScalarInst {
+                            op: OP_COPY_I64,
+                            lhs: base_reg,
+                            rhs: 0u32,
+                            dst: ins.dst,
+                            imm: 0u64
+                        };
+                        1u64
+                    },
+                    _ ->
+                        match has_const && admits_unsigned_imm12(arch, cval) {
+                            true -> {
+                                insts[i] = ScalarInst {
+                                    op: OP_ADDR_OFFSET,
+                                    lhs: base_reg,
+                                    rhs: 0u32,
+                                    dst: ins.dst,
+                                    imm: cval
+                                };
+                                1u64
+                            },
+                            _ -> 0u64
+                        }
+                }
+            }
+        }
+    }
+
+    machine fold_sub(
+        arch: u8,
+        insts: @mutable [ScalarInst],
+        i: u64,
+        ins: ScalarInst,
+        consts: @mutable StampU64Table,
+        clean_bits: @mutable StampU64Table,
+        masked_mod64: @mutable StampU64Table
+    ) -> u64
+        requires i < insts.length
+        ensures result <= 1u64
+    {
+        let lc: |cb|::OptU64 = stamp_get(consts, ins.lhs);
+        let rc: |cb|::OptU64 = stamp_get(consts, ins.rhs);
+        stamp_remove(masked_mod64, ins.dst);
+        match lc.some && rc.some {
+            true -> {
+                let diff: u64 = wrapping_sub_u64(lc.value, rc.value);
+                insts[i] = ScalarInst {
+                    op: OP_MAT_I64,
+                    lhs: 0u32,
+                    rhs: 0u32,
+                    dst: ins.dst,
+                    imm: diff
+                };
+                stamp_insert(consts, ins.dst, diff);
+                stamp_insert(clean_bits, ins.dst, bit_width_u64(diff) as u64);
+                1u64
+            },
+            _ -> {
+                stamp_remove(consts, ins.dst);
+                stamp_remove(clean_bits, ins.dst);
+                match rc.some && rc.value == 0u64 {
+                    true -> {
+                        insts[i] = ScalarInst {
+                            op: OP_COPY_I64,
+                            lhs: ins.lhs,
+                            rhs: 0u32,
+                            dst: ins.dst,
+                            imm: 0u64
+                        };
+                        1u64
+                    },
+                    _ ->
+                        match rc.some && admits_unsigned_imm12(arch, rc.value) {
+                            true -> {
+                                insts[i] = ScalarInst {
+                                    op: OP_SUB_IMM,
+                                    lhs: ins.lhs,
+                                    rhs: 0u32,
+                                    dst: ins.dst,
+                                    imm: rc.value
+                                };
+                                1u64
+                            },
+                            _ -> 0u64
+                        }
+                }
+            }
+        }
+    }
+
+    machine fold_cmp(
+        arch: u8,
+        insts: @mutable [ScalarInst],
+        i: u64,
+        ins: ScalarInst,
+        consts: @StampU64Table
+    ) -> u64
+        requires i < insts.length
+        ensures result <= 1u64
+    {
+        let rc: |cb|::OptU64 = stamp_get(consts, ins.rhs);
+        match rc.some && rc.value == 0u64 {
+            true -> {
+                insts[i] = ScalarInst {
+                    op: OP_CMP_ZERO,
+                    lhs: ins.lhs,
+                    rhs: 0u32,
+                    dst: 0u32,
+                    imm: 0u64
+                };
+                1u64
+            },
+            _ ->
+                match rc.some && admits_unsigned_imm12(arch, rc.value) {
+                    true -> {
+                        insts[i] = ScalarInst {
+                            op: OP_CMP_IMM,
+                            lhs: ins.lhs,
+                            rhs: 0u32,
+                            dst: 0u32,
+                            imm: rc.value
+                        };
+                        1u64
+                    },
+                    _ -> 0u64
+                }
+        }
+    }
+
+    machine fold_shl(
+        insts: @mutable [ScalarInst],
+        i: u64,
+        ins: ScalarInst,
+        consts: @mutable StampU64Table,
+        clean_bits: @mutable StampU64Table,
+        masked_mod64: @mutable StampU64Table
+    ) -> u64
+        requires i < insts.length
+        ensures result <= 1u64
+    {
+        let raw_opt: |cb|::OptU64 = stamp_get(masked_mod64, ins.rhs);
+        stamp_remove(consts, ins.dst);
+        stamp_remove(clean_bits, ins.dst);
+        stamp_remove(masked_mod64, ins.dst);
+        match raw_opt.some && raw_opt.value <= 4294967295u64 {
+            true -> {
+                insts[i] = ScalarInst {
+                    op: OP_SHL_I64,
+                    lhs: ins.lhs,
+                    rhs: raw_opt.value as u32,
+                    dst: ins.dst,
+                    imm: 0u64
+                };
+                1u64
+            },
+            _ -> 0u64
+        }
+    }
+}

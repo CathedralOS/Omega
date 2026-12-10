@@ -1,0 +1,152 @@
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use scalar_immediates.omg as si;
+
+public trait ScalarImmediatesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_stamp_table_and_scalar_folding()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|si|::bit_width_u64(0u64) == 0u8);
+    require_true(|si|::bit_width_u64(255u64) == 8u8);
+    require_true(|si|::bit_width_u64(65535u64) == 16u8);
+    require_true(|si|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4095u64));
+    require_true(!|si|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4096u64));
+
+    mutable consts: |si|::StampU64Table;
+    mutable clean_bits: |si|::StampU64Table;
+    mutable masked_mod64: |si|::StampU64Table;
+
+    // Block 1:
+    //   r1 = 100
+    //   r2 = 28
+    //   r3 = r1 + r2      -> folds to MaterializeI64(128)
+    //   r4 = r0 + r3      -> folds to AddressOffset(r0, 128)
+    //   r5 = r0 - r2      -> folds to SubImm(r0, 28)
+    //   r6 = r7 & 63      -> records masked_mod64[r6] = r7
+    //   r8 = r0 << r6     -> elides `& 63`, rewrites rhs to r7!
+    //   cmp(r0, r3)       -> folds to CompareI64Immediate(r0, 128)
+    mutable block1: [|si|::ScalarInst; 8] = [
+        |si|::ScalarInst {
+            op: |si|::OP_MAT_I64,
+            lhs: 0u32,
+            rhs: 0u32,
+            dst: 1u32,
+            imm: 100u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_MAT_I64,
+            lhs: 0u32,
+            rhs: 0u32,
+            dst: 2u32,
+            imm: 28u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_ADD_WRAP,
+            lhs: 1u32,
+            rhs: 2u32,
+            dst: 3u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_ADD_WRAP,
+            lhs: 0u32,
+            rhs: 3u32,
+            dst: 4u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_SUB_WRAP,
+            lhs: 0u32,
+            rhs: 2u32,
+            dst: 5u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_AND_MASK6,
+            lhs: 7u32,
+            rhs: 0u32,
+            dst: 6u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_SHL_I64,
+            lhs: 0u32,
+            rhs: 6u32,
+            dst: 8u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_CMP_I64,
+            lhs: 0u32,
+            rhs: 3u32,
+            dst: 0u32,
+            imm: 0u64
+        }
+    ];
+    let r1: u64 = |si|::fold_block_scalar_immediates(|tp|::ARCH_AARCH64, @mutable block1[..], 8u64, @mutable consts, @mutable clean_bits, @mutable masked_mod64);
+    require_true(r1 == 5u64);
+    require_true(block1[2u64].op == |si|::OP_MAT_I64 && block1[2u64].imm == 128u64);
+    require_true(block1[3u64].op == |si|::OP_ADDR_OFFSET && block1[3u64].lhs == 0u32 && block1[3u64].imm == 128u64);
+    require_true(block1[4u64].op == |si|::OP_SUB_IMM && block1[4u64].lhs == 0u32 && block1[4u64].imm == 28u64);
+    require_true(block1[6u64].op == |si|::OP_SHL_I64 && block1[6u64].rhs == 7u32);
+    require_true(block1[7u64].op == |si|::OP_CMP_IMM && block1[7u64].imm == 128u64);
+
+    // Block 2 reuses the SAME stamp tables via O(1) generation bump:
+    // r1 is NOT constant in block 2 (stale stamp cleared!), while r9 = 0 folds cmp(r0, r9) -> OP_CMP_ZERO.
+    mutable block2: [|si|::ScalarInst; 3] = [
+        |si|::ScalarInst {
+            op: |si|::OP_ADD_WRAP,
+            lhs: 0u32,
+            rhs: 1u32,
+            dst: 4u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_MAT_I64,
+            lhs: 0u32,
+            rhs: 0u32,
+            dst: 9u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_CMP_I64,
+            lhs: 0u32,
+            rhs: 9u32,
+            dst: 0u32,
+            imm: 0u64
+        }
+    ];
+    let r2: u64 = |si|::fold_block_scalar_immediates(|tp|::ARCH_AARCH64, @mutable block2[..], 3u64, @mutable consts, @mutable clean_bits, @mutable masked_mod64);
+    require_true(r2 == 1u64);
+    require_true(block2[0u64].op == |si|::OP_ADD_WRAP);
+    require_true(block2[2u64].op == |si|::OP_CMP_ZERO && block2[2u64].lhs == 0u32);
+    let stale: |cb|::OptU64 = |si|::stamp_get(@consts, 1u32);
+    require_true(!stale.some);
+}
