@@ -1,0 +1,161 @@
+// Unit & parity tests for `propositions.omg` and `edges.omg`.
+
+use edges.omg as ed;
+use propositions.omg as pr;
+
+public data PropEdgeTestBufs {
+    mp: |pr|::MachinePropositions;
+    normal_edge: |ed|::EdgeRow;
+    exit_edge: |ed|::EdgeRow;
+    call: |ed|::InvocationRow;
+}
+
+public trait PropositionsEdgesTests {
+    machine run(
+        bufs: @mutable PropEdgeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? Trap terminates?;
+
+public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PropEdgeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_propositions_interning_inputs_and_conjuncts(
+    bufs: @mutable PropEdgeTestBufs
+)
+    satisfies PropositionsEdgesTests::run
+    crashes? Trap
+    terminates?
+{
+    |pr|::mp_init(@mutable bufs.mp);
+    let truth_id: u64 = |pr|::mp_intern_truth(@mutable bufs.mp);
+    let eq_12: u64 = |pr|::mp_intern_binary_values(@mutable bufs.mp, |pr|::NODE_EQUAL, 10u64, 20u64);
+    let eq_12_dup: u64 = |pr|::mp_intern_binary_values(@mutable bufs.mp, |pr|::NODE_EQUAL, 10u64, 20u64);
+    require_true(eq_12_dup == eq_12);
+    let eq_in: |pr|::PropInputs = |pr|::mp_inputs_of(@bufs.mp, eq_12);
+    require_true(eq_in.complete);
+    require_true(eq_in.span.len == 2u64);
+    require_true(|pr|::mp_input_value_at(@bufs.mp, eq_in.span, 0u64) == 10u64);
+    require_true(|pr|::mp_input_value_at(@bufs.mp, eq_in.span, 1u64) == 20u64);
+
+    // Freeze body prefix, then add phase nodes and verify body ids remain deduplicated.
+    |pr|::mp_share_body(@mutable bufs.mp);
+    require_true(bufs.mp.body_shared);
+    require_true(bufs.mp.body_node_len == 2u64);
+    require_true(|pr|::mp_intern_binary_values(@mutable bufs.mp, |pr|::NODE_EQUAL, 10u64, 20u64) == eq_12);
+
+    let lt_23: u64 = |pr|::mp_intern_binary_values(@mutable bufs.mp, |pr|::NODE_LESS_THAN, 30u64, 20u64);
+    let atom: u64 = |pr|::mp_intern_atom(@mutable bufs.mp, 7u64);
+    let decl_id: u64 = |pr|::mp_intern_decl_identity(@mutable bufs.mp, 99u64);
+    require_true(|pr|::mp_is_declaration_identity(@bufs.mp, decl_id));
+    require_true(!|pr|::mp_is_declaration_identity(@bufs.mp, atom));
+    require_true(!|pr|::mp_is_declaration_identity(@bufs.mp, 999u64));
+
+    // Conjunction of [eq_12, eq_12, truth_id] reuses eq_12's exact input span without merging.
+    mutable same_parts: [u64; 32];
+    same_parts[0u64] = eq_12;
+    same_parts[1u64] = eq_12;
+    same_parts[2u64] = truth_id;
+    let conj_same: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @same_parts, 3u64);
+    let same_in: |pr|::PropInputs = |pr|::mp_inputs_of(@bufs.mp, conj_same);
+    require_true(|pr|::prop_span_eq(same_in.span, eq_in.span));
+    require_true(same_in.complete);
+
+    // Nested conjunction [conj_same, lt_23, atom] merges sorted unique inputs {10, 20, 30} and marks incomplete.
+    mutable outer_parts: [u64; 32];
+    outer_parts[0u64] = conj_same;
+    outer_parts[1u64] = lt_23;
+    outer_parts[2u64] = atom;
+    let conj_outer: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @outer_parts, 3u64);
+    let out_in: |pr|::PropInputs = |pr|::mp_inputs_of(@bufs.mp, conj_outer);
+    require_true(!out_in.complete);
+    require_true(out_in.span.len == 3u64);
+    require_true(|pr|::mp_input_value_at(@bufs.mp, out_in.span, 0u64) == 10u64);
+    require_true(|pr|::mp_input_value_at(@bufs.mp, out_in.span, 1u64) == 20u64);
+    require_true(|pr|::mp_input_value_at(@bufs.mp, out_in.span, 2u64) == 30u64);
+
+    // Flattening conjuncts preserves left-to-right order: [eq_12, eq_12, truth_id, lt_23, atom].
+    mutable out: [u64; 32];
+    mutable out_len: u64 = 0u64;
+    require_true(|pr|::mp_conjuncts(@bufs.mp, conj_outer, @mutable out, @mutable out_len));
+    require_true(out_len == 5u64);
+    require_true(out[0u64] == eq_12);
+    require_true(out[1u64] == eq_12);
+    require_true(out[2u64] == truth_id);
+    require_true(out[3u64] == lt_23);
+    require_true(out[4u64] == atom);
+
+    // Non-conjunction fast path and out-of-range refusal.
+    mutable leaf_out: [u64; 32];
+    mutable leaf_len: u64 = 0u64;
+    require_true(|pr|::mp_conjuncts(@bufs.mp, lt_23, @mutable leaf_out, @mutable leaf_len));
+    require_true(leaf_len == 1u64);
+    require_true(leaf_out[0u64] == lt_23);
+    require_true(!|pr|::mp_conjuncts(@bufs.mp, 999u64, @mutable leaf_out, @mutable leaf_len));
+}
+
+public machine test_edge_dispositions_and_invocation_rows(
+    bufs: @mutable PropEdgeTestBufs
+)
+    satisfies PropositionsEdgesTests::run
+    crashes? Trap
+    terminates?
+{
+    |ed|::edge_row_init(@mutable bufs.normal_edge, 1u64, |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 });
+    require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 10u64, |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 3u64 }));
+    require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 11u64, |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }));
+    require_true(|ed|::edge_contains_obligation(@bufs.normal_edge, 10u64));
+    require_true(!|ed|::edge_contains_obligation(@bufs.normal_edge, 99u64));
+    require_true(!|ed|::edge_has_duplicate_obligation(@bufs.normal_edge));
+    require_true(|ed|::edge_dispositions_match_destination(@bufs.normal_edge));
+
+    // Adding an Abandoned fate on a normal Block edge violates destination rules.
+    require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 12u64, |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }));
+    require_true(!|ed|::edge_dispositions_match_destination(@bufs.normal_edge));
+
+    // Duplicate obligation is detected.
+    require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 10u64, |ed|::Fate { kind: |ed|::FATE_DISCARDED, home: 0u64 }));
+    require_true(|ed|::edge_has_duplicate_obligation(@bufs.normal_edge));
+
+    // NoNormal edge permits Abandoned but rejects Continues.
+    |ed|::edge_row_init(@mutable bufs.exit_edge, 2u64, |ed|::Destination { kind: |ed|::DEST_NO_NORMAL, block_id: 0u64 });
+    require_true(|ed|::edge_push_disposition(@mutable bufs.exit_edge, 20u64, |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }));
+    require_true(|ed|::edge_dispositions_match_destination(@bufs.exit_edge));
+    require_true(|ed|::edge_push_disposition(@mutable bufs.exit_edge, 21u64, |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 5u64 }));
+    require_true(!|ed|::edge_dispositions_match_destination(@bufs.exit_edge));
+
+    // InvocationRow preserves argument and requirement ordering.
+    |ed|::invocation_row_init(@mutable bufs.call, 1u64, 4u64, |ed|::Callee { kind: |ed|::CALLEE_DECLARED, id: 77u64 }, true, 5u64);
+    require_true(|ed|::invocation_push_actual(@mutable bufs.call, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 1u64 }));
+    require_true(|ed|::invocation_push_actual(@mutable bufs.call, |ed|::Actual { kind: |ed|::ACTUAL_PLACE, id: 2u64 }));
+    require_true(|ed|::invocation_push_requirement(@mutable bufs.call, 100u64));
+    require_true(bufs.call.actual_len == 2u64);
+    require_true(bufs.call.requirement_len == 1u64);
+    require_true(bufs.call.requirements[0u64] == 100u64);
+}
