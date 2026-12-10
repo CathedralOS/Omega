@@ -535,6 +535,9 @@ pub fn byte_transfer_qualifications_hold(
         .result
         .structural()
         .ok_or("byte transfer has no structural result")?;
+    if result.qualifications.is_empty() && result.projected_qualifications.is_empty() {
+        return Ok(None);
+    }
     let type_index = std::cell::LazyCell::new(|| {
         crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
             &module.types.structural_types,
@@ -758,7 +761,9 @@ fn incoming_arguments(machine: &TerminalMachine) -> Option<Vec<IncomingArguments
             incoming.push((target, arguments));
         }
     }
-    incoming.sort_by_key(|(target, _)| *target);
+    if incoming.len() > 1 {
+        incoming.sort_by_key(|(target, _)| *target);
+    }
     Some(incoming)
 }
 
@@ -1082,6 +1087,9 @@ fn shared_entry_byte_predicates(
 ) {
     use semantic_vocabulary::{Proposition, ScalarTerm};
 
+    if machine.contract.requires.is_empty() {
+        return;
+    }
     let mut required = machine.contract.requires.iter().collect::<Vec<_>>();
     while let Some(clause) = required.pop() {
         match clause {
@@ -1119,7 +1127,10 @@ pub fn byte_literal_qualifications_hold_in<'domain>(
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     bytes: &[u8],
 ) -> bool {
-    !qualifications.windows(2).any(|pair| pair[0] >= pair[1])
+    if qualifications.is_empty() {
+        return true;
+    }
+    !(qualifications.len() > 1 && qualifications.windows(2).any(|pair| pair[0] >= pair[1]))
         && qualifications.iter().all(|identity| {
             domains
                 .clone()
@@ -1231,7 +1242,9 @@ impl ScalarConstants {
             .into_iter()
             .map(|id| (id, ScalarConstantState::Unseen))
             .collect::<Vec<_>>();
-        values.sort_unstable_by_key(|(id, _)| *id);
+        if values.len() > 1 {
+            values.sort_unstable_by_key(|(id, _)| *id);
+        }
         let valid = values.windows(2).all(|pair| pair[0].0 < pair[1].0);
         Self { values, valid }
     }
@@ -1458,12 +1471,14 @@ pub struct MachineScalarIndex<'machine> {
         usize,
         semantic_vocabulary::ScalarType,
     )>,
-    constants: std::cell::RefCell<ScalarConstants>,
-    incoming: Vec<(
-        semantic_vocabulary::BlockId,
-        &'machine terminal_psi::Block,
-        Option<&'machine [semantic_vocabulary::ValueId]>,
-    )>,
+    constants: std::cell::OnceCell<std::cell::RefCell<ScalarConstants>>,
+    incoming: std::cell::OnceCell<
+        Vec<(
+            semantic_vocabulary::BlockId,
+            &'machine terminal_psi::Block,
+            Option<&'machine [semantic_vocabulary::ValueId]>,
+        )>,
+    >,
 }
 
 impl<'machine> MachineScalarIndex<'machine> {
@@ -1481,7 +1496,9 @@ impl<'machine> MachineScalarIndex<'machine> {
                     })
             })
             .collect();
-        definitions.sort_by_key(|(value, ..)| *value);
+        if definitions.len() > 1 {
+            definitions.sort_by_key(|(value, ..)| *value);
+        }
         let mut parameters: Vec<_> = machine
             .blocks
             .iter()
@@ -1504,29 +1521,16 @@ impl<'machine> MachineScalarIndex<'machine> {
                     (parameter.id, machine.entry, ordinal, parameter.scalar_type)
                 }),
         );
-        parameters.sort_by_key(|(value, _, _, _)| *value);
-        let mut incoming: Vec<_> = machine
-            .blocks
-            .iter()
-            .flat_map(|block| {
-                crate::control_graph::forwarded_bindings(block)
-                    .map(move |binding| (binding.target, block, binding.arguments))
-            })
-            .collect();
-        incoming.sort_by_key(|(target, ..)| *target);
-        let constants = ScalarConstants::for_values(
-            definitions
-                .iter()
-                .map(|(id, ..)| *id)
-                .chain(parameters.iter().map(|(id, ..)| *id)),
-        );
+        if parameters.len() > 1 {
+            parameters.sort_by_key(|(value, _, _, _)| *value);
+        }
         Self {
             machine,
             dominators: std::cell::OnceCell::new(),
             definitions,
             parameters,
-            incoming,
-            constants: std::cell::RefCell::new(constants),
+            incoming: std::cell::OnceCell::new(),
+            constants: std::cell::OnceCell::new(),
         }
     }
 
@@ -1581,10 +1585,23 @@ impl<'machine> MachineScalarIndex<'machine> {
         value: semantic_vocabulary::ValueId,
     ) -> Option<Vec<(&'machine terminal_psi::Block, semantic_vocabulary::ValueId)>> {
         let (owner, ordinal) = self.block_parameter(value)?;
-        let start = self
-            .incoming
-            .partition_point(|(target, ..)| *target < owner);
-        self.incoming[start..]
+        let incoming = self.incoming.get_or_init(|| {
+            let mut incoming: Vec<_> = self
+                .machine
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    crate::control_graph::forwarded_bindings(block)
+                        .map(move |binding| (binding.target, block, binding.arguments))
+                })
+                .collect();
+            if incoming.len() > 1 {
+                incoming.sort_by_key(|(target, ..)| *target);
+            }
+            incoming
+        });
+        let start = incoming.partition_point(|(target, ..)| *target < owner);
+        incoming[start..]
             .iter()
             .take_while(|(target, ..)| *target == owner)
             .map(|(_, block, arguments)| Some((*block, *arguments.as_ref()?.get(ordinal)?)))
@@ -1592,8 +1609,15 @@ impl<'machine> MachineScalarIndex<'machine> {
     }
 
     pub fn constant_value(&self, value: semantic_vocabulary::ValueId) -> Option<KnownScalar> {
-        let known = self
-            .constants
+        let constants = self.constants.get_or_init(|| {
+            std::cell::RefCell::new(ScalarConstants::for_values(
+                self.definitions
+                    .iter()
+                    .map(|(id, ..)| *id)
+                    .chain(self.parameters.iter().map(|(id, ..)| *id)),
+            ))
+        });
+        let known = constants
             .borrow_mut()
             .value(value, |value| self.computed_origin(value, self))?;
         (known.0 == crate::ValueTypes::value_type(self, value)?).then_some(known)

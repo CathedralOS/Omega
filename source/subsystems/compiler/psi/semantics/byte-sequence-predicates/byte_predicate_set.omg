@@ -1,0 +1,201 @@
+// Byte sequence predicate algebra and domain qualification checks mirroring
+// `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs`.
+// Bitmask encoding for primitive byte sequence predicates:
+// bit 0 (1): NonEmpty
+// bit 1 (2): Ascii (implies Utf8)
+// bit 2 (4): Utf8
+// bit 3 (8): NoNul
+
+public data DomainRow [copy] {
+    id: u64;
+    carrier: u64;
+    pure_complete_theory: bool;
+    has_byte_predicate: bool;
+    predicate_bit: u64;
+}
+
+public data DomainTable [copy] {
+    len: u64;
+    rows: [DomainRow; 8];
+}
+
+public data QualificationList [copy] {
+    len: u64;
+    ids: [u64; 8];
+}
+
+public data QualificationResult [copy] {
+    ok: bool;
+    predicates: u64;
+}
+
+public machine has_bit(
+    mask: u64,
+    bit: u64
+) -> bool {
+    (mask & bit) != 0u64
+}
+
+machine or_bit_if(
+    cond: bool,
+    mask: u64,
+    bit: u64
+) -> u64 {
+    transition (cond) {
+        true -> {
+            mask | bit
+        },
+        false -> mask
+    }
+}
+
+// Closure under primitive implication: ASCII implies UTF-8.
+public machine predicate_closure(
+    mask: u64
+) -> u64 {
+    let closed_utf8: u64 = or_bit_if(has_bit(mask, 2u64), mask, 4u64);
+    closed_utf8 & 15u64
+}
+
+public machine set_implies(
+    established: u64,
+    required: u64
+) -> bool {
+    let est: u64 = predicate_closure(established);
+    let req: u64 = required & 15u64;
+    (est & req) == req
+}
+
+// Subslice preserves ASCII and NoNul; NonEmpty and UTF-8 boundary validity may be lost.
+public machine set_subslice(
+    mask: u64
+) -> u64 {
+    mask & (2u64 | 8u64)
+}
+
+// Concatenation preserves ASCII, UTF-8, and NoNul when both operands guarantee them,
+// and NonEmpty when either operand is non-empty.
+public machine set_concatenation(
+    left: u64,
+    right: u64
+) -> u64 {
+    let l: u64 = predicate_closure(left);
+    let r: u64 = predicate_closure(right);
+    let shared: u64 = (l & r) & (2u64 | 4u64 | 8u64);
+    let non_empty: u64 = (l | r) & 1u64;
+    shared | non_empty
+}
+
+// Join across incoming shared-view edges: retain predicates implied by both sets.
+public machine set_intersect_implied(
+    left: u64,
+    right: u64
+) -> u64 {
+    predicate_closure(left) & predicate_closure(right)
+}
+
+// Mirrors `byte_predicate_requirement`: returns bitmask of missing required predicates
+// (0 means Proposition::Truth).
+public machine byte_predicate_requirement_missing(
+    required: u64,
+    established: u64
+) -> u64 {
+    transition (set_implies(established, required)) {
+        true -> 0u64,
+        false -> {
+            (required & 15u64) & (15u64 ^ predicate_closure(established))
+        }
+    }
+}
+
+machine find_domain_step(
+    table: DomainTable,
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires table.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= table.len) {
+        true -> 8u64,
+        false -> {
+            transition (table.rows[idx].id == target_id) {
+                true -> idx,
+                false -> find_domain_step(table, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_strictly_ascending_step(
+    quals: QualificationList,
+    idx: u64
+) -> bool
+    requires quals.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx + 1u64 >= quals.len) {
+        true -> true,
+        false -> {
+            transition (quals.ids[idx] >= quals.ids[idx + 1u64]) {
+                true -> false,
+                false -> check_strictly_ascending_step(quals, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine accumulate_qualifications_step(
+    table: DomainTable,
+    carrier: u64,
+    quals: QualificationList,
+    idx: u64,
+    acc: u64
+) -> QualificationResult
+    requires table.len <= 8u64
+    requires quals.len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= quals.len) {
+        true -> QualificationResult { ok: true, predicates: acc },
+        false -> {
+            let found: u64 = find_domain_step(table, quals.ids[idx], 0u64);
+            transition (found >= 8u64) {
+                true -> QualificationResult { ok: false, predicates: 0u64 },
+                false -> {
+                    let row: DomainRow = table.rows[found];
+                    let valid: bool = row.carrier == carrier && row.pure_complete_theory && row.has_byte_predicate;
+                    transition (valid) {
+                        false -> QualificationResult { ok: false, predicates: 0u64 },
+                        true -> accumulate_qualifications_step(table, carrier, quals, idx + 1u64, acc | (row.predicate_bit & 15u64))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `byte_qualification_predicates_in`:
+// empty qualifications -> ok with empty predicate set;
+// non-strictly-ascending IDs or mismatched carrier/theory -> error.
+public machine byte_qualification_predicates(
+    table: DomainTable,
+    carrier: u64,
+    quals: QualificationList
+) -> QualificationResult
+    requires table.len <= 8u64
+    requires quals.len <= 8u64
+{
+    transition (quals.len == 0u64) {
+        true -> QualificationResult { ok: true, predicates: 0u64 },
+        false -> {
+            transition (check_strictly_ascending_step(quals, 0u64)) {
+                false -> QualificationResult { ok: false, predicates: 0u64 },
+                true -> accumulate_qualifications_step(table, carrier, quals, 0u64, 0u64)
+            }
+        }
+    }
+}

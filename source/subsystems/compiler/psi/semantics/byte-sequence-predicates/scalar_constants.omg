@@ -1,0 +1,470 @@
+// Bounded `ScalarConstants` table mirroring `ScalarConstants` in
+// `source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs`.
+// Includes strictly-ascending registration, O(1) contiguous ValueId fast-path lookup
+// with binary search fallback, and explicit-stack worklist constant resolution with
+// cycle breaking (`Unseen -> Active -> Complete`).
+// State tags:
+// 0 = Unseen
+// 1 = Active
+// 2 = Complete(None)
+// 3 = Complete(Some(val))
+// Origin kind tags:
+// 0 = Unknown
+// 1 = Literal(literal_val)
+// 2 = Incoming2(dep_a, dep_b)  -- agrees iff both resolve to identical known scalar
+// 3 = ComputedAdd(dep_a, dep_b)
+// Worklist step tags:
+// 0 = Visit(id)
+// 1 = Complete(id)
+
+public data ScalarOrigin [copy] {
+    kind: u64;
+    arg_a: u64;
+    arg_b: u64;
+}
+
+public data ScalarConstantsTable [copy] {
+    len: u64;
+    valid: bool;
+    ids: [u64; 8];
+    states: [u64; 8];
+    values: [u64; 8];
+    origins: [ScalarOrigin; 8];
+}
+
+public data ConstantResolution [copy] {
+    found: bool;
+    value: u64;
+    table: ScalarConstantsTable;
+}
+
+data WorkStep [copy] {
+    kind: u64;
+    id: u64;
+}
+
+data WorkStack [copy] {
+    len: u64;
+    steps: [WorkStep; 16];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine pick_origin(
+    cond: bool,
+    a: ScalarOrigin,
+    b: ScalarOrigin
+) -> ScalarOrigin {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_origin_8(
+    arr: [ScalarOrigin; 8],
+    slot: u64,
+    val: ScalarOrigin
+) -> [ScalarOrigin; 8] {
+    [
+        pick_origin(slot == 0u64, val, arr[0u64]),
+        pick_origin(slot == 1u64, val, arr[1u64]),
+        pick_origin(slot == 2u64, val, arr[2u64]),
+        pick_origin(slot == 3u64, val, arr[3u64]),
+        pick_origin(slot == 4u64, val, arr[4u64]),
+        pick_origin(slot == 5u64, val, arr[5u64]),
+        pick_origin(slot == 6u64, val, arr[6u64]),
+        pick_origin(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+machine pick_step(
+    cond: bool,
+    a: WorkStep,
+    b: WorkStep
+) -> WorkStep {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_step_16(
+    arr: [WorkStep; 16],
+    slot: u64,
+    val: WorkStep
+) -> [WorkStep; 16] {
+    [
+        pick_step(slot == 0u64, val, arr[0u64]),
+        pick_step(slot == 1u64, val, arr[1u64]),
+        pick_step(slot == 2u64, val, arr[2u64]),
+        pick_step(slot == 3u64, val, arr[3u64]),
+        pick_step(slot == 4u64, val, arr[4u64]),
+        pick_step(slot == 5u64, val, arr[5u64]),
+        pick_step(slot == 6u64, val, arr[6u64]),
+        pick_step(slot == 7u64, val, arr[7u64]),
+        pick_step(slot == 8u64, val, arr[8u64]),
+        pick_step(slot == 9u64, val, arr[9u64]),
+        pick_step(slot == 10u64, val, arr[10u64]),
+        pick_step(slot == 11u64, val, arr[11u64]),
+        pick_step(slot == 12u64, val, arr[12u64]),
+        pick_step(slot == 13u64, val, arr[13u64]),
+        pick_step(slot == 14u64, val, arr[14u64]),
+        pick_step(slot == 15u64, val, arr[15u64])
+    ]
+}
+
+machine push_step(
+    stack: WorkStack,
+    step: WorkStep
+) -> WorkStack
+    requires stack.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (stack.len >= 16u64) {
+        true -> stack,
+        false -> WorkStack {
+                len: stack.len + 1u64,
+                steps: set_step_16(stack.steps, stack.len, step)
+            }
+    }
+}
+
+public machine empty_constants_table(
+) -> ScalarConstantsTable
+    ensures result.len <= 8u64
+{
+    let z: ScalarOrigin = ScalarOrigin { kind: 0u64, arg_a: 0u64, arg_b: 0u64 };
+    ScalarConstantsTable {
+        len: 0u64,
+        valid: true,
+        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        states: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        values: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        origins: [z, z, z, z, z, z, z, z]
+    }
+}
+
+machine check_order_ok(
+    table: ScalarConstantsTable,
+    id: u64
+) -> bool
+    requires table.len <= 8u64
+{
+    transition (table.len == 0u64) {
+        true -> true,
+        false -> {
+            table.ids[table.len - 1u64] < id
+        }
+    }
+}
+
+// Mirrors `ScalarConstants::register`: strictly ascending IDs required;
+// duplicate or out-of-order ID invalidates the table.
+public machine register_value(
+    table: ScalarConstantsTable,
+    id: u64,
+    origin: ScalarOrigin
+) -> ScalarConstantsTable
+    requires table.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (!table.valid || table.len >= 8u64) {
+        true -> ScalarConstantsTable {
+                len: table.len,
+                valid: false,
+                ids: table.ids,
+                states: table.states,
+                values: table.values,
+                origins: table.origins
+            },
+        false -> {
+            let order_ok: bool = check_order_ok(table, id);
+            transition (!order_ok) {
+                true ->
+                    ScalarConstantsTable {
+                        len: table.len,
+                        valid: false,
+                        ids: table.ids,
+                        states: table.states,
+                        values: table.values,
+                        origins: table.origins
+                    },
+                false ->
+                    ScalarConstantsTable {
+                        len: table.len + 1u64,
+                        valid: true,
+                        ids: set_u64_8(table.ids, table.len, id),
+                        states: set_u64_8(table.states, table.len, 0u64),
+                        values: table.values,
+                        origins: set_origin_8(table.origins, table.len, origin)
+                    }
+            }
+        }
+    }
+}
+
+machine binary_search_id(
+    table: ScalarConstantsTable,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires table.len <= 8u64
+    requires lo <= 8u64
+    requires hi <= 8u64
+    requires fuel <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || lo >= hi) {
+        true -> 8u64,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let cur: u64 = table.ids[mid];
+            transition (cur == target) {
+                true -> mid,
+                false -> {
+                    transition (cur < target) {
+                        true -> binary_search_id(table, target, mid + 1u64, hi, fuel - 1u64),
+                        false -> binary_search_id(table, target, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarConstants::index`: O(1) contiguous fast-path probe before binary search.
+public machine lookup_value_index(
+    table: ScalarConstantsTable,
+    target: u64
+) -> u64
+    requires table.len <= 8u64
+{
+    transition (!table.valid || table.len == 0u64) {
+        true -> 8u64,
+        false -> {
+            let first_id: u64 = table.ids[0u64];
+            transition (target >= first_id) {
+                true -> {
+                    let offset: u64 = target -first_id;
+                    transition (offset < table.len) {
+                        true -> {
+                            transition (offset < 8u64) {
+                                true -> {
+                                    transition (table.ids[offset] == target) {
+                                        true -> offset,
+                                        false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                                    }
+                                },
+                                false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                            }
+                        },
+                        false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+                    }
+                },
+                false -> binary_search_id(table, target, 0u64, table.len, 8u64)
+            }
+        }
+    }
+}
+
+machine mark_state(
+    table: ScalarConstantsTable,
+    slot: u64,
+    state: u64,
+    val: u64
+) -> ScalarConstantsTable
+    requires table.len <= 8u64
+    ensures result.len <= 8u64
+{
+    ScalarConstantsTable {
+        len: table.len,
+        valid: table.valid,
+        ids: table.ids,
+        states: set_u64_8(table.states, slot, state),
+        values: set_u64_8(table.values, slot, val),
+        origins: table.origins
+    }
+}
+
+machine complete_slot(
+    table: ScalarConstantsTable,
+    slot: u64
+) -> ScalarConstantsTable
+    requires table.len <= 8u64
+    requires slot < 8u64
+    ensures result.len <= 8u64
+{
+    let st: u64 = table.states[slot];
+    transition (st == 2u64 || st == 3u64) {
+        true -> table,
+        false -> {
+            let orig: ScalarOrigin = table.origins[slot];
+            transition (orig.kind == 1u64) {
+                true -> mark_state(table, slot, 3u64, orig.arg_a),
+                false -> {
+                    transition (orig.kind == 2u64 || orig.kind == 3u64) {
+                        false -> mark_state(table, slot, 2u64, 0u64),
+                        true -> {
+                            let slot_a: u64 = lookup_value_index(table, orig.arg_a);
+                            let slot_b: u64 = lookup_value_index(table, orig.arg_b);
+                            let both_present: bool = slot_a < 8u64 && slot_b < 8u64;
+                            transition (!both_present) {
+                                true -> mark_state(table, slot, 2u64, 0u64),
+                                false -> {
+                                    let known_a: bool = table.states[slot_a] == 3u64;
+                                    let known_b: bool = table.states[slot_b] == 3u64;
+                                    transition (!(known_a && known_b)) {
+                                        true -> mark_state(table, slot, 2u64, 0u64),
+                                        false -> {
+                                            let val_a: u64 = table.values[slot_a];
+                                            let val_b: u64 = table.values[slot_b];
+                                            transition (orig.kind == 2u64) {
+                                                true -> {
+                                                    transition (val_a == val_b) {
+                                                        true -> mark_state(table, slot, 3u64, val_a),
+                                                        false -> mark_state(table, slot, 2u64, 0u64)
+                                                    }
+                                                },
+                                                false -> mark_state(table, slot, 3u64, val_a +% val_b)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine worklist_loop(
+    table: ScalarConstantsTable,
+    stack: WorkStack,
+    fuel: u64
+) -> ScalarConstantsTable
+    requires table.len <= 8u64
+    requires stack.len <= 16u64
+    requires fuel <= 32u64
+    ensures result.len <= 8u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || stack.len == 0u64) {
+        true -> table,
+        false -> {
+            let top_idx: u64 = stack.len - 1u64;
+            let step: WorkStep = stack.steps[top_idx];
+            let popped: WorkStack = WorkStack { len: top_idx, steps: stack.steps };
+            let slot: u64 = lookup_value_index(table, step.id);
+            transition (slot >= 8u64) {
+                true -> worklist_loop(table, popped, fuel - 1u64),
+                false -> {
+                    transition (step.kind == 1u64) {
+                        true -> {
+                            let updated: ScalarConstantsTable = complete_slot(table, slot);
+                            worklist_loop(updated, popped, fuel - 1u64)
+                        },
+                        false -> {
+                            let st: u64 = table.states[slot];
+                            transition (st == 2u64 || st == 3u64) {
+                                true -> worklist_loop(table, popped, fuel - 1u64),
+                                false -> {
+                                    transition (st == 1u64) {
+                                        true -> {
+                                            // Cycle detected: Active -> Complete(None).
+                                            let broken: ScalarConstantsTable = mark_state(table, slot, 2u64, 0u64);
+                                            worklist_loop(broken, popped, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            let active_t: ScalarConstantsTable = mark_state(table, slot, 1u64, 0u64);
+                                            let orig: ScalarOrigin = active_t.origins[slot];
+                                            let s1: WorkStack = push_step(popped, WorkStep { kind: 1u64, id: step.id });
+                                            transition (orig.kind == 2u64 || orig.kind == 3u64) {
+                                                true -> {
+                                                    let s2: WorkStack = push_step(s1, WorkStep { kind: 0u64, id: orig.arg_b });
+                                                    let s3: WorkStack = push_step(s2, WorkStep { kind: 0u64, id: orig.arg_a });
+                                                    worklist_loop(active_t, s3, fuel - 1u64)
+                                                },
+                                                false -> worklist_loop(active_t, s1, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarConstants::value` using the same explicit Visit/Complete worklist.
+public machine resolve_constant(
+    table: ScalarConstantsTable,
+    target: u64,
+    fuel: u64
+) -> ConstantResolution
+    requires table.len <= 8u64
+    requires fuel <= 32u64
+    ensures result.table.len <= 8u64
+{
+    transition (!table.valid) {
+        true -> ConstantResolution { found: false, value: 0u64, table: table },
+        false -> {
+            let root_slot: u64 = lookup_value_index(table, target);
+            transition (root_slot >= 8u64) {
+                true -> ConstantResolution { found: false, value: 0u64, table: table },
+                false -> {
+                    let z: WorkStep = WorkStep { kind: 0u64, id: 0u64 };
+                    let init_step: WorkStep = WorkStep { kind: 0u64, id: target };
+                    let init_stack: WorkStack = WorkStack {
+                        len: 1u64,
+                        steps: [init_step, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+                    };
+                    let final_table: ScalarConstantsTable = worklist_loop(table, init_stack, fuel);
+                    let final_st: u64 = final_table.states[root_slot];
+                    transition (final_st == 3u64) {
+                        true -> ConstantResolution {
+                                found: true,
+                                value: final_table.values[root_slot],
+                                table: final_table
+                            },
+                        false -> ConstantResolution { found: false, value: 0u64, table: final_table }
+                    }
+                }
+            }
+        }
+    }
+}

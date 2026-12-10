@@ -1,0 +1,8 @@
+use byte_sequence_predicates_test.omg as bsptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_byte_sequence_predicates" };
+    _ = builder.tests.group::<|bsptest|::PsiSemanticsByteSequencePredicatesTests::run>();
+}

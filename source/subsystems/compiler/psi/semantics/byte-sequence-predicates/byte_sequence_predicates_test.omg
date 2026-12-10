@@ -1,0 +1,134 @@
+use byte_predicate_set.omg as bps;
+use scalar_constants.omg as sc;
+
+public trait PsiSemanticsByteSequencePredicatesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_predicate_implication_requirement_and_join()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // ASCII (2) implies UTF-8 (4), so requiring UTF-8 when ASCII holds yields 0 missing.
+    let ok_imp: bool = |bps|::set_implies(2u64, 4u64) && !|bps|::set_implies(4u64, 2u64) && |bps|::byte_predicate_requirement_missing(4u64, 2u64) == 0u64
+        && |bps|::byte_predicate_requirement_missing(1u64 | 4u64 | 8u64, 2u64) == (1u64 | 8u64);
+
+    // Subslice of (NonEmpty | Ascii | Utf8 | NoNul) preserves only Ascii | NoNul.
+    let sub: u64 = |bps|::set_subslice(15u64);
+    let ok_sub: bool = sub == (2u64 | 8u64);
+
+    // Concatenation of (Ascii | NonEmpty) and (Utf8 | NoNul) gives (Utf8 | NonEmpty).
+    let cat: u64 = |bps|::set_concatenation(1u64 | 2u64, 4u64 | 8u64);
+    let ok_cat: bool = cat == (1u64 | 4u64);
+
+    // Join of (Ascii | NoNul) and (Utf8 | NonEmpty) retains Utf8 via closure.
+    let joined: u64 = |bps|::set_intersect_implied(2u64 | 8u64, 4u64 | 1u64);
+    assert_true(ok_imp && ok_sub && ok_cat && joined == 4u64);
+}
+
+machine test_byte_qualification_strict_order_and_theory()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |bps|::DomainRow = |bps|::DomainRow {
+        id: 10u64,
+        carrier: 100u64,
+        pure_complete_theory: true,
+        has_byte_predicate: true,
+        predicate_bit: 2u64
+    };
+    let d1: |bps|::DomainRow = |bps|::DomainRow {
+        id: 20u64,
+        carrier: 100u64,
+        pure_complete_theory: true,
+        has_byte_predicate: true,
+        predicate_bit: 8u64
+    };
+    let d2: |bps|::DomainRow = |bps|::DomainRow {
+        id: 30u64,
+        carrier: 100u64,
+        pure_complete_theory: false,
+        has_byte_predicate: true,
+        predicate_bit: 1u64
+    };
+    let pad: |bps|::DomainRow = |bps|::DomainRow {
+        id: 0u64,
+        carrier: 0u64,
+        pure_complete_theory: false,
+        has_byte_predicate: false,
+        predicate_bit: 0u64
+    };
+    let table: |bps|::DomainTable = |bps|::DomainTable { len: 3u64, rows: [d0, d1, d2, pad, pad, pad, pad, pad] };
+
+    let empty_q: |bps|::QualificationList = |bps|::QualificationList {
+        len: 0u64,
+        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let valid_q: |bps|::QualificationList = |bps|::QualificationList {
+        len: 2u64,
+        ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let dup_q: |bps|::QualificationList = |bps|::QualificationList {
+        len: 2u64,
+        ids: [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let impure_q: |bps|::QualificationList = |bps|::QualificationList {
+        len: 1u64,
+        ids: [30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    let r_empty: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, empty_q);
+    let r_valid: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, valid_q);
+    let r_dup: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, dup_q);
+    let r_impure: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 100u64, impure_q);
+    let r_wrong_carrier: |bps|::QualificationResult = |bps|::byte_qualification_predicates(table, 999u64, valid_q);
+
+    assert_true(r_empty.ok && r_empty.predicates == 0u64 && r_valid.ok && r_valid.predicates == (2u64 | 8u64) && !r_dup.ok && !r_impure.ok && !r_wrong_carrier.ok);
+}
+
+machine test_scalar_constants_contiguous_fast_path_and_cycles()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Contiguous IDs 10..=14:
+    // 10 = Lit(7), 11 = Lit(7), 12 = Incoming(10, 11) -> 7,
+    // 13 = ComputedAdd(10, 12) -> 14, 14 = Incoming(14, 10) -> cycle (None).
+    let t0: |sc|::ScalarConstantsTable = |sc|::empty_constants_table();
+    let t1: |sc|::ScalarConstantsTable = |sc|::register_value(t0, 10u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 7u64, arg_b: 0u64 });
+    let t2: |sc|::ScalarConstantsTable = |sc|::register_value(t1, 11u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 7u64, arg_b: 0u64 });
+    let t3: |sc|::ScalarConstantsTable = |sc|::register_value(t2, 12u64, |sc|::ScalarOrigin { kind: 2u64, arg_a: 10u64, arg_b: 11u64 });
+    let t4: |sc|::ScalarConstantsTable = |sc|::register_value(t3, 13u64, |sc|::ScalarOrigin { kind: 3u64, arg_a: 10u64, arg_b: 12u64 });
+    let t5: |sc|::ScalarConstantsTable = |sc|::register_value(t4, 14u64, |sc|::ScalarOrigin { kind: 2u64, arg_a: 14u64, arg_b: 10u64 });
+
+    let r_sum: |sc|::ConstantResolution = |sc|::resolve_constant(t5, 13u64, 16u64);
+    let r_cyc: |sc|::ConstantResolution = |sc|::resolve_constant(r_sum.table, 14u64, 16u64);
+
+    // Sparse IDs test binary search fallback; duplicate ID invalidates table.
+    let s0: |sc|::ScalarConstantsTable = |sc|::empty_constants_table();
+    let s1: |sc|::ScalarConstantsTable = |sc|::register_value(s0, 100u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 42u64, arg_b: 0u64 });
+    let s2: |sc|::ScalarConstantsTable = |sc|::register_value(s1, 500u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 99u64, arg_b: 0u64 });
+    let r_sparse: |sc|::ConstantResolution = |sc|::resolve_constant(s2, 500u64, 8u64);
+    let s_bad: |sc|::ScalarConstantsTable = |sc|::register_value(s2, 500u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 1u64, arg_b: 0u64 });
+
+    assert_true(r_sum.found && r_sum.value == 14u64 && !r_cyc.found && r_sparse.found && r_sparse.value == 99u64 && !s_bad.valid);
+}
