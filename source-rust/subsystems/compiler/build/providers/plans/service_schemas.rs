@@ -129,7 +129,9 @@ impl ServiceSchema {
             .iter()
             .filter(|application| application.requirement == requirement)
             .collect::<Vec<_>>();
-        applications.sort_by(|left, right| left.abi.cmp(&right.abi));
+        if applications.len() > 1 {
+            applications.sort_unstable_by(|left, right| left.abi.cmp(&right.abi));
+        }
         applications
     }
 
@@ -140,6 +142,9 @@ impl ServiceSchema {
         other_requirement: ProviderIdentityId,
         agreement: CallingAgreement,
     ) -> bool {
+        if self.calling_applications.is_empty() && other.calling_applications.is_empty() {
+            return true;
+        }
         let left = self.calling_for_requirement(requirement);
         let right = other.calling_for_requirement(other_requirement);
         left.len() == right.len()

@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use build_providers_test.omg as bptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_providers" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = builder.tests.group::<|bptest|::BuildProvidersTests::run, |bptest|::with_build_providers_bufs>();
+}

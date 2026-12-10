@@ -85,53 +85,43 @@ impl AcceptedSemanticBinding {
         mut permissions: Vec<ServiceTerminalAuthorityPermission>,
         permission_identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, &'static str> {
-        if self.role == AcceptedSemanticBindingRole::ConsoleIo
-            && permissions.iter().any(|permission| {
-                permission.permitted().classes().iter().any(|class| {
+        let is_console_io = self.role == AcceptedSemanticBindingRole::ConsoleIo;
+        for permission in &permissions {
+            if is_console_io
+                && permission.permitted().classes().iter().any(|class| {
                     !matches!(
                         class,
                         semantic_vocabulary::TerminalAuthorityClass::ProcessInput
                             | semantic_vocabulary::TerminalAuthorityClass::ProcessOutput
                     )
                 })
-            })
-        {
-            return Err("Console I/O acceptance grants only process input and output");
-        }
-        if permissions
-            .iter()
-            .any(|permission| permission.service_schema() != self.normalized_schema_digest)
-        {
-            return Err("terminal-authority permission names a different service schema");
-        }
-        if permissions.iter().any(|permission| {
-            permission_identities
+            {
+                return Err("Console I/O acceptance grants only process input and output");
+            }
+            if permission.service_schema() != self.normalized_schema_digest {
+                return Err("terminal-authority permission names a different service schema");
+            }
+            if permission_identities
                 .text(permission.requirement_identity())
                 .is_none_or(|text| text.is_empty() || text.chars().any(char::is_control))
-        }) {
-            return Err("terminal-authority permission has an invalid requirement identity");
+            {
+                return Err("terminal-authority permission has an invalid requirement identity");
+            }
         }
-        permissions.sort_by(|left, right| {
-            left.service_schema()
-                .as_bytes()
-                .cmp(right.service_schema().as_bytes())
-                .then_with(|| {
-                    permission_identities
-                        .text(left.requirement_identity())
-                        .cmp(&permission_identities.text(right.requirement_identity()))
-                })
-        });
-        if permissions.windows(2).any(|rows| {
-            rows[0].service_schema() == rows[1].service_schema()
-                && permission_identities.text(rows[0].requirement_identity())
+        if permissions.len() > 1 {
+            permissions.sort_unstable_by(|left, right| {
+                permission_identities
+                    .text(left.requirement_identity())
+                    .cmp(&permission_identities.text(right.requirement_identity()))
+            });
+            if permissions.windows(2).any(|rows| {
+                permission_identities.text(rows[0].requirement_identity())
                     == permission_identities.text(rows[1].requirement_identity())
-        }) {
-            return Err("terminal-authority permissions repeat an exact requirement");
+            }) {
+                return Err("terminal-authority permissions repeat an exact requirement");
+            }
         }
-        let mut identities = self
-            .terminal_authority_permission_identities
-            .clone()
-            .into_builder();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
         for permission in &mut permissions {
             permission.rekey_requirement_identity(
                 identities.intern(
