@@ -241,7 +241,7 @@ impl<'a> Printer<'a> {
                     block_end_index,
                     indent,
                 );
-            } else if self.is_transition_or_match(item_start_index, block_end_index) {
+            } else if self.starts_transition_or_match(item_start_index, block_end_index) {
                 item_start_index =
                     self.format_transition_statement(item_start_index, block_end_index, indent);
             } else if self.is_assembly_statement(item_start_index, block_end_index) {
@@ -814,8 +814,8 @@ impl<'a> Printer<'a> {
 
     // --- `transition` / `match` ---------------------------------------------
 
-    fn is_transition_or_match(&self, token_index: usize, end: usize) -> bool {
-        token_index < end
+    fn starts_transition_or_match(&self, token_index: usize, end_token_index: usize) -> bool {
+        token_index < end_token_index
             && matches!(
                 self.tokens[token_index].kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
@@ -825,60 +825,67 @@ impl<'a> Printer<'a> {
     fn format_transition_statement(
         &mut self,
         transition_start_index: usize,
-        transition_end_index: usize,
+        transition_limit_token_index: usize,
         indent: usize,
     ) -> usize {
         self.start_line(indent);
-        let after_expression_index =
-            self.format_transition_expression(transition_start_index, transition_end_index, indent);
-        if after_expression_index < transition_end_index
-            && self.tokens[after_expression_index].kind
+        let first_token_after_expression = self.format_transition_expression(
+            transition_start_index,
+            transition_limit_token_index,
+            indent,
+        );
+        if first_token_after_expression < transition_limit_token_index
+            && self.tokens[first_token_after_expression].kind
                 == TokenKind::Punctuation(PunctuationKind::Semicolon)
         {
-            let mut needs_line_break = false;
-            if after_expression_index > transition_start_index
-                && self.tokens[after_expression_index - 1].has_trailing_comment()
+            let mut comments_require_break_before_semicolon = false;
+            if first_token_after_expression > transition_start_index
+                && self.tokens[first_token_after_expression - 1].has_trailing_comment()
             {
-                self.emit_trailing_comment(after_expression_index - 1);
-                needs_line_break = true;
+                self.emit_trailing_comment(first_token_after_expression - 1);
+                comments_require_break_before_semicolon = true;
             }
-            if self.tokens[after_expression_index].has_leading_comments() {
-                self.emit_leading_comments_and_blank_lines(after_expression_index, indent, false);
-                needs_line_break = true;
+            if self.tokens[first_token_after_expression].has_leading_comments() {
+                self.emit_leading_comments_and_blank_lines(
+                    first_token_after_expression,
+                    indent,
+                    false,
+                );
+                comments_require_break_before_semicolon = true;
             }
-            if needs_line_break {
+            if comments_require_break_before_semicolon {
                 self.start_line(indent);
             }
-            self.emit_token_text(after_expression_index);
-            self.emit_trailing_comment(after_expression_index);
+            self.emit_token_text(first_token_after_expression);
+            self.emit_trailing_comment(first_token_after_expression);
             self.push_newline();
-            after_expression_index + 1
+            first_token_after_expression + 1
         } else {
-            if after_expression_index > transition_start_index {
-                self.emit_trailing_comment(after_expression_index - 1);
+            if first_token_after_expression > transition_start_index {
+                self.emit_trailing_comment(first_token_after_expression - 1);
             }
             self.push_newline();
-            after_expression_index
+            first_token_after_expression
         }
     }
 
     fn format_transition_expression(
         &mut self,
         transition_start_index: usize,
-        transition_end_index: usize,
+        transition_limit_token_index: usize,
         indent: usize,
     ) -> usize {
         let Some(open_brace_index) = self.find_top_level_punctuation(
             transition_start_index + 1,
-            transition_end_index,
+            transition_limit_token_index,
             PunctuationKind::LeftBrace,
         ) else {
-            self.format_inline_tokens(transition_start_index, transition_end_index, indent);
-            return transition_end_index;
+            self.format_inline_tokens(transition_start_index, transition_limit_token_index, indent);
+            return transition_limit_token_index;
         };
         let close_brace_index = self
-            .find_matching_closing_delimiter(open_brace_index, transition_end_index)
-            .unwrap_or(transition_end_index - 1);
+            .find_matching_closing_delimiter(open_brace_index, transition_limit_token_index)
+            .unwrap_or(transition_limit_token_index - 1);
 
         // Emit `transition` / `match` + optional scrutinee.
         self.emit_token_text(transition_start_index);
@@ -897,17 +904,17 @@ impl<'a> Printer<'a> {
         }
 
         // Control brace style (`SameLine`: `transition clicked {`).
-        let mut needs_break_before_brace = false;
-        let before_open_brace_index = open_brace_index - 1;
-        if self.tokens[before_open_brace_index].has_trailing_comment() {
-            self.emit_trailing_comment(before_open_brace_index);
-            needs_break_before_brace = true;
+        let mut comments_require_break_before_brace = false;
+        let token_before_open_brace_index = open_brace_index - 1;
+        if self.tokens[token_before_open_brace_index].has_trailing_comment() {
+            self.emit_trailing_comment(token_before_open_brace_index);
+            comments_require_break_before_brace = true;
         }
         if self.tokens[open_brace_index].has_leading_comments() {
             self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
-            needs_break_before_brace = true;
+            comments_require_break_before_brace = true;
         }
-        if needs_break_before_brace {
+        if comments_require_break_before_brace {
             self.start_line(indent);
             self.emit_token_text(open_brace_index);
         } else {
