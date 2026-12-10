@@ -18,10 +18,10 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
-const CORE_MAGIC: &[u8; 8] = b"OMGCOR04";
+const CORE_MAGIC: &[u8; 8] = b"OMGCOR05";
 const CORE_FLAG_HAS_NO_PENDING: u8 = 0x01;
 const CORE_FLAG_HAS_FULL: u8 = 0x02;
-const BASE_MAGIC: &[u8; 8] = b"OMGBAS03";
+const BASE_MAGIC: &[u8; 8] = b"OMGBAS04";
 const KEY_DOMAIN: &[u8] = b"omega-prechecked-core-key-v1";
 const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v2";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v2";
@@ -805,7 +805,9 @@ fn encode_base_payload(
     crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
         stored_sources.as_ref().write(&mut writer)?;
-        typing.typed().write(&mut writer)?;
+        typing
+            .typed()
+            .write_parallel_sections(core_record_limits(), true, &mut writer)?;
         typing
             .resolved()
             .write_deduplicated_symbols(Some(&typing.typed().symbols), &mut writer)?;
@@ -858,7 +860,9 @@ fn decode_base_entry(
         if !stored_sources.equivalent_selected_for_base_reuse(activation_sources) {
             return None;
         }
-        let mut typed = typed_trees::TypedTrees::read(&mut reader).ok()?;
+        let mut typed =
+            typed_trees::TypedTrees::read_parallel_sections(&mut reader, core_record_limits())
+                .ok()?;
         typed.replace_sources(Arc::clone(activation_sources));
         let resolved = SeededTypingBase::read_resolved_deduplicated(
             &typed.symbols,
@@ -910,7 +914,10 @@ fn encode_core_payloads(
     let fast_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
         stored_sources.as_ref().write(&mut writer)?;
-        input.typing.typed().write(&mut writer)?;
+        input
+            .typing
+            .typed()
+            .write_parallel_sections(core_record_limits(), true, &mut writer)?;
         stored_pre_checks.write(&mut writer)?;
         Ok::<_, record_storage::RecordError>(writer.finish())
     })
@@ -1043,7 +1050,9 @@ fn decode_core_entry(
         if !stored_sources.equivalent_for_core_reuse(sources.as_ref()) {
             return None;
         }
-        let mut typed = typed_trees::TypedTrees::read(&mut fast_reader).ok()?;
+        let mut typed =
+            typed_trees::TypedTrees::read_parallel_sections(&mut fast_reader, core_record_limits())
+                .ok()?;
         let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut fast_reader).ok()?;
         fast_reader.finish().ok()?;
         typed.replace_sources(Arc::clone(sources));

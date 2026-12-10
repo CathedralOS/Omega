@@ -68,6 +68,132 @@ pub struct TypedTreeTables {
     pub wire_members: arena::RootedArena<wire::WireMember>,
 }
 
+impl TypedTreeTables {
+    /// Writes all fields of `TypedTreeTables` except the three large body tables
+    /// (`expression_table`, `statement_table`, `type_reference_table`) so those
+    /// tables can be encoded and decoded in parallel frames.
+    pub(crate) fn write_without_body_tables(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        self.runtime_callable_contracts.write(output)?;
+        self.runtime_callable_lowering.write(output)?;
+        self.finite_family_tables.write(output)?;
+        self.designated_static_type_arguments.write(output)?;
+        self.retained_product_application_handles.write(output)?;
+        self.product_input_selections.write(output)?;
+        self.product_input_argument_steps.write(output)?;
+        self.product_operand_applications.write(output)?;
+        self.authored_declaration_selections.write(output)?;
+        self.const_declarations.write(output)?;
+        self.data_definitions.write(output)?;
+        self.type_aliases.write(output)?;
+        self.data_application_definitions.write(output)?;
+        self.data_type_parameters.write(output)?;
+        self.declared_type_equations.write(output)?;
+        self.data_members.write(output)?;
+        self.data_payload_fields.write(output)?;
+        self.domain_definitions.write(output)?;
+        self.proof_facts.write(output)?;
+        self.proof_fact_source_spans.write(output)?;
+        self.propositions.write(output)?;
+        self.proposition_binders.write(output)?;
+        self.mathematical_definitions.write(output)?;
+        self.mathematical_parameters.write(output)?;
+        self.mathematical_types.write(output)?;
+        self.domain_path_members.write(output)?;
+        self.operator_path_members.write(output)?;
+        self.machines.write(output)?;
+        self.measures.write(output)?;
+        self.measure_path_members.write(output)?;
+        self.operators.write(output)?;
+        self.machine_owned_data.write(output)?;
+        self.machine_trait_conformances.write(output)?;
+        self.machine_states.write(output)?;
+        self.state_parameters.write(output)?;
+        self.traits.write(output)?;
+        self.conformances.write(output)?;
+        self.trait_requirements.write(output)?;
+        self.trait_machine_signatures.write(output)?;
+        self.trait_fields.write(output)?;
+        self.applied_callable_signatures.write(output)?;
+        self.callable_substitutions.write(output)?;
+        self.trait_application_frames.write(output)?;
+        self.callable_argument_identities.write(output)?;
+        self.callable_arguments.write(output)?;
+        self.callable_lifetime_substitutions.write(output)?;
+        self.signature_invokes.write(output)?;
+        self.signature_contracts.write(output)?;
+        self.wire_schemas.write(output)?;
+        self.wire_members.write(output)
+    }
+
+    pub(crate) fn read_with_body_tables<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+        expression_table: expression::ExpressionTable,
+        statement_table: crate::source_state::statement::StatementTable,
+        type_reference_table: types::TypeReferenceTable,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        Ok(Self {
+            runtime_callable_contracts: Record::read(input)?,
+            runtime_callable_lowering: Record::read(input)?,
+            finite_family_tables: Record::read(input)?,
+            designated_static_type_arguments: Record::read(input)?,
+            retained_product_application_handles: Record::read(input)?,
+            product_input_selections: Record::read(input)?,
+            product_input_argument_steps: Record::read(input)?,
+            product_operand_applications: Record::read(input)?,
+            authored_declaration_selections: Record::read(input)?,
+            const_declarations: Record::read(input)?,
+            data_definitions: Record::read(input)?,
+            type_aliases: Record::read(input)?,
+            data_application_definitions: Record::read(input)?,
+            data_type_parameters: Record::read(input)?,
+            declared_type_equations: Record::read(input)?,
+            data_members: Record::read(input)?,
+            data_payload_fields: Record::read(input)?,
+            domain_definitions: Record::read(input)?,
+            proof_facts: Record::read(input)?,
+            proof_fact_source_spans: Record::read(input)?,
+            propositions: Record::read(input)?,
+            proposition_binders: Record::read(input)?,
+            mathematical_definitions: Record::read(input)?,
+            mathematical_parameters: Record::read(input)?,
+            mathematical_types: Record::read(input)?,
+            domain_path_members: Record::read(input)?,
+            operator_path_members: Record::read(input)?,
+            machines: Record::read(input)?,
+            measures: Record::read(input)?,
+            measure_path_members: Record::read(input)?,
+            operators: Record::read(input)?,
+            machine_owned_data: Record::read(input)?,
+            machine_trait_conformances: Record::read(input)?,
+            machine_states: Record::read(input)?,
+            state_parameters: Record::read(input)?,
+            traits: Record::read(input)?,
+            conformances: Record::read(input)?,
+            trait_requirements: Record::read(input)?,
+            trait_machine_signatures: Record::read(input)?,
+            trait_fields: Record::read(input)?,
+            applied_callable_signatures: Record::read(input)?,
+            callable_substitutions: Record::read(input)?,
+            trait_application_frames: Record::read(input)?,
+            callable_argument_identities: Record::read(input)?,
+            callable_arguments: Record::read(input)?,
+            callable_lifetime_substitutions: Record::read(input)?,
+            signature_invokes: Record::read(input)?,
+            signature_contracts: Record::read(input)?,
+            expression_table,
+            statement_table,
+            type_reference_table,
+            wire_schemas: Record::read(input)?,
+            wire_members: Record::read(input)?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TypedTreeTableCapacity {
     pub const_declarations: usize,
