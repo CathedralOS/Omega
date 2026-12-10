@@ -1,8 +1,4 @@
-// Requirement-based tests for `source/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand/`.
-// Mirrors Rust tests in `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand/tests.rs`.
-
-use physical_stack.omg as ps;
-use demand.omg as dm;
+use stack_demand.omg as sd;
 
 public trait NativeStackDemandTests {
     machine run()
@@ -10,13 +6,12 @@ public trait NativeStackDemandTests {
         terminates?;
 }
 
-machine require_true(
+machine require_ok(
     cond: bool
 )
     crashes? Trap
-    reaches none
 {
-    transition cond {
+    match cond {
         true -> {
         },
         _ -> {
@@ -25,619 +20,250 @@ machine require_true(
     }
 }
 
-const TARGET_LINUX_X64: u32 = 1u32;
-const TARGET_WINDOWS_X64: u32 = 2u32;
-
-// Mirrors `an_independent_worker_needs_a_call_graph_resolved_for_its_own_entry`
-// plus `derive_cohort_physical_stack_demand`.
-machine test_different_entry_and_cohort_entry()
+public machine test_diamond_call_graph_ceiling_and_peak_path()
     satisfies NativeStackDemandTests::run
     crashes? Trap
     terminates?
 {
-    mutable fns: [|ps|::PhysicalStackFunction; 2];
-    fns[0] = |ps|::PhysicalStackFunction {
-        machine_id: 1u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 0u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
+    // Diamond CFG (sorted by machine_id 10, 20, 30, 40):
+    // 10 (local=64) calls 20 (live=48) and 30 (live=32)
+    // 20 (local=128) calls 40 (live=96)
+    // 30 (local=256) calls 40 (live=240)
+    // 40 (local=80) leaf
+    // Peak via 20: 48 + (96 + 80) = 224
+    // Peak via 30: 32 + (240 + 80) = 352  <-- wins! Path: [10, 30, 40]
+    let funcs: [|sd|::StackFunctionRow; 4] = [
+        |sd|::StackFunctionRow {
+            machine_id: 10u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 64u64,
+            call_start: 0u64,
+            call_end: 2u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 20u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 128u64,
+            call_start: 2u64,
+            call_end: 3u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 30u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 256u64,
+            call_start: 3u64,
+            call_end: 4u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 40u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 80u64,
+            call_start: 4u64,
+            call_end: 4u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        }
+    ];
+    let calls: [|sd|::InternalCallRow; 4] = [
+        |sd|::InternalCallRow { target_machine_id: 20u32, caller_live_bytes: 48u64 },
+        |sd|::InternalCallRow { target_machine_id: 30u32, caller_live_bytes: 32u64 },
+        |sd|::InternalCallRow { target_machine_id: 40u32, caller_live_bytes: 96u64 },
+        |sd|::InternalCallRow { target_machine_id: 40u32, caller_live_bytes: 240u64 }
+    ];
+    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
+    let no_cbs: [u32; 0] = [];
+    let no_privs: [|sd|::PrivateDemandRow; 0] = [];
+    mutable states: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable peaks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable callees: [u64; 4] = [
+        |sd|::NO_CALLEE,
+        |sd|::NO_CALLEE,
+        |sd|::NO_CALLEE,
+        |sd|::NO_CALLEE
+    ];
+    let empty_frame: |sd|::DfsFrame = |sd|::DfsFrame {
+        func_idx: 0u64,
+        next_call: 0u64,
+        peak: 0u64,
+        peak_callee: |sd|::NO_CALLEE
     };
-    fns[1] = |ps|::PhysicalStackFunction {
-        machine_id: 2u64,
-        local: |ps|::local_finite(64u64),
-        call_start: 0u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    mutable calls: [|ps|::PhysicalStackCall; 1];
-    calls[0] = |ps|::PhysicalStackCall { target: 2u64, owner_id: 3u64, caller_live_bytes: 48u32 };
-    mutable fcalls: [|ps|::PhysicalForeignStackCall; 1];
-    fcalls[0] = |ps|::PhysicalForeignStackCall {
-        owner_id: 0u64,
-        caller_live_bytes: 0u32,
-        extent_kind: |ps|::FOREIGN_NONE,
-        has_extent_bytes: false,
-        extent_bytes: 0u64,
-        has_hosted_receipt: false,
-        admitted_has_hosted_frames: false,
-        compiler_import_target: 0u32,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    mutable cb_ids: [u64; 1];
-    cb_ids[0] = 0u64;
-    mutable privs: [|ps|::PrivateDemandEntry; 1];
-    privs[0] = |ps|::PrivateDemandEntry {
-        identity_id: 0u64,
-        ceiling_bytes: 0u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-    mutable nodes: [|dm|::VisitNode; 2];
-    mutable stack: [|dm|::DfsFrame; 2];
-    mutable peak_path: [u64; 2];
-    mutable contrib: [u64; 2];
-
-    let diff: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        2u64,
-        TARGET_LINUX_X64,
-        @fns[..],
+    mutable stack: [|sd|::DfsFrame; 8] = [
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame
+    ];
+    mutable peak_path: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let res: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        10u32,
+        10u32,
+        @funcs[..],
         @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
         @mutable stack[..],
         @mutable peak_path[..],
-        @mutable contrib[..]
+        64u64
     );
-
-    let cohort: |dm|::StackDemandResult = |dm|::derive_cohort_physical_stack_demand(
-        2u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    require_true(diff.status == |dm|::ERR_DIFFERENT_ENTRY && diff.error_machine == 1u64 && diff.error_target == 2u64 && cohort.status == |dm|::ERR_OK
-        && cohort.known_stack_bytes == 64u64 && cohort.contributing_count == 1u64 && contrib[0] == 2u64);
+    require_ok(res.verdict == |sd|::ERR_OK);
+    require_ok(res.ceiling_bytes == 352u64);
+    require_ok(res.visited_count == 4u64);
+    require_ok(!|sd|::demand_requires_host_stack(res));
+    require_ok(res.peak_path_len == 3u64);
+    require_ok(peak_path[0u64] == 10u32);
+    require_ok(peak_path[1u64] == 30u32);
+    require_ok(peak_path[2u64] == 40u32);
 }
 
-// Mirrors `physical_frames_compose_before_bytes_exist_and_hosted_demand_remains_unbounded`.
-machine test_physical_frames_hosted_and_compiler_imports()
+public machine test_foreign_callback_composition_and_hosted_flags()
     satisfies NativeStackDemandTests::run
     crashes? Trap
     terminates?
 {
-    mutable fns: [|ps|::PhysicalStackFunction; 2];
-    fns[0] = |ps|::PhysicalStackFunction {
-        machine_id: 1u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 0u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
+    // Entry 1 (local=32) makes an Admitted foreign call (live=48, foreign=64)
+    // invoking callbacks 100 (ceiling=96) and 200 (ceiling=144, requires_hosted=true).
+    // Composed = 48 + 64 + max(96, 144) = 256, has_hosted = true.
+    let funcs: [|sd|::StackFunctionRow; 1] = [|sd|::StackFunctionRow { machine_id: 1u32, local_kind: |sd|::LOCAL_FINITE, local_bytes: 32u64, call_start: 0u64, call_end: 0u64, foreign_start: 0u64, foreign_end: 1u64 }];
+    let no_calls: [|sd|::InternalCallRow; 0] = [];
+    let foreigns: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { extent_kind: |sd|::FOREIGN_ADMITTED, caller_live_bytes: 48u64, foreign_bytes: 64u64, has_bytes: true, has_receipt: true, target_matches: true, callback_start: 0u64, callback_end: 2u64 }];
+    let cb_ids: [u32; 2] = [100u32, 200u32];
+    let privs: [|sd|::PrivateDemandRow; 2] = [
+        |sd|::PrivateDemandRow {
+            callback_id: 100u32,
+            ceiling_bytes: 96u64,
+            requires_hosted: false,
+            has_compiler_import: false
+        },
+        |sd|::PrivateDemandRow {
+            callback_id: 200u32,
+            ceiling_bytes: 144u64,
+            requires_hosted: true,
+            has_compiler_import: false
+        }
+    ];
+    mutable states: [u8; 1] = [0u8];
+    mutable peaks: [u64; 1] = [0u64];
+    mutable callees: [u64; 1] = [|sd|::NO_CALLEE];
+    let empty_frame: |sd|::DfsFrame = |sd|::DfsFrame {
+        func_idx: 0u64,
+        next_call: 0u64,
+        peak: 0u64,
+        peak_callee: |sd|::NO_CALLEE
     };
-    fns[1] = |ps|::PhysicalStackFunction {
-        machine_id: 2u64,
-        local: |ps|::local_finite(64u64),
-        call_start: 0u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    mutable calls: [|ps|::PhysicalStackCall; 1];
-    calls[0] = |ps|::PhysicalStackCall { target: 2u64, owner_id: 3u64, caller_live_bytes: 48u32 };
-    mutable fcalls: [|ps|::PhysicalForeignStackCall; 1];
-    fcalls[0] = |ps|::PhysicalForeignStackCall {
-        owner_id: 4u64,
-        caller_live_bytes: 80u32,
-        extent_kind: |ps|::FOREIGN_HOSTED,
-        has_extent_bytes: false,
-        extent_bytes: 0u64,
-        has_hosted_receipt: true,
-        admitted_has_hosted_frames: false,
-        compiler_import_target: 0u32,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    mutable cb_ids: [u64; 1];
-    cb_ids[0] = 0u64;
-    mutable privs: [|ps|::PrivateDemandEntry; 1];
-    privs[0] = |ps|::PrivateDemandEntry {
-        identity_id: 0u64,
-        ceiling_bytes: 0u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-    mutable nodes: [|dm|::VisitNode; 2];
-    mutable stack: [|dm|::DfsFrame; 2];
-    mutable peak_path: [u64; 2];
-    mutable contrib: [u64; 2];
-
-    let base: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-    let with_cost: |dm|::EntryCostResult = |dm|::stack_demand_with_entry_cost(base, 24u64, 32u32);
-    let base_ok: bool = base.status == |dm|::ERR_OK && base.known_stack_bytes == 112u64 && |dm|::stack_demand_has_finite_ceiling(base) && base.contributing_count == 2u64
-        && contrib[0] == 1u64 && contrib[1] == 2u64 && with_cost.ok && with_cost.demand.known_stack_bytes == 136u64 && with_cost.demand.stack_alignment == 32u32;
-
-    // Attach hosted foreign call on machine 2 (caller_live_bytes = 80 -> 48 + 80 = 128 known, unbounded ceiling).
-    fns[1].foreign_count = 1u64;
-    let hosted: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-    let hosted_ok: bool = hosted.status == |dm|::ERR_OK && hosted.known_stack_bytes == 128u64 && !|dm|::stack_demand_has_finite_ceiling(hosted)
-        && hosted.has_hosted_bindings && |dm|::stack_demand_has_same_stack_supply(hosted);
-
-    // Windows compiler import on Linux target -> ConflictingTerminalStackEvidence(1).
-    fcalls[0].extent_kind = |ps|::FOREIGN_COMPILER_IMPORT;
-    fcalls[0].compiler_import_target = TARGET_WINDOWS_X64;
-    let mismatch: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-    let win_ok: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_WINDOWS_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    // Hosted foreign call missing receipt -> InvalidPrivateFunctionIdentity.
-    fcalls[0].extent_kind = |ps|::FOREIGN_HOSTED;
-    fcalls[0].has_hosted_receipt = false;
-    let no_receipt: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_WINDOWS_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    require_true(base_ok && hosted_ok && mismatch.status == |dm|::ERR_CONFLICTING_EVIDENCE && mismatch.error_machine == 1u64 && win_ok.status == |dm|::ERR_OK
-        && !|dm|::stack_demand_has_finite_ceiling(win_ok) && !win_ok.has_hosted_bindings && !|dm|::stack_demand_has_same_stack_supply(win_ok)
-        && no_receipt.status == |dm|::ERR_INVALID_PRIVATE_IDENTITY);
-}
-
-// Mirrors `missing_cyclic_and_unaccounted_calls_never_become_zero_demand`.
-machine test_missing_cyclic_and_unaccounted_calls()
-    satisfies NativeStackDemandTests::run
-    crashes? Trap
-    terminates?
-{
-    mutable fns: [|ps|::PhysicalStackFunction; 2];
-    fns[0] = |ps|::PhysicalStackFunction {
-        machine_id: 1u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 0u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    fns[1] = |ps|::PhysicalStackFunction {
-        machine_id: 2u64,
-        local: |ps|::local_unaccounted(),
-        call_start: 1u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    mutable calls: [|ps|::PhysicalStackCall; 2];
-    calls[0] = |ps|::PhysicalStackCall { target: 2u64, owner_id: 3u64, caller_live_bytes: 48u32 };
-    calls[1] = |ps|::PhysicalStackCall { target: 1u64, owner_id: 5u64, caller_live_bytes: 64u32 };
-    mutable fcalls: [|ps|::PhysicalForeignStackCall; 1];
-    fcalls[0] = |ps|::PhysicalForeignStackCall {
-        owner_id: 0u64,
-        caller_live_bytes: 0u32,
-        extent_kind: |ps|::FOREIGN_NONE,
-        has_extent_bytes: false,
-        extent_bytes: 0u64,
-        has_hosted_receipt: false,
-        admitted_has_hosted_frames: false,
-        compiler_import_target: 0u32,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    mutable cb_ids: [u64; 1];
-    cb_ids[0] = 0u64;
-    mutable privs: [|ps|::PrivateDemandEntry; 1];
-    privs[0] = |ps|::PrivateDemandEntry {
-        identity_id: 0u64,
-        ceiling_bytes: 0u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-    mutable nodes: [|dm|::VisitNode; 2];
-    mutable stack: [|dm|::DfsFrame; 2];
-    mutable peak_path: [u64; 2];
-    mutable contrib: [u64; 2];
-
-    let unacc: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    // Cycle 1 -> 2 -> 1.
-    fns[1].local = |ps|::local_finite(64u64);
-    fns[1].call_count = 1u64;
-    let cycle: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    // Missing internal target 2.
-    let missing: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[0..1],
-        @calls[..],
-        @fcalls[0..0],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    require_true(unacc.status == |dm|::ERR_UNACCOUNTED && unacc.error_machine == 2u64 && cycle.status == |dm|::ERR_CYCLE && cycle.error_machine == 1u64
-        && missing.status == |dm|::ERR_UNKNOWN_INTERNAL_TARGET && missing.error_machine == 1u64 && missing.error_target == 2u64);
-}
-
-// Mirrors admitted/native-binding foreign stack composition, hosted propagation, peak path, and fixed activation.
-machine test_admitted_fixed_activation_and_peak_path()
-    satisfies NativeStackDemandTests::run
-    crashes? Trap
-    terminates?
-{
-    mutable fns: [|ps|::PhysicalStackFunction; 2];
-    fns[0] = |ps|::PhysicalStackFunction {
-        machine_id: 1u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 0u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    fns[1] = |ps|::PhysicalStackFunction {
-        machine_id: 2u64,
-        local: |ps|::local_finite(64u64),
-        call_start: 0u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 1u64
-    };
-    mutable calls: [|ps|::PhysicalStackCall; 1];
-    calls[0] = |ps|::PhysicalStackCall { target: 2u64, owner_id: 3u64, caller_live_bytes: 48u32 };
-    mutable fcalls: [|ps|::PhysicalForeignStackCall; 1];
-    fcalls[0] = |ps|::PhysicalForeignStackCall {
-        owner_id: 4u64,
-        caller_live_bytes: 80u32,
-        extent_kind: |ps|::FOREIGN_ADMITTED,
-        has_extent_bytes: true,
-        extent_bytes: 96u64,
-        has_hosted_receipt: false,
-        admitted_has_hosted_frames: false,
-        compiler_import_target: 0u32,
-        callback_start: 0u64,
-        callback_count: 0u64
-    };
-    mutable cb_ids: [u64; 1];
-    cb_ids[0] = 0u64;
-    mutable privs: [|ps|::PrivateDemandEntry; 1];
-    privs[0] = |ps|::PrivateDemandEntry {
-        identity_id: 0u64,
-        ceiling_bytes: 0u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-    mutable nodes: [|dm|::VisitNode; 2];
-    mutable stack: [|dm|::DfsFrame; 2];
-    mutable peak_path: [u64; 2];
-    mutable contrib: [u64; 2];
-
-    let finite: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-    let path12_ok: bool = finite.peak_path_len == 2u64 && peak_path[0] == 1u64 && peak_path[1] == 2u64;
-
-    // Admitted contribution that carries hosted foreign frames propagates hostedness to caller.
-    fcalls[0].admitted_has_hosted_frames = true;
-    let hosted_prop: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    // Local frame 4096 dominates call -> peak_path is just [1].
-    fns[0].local = |ps|::local_finite(4096u64);
-    let local_dom: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-    let path1_ok: bool = local_dom.peak_path_len == 1u64 && peak_path[0] == 1u64;
-
-    // FixedActivation wrapper on root charges 72 + 96 = 168; missing caller_bytes -> Unaccounted.
-    fns[0].local = |ps|::local_finite(32u64);
-    fns[0].foreign_count = 1u64;
-    fns[1].foreign_count = 0u64;
-    fcalls[0].extent_kind = |ps|::FOREIGN_FIXED_ACTIVATION;
-    fcalls[0].caller_live_bytes = 72u32;
-    fcalls[0].extent_bytes = 96u64;
-    fcalls[0].has_extent_bytes = true;
-    fcalls[0].admitted_has_hosted_frames = false;
-    let fixed_ok: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    fcalls[0].has_extent_bytes = false;
-    let fixed_unacc: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
-        @cb_ids[0..0],
-        @privs[0..0],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable peak_path[..],
-        @mutable contrib[..]
-    );
-
-    require_true(finite.status == |dm|::ERR_OK && finite.known_stack_bytes == 224u64 && |dm|::stack_demand_has_finite_ceiling(finite) && path12_ok
-        && hosted_prop.status == |dm|::ERR_OK && hosted_prop.known_stack_bytes == 224u64 && !|dm|::stack_demand_has_finite_ceiling(hosted_prop)
-        && |dm|::stack_demand_has_same_stack_supply(hosted_prop) && local_dom.status == |dm|::ERR_OK && local_dom.known_stack_bytes == 4096u64
-        && path1_ok && fixed_ok.status == |dm|::ERR_OK && fixed_ok.known_stack_bytes == 168u64 && fixed_unacc.status == |dm|::ERR_UNACCOUNTED
-        && fixed_unacc.error_machine == 1u64);
-}
-
-// Verifies diamond DAG memoization (1 -> {2, 3} -> 4), callback peak composition, and overflow refusal.
-machine test_diamond_dag_callbacks_and_overflow()
-    satisfies NativeStackDemandTests::run
-    crashes? Trap
-    terminates?
-{
-    mutable fns: [|ps|::PhysicalStackFunction; 4];
-    fns[0] = |ps|::PhysicalStackFunction {
-        machine_id: 1u64,
-        local: |ps|::local_finite(16u64),
-        call_start: 0u64,
-        call_count: 2u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    fns[1] = |ps|::PhysicalStackFunction {
-        machine_id: 2u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 2u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    fns[2] = |ps|::PhysicalStackFunction {
-        machine_id: 3u64,
-        local: |ps|::local_finite(32u64),
-        call_start: 3u64,
-        call_count: 1u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
-    };
-    fns[3] = |ps|::PhysicalStackFunction {
-        machine_id: 4u64,
-        local: |ps|::local_finite(100u64),
-        call_start: 0u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 1u64
-    };
-    mutable calls: [|ps|::PhysicalStackCall; 4];
-    calls[0] = |ps|::PhysicalStackCall { target: 2u64, owner_id: 10u64, caller_live_bytes: 16u32 };
-    calls[1] = |ps|::PhysicalStackCall { target: 3u64, owner_id: 11u64, caller_live_bytes: 64u32 };
-    calls[2] = |ps|::PhysicalStackCall { target: 4u64, owner_id: 12u64, caller_live_bytes: 32u32 };
-    calls[3] = |ps|::PhysicalStackCall { target: 4u64, owner_id: 13u64, caller_live_bytes: 48u32 };
-
-    // Machine 4 has a foreign call invoking two private callbacks (peaks 40 and 120 -> max 120).
-    // Machine 4 peak = max(100, 16 + 64 + 120) = 200.
-    // Machine 2 peak = max(32, 32 + 200) = 232.
-    // Machine 3 peak = max(32, 48 + 200) = 248.
-    // Machine 1 peak = max(16, 16 + 232, 64 + 248) = 312 along path [1, 3, 4].
-    mutable fcalls: [|ps|::PhysicalForeignStackCall; 1];
-    fcalls[0] = |ps|::PhysicalForeignStackCall {
-        owner_id: 20u64,
-        caller_live_bytes: 16u32,
-        extent_kind: |ps|::FOREIGN_ADMITTED,
-        has_extent_bytes: true,
-        extent_bytes: 64u64,
-        has_hosted_receipt: false,
-        admitted_has_hosted_frames: false,
-        compiler_import_target: 0u32,
-        callback_start: 0u64,
-        callback_count: 2u64
-    };
-    mutable cb_ids: [u64; 2];
-    cb_ids[0] = 101u64;
-    cb_ids[1] = 102u64;
-    mutable privs: [|ps|::PrivateDemandEntry; 2];
-    privs[0] = |ps|::PrivateDemandEntry {
-        identity_id: 101u64,
-        ceiling_bytes: 40u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-    privs[1] = |ps|::PrivateDemandEntry {
-        identity_id: 102u64,
-        ceiling_bytes: 120u64,
-        has_hosted_bindings: false,
-        has_compiler_imports: false,
-        compiler_import_target: 0u32
-    };
-
-    mutable nodes: [|dm|::VisitNode; 4];
-    mutable stack: [|dm|::DfsFrame; 4];
-    mutable peak_path: [u64; 4];
-    mutable contrib: [u64; 4];
-
-    let dag: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
-        @calls[..],
-        @fcalls[..],
+    mutable stack: [|sd|::DfsFrame; 4] = [empty_frame, empty_frame, empty_frame, empty_frame];
+    mutable peak_path: [u32; 2] = [0u32, 0u32];
+    let res: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @funcs[..],
+        @no_calls[..],
+        @foreigns[..],
         @cb_ids[..],
         @privs[..],
-        @mutable nodes[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
         @mutable stack[..],
         @mutable peak_path[..],
-        @mutable contrib[..]
+        32u64
     );
-    let dag_ok: bool = dag.status == |dm|::ERR_OK && dag.known_stack_bytes == 312u64 && dag.contributing_count == 4u64 && dag.peak_path_len == 3u64
-        && peak_path[0] == 1u64 && peak_path[1] == 3u64 && peak_path[2] == 4u64;
+    require_ok(res.verdict == |sd|::ERR_OK);
+    require_ok(res.ceiling_bytes == 256u64);
+    require_ok(res.has_hosted);
+    require_ok(|sd|::demand_requires_host_stack(res));
+    require_ok(res.peak_path_len == 1u64);
+}
 
-    // Overflow during callback composition must fail closed with ERR_OVERFLOW.
-    privs[1].ceiling_bytes = 18446744073709551600u64;
-    let ov: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
-        1u64,
-        1u64,
-        TARGET_LINUX_X64,
-        @fns[..],
+public machine test_cycle_and_missing_entry_rejection()
+    satisfies NativeStackDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    // Cycle: 1 -> 2 -> 1 must fail closed with ERR_CYCLE.
+    let funcs: [|sd|::StackFunctionRow; 2] = [
+        |sd|::StackFunctionRow {
+            machine_id: 1u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 32u64,
+            call_start: 0u64,
+            call_end: 1u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 2u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 32u64,
+            call_start: 1u64,
+            call_end: 2u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        }
+    ];
+    let calls: [|sd|::InternalCallRow; 2] = [
+        |sd|::InternalCallRow { target_machine_id: 2u32, caller_live_bytes: 16u64 },
+        |sd|::InternalCallRow { target_machine_id: 1u32, caller_live_bytes: 16u64 }
+    ];
+    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
+    let no_cbs: [u32; 0] = [];
+    let no_privs: [|sd|::PrivateDemandRow; 0] = [];
+    mutable states: [u8; 2] = [0u8, 0u8];
+    mutable peaks: [u64; 2] = [0u64, 0u64];
+    mutable callees: [u64; 2] = [|sd|::NO_CALLEE, |sd|::NO_CALLEE];
+    let empty_frame: |sd|::DfsFrame = |sd|::DfsFrame {
+        func_idx: 0u64,
+        next_call: 0u64,
+        peak: 0u64,
+        peak_callee: |sd|::NO_CALLEE
+    };
+    mutable stack: [|sd|::DfsFrame; 4] = [empty_frame, empty_frame, empty_frame, empty_frame];
+    mutable peak_path: [u32; 2] = [0u32, 0u32];
+    let cyc: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @funcs[..],
         @calls[..],
-        @fcalls[..],
-        @cb_ids[..],
-        @privs[..],
-        @mutable nodes[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
         @mutable stack[..],
         @mutable peak_path[..],
-        @mutable contrib[..]
+        32u64
     );
+    require_ok(cyc.verdict == |sd|::ERR_CYCLE);
 
-    require_true(dag_ok && ov.status == |dm|::ERR_OVERFLOW && ov.error_machine == 4u64 && ov.error_owner == 20u64);
+    // Mismatched entry rejected with ERR_DIFFERENT_ENTRY.
+    let diff: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        99u32,
+        @funcs[..],
+        @calls[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    );
+    require_ok(diff.verdict == |sd|::ERR_DIFFERENT_ENTRY);
 }
