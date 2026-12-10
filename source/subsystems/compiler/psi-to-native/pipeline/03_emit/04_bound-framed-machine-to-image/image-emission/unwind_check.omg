@@ -1,0 +1,344 @@
+// PE32+ unwind record validation against stage 09 frame layouts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/unwind_check.rs` 1:1.
+
+public const UW_OK: u8 = 0u8;
+public const UW_ERR_TRUNCATED: u8 = 1u8;
+public const UW_ERR_OVERFLOW: u8 = 2u8;
+public const UW_ERR_TEXT_BELOW_BASE: u8 = 3u8;
+public const UW_ERR_UNKNOWN_REG: u8 = 4u8;
+public const UW_ERR_FRAME_MISMATCH: u8 = 5u8;
+
+public const REG_CLASS_X86_GPR: u8 = 1u8;
+public const REG_CLASS_X86_XMM: u8 = 2u8;
+public const REG_CLASS_AARCH64_X: u8 = 3u8;
+public const REG_CLASS_AARCH64_V: u8 = 4u8;
+
+public data PeImageBaseResult [copy] {
+    status: u8;
+    image_base: u64;
+}
+
+public data PeTextRvaResult [copy] {
+    status: u8;
+    text_rva: u32;
+}
+
+public data PeFrameSpanResult [copy] {
+    status: u8;
+    begin_rva: u32;
+    end_rva: u32;
+}
+
+public data UnwindRegResult [copy] {
+    status: u8;
+    reg_class: u8;
+    reg_index: u8;
+}
+
+public data PeUnwindFrameSummary [copy] {
+    begin_rva: u32;
+    end_rva: u32;
+    frame_bytes: u32;
+    saved_count: u32;
+    saved_digest: u64;
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    reaches none
+{
+    let b0: u32 = bytes[off] as u32;
+    let b1: u32 = bytes[off + 1u64] as u32;
+    let b2: u32 = bytes[off + 2u64] as u32;
+    let b3: u32 = bytes[off + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    off: u64
+) -> u64
+    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    reaches none
+{
+    let lo: u64 = read_u32_le(bytes, off) as u64;
+    let hi: u64 = read_u32_le(bytes, off + 4u64) as u64;
+    lo | (hi << 32u64)
+}
+
+// Reads the PE32+ `ImageBase` field (`e_lfanew + 24 + 24`), mirroring
+// `unwind_check.rs::image_base` with overflow-safe bounds checks.
+public machine read_pe32_plus_image_base(
+    bytes: @[u8]
+) -> PeImageBaseResult
+    reaches none
+{
+    match bytes.length >= 64u64 {
+        false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
+        true -> {
+            let pe: u64 = read_u32_le(bytes, 60u64) as u64;
+            match pe <= 18446744073709551567u64 {
+                false -> PeImageBaseResult { status: UW_ERR_OVERFLOW, image_base: 0u64 },
+                true -> {
+                    let base_off: u64 = pe + 48u64;
+                    match bytes.length >= 8u64 && base_off <= bytes.length - 8u64 {
+                        false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
+                        true -> PeImageBaseResult { status: UW_OK, image_base: read_u64_le(bytes, base_off) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes `.text` RVA relative to PE32+ `image_base` (rejecting text below
+// image base or beyond 32-bit RVA range).
+public machine compute_pe_text_rva(
+    text_address: u64,
+    image_base: u64
+) -> PeTextRvaResult
+    reaches none
+{
+    match text_address >= image_base {
+        false -> PeTextRvaResult { status: UW_ERR_TEXT_BELOW_BASE, text_rva: 0u32 },
+        true -> {
+            let delta: u64 = text_address - image_base;
+            match delta <= 4294967295u64 {
+                true -> PeTextRvaResult { status: UW_OK, text_rva: delta as u32 },
+                false -> PeTextRvaResult { status: UW_ERR_OVERFLOW, text_rva: 0u32 }
+            }
+        }
+    }
+}
+
+// Computes a placed function's `[begin_rva, end_rva)` span inside `.text` with
+// checked overflow, mirroring `unwind_check.rs::planned_frames`.
+public machine compute_pe_frame_span(
+    text_rva: u32,
+    body_offset: u64,
+    function_text_offset: u64,
+    byte_count: u64
+) -> PeFrameSpanResult
+    reaches none
+{
+    match body_offset <= 18446744073709551615u64 - function_text_offset {
+        false -> PeFrameSpanResult { status: UW_ERR_OVERFLOW, begin_rva: 0u32, end_rva: 0u32 },
+        true -> {
+            let off: u64 = body_offset + function_text_offset;
+            let trva: u64 = text_rva as u64;
+            match off <= 4294967295u64 && trva <= 4294967295u64 - off {
+                false -> PeFrameSpanResult { status: UW_ERR_OVERFLOW, begin_rva: 0u32, end_rva: 0u32 },
+                true -> {
+                    let begin_u64: u64 = trva + off;
+                    match byte_count <= 4294967295u64 - begin_u64 {
+                        false -> PeFrameSpanResult { status: UW_ERR_OVERFLOW, begin_rva: 0u32, end_rva: 0u32 },
+                        true -> PeFrameSpanResult {
+                                status: UW_OK,
+                                begin_rva: begin_u64 as u32,
+                                end_rva: (begin_u64 + byte_count) as u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parses a register view name into its canonical unwind register class and
+// index (`rax..r15`, `x0..x30`, `d0..d31`, `xmm0..xmm15`), mirroring
+// `unwind_check.rs::machine_register`.
+public machine parse_unwind_register(
+    name: @[u8]
+) -> UnwindRegResult
+    reaches none
+{
+    match name.length {
+        2u64 -> parse_len2(name),
+        3u64 -> parse_len3(name),
+        4u64 -> parse_len4(name),
+        5u64 -> parse_len5(name),
+        _ -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+    }
+
+    machine digit(
+        b: u8
+    ) -> u8
+        reaches none
+    {
+        match b >= 48u8 && b <= 57u8 {
+            true -> b - 48u8,
+            false -> 255u8
+        }
+    }
+
+    machine parse_u8_2(
+        hi: u8,
+        lo: u8
+    ) -> u8
+        reaches none
+    {
+        let d0: u8 = digit(hi);
+        let d1: u8 = digit(lo);
+        match d0 <= 9u8 && d1 <= 9u8 && d0 > 0u8 {
+            true -> d0 * 10u8 + d1,
+            false -> 255u8
+        }
+    }
+
+    machine parse_len2(
+        s: @[u8]
+    ) -> UnwindRegResult
+        requires s.length == 2u64
+        reaches none
+    {
+        let c0: u8 = s[0u64];
+        let d: u8 = digit(s[1u64]);
+        match d > 9u8 {
+            true -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 },
+            false ->
+                match c0 {
+                    114u8 ->
+                        match d >= 8u8 {
+                            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: d },
+                            false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+                        },
+                    120u8 -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_AARCH64_X, reg_index: d },
+                    100u8 -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_AARCH64_V, reg_index: d },
+                    _ -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+                }
+        }
+    }
+
+    machine parse_len3(
+        s: @[u8]
+    ) -> UnwindRegResult
+        requires s.length == 3u64
+        reaches none
+    {
+        let c0: u8 = s[0u64];
+        let c1: u8 = s[1u64];
+        let c2: u8 = s[2u64];
+        match c0 == 114u8 && c1 == 97u8 && c2 == 120u8 {
+            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 0u8 },
+            false ->
+                match c0 == 114u8 && c1 == 99u8 && c2 == 120u8 {
+                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 1u8 },
+                    false ->
+                        match c0 == 114u8 && c1 == 100u8 && c2 == 120u8 {
+                            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 2u8 },
+                            false ->
+                                match c0 == 114u8 && c1 == 98u8 && c2 == 120u8 {
+                                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 3u8 },
+                                    false ->
+                                        match c0 == 114u8 && c1 == 98u8 && c2 == 112u8 {
+                                            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 5u8 },
+                                            false ->
+                                                match c0 == 114u8 && c1 == 115u8 && c2 == 105u8 {
+                                                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 6u8 },
+                                                    false ->
+                                                        match c0 == 114u8 && c1 == 100u8 && c2 == 105u8 {
+                                                            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 7u8 },
+                                                            false -> parse_len3_num(c0, c1, c2)
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine parse_len3_num(
+        c0: u8,
+        c1: u8,
+        c2: u8
+    ) -> UnwindRegResult
+        reaches none
+    {
+        let n: u8 = parse_u8_2(c1, c2);
+        match c0 {
+            114u8 ->
+                match n >= 10u8 && n <= 15u8 {
+                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: n },
+                    false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+                },
+            120u8 ->
+                match n < 31u8 {
+                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_AARCH64_X, reg_index: n },
+                    false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+                },
+            100u8 ->
+                match n < 32u8 {
+                    true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_AARCH64_V, reg_index: n },
+                    false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+                },
+            _ -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+        }
+    }
+
+    machine parse_len4(
+        s: @[u8]
+    ) -> UnwindRegResult
+        requires s.length == 4u64
+        reaches none
+    {
+        let d: u8 = digit(s[3u64]);
+        match s[0u64] == 120u8 && s[1u64] == 109u8 && s[2u64] == 109u8 && d <= 9u8 {
+            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_XMM, reg_index: d },
+            false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+        }
+    }
+
+    machine parse_len5(
+        s: @[u8]
+    ) -> UnwindRegResult
+        requires s.length == 5u64
+        reaches none
+    {
+        let n: u8 = parse_u8_2(s[3u64], s[4u64]);
+        match s[0u64] == 120u8 && s[1u64] == 109u8 && s[2u64] == 109u8 && n >= 10u8 && n < 16u8 {
+            true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_XMM, reg_index: n },
+            false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
+        }
+    }
+}
+
+// Verifies that the sorted PE unwind frames read back from `.pdata`/`.xdata`
+// match the planned frame sequence element-for-element.
+public machine validate_unwind_frames_match(
+    expected: @[PeUnwindFrameSummary],
+    found: @[PeUnwindFrameSummary]
+) -> u8
+    reaches none
+{
+    match expected.length != found.length {
+        true -> UW_ERR_FRAME_MISMATCH,
+        false -> cmp(expected, found, 0u64)
+    }
+
+    machine cmp(
+        exp: @[PeUnwindFrameSummary],
+        got: @[PeUnwindFrameSummary],
+        idx: u64
+    ) -> u8
+        requires exp.length == got.length && idx <= exp.length
+        reaches none
+        terminates by exp.length - idx
+    {
+        transition idx < exp.length {
+            false -> UW_OK,
+            true -> {
+                let e: PeUnwindFrameSummary = exp[idx];
+                let g: PeUnwindFrameSummary = got[idx];
+                match e.begin_rva == g.begin_rva && e.end_rva == g.end_rva && e.frame_bytes == g.frame_bytes && e.saved_count == g.saved_count
+                        && e.saved_digest == g.saved_digest {
+                    true -> cmp(exp, got, idx + 1u64),
+                    false -> UW_ERR_FRAME_MISMATCH
+                }
+            }
+        }
+    }
+}

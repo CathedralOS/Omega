@@ -1,11 +1,14 @@
 use callback_stack.omg as cs;
 use attribution_and_receipts.omg as ar;
+use final_image_validation.omg as fiv;
+use unwind_check.omg as uw;
 
 public data IeTestBufs {
     ws: |cs|::CallbackStackWorkspace;
     dedup_out: [u64; 8];
     attr_rows: [|ar|::SemanticAttributionRow; 4];
     bad_rows: [|ar|::SemanticAttributionRow; 2];
+    scratch_bytes: [u8; 192];
 }
 
 public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap terminates?;
@@ -304,4 +307,203 @@ public machine test_completion_receipts_and_published_entry_bytes(
     let fixups: [u64; 2] = [1u64, 6u64];
     require_ok(|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @relocated_sw[..], @fixups[..]));
     require_ok(!|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @tampered_sw[..], @fixups[..]));
+}
+
+public machine test_final_image_validation_and_unwind_check(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. x86-64 relative target decoder (positive and negative displacements).
+    // text_address = 0x401000, offset = 4, rip_end = 0x401008, disp = +0x100 -> 0x401108
+    bufs.scratch_bytes[4u64] = 0x00u8;
+    bufs.scratch_bytes[5u64] = 0x01u8;
+    bufs.scratch_bytes[6u64] = 0x00u8;
+    bufs.scratch_bytes[7u64] = 0x00u8;
+    let rx_pos: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
+    require_ok(rx_pos.status == |fiv|::FIV_OK && rx_pos.address == 0x401108u64);
+
+    // disp = -8 (0xfffffff8) -> 0x401008 - 8 = 0x401000
+    bufs.scratch_bytes[4u64] = 0xf8u8;
+    bufs.scratch_bytes[5u64] = 0xffu8;
+    bufs.scratch_bytes[6u64] = 0xffu8;
+    bufs.scratch_bytes[7u64] = 0xffu8;
+    let rx_neg: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
+    require_ok(rx_neg.status == |fiv|::FIV_OK && rx_neg.address == 0x401000u64);
+
+    // 2. AArch64 ADRP (+1 page = 0xb000_0000) + ADD (#0x40 -> imm12=0x40 << 10 = 0x10000 -> 0x9101_0000) -> 0x402040
+    bufs.scratch_bytes[0u64] = 0x00u8;
+    bufs.scratch_bytes[1u64] = 0x00u8;
+    bufs.scratch_bytes[2u64] = 0x00u8;
+    bufs.scratch_bytes[3u64] = 0xb0u8;
+    bufs.scratch_bytes[4u64] = 0x00u8;
+    bufs.scratch_bytes[5u64] = 0x00u8;
+    bufs.scratch_bytes[6u64] = 0x01u8;
+    bufs.scratch_bytes[7u64] = 0x91u8;
+    let ra_pos: |fiv|::TargetAddrResult = |fiv|::decode_aarch64_page_target(0x401000u64, @bufs.scratch_bytes[0..16], 0u64, 4u64);
+    require_ok(ra_pos.status == |fiv|::FIV_OK && ra_pos.address == 0x402040u64);
+
+    // 3. Layout/count checks + Mach-O padded data length + native code layout word verification + region bijection.
+    require_ok(|fiv|::validate_layout_and_counts(
+        2u64,
+        5u64,
+        2u64,
+        5u64,
+        0x401000u64,
+        64u64,
+        0x401000u64,
+        64u64,
+        0x402000u64,
+        32u64,
+        0x402000u64,
+        32u64,
+        0u64,
+        0u64
+    ) == |fiv|::FIV_OK);
+    require_ok(|fiv|::validate_layout_and_counts(
+        2u64,
+        5u64,
+        1u64,
+        5u64,
+        0x401000u64,
+        64u64,
+        0x401000u64,
+        64u64,
+        0x402000u64,
+        32u64,
+        0x402000u64,
+        32u64,
+        0u64,
+        0u64
+    ) == |fiv|::FIV_ERR_IMPORT_COUNT);
+    require_ok(|fiv|::validate_layout_and_counts(
+        2u64,
+        5u64,
+        2u64,
+        5u64,
+        0x401000u64,
+        64u64,
+        0x401000u64,
+        64u64,
+        0x402004u64,
+        32u64,
+        0x402004u64,
+        32u64,
+        0u64,
+        0u64
+    ) == |fiv|::FIV_ERR_DATA_PLACEMENT);
+
+    let pad0: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(5u64, 0u64);
+    require_ok(pad0.status == |fiv|::FIV_OK && pad0.address == 5u64);
+    let pad2: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(5u64, 2u64);
+    require_ok(pad2.status == |fiv|::FIV_OK && pad2.address == 24u64);
+
+    // Native code layout descriptor at offset 0: entry=0x401010, ptr=0x402018, count=1, region=(0x401010, 32).
+    let desc_bytes: [u8; 40] = [
+        0x10u8,
+        0x10u8,
+        0x40u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x18u8,
+        0x20u8,
+        0x40u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x01u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x10u8,
+        0x10u8,
+        0x40u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x20u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let roffs: [u64; 1] = [0x10u64];
+    let rlens: [u64; 1] = [32u64];
+    require_ok(|fiv|::validate_native_code_layout_words(@desc_bytes[..], 0x401000u64, 0x402000u64, 0u64, 0x10u64, @roffs[..], @rlens[..]) == |fiv|::FIV_OK);
+    let bad_rlens: [u64; 1] = [48u64];
+    require_ok(|fiv|::validate_native_code_layout_words(@desc_bytes[..], 0x401000u64, 0x402000u64, 0u64, 0x10u64, @roffs[..], @bad_rlens[..]) == |fiv|::FIV_ERR_WORD_MISMATCH);
+
+    let orig_t: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let final_t: [u8; 12] = [0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    require_ok(|fiv|::validate_byte_literal_pool_bytes(@orig_t[..], @final_t[..], 2u64, 4u64, 4u64));
+    require_ok(!|fiv|::validate_byte_literal_pool_bytes(@orig_t[..], @final_t[..], 2u64, 4u64, 0u64));
+
+    let e_offs: [u64; 2] = [0u64, 32u64];
+    let e_szs: [u64; 2] = [32u64, 16u64];
+    let e_syms: [u32; 2] = [1u32, 2u32];
+    let r_offs: [u64; 2] = [32u64, 0u64];
+    let r_szs: [u64; 2] = [16u64, 32u64];
+    let r_syms: [u32; 2] = [2u32, 1u32];
+    require_ok(|fiv|::validate_compiler_region_bijection(@e_offs[..], @e_szs[..], @e_syms[..], @r_offs[..], @r_szs[..], @r_syms[..]) == |fiv|::FIV_OK);
+
+    // 4. PE32+ unwind image base, RVA span calculation, register name parsing, and frame comparison.
+    // Put e_lfanew = 64 at offset 60, and ImageBase = 0x1_4000_0000 at 64 + 48 = 112.
+    bufs.scratch_bytes[60u64] = 64u8;
+    bufs.scratch_bytes[61u64] = 0u8;
+    bufs.scratch_bytes[62u64] = 0u8;
+    bufs.scratch_bytes[63u64] = 0u8;
+    bufs.scratch_bytes[112u64] = 0u8;
+    bufs.scratch_bytes[113u64] = 0u8;
+    bufs.scratch_bytes[114u64] = 0u8;
+    bufs.scratch_bytes[115u64] = 0x40u8;
+    bufs.scratch_bytes[116u64] = 1u8;
+    bufs.scratch_bytes[117u64] = 0u8;
+    bufs.scratch_bytes[118u64] = 0u8;
+    bufs.scratch_bytes[119u64] = 0u8;
+    let ib: |uw|::PeImageBaseResult = |uw|::read_pe32_plus_image_base(@bufs.scratch_bytes[..]);
+    require_ok(ib.status == |uw|::UW_OK && ib.image_base == 0x140000000u64);
+    let tr: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x140001000u64, ib.image_base);
+    require_ok(tr.status == |uw|::UW_OK && tr.text_rva == 0x1000u32);
+    let sp: |uw|::PeFrameSpanResult = |uw|::compute_pe_frame_span(tr.text_rva, 16u64, 32u64, 64u64);
+    require_ok(sp.status == |uw|::UW_OK && sp.begin_rva == 0x1030u32 && sp.end_rva == 0x1070u32);
+
+    let r_rbx: [u8; 3] = "rbx";
+    let r_r15: [u8; 3] = "r15";
+    let r_x29: [u8; 3] = "x29";
+    let r_d31: [u8; 3] = "d31";
+    let r_xmm15: [u8; 5] = "xmm15";
+    let r_bad: [u8; 5] = "xmm16";
+    let pr1: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_rbx[..]);
+    let pr2: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_r15[..]);
+    let pr3: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_x29[..]);
+    let pr4: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_d31[..]);
+    let pr5: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_xmm15[..]);
+    let pr6: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_bad[..]);
+    require_ok(pr1.status == |uw|::UW_OK && pr1.reg_class == |uw|::REG_CLASS_X86_GPR && pr1.reg_index == 3u8);
+    require_ok(pr2.status == |uw|::UW_OK && pr2.reg_class == |uw|::REG_CLASS_X86_GPR && pr2.reg_index == 15u8);
+    require_ok(pr3.status == |uw|::UW_OK && pr3.reg_class == |uw|::REG_CLASS_AARCH64_X && pr3.reg_index == 29u8);
+    require_ok(pr4.status == |uw|::UW_OK && pr4.reg_class == |uw|::REG_CLASS_AARCH64_V && pr4.reg_index == 31u8);
+    require_ok(pr5.status == |uw|::UW_OK && pr5.reg_class == |uw|::REG_CLASS_X86_XMM && pr5.reg_index == 15u8);
+    require_ok(pr6.status == |uw|::UW_ERR_UNKNOWN_REG);
+
+    let f_exp: [|uw|::PeUnwindFrameSummary; 1] = [|uw|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1070u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
+    let f_bad: [|uw|::PeUnwindFrameSummary; 1] = [|uw|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1074u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
+    require_ok(|uw|::validate_unwind_frames_match(@f_exp[..], @f_exp[..]) == |uw|::UW_OK);
+    require_ok(|uw|::validate_unwind_frames_match(@f_exp[..], @f_bad[..]) == |uw|::UW_ERR_FRAME_MISMATCH);
 }

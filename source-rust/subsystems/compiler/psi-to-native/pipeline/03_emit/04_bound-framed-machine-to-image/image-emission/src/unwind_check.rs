@@ -55,7 +55,8 @@ fn image_base(bytes: &[u8]) -> Option<u64> {
     // ImageBase sits 24 bytes into the PE32+ optional header, which follows
     // the 4-byte signature and the 20-byte COFF header.
     let pe = crate::codec_bytes::u32_at(bytes, 0x3c)? as usize;
-    crate::codec_bytes::u64_at(bytes, pe + 24 + 24)
+    let base_offset = pe.checked_add(24 + 24)?;
+    crate::codec_bytes::u64_at(bytes, base_offset)
 }
 
 /// The frames stage 09 planned for one body, placed at `body_offset` in `.text`.
@@ -67,6 +68,7 @@ fn planned_frames(
 ) -> Result<(), String> {
     let readback = body.emission_input.readback();
     let model = readback.physical().model();
+    frames.reserve(readback.frame.functions.len());
     for layout in &readback.frame.functions {
         if layout.unwind.released_bytes == 0 && layout.unwind.restores.is_empty() {
             continue;
