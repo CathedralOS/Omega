@@ -17,7 +17,7 @@ pub(crate) struct Admission<'source> {
     pub kind: SelectedInstructionKind,
 }
 
-pub(crate) fn consumer_shape(
+pub(crate) const fn consumer_shape(
     kind: SelectedInstructionKind,
 ) -> Option<(u32, RegisterOperandAccess)> {
     use SelectedInstructionKind::*;
@@ -33,20 +33,26 @@ pub(crate) fn consumer_shape(
         PackedStore64 { .. } => Some((8, RegisterOperandAccess::Use)),
         PackedStore128 { .. } => Some((16, RegisterOperandAccess::Use)),
         Store { byte_size, .. } => match byte_size {
-            1 | 2 | 4 | 8 => Some((u32::from(byte_size), RegisterOperandAccess::Use)),
+            1 | 2 | 4 | 8 => Some((byte_size as u32, RegisterOperandAccess::Use)),
             _ => None,
         },
         _ => None,
     }
 }
 
-pub(crate) fn admitted_offset(
+pub(crate) const fn admitted_offset(
     combined: u32,
     scale: u32,
     architecture: target::Architecture,
 ) -> bool {
     match architecture {
-        target::Architecture::Aarch64 => combined.is_multiple_of(scale) && combined / scale <= 4095,
+        target::Architecture::Aarch64 => {
+            if scale.is_power_of_two() {
+                (combined & (scale - 1)) == 0 && combined <= 4095 * scale
+            } else {
+                scale != 0 && combined.is_multiple_of(scale) && combined / scale <= 4095
+            }
+        }
         target::Architecture::X86_64 => combined <= i32::MAX as u32,
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
     }

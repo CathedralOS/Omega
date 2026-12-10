@@ -1,0 +1,291 @@
+use address_fold.omg as af;
+use condition_state.omg as cs;
+use place_and_hazards.omg as ph;
+
+public data TestBufs {
+    af_insts: [|af|::AfInstruction; 4];
+    cs_insts: [|cs|::CsInstruction; 4];
+    operands: [|af|::AfOperand; 8];
+    pred_starts: [u32; 4];
+    pred_lens: [u32; 4];
+    preds: [u32; 4];
+    cone: [bool; 4];
+    frontier: [u32; 4];
+}
+
+public trait AddressFoldAndStateTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_op(
+    operand: u16,
+    vreg: u32,
+    access: u8,
+    reg_class: u16
+) -> |af|::AfOperand {
+    |af|::AfOperand {
+        operand: operand,
+        vreg: vreg,
+        access: access,
+        reg_class: reg_class,
+        plain: true
+    }
+}
+
+public machine test_address_fold_geometry_site_and_admission(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressFoldAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    // AArch64 scaled offsets: scale=8 allows 0..=32760 in multiples of 8
+    require_true(|af|::admitted_offset(32760u32, 8u32, |af|::ARCH_AARCH64));
+    require_true(!|af|::admitted_offset(32768u32, 8u32, |af|::ARCH_AARCH64));
+    require_true(!|af|::admitted_offset(12u32, 8u32, |af|::ARCH_AARCH64));
+    require_true(|af|::admitted_offset(12u32, 4u32, |af|::ARCH_AARCH64));
+    // x86-64 disp32 signed non-negative max (2^31 - 1)
+    require_true(|af|::admitted_offset(2147483647u32, 8u32, |af|::ARCH_X86_64));
+    require_true(!|af|::admitted_offset(2147483648u32, 8u32, |af|::ARCH_X86_64));
+    // Wasm never folds
+    require_true(!|af|::admitted_offset(8u32, 8u32, |af|::ARCH_WASM32));
+
+    // Inst 0: AddressOffset(+16) v0 -> v1 (ops 0..2)
+    bufs.operands[0u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[1u64] = mk_op(1u16, 1u32, |af|::ACCESS_DEF, 0u16);
+    // Inst 1: unrelated v3 -> v3 (ops 2..4)
+    bufs.operands[2u64] = mk_op(0u16, 3u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[3u64] = mk_op(1u16, 3u32, |af|::ACCESS_DEF, 0u16);
+    // Inst 2: Load64(+8) v1 -> v2 (ops 4..6)
+    bufs.operands[4u64] = mk_op(0u16, 1u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[5u64] = mk_op(1u16, 2u32, |af|::ACCESS_DEF, 0u16);
+
+    bufs.af_insts[0u64] = |af|::AfInstruction {
+        kind: |af|::KIND_ADDRESS_OFFSET,
+        byte_offset: 16u32,
+        store_byte_size: 0u8,
+        operands_start: 0u32,
+        operands_len: 2u32,
+        is_normalized_foreign_call: false,
+        constraint_matches: true
+    };
+    bufs.af_insts[1u64] = |af|::AfInstruction {
+        kind: |af|::KIND_OTHER,
+        byte_offset: 0u32,
+        store_byte_size: 0u8,
+        operands_start: 2u32,
+        operands_len: 2u32,
+        is_normalized_foreign_call: false,
+        constraint_matches: true
+    };
+    bufs.af_insts[2u64] = |af|::AfInstruction {
+        kind: |af|::KIND_LOAD64,
+        byte_offset: 8u32,
+        store_byte_size: 0u8,
+        operands_start: 4u32,
+        operands_len: 2u32,
+        is_normalized_foreign_call: false,
+        constraint_matches: true
+    };
+
+    let site: |af|::AddressFoldSiteResult = |af|::find_address_fold_site(@bufs.af_insts[0u64..3u64], @bufs.operands[0u64..6u64], 2u64);
+    require_true(site.found && site.producer_index == 0u64 && site.steps == 3u64);
+
+    // Valid fold: combined_offset = 16 + 8 = 24 (multiple of 8 on AArch64)
+    let ok: |af|::AddressFoldAdmission = |af|::admit_address_fold(
+        @bufs.af_insts[0u64..3u64],
+        @bufs.operands[0u64..6u64],
+        0u64,
+        2u64,
+        |af|::ARCH_AARCH64,
+        10u64,
+        100u64
+    );
+    require_true(ok.status == |af|::AF_OK && ok.base_vreg == 0u32 && ok.combined_offset == 24u32);
+
+    // Intervening redefinition of base (v0) at inst 1 rejects
+    bufs.operands[3u64].vreg = 0u32;
+    let rej_redef: |af|::AddressFoldAdmission = |af|::admit_address_fold(
+        @bufs.af_insts[0u64..3u64],
+        @bufs.operands[0u64..6u64],
+        0u64,
+        2u64,
+        |af|::ARCH_AARCH64,
+        10u64,
+        100u64
+    );
+    require_true(rej_redef.status == |af|::AF_ERR_UNSUPPORTED_USE);
+    bufs.operands[3u64].vreg = 3u32;
+
+    // Unaligned combined offset (16 + 4 = 20 for Load64 on AArch64) rejects
+    bufs.af_insts[2u64].byte_offset = 4u32;
+    let rej_align: |af|::AddressFoldAdmission = |af|::admit_address_fold(
+        @bufs.af_insts[0u64..3u64],
+        @bufs.operands[0u64..6u64],
+        0u64,
+        2u64,
+        |af|::ARCH_AARCH64,
+        10u64,
+        100u64
+    );
+    require_true(rej_align.status == |af|::AF_ERR_UNSUPPORTED_OFFSET);
+}
+
+public machine test_condition_state_operands_cone_and_reaching(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressFoldAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    // Inst 0: MaterializeI64(10) -> v0 (op 0)
+    // Inst 1: MaterializeI64(25) -> v1 (op 1)
+    // Inst 2: CompareI64(v0, v1) setting flag mask 0b10 (ops 2..4)
+    // Inst 3: CompareI64(v0, v0) self-compare fast path -> (0, 0) (ops 4..6)
+    bufs.operands[0u64] = mk_op(0u16, 0u32, |af|::ACCESS_DEF, 0u16);
+    bufs.operands[1u64] = mk_op(0u16, 1u32, |af|::ACCESS_DEF, 0u16);
+    bufs.operands[2u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[3u64] = mk_op(1u16, 1u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[4u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
+    bufs.operands[5u64] = mk_op(1u16, 0u32, |af|::ACCESS_USE, 0u16);
+
+    bufs.cs_insts[0u64] = |cs|::CsInstruction {
+        kind: |cs|::CK_MATERIALIZE_I64,
+        block_index: 0u32,
+        position: 0u32,
+        operands_start: 0u32,
+        operands_len: 1u32,
+        literal_valid: true,
+        literal_bits: 10u64,
+        clean_units: true,
+        def_or_clobber_mask: 0u64
+    };
+    bufs.cs_insts[1u64] = |cs|::CsInstruction {
+        kind: |cs|::CK_MATERIALIZE_I64,
+        block_index: 0u32,
+        position: 1u32,
+        operands_start: 1u32,
+        operands_len: 1u32,
+        literal_valid: true,
+        literal_bits: 25u64,
+        clean_units: true,
+        def_or_clobber_mask: 0u64
+    };
+    bufs.cs_insts[2u64] = |cs|::CsInstruction {
+        kind: |cs|::CK_COMPARE_I64,
+        block_index: 0u32,
+        position: 2u32,
+        operands_start: 2u32,
+        operands_len: 2u32,
+        literal_valid: false,
+        literal_bits: 0u64,
+        clean_units: false,
+        def_or_clobber_mask: 2u64
+    };
+    bufs.cs_insts[3u64] = |cs|::CsInstruction {
+        kind: |cs|::CK_COMPARE_I64,
+        block_index: 0u32,
+        position: 3u32,
+        operands_start: 4u32,
+        operands_len: 2u32,
+        literal_valid: false,
+        literal_bits: 0u64,
+        clean_units: false,
+        def_or_clobber_mask: 0u64
+    };
+
+    let co: |cs|::ConstantOperandsResult = |cs|::constant_operands(@bufs.cs_insts[..], @bufs.operands[0u64..6u64], 2u64);
+    require_true(co.status == |cs|::CS_OK && co.left == 10u64 && co.right == 25u64);
+
+    let self_co: |cs|::ConstantOperandsResult = |cs|::constant_operands(@bufs.cs_insts[..], @bufs.operands[0u64..6u64], 3u64);
+    require_true(self_co.status == |cs|::CS_OK && self_co.left == 0u64 && self_co.right == 0u64);
+
+    // Same-block reaching event before position 3 for mask 0b10 finds inst at position 2
+    let ev: |cs|::ReachingEventResult = |cs|::same_block_reaching_event(@bufs.cs_insts[..], 0u32, 3u32, 2u64);
+    require_true(ev.status == |cs|::CS_OK && ev.block_index == 0u32 && ev.position == 2u32);
+
+    // Backward cone on CFG: 0 -> 1 -> 2, and unrelated block 3 (no path to 2)
+    bufs.pred_starts[0u64] = 0u32;
+    bufs.pred_lens[0u64] = 0u32;
+    bufs.pred_starts[1u64] = 0u32;
+    bufs.pred_lens[1u64] = 1u32;
+    bufs.pred_starts[2u64] = 1u32;
+    bufs.pred_lens[2u64] = 1u32;
+    bufs.pred_starts[3u64] = 2u32;
+    bufs.pred_lens[3u64] = 0u32;
+    bufs.preds[0u64] = 0u32;
+    bufs.preds[1u64] = 1u32;
+    bufs.cone[0u64] = false;
+    bufs.cone[1u64] = false;
+    bufs.cone[2u64] = false;
+    bufs.cone[3u64] = false;
+
+    let rc: u8 = |cs|::compute_backward_cone(
+        @bufs.pred_starts[..],
+        @bufs.pred_lens[..],
+        @bufs.preds[..],
+        2u32,
+        @mutable bufs.cone[..],
+        @mutable bufs.frontier[..]
+    );
+    require_true(rc == |cs|::CS_OK && bufs.cone[0u64] && bufs.cone[1u64] && bufs.cone[2u64] && !bufs.cone[3u64]);
+}
+
+public machine test_place_storage_and_window_hazards(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressFoldAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    // Static overlap: [8..16) intersects [12..20), disjoint from [16..24)
+    require_true(|ph|::extent_intersects(8u32, 8u32, false, 12u32, 8u32));
+    require_true(!|ph|::extent_intersects(8u32, 8u32, false, 16u32, 8u32));
+    // Dynamic reach from offset 8 intersects [4..12) (end=12 > 8), disjoint from [0..8) (end=8 <= 8)
+    require_true(|ph|::extent_intersects(8u32, 4u32, true, 4u32, 8u32));
+    require_true(!|ph|::extent_intersects(8u32, 4u32, true, 0u32, 8u32));
+
+    // Resolved sequence position: [8..16) reached by 12, not 16
+    require_true(|ph|::extent_reached_by(8u32, 8u32, false, 0u32, true, 12u64));
+    require_true(!|ph|::extent_reached_by(8u32, 8u32, false, 0u32, true, 16u64));
+    require_true(|ph|::extent_reached_by(8u32, 8u32, true, 0u32, true, 16u64));
+
+    // Window hazards classification
+    require_true(|ph|::unrostered_reach(true, false, false, |ph|::MEM_EFFECT_WRITE) == |ph|::REACH_PRIVATE);
+    require_true(|ph|::unrostered_reach(false, false, false, |ph|::MEM_EFFECT_WRITE) == |ph|::REACH_STORE);
+    require_true(|ph|::unrostered_reach(false, false, false, |ph|::MEM_EFFECT_READ) == |ph|::REACH_PRIVATE);
+    require_true(|ph|::unrostered_reach(false, true, false, |ph|::MEM_EFFECT_NONE) == |ph|::REACH_UNACCOUNTED);
+    require_true(|ph|::unrostered_reach(false, false, true, |ph|::MEM_EFFECT_NONE) == |ph|::REACH_UNACCOUNTED);
+    require_true(|ph|::unrostered_reach(false, false, false, |ph|::MEM_EFFECT_CALL_OR_BARRIER) == |ph|::REACH_UNACCOUNTED);
+
+    bufs.cone[0u64] = true;
+    require_true(bufs.cone[0u64]);
+}
