@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use abstract_operations::atomic::AbstractAtomicLocation;
 use abstract_operations::{
     AbstractAtomicEvent, AbstractOperation, AtomicResidencyEdge, AtomicResidencySource,
@@ -191,16 +189,31 @@ enum Reaching {
     Unknown,
 }
 
+fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_some_and(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
+    match values.binary_search(&value) {
+        Ok(_) => false,
+        Err(index) => {
+            values.insert(index, value);
+            true
+        }
+    }
+}
+
 fn reaching_fact(
     machine: &TerminalMachine,
     target: OperationId,
     structural_types: &[StructuralTypeDeclaration],
-) -> Result<BTreeSet<Reaching>, LoweringError> {
+) -> Result<Vec<Reaching>, LoweringError> {
     let unsupported = || LoweringError::UnsupportedAtomicCoherence(target);
-    let (target_block, target_index, location) = machine
+    let (target_block_idx, target_block, target_index, location) = machine
         .blocks
         .iter()
-        .find_map(|block| {
+        .enumerate()
+        .find_map(|(block_idx, block)| {
             block
                 .operations
                 .iter()
@@ -208,6 +221,7 @@ fn reaching_fact(
                 .find_map(|(index, operation)| {
                     (operation.id == target).then(|| match &operation.kind {
                         OperationKind::AtomicAccess { place, path, .. } => Some((
+                            block_idx,
                             block.id,
                             index,
                             AbstractAtomicLocation {
@@ -221,36 +235,56 @@ fn reaching_fact(
         })
         .flatten()
         .ok_or_else(unsupported)?;
-    let blocks = machine
+    let mut block_indices: Vec<(semantic_vocabulary::BlockId, usize)> = machine
         .blocks
         .iter()
-        .map(|block| (block.id, block))
-        .collect::<BTreeMap<_, _>>();
-    let mut reached = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![(target_block, target_index, location, Vec::new())];
-    while let Some((block, before, location, mut ancestry)) = pending.pop() {
-        if !visited.insert((block, before, location.clone())) {
+        .enumerate()
+        .map(|(idx, block)| (block.id, idx))
+        .collect();
+    block_indices.sort_unstable_by_key(|&(id, _)| id);
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); machine.blocks.len()];
+    for (pred_idx, predecessor) in machine.blocks.iter().enumerate() {
+        for succ in predecessor.terminator.successor_targets() {
+            if let Ok(pos) = block_indices.binary_search_by_key(&succ, |&(id, _)| id) {
+                let succ_idx = block_indices[pos].1;
+                if predecessors[succ_idx].last() != Some(&pred_idx) {
+                    predecessors[succ_idx].push(pred_idx);
+                }
+            }
+        }
+    }
+    let mut reached = Vec::new();
+    let mut visited = Vec::new();
+    let mut pending = vec![(
+        target_block_idx,
+        target_block,
+        target_index,
+        location,
+        Vec::new(),
+    )];
+    while let Some((block_idx, block, before, location, mut ancestry)) = pending.pop() {
+        if !insert_unique_sorted(&mut visited, (block, before, location.clone())) {
             continue;
         }
         let coordinate = (block, before, location.root);
         if ancestry.contains(&coordinate) {
-            reached.insert(Reaching::Unknown);
+            insert_unique_sorted(&mut reached, Reaching::Unknown);
             continue;
         }
         ancestry.push(coordinate);
-        let declaration = blocks.get(&block).ok_or_else(unsupported)?;
+        let declaration = &machine.blocks[block_idx];
         let local = (location.root, location.path.clone());
         if let Some(write) = declaration.operations[..before]
             .iter()
             .rev()
             .find_map(|operation| latest_write(operation, &local, machine, structural_types))
         {
-            reached.insert(write);
+            insert_unique_sorted(&mut reached, write);
             continue;
         }
         if block == machine.entry {
-            reached.insert(
+            insert_unique_sorted(
+                &mut reached,
                 if machine
                     .structural_parameters
                     .iter()
@@ -262,12 +296,9 @@ fn reaching_fact(
                 },
             );
         }
-        let mut has_predecessor = false;
-        for predecessor in &machine.blocks {
-            if !predecessor.terminator.successor_targets().contains(&block) {
-                continue;
-            }
-            has_predecessor = true;
+        let block_preds = &predecessors[block_idx];
+        for &pred_idx in block_preds {
+            let predecessor = &machine.blocks[pred_idx];
             match terminal_semantics::projection_before_edge(
                 machine,
                 block,
@@ -278,6 +309,7 @@ fn reaching_fact(
                     let mut path = source.path.to_vec();
                     path.extend_from_slice(&location.path);
                     pending.push((
+                        pred_idx,
                         predecessor.id,
                         predecessor.operations.len(),
                         AbstractAtomicLocation {
@@ -288,12 +320,12 @@ fn reaching_fact(
                     ));
                 }
                 None => {
-                    reached.insert(Reaching::Unknown);
+                    insert_unique_sorted(&mut reached, Reaching::Unknown);
                 }
             }
         }
-        if block != machine.entry && !has_predecessor {
-            reached.insert(Reaching::Unknown);
+        if block != machine.entry && block_preds.is_empty() {
+            insert_unique_sorted(&mut reached, Reaching::Unknown);
         }
     }
     Ok(reached)

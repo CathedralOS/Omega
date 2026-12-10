@@ -1,0 +1,321 @@
+// 1:1 port of `00_admit/00_admitted-native-inputs-to-abstract-operations`
+// abstract lowering routines:
+// 1. `abstract_lowering/selected_input/establishment.rs`: single-pass slot-matched
+//    access-view input establishment and exclusive prefix-overlap aliasing check.
+// 2. `abstract_lowering/operations/storage/atomic_events.rs`: reaching-write CFG
+//    walk and atomic residency-edge collapse.
+
+public const EST_OK: u32 = 0u32;
+public const EST_UNEXPECTED: u32 = 1u32;
+public const EST_DUPLICATE: u32 = 2u32;
+public const EST_MISSING: u32 = 3u32;
+public const EST_ALIASING: u32 = 4u32;
+
+public const SLOT_UNSET: u64 = 18446744073709551615u64;
+
+public data AccessViewInputRow [copy] {
+    machine_id: u32;
+    position: u32;
+    is_exclusive: bool;
+}
+
+public data AccessViewEstRow [copy] {
+    machine_id: u32;
+    position: u32;
+    opaque_identity: u64;
+    path_len: u8;
+    path0: u32;
+    path1: u32;
+}
+
+public machine paths_prefix_overlap(
+    len_a: u8,
+    a0: u32,
+    a1: u32,
+    len_b: u8,
+    b0: u32,
+    b1: u32
+) -> bool {
+    match len_a == 0u8 || len_b == 0u8 {
+        true -> true,
+        _ -> {
+            match a0 != b0 {
+                true -> false,
+                _ -> {
+                    match len_a == 1u8 || len_b == 1u8 {
+                        true -> true,
+                        _ -> a1 == b1
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine referents_overlap(
+    a: AccessViewEstRow,
+    b: AccessViewEstRow
+) -> bool {
+    a.opaque_identity == b.opaque_identity && paths_prefix_overlap(a.path_len, a.path0, a.path1, b.path_len, b.path0, b.path1)
+}
+
+machine find_entry_row(
+    entry_rows: @[AccessViewInputRow],
+    machine_id: u32,
+    position: u32,
+    idx: u64
+) -> u64
+    requires idx <= entry_rows.length
+    ensures result <= entry_rows.length
+    terminates by entry_rows.length - idx
+{
+    transition idx < entry_rows.length {
+        true -> {
+            let r: AccessViewInputRow = entry_rows[idx];
+            match r.machine_id == machine_id && r.position == position {
+                true -> idx,
+                _ -> find_entry_row(entry_rows, machine_id, position, idx + 1u64)
+            }
+        },
+        _ -> entry_rows.length
+    }
+}
+
+machine match_establishments_loop(
+    entry_rows: @[AccessViewInputRow],
+    ests: @[AccessViewEstRow],
+    idx: u64,
+    matched: @mutable [u64]
+) -> u32
+    requires idx <= ests.length && entry_rows.length <= matched.length
+    terminates by ests.length - idx
+{
+    transition idx < ests.length {
+        true -> {
+            let e: AccessViewEstRow = ests[idx];
+            let slot: u64 = find_entry_row(entry_rows, e.machine_id, e.position, 0u64);
+            match slot < entry_rows.length {
+                true -> {
+                    match matched[slot] != SLOT_UNSET {
+                        true -> EST_DUPLICATE,
+                        _ -> {
+                            matched[slot] = idx;
+                            match_establishments_loop(entry_rows, ests, idx + 1u64, matched)
+                        }
+                    }
+                },
+                _ -> EST_UNEXPECTED
+            }
+        },
+        _ -> EST_OK
+    }
+}
+
+machine check_aliases_against_prefix(
+    entry_rows: @[AccessViewInputRow],
+    ests: @[AccessViewEstRow],
+    matched: @[u64],
+    cur_slot: u64,
+    cur_est: AccessViewEstRow,
+    scan: u64
+) -> bool
+    requires cur_slot < entry_rows.length && scan <= cur_slot && entry_rows.length <= matched.length
+    terminates by cur_slot - scan
+{
+    transition scan < cur_slot {
+        true -> {
+            let prev_idx: u64 = matched[scan];
+            match prev_idx < ests.length {
+                true -> {
+                    let either_excl: bool = entry_rows[cur_slot].is_exclusive || entry_rows[scan].is_exclusive;
+                    match either_excl && referents_overlap(cur_est, ests[prev_idx]) {
+                        true -> true,
+                        _ -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+                    }
+                },
+                _ -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_complete_and_aliasing_loop(
+    entry_rows: @[AccessViewInputRow],
+    ests: @[AccessViewEstRow],
+    matched: @[u64],
+    slot: u64
+) -> u32
+    requires slot <= entry_rows.length && entry_rows.length <= matched.length
+    terminates by entry_rows.length - slot
+{
+    transition slot < entry_rows.length {
+        true -> {
+            let est_idx: u64 = matched[slot];
+            match est_idx < ests.length {
+                true -> {
+                    match check_aliases_against_prefix(entry_rows, ests, matched, slot, ests[est_idx], 0u64) {
+                        true -> EST_ALIASING,
+                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, matched, slot + 1u64)
+                    }
+                },
+                _ -> EST_MISSING
+            }
+        },
+        _ -> EST_OK
+    }
+}
+
+public machine validate_access_view_establishments(
+    entry_rows: @[AccessViewInputRow],
+    ests: @[AccessViewEstRow]
+) -> u32
+    requires entry_rows.length <= 16u64
+{
+    mutable matched: [u64; 16] = [
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET,
+        SLOT_UNSET
+    ];
+    let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, @mutable matched[..]);
+    match match_status != EST_OK {
+        true -> match_status,
+        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched[..], 0u64)
+    }
+}
+
+// =========================================================================
+// atomic_events.rs — reaching-write scan and residency-edge collapse
+// =========================================================================
+
+public const REACHING_INITIAL: u8 = 0u8;
+public const REACHING_ATOMIC: u8 = 1u8;
+public const REACHING_EFFECT: u8 = 2u8;
+public const REACHING_UNKNOWN: u8 = 3u8;
+
+public const EDGE_NONE: u8 = 0u8;
+public const EDGE_INITIAL: u8 = 1u8;
+public const EDGE_WRITE: u8 = 2u8;
+public const EDGE_AFTER_EFFECT: u8 = 3u8;
+public const EDGE_ALTERNATIVES: u8 = 4u8;
+public const EDGE_ERROR: u8 = 5u8;
+
+public data ReachingFact [copy] {
+    kind: u8;
+    op_id: u32;
+}
+
+public data ResidencyEdgeSummary [copy] {
+    edge_kind: u8;
+    single_op_id: u32;
+    source_count: u64;
+}
+
+machine fact_seen_earlier(
+    facts: @[ReachingFact],
+    f: ReachingFact,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= facts.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let g: ReachingFact = facts[scan];
+            match g.kind == f.kind && g.op_id == f.op_id {
+                true -> true,
+                _ -> fact_seen_earlier(facts, f, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine dedup_and_check_unknown_loop(
+    facts: @[ReachingFact],
+    idx: u64,
+    unique_count: u64,
+    first_kind: u8,
+    first_op: u32
+) -> ResidencyEdgeSummary
+    requires idx <= facts.length && unique_count <= idx
+    terminates by facts.length - idx
+{
+    transition idx < facts.length {
+        true -> {
+            let f: ReachingFact = facts[idx];
+            match f.kind == REACHING_UNKNOWN {
+                true -> ResidencyEdgeSummary {
+                        edge_kind: EDGE_ERROR,
+                        single_op_id: 0u32,
+                        source_count: 0u64
+                    },
+                _ -> {
+                    match fact_seen_earlier(facts, f, idx, 0u64) {
+                        true -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count, first_kind, first_op),
+                        _ -> {
+                            match unique_count == 0u64 {
+                                true -> dedup_and_check_unknown_loop(facts, idx + 1u64, 1u64, f.kind, f.op_id),
+                                _ -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count + 1u64, first_kind, first_op)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            match unique_count == 0u64 {
+                true -> ResidencyEdgeSummary {
+                        edge_kind: EDGE_ERROR,
+                        single_op_id: 0u32,
+                        source_count: 0u64
+                    },
+                _ -> {
+                    match unique_count == 1u64 {
+                        true -> {
+                            let ek: u8 = match first_kind == REACHING_INITIAL {
+                                true -> EDGE_INITIAL,
+                                _ -> {
+                                    match first_kind == REACHING_ATOMIC {
+                                        true -> EDGE_WRITE,
+                                        _ -> EDGE_AFTER_EFFECT
+                                    }
+                                }
+                            };
+                            ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
+                        },
+                        _ -> ResidencyEdgeSummary {
+                                edge_kind: EDGE_ALTERNATIVES,
+                                single_op_id: 0u32,
+                                source_count: unique_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collapse_residency_edge(
+    observes_or_joins: bool,
+    facts: @[ReachingFact]
+) -> ResidencyEdgeSummary {
+    match !observes_or_joins {
+        true -> ResidencyEdgeSummary { edge_kind: EDGE_NONE, single_op_id: 0u32, source_count: 0u64 },
+        _ -> dedup_and_check_unknown_loop(facts, 0u64, 0u64, REACHING_INITIAL, 0u32)
+    }
+}
