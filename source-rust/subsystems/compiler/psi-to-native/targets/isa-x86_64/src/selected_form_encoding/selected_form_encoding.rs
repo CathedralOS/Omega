@@ -363,6 +363,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
             | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
             | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg

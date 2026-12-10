@@ -408,6 +408,9 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_pack_i32x4_pair_to_i16x8_saturating_reg: Some(
                 crate::AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
             ),
+            packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg: Some(
+                crate::AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
+            ),
             packed_narrow_pair_i16x8_to_u8x16_saturating_reg: Some(
                 crate::AARCH64_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING_REG,
             ),

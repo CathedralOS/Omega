@@ -293,6 +293,7 @@ struct PackedRegKeys {
     narrow_i32x4_to_i16x4_reg: Option<RegisterConstraintKey>,
     sub_i32x4_reg: Option<RegisterConstraintKey>,
     pack_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
+    round_pack_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
     narrow_pair_i16x8_to_u8x16_reg: Option<RegisterConstraintKey>,
     widen_dup_u8x4_to_i16x8_reg: Option<RegisterConstraintKey>,
     rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
@@ -436,6 +437,8 @@ impl PackedRegKeys {
             narrow_i32x4_to_i16x4_reg: keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
             sub_i32x4_reg: keys.packed_sub_i32x4_reg,
             pack_i32x4_pair_to_i16x8_reg: keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg,
+            round_pack_i32x4_pair_to_i16x8_reg: keys
+                .packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg,
             narrow_pair_i16x8_to_u8x16_reg: keys.packed_narrow_pair_i16x8_to_u8x16_saturating_reg,
             widen_dup_u8x4_to_i16x8_reg: keys.packed_widen_dup_u8x4_to_i16x8_reg,
             rounding_shift_right_i32x4_reg: keys.packed_rounding_shift_right_i32x4_reg,
@@ -2176,9 +2179,9 @@ fn promote_function(
         );
     }
 
-    // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
-    // dead local stores are eliminated so promoted vregs have single-use counts.
-    if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, |v| {
+    // Fuse packed register operations after eliminating dead local stores,
+    // so promoted definitions have accurate single-use counts.
+    if cleanup::fuse_packed_reg_ops(function, environment, packed_keys, |v| {
         multi_def_vregs.contains(&v)
     }) {
         dce_and_copy_prop(
