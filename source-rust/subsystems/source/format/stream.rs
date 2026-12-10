@@ -234,7 +234,7 @@ impl<'a> TokenModel<'a> {
 }
 
 fn mark_module_alias_tokens(code_tokens: &mut [CodeToken<'_>]) {
-    use source_syntax::code_tokens::PunctuationKind;
+    use source_syntax::tokens::PunctuationKind;
     let mut opening_pipe_index = 0usize;
     while opening_pipe_index + 3 < code_tokens.len() {
         let alias_name_token_index = opening_pipe_index + 1;
