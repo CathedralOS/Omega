@@ -1165,7 +1165,10 @@ public const OP_CMP_LE: u8 = 8;    // dst = ValId (bool), arg0 <= arg1
 public const OP_CMP_EQ: u8 = 9;    // dst = ValId (bool), arg0 == arg1
 public const OP_CMP_NEQ: u8 = 10;  // dst = ValId (bool), arg0 != arg1
 public const OP_BRANCH: u8 = 11;   // arg0 = cond ValId, arg1 = true BlockId, imm = false BlockId
-public const OP_JUMP: u8 = 12;     // arg0 = target BlockId
+public const OP_JUMP: u8 = 12;     // arg0 = target BlockId, imm = JUMP_*
+public const JUMP_NORMAL: u64 = 0;       // Standard forward-DAG unconditional jump.
+public const JUMP_ASM_BACKEDGE: u64 = 1; // Checked-asm cycle backedge targeting a BLK_ASM_CYCLE_HEADER block.
+public const BLK_ASM_CYCLE_HEADER: u8 = 1; // Block begins with erased checked-asm cycle-header havoc + invariant cut.
 public const OP_CALL: u8 = 13;       // dst = ValId (or 0), arg0 = callee DeclId, arg1 = first_call_arg, imm = arg_count
 public const OP_FIELD_READ: u8 = 14;  // dst = ValId, arg0 = PlaceId, imm = 0-based field_index
 public const OP_FIELD_WRITE: u8 = 15; // dst = PlaceId, arg0 = ValId, imm = 0-based field_index
@@ -1988,6 +1991,7 @@ public data FlatIR {
     contract_conjuncts: [ContractConjunct; 128];
     contract_conjunct_count: u16;
     blocks: [Block; 512]; // :IrSentinelZero — live entries 1..=block_count.
+    block_flags: [u8; 512]; // Parallel BLK_* flags (BLK_ASM_CYCLE_HEADER = 1).
     block_count: u64;     // Always <= 511.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
     cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
@@ -2624,6 +2628,7 @@ public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 te
     requires ir.block_count < MAX_BLOCKS - 1 terminates? {
         let next: u64 = ir.block_count + 1;
         ir.blocks[next] = b;
+        ir.block_flags[next] = 0;
         ir.block_count = next;
         next
     }

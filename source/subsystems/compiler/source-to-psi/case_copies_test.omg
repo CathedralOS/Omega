@@ -180,3 +180,60 @@ machine check_copied_case_guards(
 {
     require_true(copied_case_guards(prog, ir, cs));
 }
+
+machine run_backedge_ir(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    jump_imm: u64,
+    set_header: bool,
+    set_m18: bool
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    ir.has_m18_ops = match set_m18 { true -> 1, _ -> 0 };
+    _ = |fir|::push_place(ir, |fir|::Place {
+        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
+        lifetime_origin: 0, type_id: |fir|::TY_BOOL, elem_type: 0,
+        name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1
+    }, 0);
+    // Block 1: jump forward to block 2 (inst 1)
+    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 2, 0, 0, 0);
+    block(ir, 1, 1);
+    // Block 2: loop header (inst 2..3: read param bool; branch -> 3 / 4)
+    let cond: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, |fir|::TY_BOOL, 1, 0, 0);
+    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_UNIT, 0, cond, 3, 4, 0);
+    block(ir, 2, 3);
+    match set_header {
+        true -> { ir.block_flags[2] = |fir|::BLK_ASM_CYCLE_HEADER; },
+        _ -> {}
+    };
+    // Block 3: backedge jump to block 2 (inst 4)
+    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 2, 0, jump_imm, 0);
+    block(ir, 4, 4);
+    // Block 4: return unit (inst 5)
+    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(ir, 5, 5);
+    ir.ok = ir.place_count == 1 && ir.inst_count == 5 && ir.block_count == 4 && ir.val_count == 1;
+    ir.ok && |checker|::check_machine(prog, ir, cs)
+}
+
+machine check_asm_backedge_ir_gate(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_valid: bool = run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, true, true);
+    let bad_plain_jmp: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_NORMAL, true, true)
+        && cs.err_kind == |cst|::CHK_BAD_IR;
+    let bad_no_hdr: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, false, true)
+        && cs.err_kind == |cst|::CHK_BAD_IR;
+    let bad_no_m18: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, true, false)
+        && cs.err_kind == |cst|::CHK_BAD_IR;
+    require_true(ok_valid && bad_plain_jmp && bad_no_hdr && bad_no_m18);
+}

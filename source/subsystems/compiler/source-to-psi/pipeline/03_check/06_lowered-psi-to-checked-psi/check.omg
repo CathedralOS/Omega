@@ -558,7 +558,7 @@ machine check_linear_block(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, blk_
             ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
             ins.op == |fir|::OP_UNREACHABLE -> err_out(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
             ins.op == |fir|::OP_BRANCH -> check_br(ir, ins, idx, cs),
-            ins.op == |fir|::OP_JUMP   -> |cdom|::BlockOutcome { ok: true, term_kind: |cdom|::TERM_JUMP, cond_val: 0, true_blk: ins.arg0, false_blk: 0 },
+            ins.op == |fir|::OP_JUMP   -> |cdom|::BlockOutcome { ok: true, term_kind: |cdom|::TERM_JUMP, cond_val: ins.imm, true_blk: ins.arg0, false_blk: 0 },
             check_and_prop_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
             _ -> |cdom|::BlockOutcome { ok: false, term_kind: |cdom|::TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
@@ -624,16 +624,20 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
         transition {
             !res.ok -> false,
             res.term_kind == |cdom|::TERM_FALLTHROUGH || res.term_kind == |cdom|::TERM_UNREACHABLE -> true,
-            res.term_kind == |cdom|::TERM_JUMP -> do_jump(ir, blk_id, res.true_blk, cs),
+            res.term_kind == |cdom|::TERM_JUMP -> do_jump(ir, blk_id, res.true_blk, res.cond_val, cs),
             res.term_kind == |cdom|::TERM_BRANCH -> do_branch(ir, blk_id, res, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
     }
-    machine do_jump(ir: @|fir|::FlatIR, blk_id: u64, tgt: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine do_jump(ir: @|fir|::FlatIR, blk_id: u64, tgt: u64, jump_kind: u64, cs: @mutable |cst|::CheckState) -> bool
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
+        let is_asm_back: bool = jump_kind == |fir|::JUMP_ASM_BACKEDGE
+            && ir.has_m18_ops != 0
+            && tgt > 0 && tgt <= blk_id && tgt < |fir|::MAX_BLOCKS
+            && (ir.block_flags[tgt] & |fir|::BLK_ASM_CYCLE_HEADER) != 0;
         transition {
             tgt > blk_id && tgt <= ir.block_count && tgt < |fir|::MAX_BLOCKS -> commit_jump_handoff(ir, blk_id, tgt, cs),
-            tgt > 0 && tgt <= blk_id && cs.asm_active != 0 -> true,
+            is_asm_back || (tgt > 0 && tgt <= blk_id && cs.asm_active != 0) -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, 0, 0)
         }
     }
@@ -899,18 +903,18 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
     let ok_rng: bool = b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024;
     let base_w: u64 = ws.max_in[blk_id];
     match ok_rng {
-        true -> walk_i(prog, ir, b.first_inst, b.first_inst + b.inst_count, base_w, ws),
+        true -> walk_i(prog, ir, blk_id, b.first_inst, b.first_inst + b.inst_count, base_w, ws),
         _ -> {}
     };
 
-    machine walk_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_i: u64, acc: u64, ws: @mutable |cst|::WorkScratch) terminates? {
+    machine walk_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cur_blk: u64, idx: u64, end_i: u64, acc: u64, ws: @mutable |cst|::WorkScratch) terminates? {
         transition idx < end_i && idx < |fir|::MAX_INSTS {
-            true -> step_i(prog, ir, idx, end_i, acc, ws),
+            true -> step_i(prog, ir, cur_blk, idx, end_i, acc, ws),
             _ -> finish_fallthrough(acc, ws)
         }
     }
 
-    machine step_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_i: u64, acc: u64, ws: @mutable |cst|::WorkScratch)
+    machine step_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cur_blk: u64, idx: u64, end_i: u64, acc: u64, ws: @mutable |cst|::WorkScratch)
     requires idx < |fir|::MAX_INSTS terminates? {
         let op: u8 = ir.insts[idx].op;
         let op_w: u64 = match (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0 { true -> 0, _ -> 1 };
@@ -921,9 +925,9 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
         };
         transition {
             op == |fir|::OP_BRANCH -> finish_br(ir.insts[idx].arg1, ir.insts[idx].imm, w1, ws),
-            op == |fir|::OP_JUMP   -> finish_jmp(ir.insts[idx].arg0, w1, ws),
+            op == |fir|::OP_JUMP   -> finish_jmp(cur_blk, ir.insts[idx].arg0, w1, ws),
             op == |fir|::OP_RETURN -> finish_fallthrough(w1, ws),
-            _ -> walk_i(prog, ir, idx + 1, end_i, w2, ws)
+            _ -> walk_i(prog, ir, cur_blk, idx + 1, end_i, w2, ws)
         }
     }
 
@@ -980,8 +984,11 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
         prop_edge(f_blk, tot, ws);
     }
 
-    machine finish_jmp(t_blk: u64, tot: u64, ws: @mutable |cst|::WorkScratch) terminates? {
-        prop_edge(t_blk, tot, ws);
+    machine finish_jmp(cur_blk: u64, t_blk: u64, tot: u64, ws: @mutable |cst|::WorkScratch) terminates? {
+        match t_blk > 0 && t_blk <= cur_blk {
+            true -> { ws.has_unknown = 1; },
+            _ -> prop_edge(t_blk, tot, ws)
+        };
     }
 
     machine finish_fallthrough(tot: u64, ws: @mutable |cst|::WorkScratch) terminates? {
