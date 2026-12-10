@@ -568,8 +568,6 @@ fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() 
 
 #[test]
 fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
-    use std::collections::{HashMap, HashSet};
-
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
             .unwrap();
@@ -719,9 +717,9 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashMap::new(),
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
         |_| false,
         |_| false,
     );
@@ -1594,7 +1592,6 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
     use super::make_operands;
     use register_model::RegisterConstraintKey;
     use semantic_vocabulary::{OperationId, PlaceId};
-    use std::collections::{HashMap, HashSet};
 
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
@@ -1837,9 +1834,9 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
     );
     assert!(folded, "expected addressing modes to fold");
 
-    let slot_sizes: HashMap<LocalStorageSlotId, usize> = [(slot, 64)].into_iter().collect();
-    let empty_non_escaping = HashSet::new();
-    let empty_edge_reads = HashMap::new();
+    let slot_sizes: super::SlotMap<usize> = [(slot, 64)].into_iter().collect();
+    let empty_non_escaping = super::FlatSet::new();
+    let empty_edge_reads = super::FlatMap::new();
     let post_multi_def = super::collect_multi_def_vregs(&func);
     super::dce_and_copy_prop(
         &mut func,
@@ -6452,7 +6449,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
                 super::prune_dead_metadata(func);
                 crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(func);
                 crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(func);
-                let slot_sizes: HashMap<LocalStorageSlotId, usize> = func
+                let slot_sizes: super::SlotMap<usize> = func
                     .local_storage_slots
                     .iter()
                     .map(|s| (s.id, s.byte_size as usize))
@@ -7847,7 +7844,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
             if super::ccmp::fold_select_chains_to_ccmp(func, &env, &keys) {
                 super::if_convert::fold_select_flag_reuse(func, &env, &keys);
             }
-            let slot_sizes: HashMap<LocalStorageSlotId, usize> = func
+            let slot_sizes: super::SlotMap<usize> = func
                 .local_storage_slots
                 .iter()
                 .map(|s| (s.id, s.byte_size as usize))

@@ -815,9 +815,9 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
-        &std::collections::HashMap::new(),
-        &std::collections::HashSet::new(),
-        &std::collections::HashMap::new(),
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
         |_| false,
         |_| false,
     );
@@ -1112,9 +1112,9 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
-        &std::collections::HashMap::new(),
-        &std::collections::HashSet::new(),
-        &std::collections::HashMap::new(),
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
         |_| false,
         |_| false,
     );
@@ -3774,9 +3774,9 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
     crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(
         &mut func,
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashMap::new(),
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
         |v| multi_def.contains(&v),
         |_| false,
         false,

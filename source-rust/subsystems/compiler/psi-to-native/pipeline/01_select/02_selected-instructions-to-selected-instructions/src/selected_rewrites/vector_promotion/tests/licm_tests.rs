@@ -1115,7 +1115,6 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         SelectedSuccessor, SelectedSuccessorRole,
     };
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
-    use std::collections::{HashMap, HashSet};
     use target_vocabulary::{
         LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
     };
@@ -1787,9 +1786,9 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         },
     ]);
 
-    let empty_slots = HashMap::new();
-    let empty_non_escaping = HashSet::new();
-    let empty_edge_reads = HashMap::new();
+    let empty_slots = super::SlotMap::new();
+    let empty_non_escaping = super::FlatSet::new();
+    let empty_edge_reads = super::FlatMap::new();
 
     super::cleanup::dce_and_copy_prop(
         &mut func,
@@ -1878,7 +1877,6 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         SelectedSuccessor, SelectedSuccessorRole,
     };
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
-    use std::collections::{HashMap, HashSet};
     use target_vocabulary::{
         LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
     };
@@ -2180,9 +2178,9 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         },
     ]);
 
-    let empty_slots = HashMap::new();
-    let empty_non_escaping = HashSet::new();
-    let empty_edge_reads = HashMap::new();
+    let empty_slots = super::SlotMap::new();
+    let empty_non_escaping = super::FlatSet::new();
+    let empty_edge_reads = super::FlatMap::new();
 
     super::cleanup::dce_and_copy_prop(
         &mut func,

@@ -35,29 +35,29 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
 }
 
 pub(super) struct SlotAnalysis {
-    pub(super) non_escaping_slots: HashSet<LocalStorageSlotId>,
+    pub(super) non_escaping_slots: FlatSet<LocalStorageSlotId>,
     pub(super) ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
-    pub(super) structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
-    pub(super) structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
+    pub(super) structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>,
+    pub(super) structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>,
 }
 
 pub(super) fn analyze_non_escaping_slots(
     function: &SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
 ) -> SlotAnalysis {
-    let mut touched_slots: HashSet<LocalStorageSlotId> = HashSet::new();
-    let mut escaped: HashSet<LocalStorageSlotId> = HashSet::new();
-    let mut structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
-        HashMap::new();
-    let mut structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
-        HashMap::new();
+    let mut touched_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
+    let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
+    let mut structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
+        FlatMap::new();
+    let mut structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
+        FlatMap::new();
     let mut block_id_to_idx: StampMap<usize> = StampMap::new();
     for (i, b) in function.blocks.iter().enumerate() {
         block_id_to_idx.insert(b.id.0, i);
     }
 
-    for (slot, &size) in slot_sizes {
+    for (&slot, &size) in slot_sizes.iter() {
         let candidate = matches!(
             slot,
             LocalStorageSlotId::Structural { .. }
@@ -67,7 +67,7 @@ pub(super) fn analyze_non_escaping_slots(
                 | LocalStorageSlotId::EdgeSnapshot { .. }
         );
         if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
-            escaped.insert(*slot);
+            escaped.insert(slot);
         }
     }
 
@@ -376,7 +376,7 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
-    let non_escaping_slots: HashSet<LocalStorageSlotId> = touched_slots
+    let non_escaping_slots: FlatSet<LocalStorageSlotId> = touched_slots
         .into_iter()
         .filter(|slot| !escaped.contains(slot))
         .collect();
@@ -399,10 +399,10 @@ pub(super) fn analyze_non_escaping_slots(
 /// `local_storage_slots`.
 pub(super) fn clear_dead_edge_transfer_structural_bindings(
     function: &mut SelectedFunction,
-    non_escaping_slots: &HashSet<LocalStorageSlotId>,
+    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
 ) -> bool {
-    let mut accessed_slots: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut accessed_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call

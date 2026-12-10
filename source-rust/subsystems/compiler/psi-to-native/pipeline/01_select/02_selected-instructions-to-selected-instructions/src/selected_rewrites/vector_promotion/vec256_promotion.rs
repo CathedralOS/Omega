@@ -201,7 +201,7 @@ struct Vec256SlotAnalysis {
 /// edge-transfer copies stay in `ymm` registers across loop backedges.
 fn analyze_vec256_slots(
     function: &SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
 ) -> Vec256SlotAnalysis {
     let n = function.blocks.len();
@@ -215,7 +215,7 @@ fn analyze_vec256_slots(
         block_id_to_idx.insert(b.id.0, i);
     }
 
-    for (slot, &size) in slot_sizes {
+    for (&slot, &size) in slot_sizes.iter() {
         let candidate = matches!(
             slot,
             LocalStorageSlotId::Structural { .. }
@@ -224,7 +224,7 @@ fn analyze_vec256_slots(
                 | LocalStorageSlotId::EdgeSnapshot { .. }
         );
         if !candidate || !(32..=MAX_TRACKED_SLOT_BYTES).contains(&size) {
-            sorted_set_insert(&mut escaped, *slot);
+            sorted_set_insert(&mut escaped, slot);
         }
     }
 
@@ -496,7 +496,7 @@ fn overlap_mask_32(c_off: u32, off: u32, len: u32) -> u32 {
 
 fn compute_vec256_chunk_liveness(
     function: &SelectedFunction,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     analysis: &Vec256SlotAnalysis,
     cfg: &CfgInfo,
 ) -> (Vec<(LocalStorageSlotId, u32)>, Vec<bool>) {
@@ -745,7 +745,7 @@ pub(super) fn promote_vec256(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
-    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
