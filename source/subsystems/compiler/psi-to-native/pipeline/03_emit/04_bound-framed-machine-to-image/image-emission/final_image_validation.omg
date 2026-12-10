@@ -1,0 +1,413 @@
+// Final image layout, relocation target decoding, native code layout words,
+// Mach-O import slot sizing, and compiler-region bijection checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/image/final_image_validation/{final_image_validation.rs,code_descriptors.rs,native_code_layouts.rs}` 1:1.
+
+public const FIV_OK: u8 = 0u8;
+public const FIV_ERR_TRUNCATED: u8 = 1u8;
+public const FIV_ERR_OVERFLOW: u8 = 2u8;
+public const FIV_ERR_IMPORT_COUNT: u8 = 3u8;
+public const FIV_ERR_RELOC_COUNT: u8 = 4u8;
+public const FIV_ERR_LAYOUT_DRIFT: u8 = 5u8;
+public const FIV_ERR_DATA_PLACEMENT: u8 = 6u8;
+public const FIV_ERR_UNCLASSIFIED_GAP: u8 = 7u8;
+public const FIV_ERR_REGION_COUNT: u8 = 8u8;
+public const FIV_ERR_REGION_MISMATCH: u8 = 9u8;
+public const FIV_ERR_WORD_MISMATCH: u8 = 10u8;
+
+public data TargetAddrResult [copy] {
+    status: u8;
+    address: u64;
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    reaches none
+{
+    let b0: u32 = bytes[off] as u32;
+    let b1: u32 = bytes[off + 1u64] as u32;
+    let b2: u32 = bytes[off + 2u64] as u32;
+    let b3: u32 = bytes[off + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    off: u64
+) -> u64
+    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    reaches none
+{
+    let lo: u64 = read_u32_le(bytes, off) as u64;
+    let hi: u64 = read_u32_le(bytes, off + 4u64) as u64;
+    lo | (hi << 32u64)
+}
+
+// Decodes an x86-64 RIP-relative 32-bit signed target address from
+// `final_text[relocation_offset..relocation_offset + 4]`.
+public machine decode_x86_relative_target(
+    text_address: u64,
+    final_text: @[u8],
+    relocation_offset: u64
+) -> TargetAddrResult
+    reaches none
+{
+    match final_text.length >= 4u64 && relocation_offset <= final_text.length - 4u64 {
+        false -> TargetAddrResult { status: FIV_ERR_TRUNCATED, address: 0u64 },
+        true ->
+            match text_address <= 18446744073709551615u64 - relocation_offset {
+                false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                true -> {
+                    let field_addr: u64 = text_address + relocation_offset;
+                    match field_addr <= 18446744073709551611u64 {
+                        false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                        true -> {
+                            let rip_end: u64 = field_addr + 4u64;
+                            let disp_raw: u32 = read_u32_le(final_text, relocation_offset);
+                            match disp_raw < 2147483648u32 {
+                                true -> {
+                                    let pos_d: u64 = disp_raw as u64;
+                                    match rip_end <= 18446744073709551615u64 - pos_d {
+                                        true -> TargetAddrResult { status: FIV_OK, address: rip_end + pos_d },
+                                        false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    let neg_d: u64 = 4294967296u64 - (disp_raw as u64);
+                                    match rip_end >= neg_d {
+                                        true -> TargetAddrResult { status: FIV_OK, address: rip_end - neg_d },
+                                        false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Decodes an AArch64 `ADRP + ADD` page-relative target address.
+public machine decode_aarch64_page_target(
+    text_address: u64,
+    final_text: @[u8],
+    page_relocation_offset: u64,
+    page_offset_relocation_offset: u64
+) -> TargetAddrResult
+    reaches none
+{
+    match final_text.length >= 4u64 && page_relocation_offset <= final_text.length - 4u64 && page_offset_relocation_offset <= final_text.length - 4u64 {
+        false -> TargetAddrResult { status: FIV_ERR_TRUNCATED, address: 0u64 },
+        true ->
+            match text_address <= 18446744073709551615u64 - page_relocation_offset {
+                false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                true -> {
+                    let adrp: u32 = read_u32_le(final_text, page_relocation_offset);
+                    let add: u32 = read_u32_le(final_text, page_offset_relocation_offset);
+                    let imm21: u32 = (((adrp >> 5u32) & 0x7ffffu32) << 2u32) | ((adrp >> 29u32) & 3u32);
+                    let page_off: u64 = ((add >> 10u32) & 0xfffu32) as u64;
+                    let instr_page: u64 = (text_address + page_relocation_offset) & 0xfffffffffffff000u64;
+                    match imm21 >= 0x200000u32 {
+                        true -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                        false ->
+                            match (imm21 & 0x100000u32) == 0u32 {
+                                true -> {
+                                    let delta: u64 = (imm21 as u64) * 4096u64;
+                                    let p: TargetAddrResult = checked_add_u64(instr_page, delta);
+                                    match p.status != FIV_OK {
+                                        true -> p,
+                                        false -> checked_add_u64(p.address, page_off)
+                                    }
+                                },
+                                false -> {
+                                    let neg_pages: u64 = (0x200000u32 - imm21) as u64;
+                                    let neg_delta: u64 = neg_pages * 4096u64;
+                                    match instr_page >= neg_delta {
+                                        false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                                        true -> checked_add_u64(instr_page - neg_delta, page_off)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine checked_add_u64(
+        a: u64,
+        b: u64
+    ) -> TargetAddrResult
+        reaches none
+    {
+        match a <= 18446744073709551615u64 - b {
+            true -> TargetAddrResult { status: FIV_OK, address: a + b },
+            false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
+        }
+    }
+}
+
+// Validates final image counts, section/inventory layout agreement, data
+// alignment/disjointness after text, and zero unclassified gaps.
+public machine validate_layout_and_counts(
+    expected_imports: u64,
+    expected_relocs: u64,
+    final_imports: u64,
+    final_relocs: u64,
+    text_addr: u64,
+    text_len: u64,
+    exec_text_addr: u64,
+    exec_text_len: u64,
+    data_addr: u64,
+    data_len: u64,
+    data_inv_addr: u64,
+    data_inv_len: u64,
+    exec_gap_count: u64,
+    data_gap_count: u64
+) -> u8
+    reaches none
+{
+    match final_imports != expected_imports {
+        true -> FIV_ERR_IMPORT_COUNT,
+        false ->
+            match final_relocs != expected_relocs {
+                true -> FIV_ERR_RELOC_COUNT,
+                false ->
+                    match text_addr != exec_text_addr || text_len != exec_text_len || text_addr == 0u64 || data_addr != data_inv_addr || data_len != data_inv_len {
+                        true -> FIV_ERR_LAYOUT_DRIFT,
+                        false ->
+                            match exec_gap_count != 0u64 || data_gap_count != 0u64 {
+                                true -> FIV_ERR_UNCLASSIFIED_GAP,
+                                false ->
+                                    match data_len == 0u64 {
+                                        true -> FIV_OK,
+                                        false ->
+                                            match text_addr <= 18446744073709551615u64 - text_len {
+                                                false -> FIV_ERR_OVERFLOW,
+                                                true -> {
+                                                    let text_end: u64 = text_addr + text_len;
+                                                    match data_addr < text_end || data_addr % 8u64 != 0u64 {
+                                                        true -> FIV_ERR_DATA_PLACEMENT,
+                                                        false -> FIV_OK
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Computes the exact closed-form Mach-O initialized-data length after
+// appending `referenced_import_count` 8-byte aligned import pointer slots.
+public machine macho_import_padded_data_len(
+    base_data_len: u64,
+    referenced_import_count: u64
+) -> TargetAddrResult
+    reaches none
+{
+    match referenced_import_count == 0u64 {
+        true -> TargetAddrResult { status: FIV_OK, address: base_data_len },
+        false ->
+            match base_data_len <= 18446744073709551608u64 && referenced_import_count <= 2305843009213693951u64 {
+                false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 },
+                true -> {
+                    let aligned: u64 = (base_data_len + 7u64) & 0xfffffffffffffff8u64;
+                    let slots_bytes: u64 = referenced_import_count * 8u64;
+                    match aligned <= 18446744073709551615u64 - slots_bytes {
+                        true -> TargetAddrResult { status: FIV_OK, address: aligned + slots_bytes },
+                        false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Validates a serialized native code layout descriptor header (entry address,
+// regions pointer, region count) and every `(base, length)` region row inside
+// `final_data` (mirrors `final_image_validation/native_code_layouts.rs`).
+public machine validate_native_code_layout_words(
+    final_data: @[u8],
+    text_address: u64,
+    data_address: u64,
+    desc_data_offset: u64,
+    entry_section_offset: u64,
+    region_offsets: @[u64],
+    region_lengths: @[u64]
+) -> u8
+    reaches none
+{
+    match region_offsets.length != region_lengths.length {
+        true -> FIV_ERR_REGION_COUNT,
+        false ->
+            match final_data.length >= 24u64 && desc_data_offset <= final_data.length - 24u64 && text_address <= 18446744073709551615u64 - entry_section_offset
+                    && desc_data_offset <= 18446744073709551591u64 && data_address <= 18446744073709551615u64 - (desc_data_offset + 24u64) {
+                false -> FIV_ERR_TRUNCATED,
+                true -> {
+                    let w0: u64 = read_u64_le(final_data, desc_data_offset);
+                    let w1: u64 = read_u64_le(final_data, desc_data_offset + 8u64);
+                    let w2: u64 = read_u64_le(final_data, desc_data_offset + 16u64);
+                    let exp_entry: u64 = text_address + entry_section_offset;
+                    let exp_ptr: u64 = data_address + (desc_data_offset + 24u64);
+                    match w0 != exp_entry || w1 != exp_ptr || w2 != region_offsets.length {
+                        true -> FIV_ERR_WORD_MISMATCH,
+                        false -> check_regions(final_data, text_address, desc_data_offset + 24u64, region_offsets, region_lengths, 0u64)
+                    }
+                }
+            }
+    }
+
+    machine check_regions(
+        data: @[u8],
+        text_addr: u64,
+        pos: u64,
+        offs: @[u64],
+        lens: @[u64],
+        idx: u64
+    ) -> u8
+        requires offs.length == lens.length && idx <= offs.length
+        reaches none
+        terminates by offs.length - idx
+    {
+        transition idx < offs.length {
+            false -> FIV_OK,
+            true -> {
+                let off_i: u64 = offs[idx];
+                match data.length >= 16u64 && pos <= data.length - 16u64 && pos <= 18446744073709551599u64 {
+                    false -> FIV_ERR_TRUNCATED,
+                    true ->
+                        match text_addr <= 18446744073709551615u64 - off_i {
+                            false -> FIV_ERR_OVERFLOW,
+                            true -> {
+                                let base_w: u64 = read_u64_le(data, pos);
+                                let len_w: u64 = read_u64_le(data, pos + 8u64);
+                                match base_w < text_addr || base_w - text_addr != off_i || len_w != lens[idx] {
+                                    true -> FIV_ERR_WORD_MISMATCH,
+                                    false -> check_regions(data, text_addr, pos + 16u64, offs, lens, idx + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Verifies that the placed byte-literal pool in `final_text` matches the
+// original object octets byte-for-byte.
+public machine validate_byte_literal_pool_bytes(
+    orig_text: @[u8],
+    final_text: @[u8],
+    pool_offset: u64,
+    pool_len: u64,
+    ns_text_offset: u64
+) -> bool
+    reaches none
+{
+    match pool_len <= orig_text.length && pool_offset <= orig_text.length - pool_len && ns_text_offset <= 18446744073709551615u64 - pool_offset {
+        false -> false,
+        true -> {
+            let final_off: u64 = ns_text_offset + pool_offset;
+            match pool_len <= final_text.length && final_off <= final_text.length - pool_len {
+                false -> false,
+                true -> cmp_bytes(orig_text, pool_offset, final_text, final_off, pool_len, 0u64)
+            }
+        }
+    }
+
+    machine cmp_bytes(
+        a: @[u8],
+        sa: u64,
+        b: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && sa <= a.length && sb <= b.length
+        reaches none
+        terminates by len - i
+    {
+        transition i < len && sa < a.length && sb < b.length {
+            false -> (i >= len),
+            true ->
+                match a[sa] == b[sb] {
+                    true -> cmp_bytes(a, sa + 1u64, b, sb + 1u64, len, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Verifies an exact 1:1 bijection between expected compiler function spans
+// and placed compiler executable regions.
+public machine validate_compiler_region_bijection(
+    exp_offsets: @[u64],
+    exp_sizes: @[u64],
+    exp_sym_ids: @[u32],
+    reg_offsets: @[u64],
+    reg_sizes: @[u64],
+    reg_sym_ids: @[u32]
+) -> u8
+    reaches none
+{
+    match exp_offsets.length != exp_sizes.length || exp_offsets.length != exp_sym_ids.length || reg_offsets.length != reg_sizes.length || reg_offsets.length != reg_sym_ids.length
+            || exp_offsets.length != reg_offsets.length {
+        true -> FIV_ERR_REGION_COUNT,
+        false -> check_all(exp_offsets, exp_sizes, exp_sym_ids, reg_offsets, reg_sizes, reg_sym_ids, 0u64)
+    }
+
+    machine count_hits(
+        off: u64,
+        sz: u64,
+        sym: u32,
+        r_offs: @[u64],
+        r_szs: @[u64],
+        r_syms: @[u32],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires r_offs.length == r_szs.length && r_offs.length == r_syms.length && idx <= r_offs.length && acc <= idx
+        reaches none
+        terminates by r_offs.length - idx
+    {
+        transition idx < r_offs.length {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match r_offs[idx] == off && r_szs[idx] == sz && r_syms[idx] == sym {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_hits(off, sz, sym, r_offs, r_szs, r_syms, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine check_all(
+        e_offs: @[u64],
+        e_szs: @[u64],
+        e_syms: @[u32],
+        r_offs: @[u64],
+        r_szs: @[u64],
+        r_syms: @[u32],
+        idx: u64
+    ) -> u8
+        requires e_offs.length == e_szs.length
+            && e_offs.length == e_syms.length
+            && r_offs.length == r_szs.length
+            && r_offs.length == r_syms.length
+            && idx <= e_offs.length
+        reaches none
+        terminates by e_offs.length - idx
+    {
+        transition idx < e_offs.length {
+            false -> FIV_OK,
+            true ->
+                match count_hits(e_offs[idx], e_szs[idx], e_syms[idx], r_offs, r_szs, r_syms, 0u64, 0u64) == 1u64 {
+                    true -> check_all(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, idx + 1u64),
+                    false -> FIV_ERR_REGION_MISMATCH
+                }
+        }
+    }
+}

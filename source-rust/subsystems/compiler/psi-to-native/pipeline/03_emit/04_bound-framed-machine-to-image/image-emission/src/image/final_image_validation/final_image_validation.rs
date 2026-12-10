@@ -120,12 +120,19 @@ pub(crate) fn validate_terminal_image(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
-    let compiler_regions = output
+    let mut compiler_regions = output
         .executable_regions
         .regions
         .iter()
         .filter(|region| region.origin == FinalExecutableRegionOrigin::CompilerFunction)
         .collect::<Vec<_>>();
+    compiler_regions.sort_unstable_by(|left, right| {
+        (left.section_offset, left.byte_count, left.symbol.as_str()).cmp(&(
+            right.section_offset,
+            right.byte_count,
+            right.symbol.as_str(),
+        ))
+    });
     let expected_region_count = artifact.functions.len()
         + artifact
             .private_functions
@@ -145,14 +152,12 @@ pub(crate) fn validate_terminal_image(
     }
     for function in &artifact.functions {
         let symbol = native_object::object_symbol_name(object, function.symbol);
-        let matching = compiler_regions
-            .iter()
-            .filter(|region| {
-                region.symbol == symbol
-                    && region.section_offset == function.text_offset
-                    && region.byte_count == function.byte_count
-            })
-            .count();
+        let matching = count_matching_compiler_region(
+            &compiler_regions,
+            symbol,
+            function.text_offset,
+            function.byte_count,
+        );
         if matching != 1 {
             return Err(Diagnostic::error(format!(
                 "terminal-Psi function {} must bind exactly one final executable region; found {matching}",
@@ -179,14 +184,12 @@ pub(crate) fn validate_terminal_image(
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
-        let matching = compiler_regions
-            .iter()
-            .filter(|region| {
-                region.symbol == symbol_plan.name
-                    && region.section_offset == function.text_offset
-                    && region.byte_count == function.byte_count
-            })
-            .count();
+        let matching = count_matching_compiler_region(
+            &compiler_regions,
+            &symbol_plan.name,
+            function.text_offset,
+            function.byte_count,
+        );
         if matching != 1 {
             return Err(Diagnostic::error(format!(
                 "compiler-private callback function must bind exactly one final executable region; found {matching}"
@@ -211,14 +214,7 @@ pub(crate) fn validate_terminal_image(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     )
                 })?;
-            if compiler_regions
-                .iter()
-                .filter(|region| {
-                    region.symbol == name
-                        && region.section_offset == offset
-                        && region.byte_count == helper.byte_count
-                })
-                .count()
+            if count_matching_compiler_region(&compiler_regions, name, offset, helper.byte_count)
                 != 1
             {
                 return Err(Diagnostic::error(
@@ -377,44 +373,88 @@ fn validate_byte_literal_address_targets(
     Ok(())
 }
 
-fn encoded_final_data_with_image_import_slots(
-    artifact: &ObjectArtifact,
+fn count_matching_compiler_region(
+    compiler_regions: &[&image::PlacedExecutableRegion],
+    symbol: &str,
+    section_offset: usize,
+    byte_count: usize,
+) -> usize {
+    let key = (section_offset, byte_count, symbol);
+    let start = compiler_regions.partition_point(|region| {
+        (
+            region.section_offset,
+            region.byte_count,
+            region.symbol.as_str(),
+        ) < key
+    });
+    compiler_regions[start..]
+        .iter()
+        .take_while(|region| {
+            (
+                region.section_offset,
+                region.byte_count,
+                region.symbol.as_str(),
+            ) == key
+        })
+        .count()
+}
+
+fn encoded_final_data_with_image_import_slots<'a>(
+    artifact: &'a ObjectArtifact,
     object: &native_object::ObjectPlan,
     relocations: &native_object::RelocationPlan,
-) -> Result<Vec<u8>, Diagnostic> {
-    let mut encoded = artifact.data_bytes().to_vec();
+) -> Result<std::borrow::Cow<'a, [u8]>, Diagnostic> {
+    let base_data = artifact.data_bytes();
     if artifact.target().object_format != target::ObjectFormat::MachO {
-        return Ok(encoded);
+        return Ok(std::borrow::Cow::Borrowed(base_data));
     }
 
-    let referenced_import_count = object
-        .layout
-        .symbols
+    let symbols = &object.layout.symbols;
+    let max_import_slot = symbols
         .iter()
-        .filter(|(handle, symbol)| {
-            symbol.kind == native_object::SymbolKind::Import
-                && relocations
-                    .records()
-                    .any(|(_, relocation)| relocation.symbol_handle == *handle)
-        })
-        .count();
-    for _ in 0..referenced_import_count {
-        let aligned = encoded
-            .len()
-            .checked_add(7)
-            .map(|length| length & !7)
-            .ok_or_else(|| {
-                Diagnostic::error("Mach-O import-pointer alignment overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?;
-        let end = aligned.checked_add(8).ok_or_else(|| {
-            Diagnostic::error("Mach-O import-pointer data size overflows")
+        .filter(|(_, symbol)| symbol.kind == native_object::SymbolKind::Import)
+        .map(|(handle, _)| handle.arena_index() as usize)
+        .max();
+    let Some(max_slot) = max_import_slot else {
+        return Ok(std::borrow::Cow::Borrowed(base_data));
+    };
+    let mut import_referenced = vec![false; max_slot + 1];
+    let mut referenced_import_count = 0usize;
+    for (_, relocation) in relocations.records() {
+        let handle = relocation.symbol_handle;
+        let slot = handle.arena_index() as usize;
+        if slot <= max_slot
+            && !import_referenced[slot]
+            && symbols.is_valid(handle)
+            && symbols.get(handle).kind == native_object::SymbolKind::Import
+        {
+            import_referenced[slot] = true;
+            referenced_import_count += 1;
+        }
+    }
+    if referenced_import_count == 0 {
+        return Ok(std::borrow::Cow::Borrowed(base_data));
+    }
+    let aligned = base_data
+        .len()
+        .checked_add(7)
+        .map(|length| length & !7)
+        .ok_or_else(|| {
+            Diagnostic::error("Mach-O import-pointer alignment overflows")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })?;
-        encoded.resize(end, 0);
-    }
-    Ok(encoded)
+    let extra_bytes = referenced_import_count.checked_mul(8).ok_or_else(|| {
+        Diagnostic::error("Mach-O import-pointer data size overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    })?;
+    let end = aligned.checked_add(extra_bytes).ok_or_else(|| {
+        Diagnostic::error("Mach-O import-pointer data size overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    })?;
+    let mut encoded = Vec::with_capacity(end);
+    encoded.extend_from_slice(base_data);
+    encoded.resize(end, 0);
+    Ok(std::borrow::Cow::Owned(encoded))
 }
 
 fn validate_callback_relocation_targets(
@@ -485,58 +525,59 @@ fn validate_callback_relocation_targets(
                     })?,
                     operation_identity: operation.get(),
                 };
-                let expected = match callback.encoding {
+                let (expected_buf, expected_len) = match callback.encoding {
                     machine_code::CallbackAddressEncoding::X86_64Relative32 {
                         relocation_offset,
-                    } => {
-                        vec![(
-                            relocation_offset,
-                            native_object::RelocationKind::X86_64Relative32,
-                        )]
-                    }
+                    } => (
+                        [
+                            (
+                                relocation_text_offset(relocation_offset)?,
+                                native_object::RelocationKind::X86_64Relative32,
+                            ),
+                            (0, native_object::RelocationKind::X86_64Relative32),
+                        ],
+                        1usize,
+                    ),
                     machine_code::CallbackAddressEncoding::Aarch64PageAddress {
                         page_relocation_offset,
                         page_offset_relocation_offset,
-                    } => vec![
-                        (
-                            page_relocation_offset,
-                            native_object::RelocationKind::Aarch64Page21,
-                        ),
-                        (
-                            page_offset_relocation_offset,
-                            native_object::RelocationKind::Aarch64PageOffset12,
-                        ),
-                    ],
+                    } => (
+                        [
+                            (
+                                relocation_text_offset(page_relocation_offset)?,
+                                native_object::RelocationKind::Aarch64Page21,
+                            ),
+                            (
+                                relocation_text_offset(page_offset_relocation_offset)?,
+                                native_object::RelocationKind::Aarch64PageOffset12,
+                            ),
+                        ],
+                        2usize,
+                    ),
                 };
-                let expected = expected
-                    .into_iter()
-                    .map(|(offset, kind)| {
-                        relocation_text_offset(offset).map(|offset| (offset, kind))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let private_target_relocations = relocations
-                    .records()
-                    .filter(|(_, relocation)| {
-                        relocation.symbol_handle == callback_symbol
-                            && relocation.origin == expected_origin
-                    })
-                    .map(|(_, relocation)| relocation)
-                    .collect::<Vec<_>>();
-                if private_target_relocations.len() != expected.len()
-                    || expected.iter().any(|(offset, kind)| {
-                        private_target_relocations
-                            .iter()
-                            .filter(|relocation| {
-                                relocation.origin == expected_origin
-                                    && relocation.section == native_object::SectionKind::Text
-                                    && relocation.offset == *offset
-                                    && relocation.byte_width == 4
-                                    && relocation.addend == 0
-                                    && relocation.kind == *kind
-                            })
-                            .count()
-                            != 1
-                    })
+                let expected = &expected_buf[..expected_len];
+                let mut total_private = 0usize;
+                let mut match_counts = [0usize; 2];
+                for (_, relocation) in relocations.records() {
+                    if relocation.symbol_handle != callback_symbol
+                        || relocation.origin != expected_origin
+                    {
+                        continue;
+                    }
+                    total_private += 1;
+                    if relocation.section == native_object::SectionKind::Text
+                        && relocation.byte_width == 4
+                        && relocation.addend == 0
+                    {
+                        for (index, &(offset, kind)) in expected.iter().enumerate() {
+                            if relocation.offset == offset && relocation.kind == kind {
+                                match_counts[index] += 1;
+                            }
+                        }
+                    }
+                }
+                if total_private != expected_len
+                    || match_counts[..expected_len].iter().any(|&count| count != 1)
                 {
                     return Err(Diagnostic::error(
                         "callback address relocation set does not exactly target its private function",
