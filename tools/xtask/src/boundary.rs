@@ -1501,6 +1501,20 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "compiler_math_kernel may only depend on omega and compiler_foundation",
     ),
     (
+        "source/subsystems/compiler/psi",
+        &[
+            "omega",
+            "wire",
+            "omega_arena",
+            "omega_bignum",
+            "omega_source_text",
+            "omega_record_storage",
+            "omega_diagnostics",
+            "compiler_foundation",
+        ],
+        "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
+    ),
+    (
         "source/subsystems/compiler/source-to-psi",
         &[
             "omega",
@@ -1537,6 +1551,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/math-kernel",
         "compiler_math_kernel",
+    ),
+    (
+        "source/subsystems/compiler/psi/artifact/optimization-selections",
+        "psi_optimization_selections",
     ),
     (
         "source/subsystems/compiler/source-to-psi",

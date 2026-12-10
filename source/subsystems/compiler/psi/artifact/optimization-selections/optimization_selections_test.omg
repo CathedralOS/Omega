@@ -1,0 +1,187 @@
+// Unit & wire-parity tests for `source/subsystems/compiler/psi/artifact/optimization-selections/`.
+// Ports every unit test from `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs`
+// plus cross-checks the 32-byte BLAKE3 identity digest and all 7 decode error paths.
+
+use {wire}/digest_encoder.omg as de;
+use optimization_selections.omg as osel;
+
+public data PsiOptSelTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    scratch: [u8; 32];
+}
+
+public trait PsiOptSelTests {
+    machine run(
+        bufs: @mutable PsiOptSelTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PsiOptSelTestFn = machine(bufs: @mutable PsiOptSelTestBufs) crashes? Trap terminates?;
+
+public machine with_psi_opt_sel_bufs<const Test: PsiOptSelTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PsiOptSelTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_vocabulary_and_round_trip(
+    bufs: @mutable PsiOptSelTestBufs
+)
+    satisfies PsiOptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    // Stable contiguous tags 1..=9.
+    require_true(|osel|::psi_opt_is_valid_tag(|osel|::PSI_OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|osel|::psi_opt_is_valid_tag(|osel|::PSI_OPT_LICM));
+    require_true(!|osel|::psi_opt_is_valid_tag(0u8));
+    require_true(!|osel|::psi_opt_is_valid_tag(10u8));
+
+    // Empty selection round-trip and canonical identity.
+    let empty: |osel|::PsiOptimizationSelections = |osel|::psi_opt_sel_empty();
+    require_true(|osel|::psi_opt_sel_is_empty(empty));
+    let enc_empty: |osel|::PsiOptEncodeResult = |osel|::psi_opt_sel_encode(empty);
+    require_true(enc_empty.len == 16u64);
+    let dec_empty: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@enc_empty.bytes[0u64..16u64]);
+    require_true(dec_empty.status == |osel|::PSI_OPT_DEC_OK);
+    require_true(|osel|::psi_opt_sel_eq(dec_empty.selections, empty));
+    let id_empty_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, empty);
+    let id_empty_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, dec_empty.selections);
+    require_true(digest_eq(@id_empty_a, @id_empty_b));
+
+    // Unsorted construction canonicalizes to ascending tags [1, 6].
+    let raw: [u8; 2] = [
+        |osel|::PSI_OPT_PROOF_CHECK_ELISION,
+        |osel|::PSI_OPT_CONTROL_FLOW_CLEANUP
+    ];
+    let built: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@raw[..]);
+    require_true(built.ok);
+    require_true(|osel|::psi_opt_sel_len(built.selections) == 2u64);
+    require_true(built.selections.selected[0] == |osel|::PSI_OPT_CONTROL_FLOW_CLEANUP);
+    require_true(built.selections.selected[1] == |osel|::PSI_OPT_PROOF_CHECK_ELISION);
+    require_true(|osel|::psi_opt_sel_contains(built.selections, |osel|::PSI_OPT_CONTROL_FLOW_CLEANUP));
+    require_true(!|osel|::psi_opt_sel_contains(built.selections, |osel|::PSI_OPT_GVN));
+
+    let enc_pair: |osel|::PsiOptEncodeResult = |osel|::psi_opt_sel_encode(built.selections);
+    require_true(enc_pair.len == 18u64);
+    let dec_pair: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@enc_pair.bytes[0u64..18u64]);
+    require_true(dec_pair.status == |osel|::PSI_OPT_DEC_OK);
+    require_true(|osel|::psi_opt_sel_eq(dec_pair.selections, built.selections));
+    let id_pair_a: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, built.selections);
+    let id_pair_b: [u8; 32] = |osel|::psi_opt_sel_identity(@mutable bufs.enc, dec_pair.selections);
+    require_true(digest_eq(@id_pair_a, @id_pair_b));
+    require_true(!digest_eq(@id_empty_a, @id_pair_a));
+}
+
+public machine test_refusals_and_error_cases(
+    bufs: @mutable PsiOptSelTestBufs
+)
+    satisfies PsiOptSelTests::run
+    crashes? Trap
+    terminates?
+{
+    // Duplicate refusal reports lowest duplicate tag.
+    let dup_in: [u8; 2] = [
+        |osel|::PSI_OPT_COPY_PROPAGATION,
+        |osel|::PSI_OPT_COPY_PROPAGATION
+    ];
+    let dup_res: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@dup_in[..]);
+    require_true(!dup_res.ok && dup_res.duplicate_tag == |osel|::PSI_OPT_COPY_PROPAGATION);
+
+    // Non-canonical order (descending tags [3, 1]).
+    let pair_in: [u8; 2] = [
+        |osel|::PSI_OPT_CONTROL_FLOW_CLEANUP,
+        |osel|::PSI_OPT_COPY_PROPAGATION
+    ];
+    let pair_ok: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@pair_in[..]);
+    require_true(pair_ok.ok);
+    mutable wire: |osel|::PsiOptEncodeResult = |osel|::psi_opt_sel_encode(pair_ok.selections);
+    let tmp: u8 = wire.bytes[16];
+    wire.bytes[16] = wire.bytes[17];
+    wire.bytes[17] = tmp;
+    let dec_rev: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@wire.bytes[0u64..18u64]);
+    require_true(dec_rev.status == |osel|::PSI_OPT_DEC_NON_CANONICAL_ORDER);
+
+    // Duplicate tag in wire bytes ([3, 3]).
+    wire.bytes[17] = |osel|::PSI_OPT_COPY_PROPAGATION;
+    let dec_dup: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@wire.bytes[0u64..18u64]);
+    require_true(dec_dup.status == |osel|::PSI_OPT_DEC_DUPLICATE && dec_dup.detail_u8 == |osel|::PSI_OPT_COPY_PROPAGATION);
+
+    // Unknown tag (255).
+    mutable empty_wire: |osel|::PsiOptEncodeResult = |osel|::psi_opt_sel_encode(|osel|::psi_opt_sel_empty());
+    empty_wire.bytes[12] = 1u8;
+    empty_wire.bytes[16] = 255u8;
+    let dec_unk: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..17u64]);
+    require_true(dec_unk.status == |osel|::PSI_OPT_DEC_UNKNOWN_TAG && dec_unk.detail_u8 == 255u8);
+
+    // Trailing bytes (count=0, len=17).
+    empty_wire.bytes[12] = 0u8;
+    empty_wire.bytes[16] = 0u8;
+    let dec_trail: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..17u64]);
+    require_true(dec_trail.status == |osel|::PSI_OPT_DEC_TRAILING_BYTES);
+
+    // Truncated header (len=15).
+    let dec_trunc: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..15u64]);
+    require_true(dec_trunc.status == |osel|::PSI_OPT_DEC_TRUNCATED);
+
+    // Unsupported version (2).
+    empty_wire.bytes[8] = 2u8;
+    let dec_ver: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..16u64]);
+    require_true(dec_ver.status == |osel|::PSI_OPT_DEC_UNSUPPORTED_VERSION && dec_ver.detail_u32 == 2u32);
+
+    // Wrong magic.
+    empty_wire.bytes[0] = 0u8;
+    let dec_mag: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@empty_wire.bytes[0u64..16u64]);
+    require_true(dec_mag.status == |osel|::PSI_OPT_DEC_WRONG_MAGIC);
+
+    bufs.scratch[0] = 0u8;
+}
