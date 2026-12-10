@@ -198,7 +198,6 @@ impl ResolveAndTypeRequest {
             purpose: self.purpose,
         };
         let should_store_core = retain_frontend
-            && self.purpose == source_provenance::DependencyScope::Product
             && !matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
             && core_store::has_toolchain_sources(&self.sources);
         let core_key = should_store_core
