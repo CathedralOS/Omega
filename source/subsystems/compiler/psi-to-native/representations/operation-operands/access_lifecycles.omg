@@ -1,0 +1,167 @@
+// Exact value operands of compiler-owned placement lifecycle operations (`Relocate`, `Initialize`, `MoveOut`, `View`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/access_lifecycles.rs` 1:1.
+
+use structural_stores.omg as ss;
+
+// TerminalAccessLifecycleOperation kinds.
+public const LIFECYCLE_RELOCATE: u8 = 0u8;
+public const LIFECYCLE_INITIALIZE: u8 = 1u8;
+public const LIFECYCLE_MOVE_OUT: u8 = 2u8;
+public const LIFECYCLE_VIEW: u8 = 3u8;
+
+public data StructuralArgRef [copy] {
+    place: u64;
+    access: u8;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data AccessLifecycleOperands [copy] {
+    operation: u8;
+    arg_count: u8;
+    arg0: StructuralArgRef;
+    arg1: StructuralArgRef;
+    arg2: StructuralArgRef;
+    arg3: StructuralArgRef;
+}
+
+public data LifecycleParseResult [copy] {
+    ok: bool;
+    operands: AccessLifecycleOperands;
+}
+
+public machine empty_arg_ref(
+) -> StructuralArgRef {
+    StructuralArgRef {
+        place: 0u64,
+        access: |ss|::STRUCT_ACCESS_OWNED,
+        path_start: 0u64,
+        path_len: 0u64
+    }
+}
+
+machine empty_operands(
+) -> AccessLifecycleOperands {
+    let e: StructuralArgRef = empty_arg_ref();
+    AccessLifecycleOperands {
+        operation: LIFECYCLE_RELOCATE,
+        arg_count: 0u8,
+        arg0: e,
+        arg1: e,
+        arg2: e,
+        arg3: e
+    }
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool {
+    access == |ss|::STRUCT_ACCESS_SHARED_BORROW || access == |ss|::STRUCT_ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `AccessLifecycleOperands::from_arguments`.
+public machine access_lifecycle_from_arguments(
+    operation: u8,
+    arguments: @[StructuralArgRef]
+) -> LifecycleParseResult
+    terminates?
+{
+    let e: StructuralArgRef = empty_arg_ref();
+    match operation {
+        0u8 ->
+            match arguments.length == 4u64 {
+                true ->
+                    match arguments[0u64].access == |ss|::STRUCT_ACCESS_OWNED && arguments[1u64].access == |ss|::STRUCT_ACCESS_OWNED && arguments[2u64].access == |ss|::STRUCT_ACCESS_SHARED_BORROW
+                            && arguments[3u64].access == |ss|::STRUCT_ACCESS_SHARED_BORROW {
+                        true ->
+                            LifecycleParseResult {
+                                ok: true,
+                                operands: AccessLifecycleOperands {
+                                    operation: LIFECYCLE_RELOCATE,
+                                    arg_count: 4u8,
+                                    arg0: arguments[0u64],
+                                    arg1: arguments[1u64],
+                                    arg2: arguments[2u64],
+                                    arg3: arguments[3u64]
+                                }
+                            },
+                        _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+                    },
+                _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+            },
+        1u8 ->
+            match arguments.length == 3u64 {
+                true ->
+                    match arguments[0u64].access == |ss|::STRUCT_ACCESS_OWNED && arguments[1u64].access == |ss|::STRUCT_ACCESS_OWNED && arguments[2u64].access == |ss|::STRUCT_ACCESS_SHARED_BORROW {
+                        true ->
+                            LifecycleParseResult {
+                                ok: true,
+                                operands: AccessLifecycleOperands {
+                                    operation: LIFECYCLE_INITIALIZE,
+                                    arg_count: 3u8,
+                                    arg0: arguments[0u64],
+                                    arg1: arguments[1u64],
+                                    arg2: arguments[2u64],
+                                    arg3: e
+                                }
+                            },
+                        _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+                    },
+                _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+            },
+        2u8 ->
+            match arguments.length == 2u64 {
+                true ->
+                    match arguments[0u64].access == |ss|::STRUCT_ACCESS_OWNED && arguments[1u64].access == |ss|::STRUCT_ACCESS_SHARED_BORROW {
+                        true ->
+                            LifecycleParseResult {
+                                ok: true,
+                                operands: AccessLifecycleOperands {
+                                    operation: LIFECYCLE_MOVE_OUT,
+                                    arg_count: 2u8,
+                                    arg0: arguments[0u64],
+                                    arg1: arguments[1u64],
+                                    arg2: e,
+                                    arg3: e
+                                }
+                            },
+                        _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+                    },
+                _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+            },
+        3u8 ->
+            match arguments.length == 2u64 {
+                true ->
+                    match is_reading_borrow(arguments[0u64].access) && arguments[1u64].access == |ss|::STRUCT_ACCESS_SHARED_BORROW {
+                        true ->
+                            LifecycleParseResult {
+                                ok: true,
+                                operands: AccessLifecycleOperands {
+                                    operation: LIFECYCLE_VIEW,
+                                    arg_count: 2u8,
+                                    arg0: arguments[0u64],
+                                    arg1: arguments[1u64],
+                                    arg2: e,
+                                    arg3: e
+                                }
+                            },
+                        _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+                    },
+                _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+            },
+        _ -> LifecycleParseResult { ok: false, operands: empty_operands() }
+    }
+}
+
+public machine access_lifecycle_arg_at(
+    ops: AccessLifecycleOperands,
+    index: u8
+) -> StructuralArgRef {
+    match index {
+        0u8 -> ops.arg0,
+        1u8 -> ops.arg1,
+        2u8 -> ops.arg2,
+        3u8 -> ops.arg3,
+        _ -> empty_arg_ref()
+    }
+}

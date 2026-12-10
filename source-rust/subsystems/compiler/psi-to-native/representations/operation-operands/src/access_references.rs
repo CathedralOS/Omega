@@ -40,26 +40,29 @@ impl AccessReferenceBacking {
         source: &terminal_psi::StructuralArgument,
         types: &[terminal_psi::StructuralTypeDeclaration],
     ) -> Option<terminal_psi::StructuralArgument> {
-        let mut address = source.clone();
-        let extent = match self {
-            Self::OrdinaryRam(_) => None,
-            Self::Resident(backing) => Some((backing.owner, backing.roles.base)),
-            Self::BorrowedExtent(_) => return None,
-        };
-        if let Some((owner, base)) = extent {
-            let declaration = terminal_psi::find_structural_type(types, owner)?;
-            let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
-                return None;
-            };
-            let field = fields.iter().find(|field| field.id == base)?;
-            address
-                .path
-                .push(terminal_psi::StructuralPathSegment::Field(field.identity));
+        match self {
+            Self::OrdinaryRam(_) => Some(source.clone()),
+            Self::Resident(backing) => {
+                let declaration = terminal_psi::find_structural_type(types, backing.owner)?;
+                let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+                    return None;
+                };
+                let field = fields.iter().find(|field| field.id == backing.roles.base)?;
+                let mut path = Vec::with_capacity(source.path.len() + 1);
+                path.extend_from_slice(&source.path);
+                path.push(terminal_psi::StructuralPathSegment::Field(field.identity));
+                Some(terminal_psi::StructuralArgument {
+                    place: source.place,
+                    access: source.access,
+                    path,
+                })
+            }
+            Self::BorrowedExtent(_) => None,
         }
-        Some(address)
     }
 
-    pub fn source_type(&self) -> StructuralTypeId {
+    #[inline]
+    pub const fn source_type(&self) -> StructuralTypeId {
         match self {
             Self::OrdinaryRam(backing) => backing.schema,
             Self::Resident(backing) => backing.owner,
@@ -67,7 +70,8 @@ impl AccessReferenceBacking {
         }
     }
 
-    pub fn schema(&self) -> StructuralTypeId {
+    #[inline]
+    pub const fn schema(&self) -> StructuralTypeId {
         match self {
             Self::OrdinaryRam(backing) => backing.schema,
             Self::Resident(backing) => backing.schema,
@@ -75,7 +79,8 @@ impl AccessReferenceBacking {
         }
     }
 
-    pub fn carrier(&self) -> StructuralTypeId {
+    #[inline]
+    pub const fn carrier(&self) -> StructuralTypeId {
         match self {
             Self::OrdinaryRam(backing) => backing.carrier,
             Self::Resident(backing) => backing.carrier,
@@ -83,7 +88,8 @@ impl AccessReferenceBacking {
         }
     }
 
-    pub fn resident_source(&self) -> Option<ResidentReferenceSource> {
+    #[inline]
+    pub const fn resident_source(&self) -> Option<ResidentReferenceSource> {
         match self {
             Self::OrdinaryRam(_) | Self::BorrowedExtent(_) => None,
             Self::Resident(backing) => Some(backing.roles),

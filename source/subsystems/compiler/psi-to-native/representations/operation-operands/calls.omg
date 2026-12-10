@@ -1,0 +1,128 @@
+// Call target operands and canonical wire encoding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-operands/src/calls.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+
+// Canonical wire tags matching `AbstractCallTarget::visit_canonical_bytes`.
+public const CALL_TARGET_MACHINE: u8 = 0u8;
+public const CALL_TARGET_CALLABLE: u8 = 2u8;
+
+public data AbstractCallTarget [copy] {
+    kind: u8;
+    machine_id: u64;
+    callee: u64;
+    contract: u64;
+}
+
+public data OptScalarTypeDesc [copy] {
+    some: bool;
+    value: |sc|::ScalarTypeDesc;
+}
+
+public data CanonicalBytesResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine call_target_machine(
+    machine_id: u64
+) -> AbstractCallTarget {
+    AbstractCallTarget {
+        kind: CALL_TARGET_MACHINE,
+        machine_id: machine_id,
+        callee: 0u64,
+        contract: 0u64
+    }
+}
+
+public machine call_target_callable(
+    callee: u64,
+    contract: u64
+) -> AbstractCallTarget {
+    AbstractCallTarget {
+        kind: CALL_TARGET_CALLABLE,
+        machine_id: 0u64,
+        callee: callee,
+        contract: contract
+    }
+}
+
+public machine call_target_machine_id(
+    target: AbstractCallTarget
+) -> |cb|::OptU64 {
+    match target.kind == CALL_TARGET_MACHINE {
+        true -> |cb|::OptU64 { some: true, value: target.machine_id },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine call_target_selector(
+    target: AbstractCallTarget
+) -> |cb|::OptU64 {
+    match target.kind == CALL_TARGET_CALLABLE {
+        true -> |cb|::OptU64 { some: true, value: target.callee },
+        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+    }
+}
+
+public machine call_target_operand_type(
+    target: AbstractCallTarget
+) -> OptScalarTypeDesc {
+    match target.kind == CALL_TARGET_CALLABLE {
+        true ->
+            OptScalarTypeDesc {
+                some: true,
+                value: |sc|::ScalarTypeDesc {
+                    kind: |sc|::SCALAR_TYPE_CALLABLE,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    int_bits: 0u16,
+                    float_format: 0u8,
+                    callable_contract_id: target.contract
+                }
+            },
+        _ ->
+            OptScalarTypeDesc {
+                some: false,
+                value: |sc|::ScalarTypeDesc {
+                    kind: |sc|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    int_bits: 0u16,
+                    float_format: 0u8,
+                    callable_contract_id: 0u64
+                }
+            }
+    }
+}
+
+public machine call_target_canonical_bytes(
+    target: AbstractCallTarget,
+    out: @mutable [u8]
+) -> CanonicalBytesResult
+    terminates?
+{
+    match target.kind {
+        0u8 ->
+            match out.length < 9u64 {
+                true -> CanonicalBytesResult { ok: false, len: 0u64 },
+                _ -> {
+                    out[0u64] = CALL_TARGET_MACHINE;
+                    let w: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.machine_id);
+                    CanonicalBytesResult { ok: w.ok, len: 9u64 }
+                }
+            },
+        2u8 ->
+            match out.length < 17u64 {
+                true -> CanonicalBytesResult { ok: false, len: 0u64 },
+                _ -> {
+                    out[0u64] = CALL_TARGET_CALLABLE;
+                    let w1: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.callee);
+                    let w2: |cb|::WriteResult = |cb|::write_u64(out, 9u64, target.contract);
+                    CanonicalBytesResult { ok: w1.ok && w2.ok, len: 17u64 }
+                }
+            },
+        _ -> CanonicalBytesResult { ok: false, len: 0u64 }
+    }
+}

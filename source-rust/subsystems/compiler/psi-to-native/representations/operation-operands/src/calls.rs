@@ -49,6 +49,7 @@ pub enum AbstractCallTarget {
 }
 
 impl AbstractCallTarget {
+    #[inline]
     pub const fn machine(self) -> Option<MachineId> {
         match self {
             Self::Machine(machine) => Some(machine),
@@ -56,6 +57,7 @@ impl AbstractCallTarget {
         }
     }
 
+    #[inline]
     pub const fn selector(self) -> Option<ValueId> {
         match self {
             Self::Machine(_) => None,
@@ -63,7 +65,8 @@ impl AbstractCallTarget {
         }
     }
 
-    pub fn operand_type(self) -> Option<ScalarType> {
+    #[inline]
+    pub const fn operand_type(self) -> Option<ScalarType> {
         match self {
             Self::Machine(_) => None,
             Self::Callable { contract, .. } => Some(ScalarType::Callable(contract)),
@@ -71,12 +74,25 @@ impl AbstractCallTarget {
     }
 
     pub fn canonical_bytes(self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(17);
-        self.visit_canonical_bytes(|part| bytes.extend_from_slice(part));
-        bytes
+        match self {
+            Self::Machine(machine) => {
+                let mut bytes = [0u8; 9];
+                bytes[0] = 0;
+                bytes[1..9].copy_from_slice(&machine.get().to_le_bytes());
+                bytes.to_vec()
+            }
+            Self::Callable { callee, contract } => {
+                let mut bytes = [0u8; 17];
+                bytes[0] = 2;
+                bytes[1..9].copy_from_slice(&callee.get().to_le_bytes());
+                bytes[9..17].copy_from_slice(&contract.get().to_le_bytes());
+                bytes.to_vec()
+            }
+        }
     }
 
     /// Share the target's tagged identity without allocating at each hash pass.
+    #[inline]
     pub fn visit_canonical_bytes(self, mut emit: impl FnMut(&[u8])) {
         match self {
             Self::Machine(machine) => {
