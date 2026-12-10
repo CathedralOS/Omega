@@ -353,7 +353,35 @@ impl PartialEq for OwnedTextInterner {
             return true;
         }
         let length = self.len();
-        length == other.len() && (0..length).all(|slot| self.text(slot) == other.text(slot))
+        if length != other.len() {
+            return false;
+        }
+        let mut start = 0usize;
+        for (left, right) in self.prefixes.iter().zip(&other.prefixes) {
+            if left.start == start
+                && right.start == start
+                && left.end == right.end
+                && Arc::ptr_eq(&left.storage, &right.storage)
+            {
+                start = left.end;
+            } else {
+                break;
+            }
+        }
+        if start == self.prefix_len
+            && let Some(right) = other.prefixes.get(self.prefixes.len())
+            && right.start == start
+            && Arc::ptr_eq(&self.local, &right.storage)
+        {
+            start = right.end.min(length);
+        } else if start == other.prefix_len
+            && let Some(left) = self.prefixes.get(other.prefixes.len())
+            && left.start == start
+            && Arc::ptr_eq(&other.local, &left.storage)
+        {
+            start = left.end.min(length);
+        }
+        (start..length).all(|slot| self.text(slot) == other.text(slot))
     }
 }
 
@@ -365,18 +393,12 @@ impl std::fmt::Debug for OwnedTextInterner {
     }
 }
 
-fn write_texts(
+fn write_text_entry(
     output: &mut record_storage::RecordWriter,
-    texts: &[&str],
+    text: &str,
 ) -> Result<(), record_storage::RecordError> {
-    output.record(|output| {
-        output.sequence(texts.len())?;
-        for text in texts {
-            output.sequence(text.len())?;
-            output.extend(text.as_bytes())?;
-        }
-        Ok(())
-    })
+    output.sequence(text.len())?;
+    output.extend(text.as_bytes())
 }
 
 impl OwnedTextInterner {
@@ -407,21 +429,27 @@ impl OwnedTextInterner {
         output: &mut record_storage::RecordWriter,
         numbers: &[u32],
     ) -> Result<(), record_storage::RecordError> {
-        let texts = self.texts_in_order();
-        if numbers.len() != texts.len() {
+        let length = self.len();
+        if numbers.len() != length {
             return Err(output.error("a renumbering of another set of texts"));
         }
-        let mut placed: Vec<Option<&str>> = vec![None; texts.len()];
-        for (slot, text) in texts.into_iter().enumerate() {
-            let Some(place) = placed.get_mut(numbers[slot] as usize) else {
+        let mut placed: Vec<Option<&str>> = vec![None; length];
+        for (slot, &target) in numbers.iter().enumerate() {
+            let text = self.text(slot).expect("a minted slot publishes its text");
+            let Some(place) = placed.get_mut(target as usize) else {
                 return Err(output.error("a renumbering past its texts"));
             };
             if place.replace(text).is_some() {
                 return Err(output.error("a renumbering gives two texts one number"));
             }
         }
-        let placed: Vec<&str> = placed.into_iter().map(Option::unwrap_or_default).collect();
-        write_texts(output, &placed)
+        output.record(|output| {
+            output.sequence(length)?;
+            for text in &placed {
+                write_text_entry(output, text.unwrap_or_default())?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -430,7 +458,15 @@ impl record_storage::Record for OwnedTextInterner {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        write_texts(output, &self.texts_in_order())
+        let length = self.len();
+        output.record(|output| {
+            output.sequence(length)?;
+            for slot in 0..length {
+                let text = self.text(slot).expect("a minted slot publishes its text");
+                write_text_entry(output, text)?;
+            }
+            Ok(())
+        })
     }
 
     fn read<Context>(

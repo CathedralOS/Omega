@@ -594,3 +594,55 @@ fn parallel_text_interning_in_a_fork_keeps_one_private_number_per_key() {
     assert_eq!(parent.len(), 2);
     assert_eq!(parent.slot("new-0"), None);
 }
+
+#[test]
+fn copy_span_pair_and_renumbered_text_encoding_preserve_exact_values() {
+    let mut set = PagedArenaSet::<u32>::new();
+    let first = set.insert_many([10, 20]);
+    set.begin_page(4);
+    let second = set.insert_many([30, 40, 50]);
+    set.begin_page(9);
+    let combined = set.copy_span_pair(first, second);
+    assert_eq!(combined.start().generation(), 9);
+    assert_eq!(set.span_or_empty(combined), &[10, 20, 30, 40, 50]);
+    let taken = set.take_pages_from(4, 1);
+    assert_eq!(taken.span_or_empty(second), &[30, 40, 50]);
+    assert_eq!(taken.span_or_empty(combined), &[10, 20, 30, 40, 50]);
+
+    let parent = OwnedTextInterner::default();
+    parent.intern("charlie");
+    parent.intern("alpha");
+    let fork_a = parent.clone();
+    let fork_b = parent.clone();
+    assert_eq!(parent, fork_a);
+    assert_eq!(fork_a, fork_b);
+    parent.intern("beta");
+    fork_a.intern("beta");
+    fork_b.intern("delta");
+    assert_eq!(parent, fork_a);
+    assert_ne!(fork_a, fork_b);
+
+    let numbers = parent.sorted_numbering();
+    assert_eq!(numbers, vec![2, 0, 1]);
+    let limits = record_storage::RecordLimits::default();
+    let mut writer = record_storage::RecordWriter::new(limits);
+    parent.write_renumbered(&mut writer, &numbers).unwrap();
+    let bytes = writer.finish();
+    let decoded: OwnedTextInterner = record_storage::decode(&bytes, limits).unwrap();
+    assert_eq!(decoded.texts_in_order(), vec!["alpha", "beta", "charlie"]);
+
+    let mut bad_writer = record_storage::RecordWriter::new(limits);
+    assert!(parent.write_renumbered(&mut bad_writer, &[0, 1]).is_err());
+    let mut oob_writer = record_storage::RecordWriter::new(limits);
+    assert!(
+        parent
+            .write_renumbered(&mut oob_writer, &[0, 1, 9])
+            .is_err()
+    );
+    let mut dup_writer = record_storage::RecordWriter::new(limits);
+    assert!(
+        parent
+            .write_renumbered(&mut dup_writer, &[0, 1, 1])
+            .is_err()
+    );
+}
