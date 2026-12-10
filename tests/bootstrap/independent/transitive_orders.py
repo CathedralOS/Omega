@@ -2737,6 +2737,79 @@ machine main() -> u8 terminates? { bad(".5", 0) }
     )
 
 
+def impure_guard_call_bounds_cases():
+    pos_src = rb"""
+machine is_plain(src: @[u8], idx: u64) -> bool
+requires idx < src.length terminates? { src[idx] != 120 }
+
+machine take_end(src: @[u8], start: u64, end: u64) -> u8
+requires start <= end, end <= src.length terminates? {
+    transition end - start == 3 { true -> 42, _ -> 1 }
+}
+
+machine scan_exp(src: @[u8], start: u64, idx: u64) -> u8
+requires start <= idx, idx < src.length terminates? {
+    let c: u8 = src[idx];
+    transition {
+        (c == 101 || c == 69) && is_plain(src, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> take_end(src, start, idx + 2),
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    scan_exp("1e+5", 0, 1)
+}
+"""
+    neg_vol_call = rb"""
+data Box { count: u64; }
+machine clear_box(b: @mutable Box) -> bool terminates? { b.count = 0; true }
+machine need_pos(n: u64) -> u8 requires n >= 1 terminates? { 42 }
+
+machine bad(b: @mutable Box) -> u8 terminates? {
+    transition {
+        b.count > 0 && clear_box(b) -> need_pos(b.count),
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable bx: Box;
+    bx.count = 1;
+    bad(@mutable bx)
+}
+"""
+    neg_vol_slice = rb"""
+data Box { idx: u64; }
+machine bump(b: @mutable Box) -> bool terminates? { b.idx = 99; true }
+machine need_idx(src: @[u8], i: u64) -> u8 requires i < src.length terminates? { src[i] }
+
+machine bad(src: @[u8], b: @mutable Box) -> u8 terminates? {
+    transition {
+        b.idx < src.length && bump(b) -> need_idx(src, b.idx),
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable bx: Box;
+    bx.idx = 0;
+    bad("ab", @mutable bx)
+}
+"""
+    return (
+        [
+            ("impure-guard-transition-call-bounds",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("impure-guard-volatile-call-bound-refused",
+             encode([("app", 0)], [], [(0, neg_vol_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("impure-guard-volatile-slice-call-refused",
+             encode([("app", 0)], [], [(0, neg_vol_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2821,4 +2894,7 @@ if __name__ == "__main__":
     sc_pos, sc_neg = short_circuit_impure_left_cases()
     programs.extend(sc_pos)
     refusals.extend(sc_neg)
+    ig_pos, ig_neg = impure_guard_call_bounds_cases()
+    programs.extend(ig_pos)
+    refusals.extend(ig_neg)
     run_cases(__doc__, programs, refusals)

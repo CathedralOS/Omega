@@ -173,7 +173,7 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, left: i32, right
         }
     }
     machine guarded(a: i32, b: i32) {
-        return (guard >= 0) && (self.pure_value(guard) == 1) &&
+        return (guard >= 0) &&
             (self.guard_implies(OmegaGuardGoal::PlaceOrder(
                 self.place_roots[a], self.place_offsets[a], self.place_fields[a],
                 self.place_roots[b], self.place_offsets[b], self.place_fields[b],
