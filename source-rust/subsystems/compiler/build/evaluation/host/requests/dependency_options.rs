@@ -1,7 +1,6 @@
 //! Issue and resolve this activation’s options for each dependency registration.
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::{StructuralTypeId, dependency_reach::DependencyReach};
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 use terminal_psi::{TerminalIdentityIndex, TerminalModule};
@@ -15,7 +14,11 @@ const SET_BASE: u64 = 1 << 61;
 #[derive(Default)]
 pub(crate) struct ReflectedServices {
     issued: Mutex<
-        BTreeMap<TerminalIdentityIndex, (TerminalStructuralValue, Option<EvaluationStorageLease>)>,
+        Vec<(
+            TerminalIdentityIndex,
+            TerminalStructuralValue,
+            Option<EvaluationStorageLease>,
+        )>,
     >,
     /// Product declarations named by a Build that was not supplied their file.
     deferred: Mutex<
@@ -89,16 +92,17 @@ impl ReflectedServices {
         ty: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
+        let refuse = TerminalEffectRejection::new;
         let mut issued = self
             .issued
             .lock()
-            .map_err(|_| TerminalEffectRejection::new("Build service reflection lock poisoned"))?;
+            .map_err(|_| refuse("Build service reflection lock poisoned"))?;
         let marker = TerminalStructuralValue::minted(
             SERVICE_BASE + u64::from(application.0),
             ty,
             Vec::new(),
         );
-        if let std::collections::btree_map::Entry::Vacant(entry) = issued.entry(application) {
+        if let Err(pos) = issued.binary_search_by_key(&application, |(id, ..)| *id) {
             let lease = account
                 .map(|account| account.reserve_site(0, 1, 0))
                 .transpose()
@@ -107,17 +111,21 @@ impl ReflectedServices {
                         "Build service reflection storage: {error:?}"
                     ))
                 })?;
-            entry.insert((marker.clone(), lease));
+            issued
+                .try_reserve(1)
+                .map_err(|_| refuse("cannot retain Build service reflection"))?;
+            issued.insert(pos, (application, marker.clone(), lease));
         }
         Ok(marker)
     }
 }
 struct Service {
+    identity_index: TerminalIdentityIndex,
     identity: String,
-    parents: Vec<TerminalIdentityIndex>,
+    parents: Vec<usize>,
 }
 enum EdgeOption {
-    Service(TerminalIdentityIndex),
+    Service(usize),
     DeferredService(String),
     Program(String),
     DirectoryRemap { from: String, to: String },
@@ -141,43 +149,81 @@ pub(super) struct RegistrationOptions {
 #[derive(Default)]
 pub(super) struct IssuedDependencyOptions {
     pub(super) reflections: Arc<ReflectedServices>,
-    services: BTreeMap<TerminalIdentityIndex, Service>,
+    services: Vec<Service>,
     sets: Mutex<Vec<IssuedSet>>,
 }
 
 impl IssuedDependencyOptions {
     pub fn from_module(module: &TerminalModule, reflects: bool) -> Result<Self, String> {
         let mut sets = Self::default();
-        if reflects {
-            let applications: BTreeMap<_, _> = module
+        if reflects && !module.interfaces.services.is_empty() {
+            let mut applications: Vec<_> = module
                 .interfaces
                 .services
                 .iter()
                 .map(|row| (row.id, row.identity))
                 .collect();
+            applications.sort_by_key(|(id, _)| *id);
+            // Match BTreeMap::from_iter last-wins semantics on duplicate service IDs.
+            let mut write = 0;
+            for read in 0..applications.len() {
+                if write > 0 && applications[write - 1].0 == applications[read].0 {
+                    applications[write - 1] = applications[read];
+                } else {
+                    applications[write] = applications[read];
+                    write += 1;
+                }
+            }
+            applications.truncate(write);
+
+            let mut entries: Vec<(TerminalIdentityIndex, String, Vec<TerminalIdentityIndex>)> =
+                Vec::with_capacity(module.interfaces.services.len());
             for row in &module.interfaces.services {
                 let name = module
                     .identities
                     .text(row.identity)
                     .ok_or("reflected service has no application identity")?;
-                let parents = row
-                    .parents
-                    .iter()
-                    .map(|id| {
-                        applications
-                            .get(id)
-                            .copied()
-                            .ok_or("reflected service has an unknown parent")
-                    })
-                    .collect::<Result<_, _>>()?;
-                sets.services.insert(
-                    row.identity,
-                    Service {
-                        identity: name.to_owned(),
-                        parents,
-                    },
-                );
+                let mut parent_identities = Vec::with_capacity(row.parents.len());
+                for id in &row.parents {
+                    let pos = applications
+                        .binary_search_by_key(id, |(app_id, _)| *app_id)
+                        .map_err(|_| "reflected service has an unknown parent")?;
+                    parent_identities.push(applications[pos].1);
+                }
+                entries.push((row.identity, name.to_owned(), parent_identities));
             }
+            entries.sort_by_key(|(identity_index, ..)| *identity_index);
+            // Match BTreeMap::insert last-wins semantics on duplicate identity indices.
+            let mut deduped: Vec<(TerminalIdentityIndex, String, Vec<TerminalIdentityIndex>)> =
+                Vec::with_capacity(entries.len());
+            for entry in entries {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == entry.0
+                {
+                    *last = entry;
+                } else {
+                    deduped.push(entry);
+                }
+            }
+
+            let sorted_ids: Vec<TerminalIdentityIndex> =
+                deduped.iter().map(|(id, ..)| *id).collect();
+            let mut services = Vec::with_capacity(deduped.len());
+            for (identity_index, identity, parent_identities) in deduped {
+                let mut parents = Vec::with_capacity(parent_identities.len());
+                for parent_identity in parent_identities {
+                    let slot = sorted_ids
+                        .binary_search(&parent_identity)
+                        .map_err(|_| "reflected service has an unknown parent")?;
+                    parents.push(slot);
+                }
+                services.push(Service {
+                    identity_index,
+                    identity,
+                    parents,
+                });
+            }
+            sets.services = services;
         }
         Ok(sets)
     }
@@ -199,19 +245,26 @@ impl IssuedDependencyOptions {
             .and_then(|offset| u32::try_from(offset).ok())
             .map(TerminalIdentityIndex)
             .ok_or_else(|| refuse("max_reach requires a service reference this Build issued"))?;
-        let issued = self
-            .reflections
-            .issued
-            .lock()
-            .map_err(|_| refuse("Build service reflection lock poisoned"))?
-            .get(&service)
-            .is_some_and(|(issued, _)| issued == marker);
-        if !issued || !self.services.contains_key(&service) {
+        let issued = {
+            let rows = self
+                .reflections
+                .issued
+                .lock()
+                .map_err(|_| refuse("Build service reflection lock poisoned"))?;
+            rows.binary_search_by_key(&service, |(id, ..)| *id)
+                .ok()
+                .is_some_and(|pos| &rows[pos].1 == marker)
+        };
+        let slot = self
+            .services
+            .binary_search_by_key(&service, |row| row.identity_index)
+            .ok();
+        let Some(slot) = slot.filter(|_| issued) else {
             return Err(refuse(
                 "reflected boundary service is absent from this Build",
             ));
-        }
-        self.issue(Some(prior), EdgeOption::Service(service), ty, account)
+        };
+        self.issue(Some(prior), EdgeOption::Service(slot), ty, account)
     }
 
     pub fn inherit_network(
@@ -316,17 +369,24 @@ impl IssuedDependencyOptions {
             .lock()
             .map_err(|_| refuse("Build dependency options lock poisoned"))?;
         let mut node = Self::issued(&sets, marker);
-        let mut applications = BTreeSet::new();
-        let mut deferred = BTreeSet::new();
+        let mut visited = Vec::new();
+        let mut work = Vec::new();
+        let mut reach_services = Vec::new();
         let mut options = RegistrationOptions::default();
         while let Some(index) = node {
             let row = &sets[index];
             match &row.option {
-                EdgeOption::Service(service) => {
-                    applications.insert(*service);
+                EdgeOption::Service(slot) => {
+                    if visited.is_empty() {
+                        visited.resize(self.services.len(), false);
+                    }
+                    if !visited[*slot] {
+                        visited[*slot] = true;
+                        work.push(*slot);
+                    }
                 }
                 EdgeOption::DeferredService(path) => {
-                    deferred.insert(
+                    reach_services.push(
                         semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
                             path,
                         ),
@@ -358,20 +418,17 @@ impl IssuedDependencyOptions {
         }
         options.programs.reverse();
         options.directory_remaps.reverse();
-        let mut work: Vec<_> = applications.into_iter().collect();
-        let mut services = BTreeSet::new();
-        while let Some(id) = work.pop() {
-            let row = self
-                .services
-                .get(&id)
-                .ok_or_else(|| refuse("reflected service has an unknown application"))?;
-            if services.insert(row.identity.as_str()) {
-                work.extend(row.parents.iter().copied());
+        while let Some(slot) = work.pop() {
+            let row = &self.services[slot];
+            reach_services.push(row.identity.clone());
+            for &parent_slot in &row.parents {
+                if !visited[parent_slot] {
+                    visited[parent_slot] = true;
+                    work.push(parent_slot);
+                }
             }
         }
-        options.reach = DependencyReach::from_checked_services(
-            services.into_iter().map(str::to_owned).chain(deferred),
-        );
+        options.reach = DependencyReach::from_checked_services(reach_services);
         Ok(options)
     }
 }
@@ -395,5 +452,75 @@ mod tests {
                 .unwrap()
                 .inherit_network
         );
+    }
+
+    #[test]
+    fn dense_service_closure_and_order_preservation_agree_with_chain() {
+        let ty = StructuralTypeId::new(2).unwrap();
+        let svc_ty = StructuralTypeId::new(3).unwrap();
+        let options = IssuedDependencyOptions {
+            reflections: Arc::default(),
+            services: vec![
+                Service {
+                    identity_index: TerminalIdentityIndex(10),
+                    identity: "svc.root".to_owned(),
+                    parents: vec![],
+                },
+                Service {
+                    identity_index: TerminalIdentityIndex(20),
+                    identity: "svc.mid".to_owned(),
+                    parents: vec![0],
+                },
+                Service {
+                    identity_index: TerminalIdentityIndex(30),
+                    identity: "svc.leaf".to_owned(),
+                    parents: vec![1, 0],
+                },
+            ],
+            sets: Mutex::default(),
+        };
+        let leaf_marker = options
+            .reflections
+            .issue(TerminalIdentityIndex(30), svc_ty, None)
+            .unwrap();
+        let deferred_marker = options
+            .reflections
+            .issue_deferred("dep::Service", svc_ty, None)
+            .unwrap();
+
+        let net = options.inherit_network(ty, None).unwrap();
+        let p1 = options
+            .delegate_program(&net, "/tools/first", ty, None)
+            .unwrap();
+        let p2 = options
+            .delegate_program(&p1, "/tools/second", ty, None)
+            .unwrap();
+        let rm = options
+            .remap_directory(&p2, "/child/in", "/parent/in", ty, None)
+            .unwrap();
+        let s1 = options.extend(&rm, &leaf_marker, ty, None).unwrap();
+        let s2 = options.extend(&s1, &deferred_marker, ty, None).unwrap();
+
+        let resolved = options.get(&s2).unwrap();
+        assert!(resolved.inherit_network);
+        assert_eq!(resolved.programs, vec!["/tools/first", "/tools/second"]);
+        assert_eq!(
+            resolved.directory_remaps,
+            vec![("/child/in".to_owned(), "/parent/in".to_owned())]
+        );
+        assert_eq!(
+            resolved.reach,
+            DependencyReach::from_checked_services([
+                "svc.root".to_owned(),
+                "svc.mid".to_owned(),
+                "svc.leaf".to_owned(),
+                DependencyReach::deferred_service("dep::Service"),
+            ])
+        );
+
+        let dup = options
+            .delegate_program(&p2, "/tools/first", ty, None)
+            .unwrap();
+        assert!(options.get(&dup).is_err());
     }
 }

@@ -1,0 +1,356 @@
+public const ACTIVATION_HANDLE_TAG: u64 = 4611686018427387904u64;
+public const ACTIVATION_ID_SHIFT: u64 = 22u64;
+public const ACTIVATION_ID_LIMIT: u64 = 1099511627776u64;
+public const HANDLE_KIND_BIT: u64 = 2097152u64;
+public const HANDLE_SLOT_MASK: u64 = 2097151u64;
+public const HANDLE_PREFIX_MASK: u64 = 18446744073707454464u64;
+
+public const HANDLE_KIND_REGISTRATION: u8 = 0u8;
+public const HANDLE_KIND_INPUT_BINDING: u8 = 1u8;
+
+public const HANDLE_OK: u8 = 0u8;
+public const HANDLE_ERR_EXHAUSTED: u8 = 1u8;
+public const HANDLE_ERR_INVALID_ACTIVATION: u8 = 2u8;
+public const HANDLE_ERR_NO_BINDING: u8 = 3u8;
+public const HANDLE_ERR_FOREIGN_MARKER: u8 = 4u8;
+public const HANDLE_ERR_CAPACITY: u8 = 5u8;
+
+public const LOG_OK: u8 = 0u8;
+public const LOG_ERR_LIMIT: u8 = 1u8;
+public const LOG_ERR_CAPACITY: u8 = 2u8;
+public const LOG_ERR_OVERFLOW: u8 = 3u8;
+
+public const MAX_LOG_CHUNK: u64 = 1048576u64;
+
+public data ActivationHandles [copy] {
+    activation_id: u64;
+}
+
+public data MintedMarker [copy] {
+    status: u8;
+    opaque_identity: u64;
+    structural_type: u64;
+}
+
+public data DecodedSlot [copy] {
+    found: bool;
+    slot: u64;
+}
+
+public data IssuedInputBinding [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    ordinal: u64;
+}
+
+public data InputBindingResult [copy] {
+    status: u8;
+    ordinal: u64;
+}
+
+public data BuildLogState [copy] {
+    byte_len: u64;
+    stream_bytes: u64;
+}
+
+public machine activation_prefix(
+    handles: ActivationHandles,
+    kind: u8
+) -> u64 {
+    let shifted: u64 = (handles.activation_id % ACTIVATION_ID_LIMIT) * 4194304u64;
+    let kind_bits: u64 = match kind == HANDLE_KIND_INPUT_BINDING {
+        true -> HANDLE_KIND_BIT,
+        false -> 0u64
+    };
+    ACTIVATION_HANDLE_TAG | shifted | kind_bits
+}
+
+public machine mint_activation_handle(
+    handles: ActivationHandles,
+    kind: u8,
+    slot: u64,
+    structural_type: u64
+) -> MintedMarker {
+    match handles.activation_id == 0u64 {
+        true -> MintedMarker {
+                status: HANDLE_ERR_INVALID_ACTIVATION,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false ->
+            match handles.activation_id >= ACTIVATION_ID_LIMIT {
+                true -> MintedMarker {
+                        status: HANDLE_ERR_EXHAUSTED,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    },
+                false ->
+                    match slot > HANDLE_SLOT_MASK {
+                        true -> MintedMarker {
+                                status: HANDLE_ERR_EXHAUSTED,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            },
+                        false -> {
+                            let prefix: u64 = activation_prefix(handles, kind);
+                            MintedMarker {
+                                status: HANDLE_OK,
+                                opaque_identity: prefix | slot,
+                                structural_type: structural_type
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine decode_activation_slot(
+    handles: ActivationHandles,
+    kind: u8,
+    opaque_identity: u64
+) -> DecodedSlot {
+    match handles.activation_id == 0u64 {
+        true -> DecodedSlot { found: false, slot: 0u64 },
+        false ->
+            match handles.activation_id >= ACTIVATION_ID_LIMIT {
+                true -> DecodedSlot { found: false, slot: 0u64 },
+                false -> {
+                    let prefix: u64 = activation_prefix(handles, kind);
+                    let masked: u64 = opaque_identity & HANDLE_PREFIX_MASK;
+                    match masked == prefix {
+                        true -> DecodedSlot { found: true, slot: opaque_identity & HANDLE_SLOT_MASK },
+                        false -> DecodedSlot { found: false, slot: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+machine find_issued_ordinal_loop(
+    issued: @[IssuedInputBinding],
+    count: u64,
+    ordinal: u64,
+    idx: u64
+) -> DecodedSlot
+    requires count <= issued.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let row: IssuedInputBinding = issued[idx];
+            match row.ordinal == ordinal {
+                true -> DecodedSlot { found: true, slot: idx },
+                false -> find_issued_ordinal_loop(issued, count, ordinal, idx + 1u64)
+            }
+        },
+        false -> DecodedSlot { found: false, slot: 0u64 }
+    }
+}
+
+public machine select_input_binding(
+    handles: ActivationHandles,
+    library_count: u64,
+    ordinal: u64,
+    structural_type: u64,
+    issued: @mutable [IssuedInputBinding],
+    issued_len: @mutable u64
+) -> MintedMarker
+    terminates?
+{
+    let cur_len: u64 = $issued_len;
+    match ordinal >= library_count {
+        true -> MintedMarker {
+                status: HANDLE_ERR_NO_BINDING,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false ->
+            match cur_len > issued.length {
+                true -> MintedMarker {
+                        status: HANDLE_ERR_CAPACITY,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    },
+                false -> {
+                    let existing: DecodedSlot = find_issued_ordinal_loop(@issued[..], cur_len, ordinal, 0u64);
+                    match existing.found {
+                        true ->
+                            match existing.slot < issued.length {
+                                true -> {
+                                    let row: IssuedInputBinding = issued[existing.slot];
+                                    MintedMarker {
+                                        status: HANDLE_OK,
+                                        opaque_identity: row.opaque_identity,
+                                        structural_type: row.structural_type
+                                    }
+                                },
+                                false -> MintedMarker {
+                                        status: HANDLE_ERR_CAPACITY,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
+                            },
+                        false ->
+                            match cur_len < issued.length {
+                                true -> {
+                                    let minted: MintedMarker = mint_activation_handle(handles, HANDLE_KIND_INPUT_BINDING, cur_len, structural_type);
+                                    match minted.status == HANDLE_OK {
+                                        true -> {
+                                            issued[cur_len] = IssuedInputBinding {
+                                                opaque_identity: minted.opaque_identity,
+                                                structural_type: minted.structural_type,
+                                                ordinal: ordinal
+                                            };
+                                            $issued_len = cur_len + 1u64;
+                                            minted
+                                        },
+                                        false -> minted
+                                    }
+                                },
+                                false -> MintedMarker {
+                                        status: HANDLE_ERR_CAPACITY,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine require_input_binding(
+    handles: ActivationHandles,
+    issued: @[IssuedInputBinding],
+    issued_len: u64,
+    opaque_identity: u64,
+    structural_type: u64
+) -> InputBindingResult {
+    let decoded: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, opaque_identity);
+    match decoded.found {
+        true ->
+            match decoded.slot < issued_len {
+                true ->
+                    match decoded.slot < issued.length {
+                        true -> {
+                            let row: IssuedInputBinding = issued[decoded.slot];
+                            match row.opaque_identity == opaque_identity {
+                                true ->
+                                    match row.structural_type == structural_type {
+                                        true -> InputBindingResult { status: HANDLE_OK, ordinal: row.ordinal },
+                                        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+                                    },
+                                false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+                            }
+                        },
+                        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+                    },
+                false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+            },
+        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+    }
+}
+
+machine copy_chunk_loop(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires dst.length == src.length
+    terminates?
+{
+    match idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_chunk_loop(dst, src, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine append_build_log(
+    state: @mutable BuildLogState,
+    buf: @mutable [u8],
+    chunk: @[u8],
+    newline: bool
+) -> u8
+    terminates?
+{
+    let cur_len: u64 = state.byte_len;
+    let c_len: u64 = chunk.length;
+    let buf_len: u64 = buf.length;
+    match c_len > MAX_LOG_CHUNK {
+        true -> LOG_ERR_OVERFLOW,
+        false ->
+            match cur_len > buf_len {
+                true -> LOG_ERR_CAPACITY,
+                false -> {
+                    let rem: u64 = buf_len - cur_len;
+                    match c_len > rem {
+                        true -> LOG_ERR_CAPACITY,
+                        false -> {
+                            let after_chunk: u64 = cur_len + c_len;
+                            match newline {
+                                true ->
+                                    match after_chunk < buf_len {
+                                        true -> {
+                                            copy_chunk_loop(@mutable buf[cur_len..after_chunk], chunk, 0u64);
+                                            buf[after_chunk] = 10u8;
+                                            state.byte_len = after_chunk + 1u64;
+                                            LOG_OK
+                                        },
+                                        false -> LOG_ERR_CAPACITY
+                                    },
+                                false -> {
+                                    match c_len > 0u64 {
+                                        true -> {
+                                            copy_chunk_loop(@mutable buf[cur_len..after_chunk], chunk, 0u64);
+                                            state.byte_len = after_chunk;
+                                            LOG_OK
+                                        },
+                                        false -> LOG_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine write_build_stream(
+    state: @mutable BuildLogState,
+    buf: @mutable [u8],
+    chunk: @[u8],
+    limit: u64
+) -> u8
+    terminates?
+{
+    let c_len: u64 = chunk.length;
+    let cur_stream: u64 = state.stream_bytes;
+    match c_len > MAX_LOG_CHUNK {
+        true -> LOG_ERR_OVERFLOW,
+        false ->
+            match cur_stream > limit {
+                true -> LOG_ERR_LIMIT,
+                false -> {
+                    let remaining: u64 = limit - cur_stream;
+                    match c_len > remaining {
+                        true -> LOG_ERR_LIMIT,
+                        false -> {
+                            let status: u8 = append_build_log(state, buf, chunk, false);
+                            match status == LOG_OK {
+                                true -> {
+                                    state.stream_bytes = cur_stream + c_len;
+                                    LOG_OK
+                                },
+                                false -> status
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

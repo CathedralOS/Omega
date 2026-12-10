@@ -1,0 +1,452 @@
+use activation_handles.omg as ah;
+use workspace_catalogs.omg as wc;
+use dependency_options.omg as opts;
+
+public trait BuildHostRequestsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail()
+    crashes? Trap
+{
+    crash Trap;
+}
+
+public machine test_activation_handles_and_log()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap
+    terminates?
+{
+    let act1: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 1u64 };
+    let act2: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 2u64 };
+
+    mutable issued: [|ah|::IssuedInputBinding; 8];
+    mutable issued_len: u64 = 0u64;
+
+    let m0: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 13u64, @mutable issued[..], @mutable issued_len);
+    match m0.status == |ah|::HANDLE_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match issued_len == 1u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let m0_again: |ah|::MintedMarker = |ah|::select_input_binding(act2, 3u64, 1u64, 13u64, @mutable issued[..], @mutable issued_len);
+    match m0_again.opaque_identity == m0.opaque_identity {
+        true -> {
+        },
+        false -> fail()
+    };
+    match issued_len == 1u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let ok_req: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, m0.opaque_identity, 13u64);
+    match ok_req.status == |ah|::HANDLE_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match ok_req.ordinal == 1u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let foreign: |ah|::MintedMarker = |ah|::mint_activation_handle(act1, |ah|::HANDLE_KIND_INPUT_BINDING, 0u64, 13u64);
+    let rej_foreign: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, foreign.opaque_identity, 13u64);
+    match rej_foreign.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let wrong_kind: |ah|::MintedMarker = |ah|::mint_activation_handle(act2, |ah|::HANDLE_KIND_REGISTRATION, 0u64, 13u64);
+    let rej_kind: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, wrong_kind.opaque_identity, 13u64);
+    match rej_kind.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable log_state: |ah|::BuildLogState;
+    mutable log_buf: [u8; 16];
+    let hi: [u8; 2] = [104u8, 105u8];
+    let st1: u8 = |ah|::append_build_log(@mutable log_state, @mutable log_buf[..], @hi[..], true);
+    match st1 == |ah|::LOG_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match log_state.byte_len == 3u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match log_buf[2u64] == 10u8 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let st2: u8 = |ah|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
+    match st2 == |ah|::LOG_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match log_state.stream_bytes == 2u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let st3: u8 = |ah|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
+    match st3 == |ah|::LOG_ERR_LIMIT {
+        true -> {
+        },
+        false -> fail()
+    };
+    match log_state.byte_len == 5u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+}
+
+public machine test_workspace_catalogs_and_dependency_options()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 12] = [
+        97u8,
+        112u8,
+        112u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8
+    ];
+    let sp_app: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 3u64 };
+    let sp_lib: |wc|::PathSpan = |wc|::PathSpan { offset: 4u64, len: 3u64 };
+    let sp_tool: |wc|::PathSpan = |wc|::PathSpan { offset: 8u64, len: 4u64 };
+
+    mutable members: [|wc|::WorkspaceMemberEntry; 8];
+    mutable member_count: u64 = 0u64;
+    let c1: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(@mutable members[..], @mutable member_count, 0u64, 7u64, sp_app.offset, sp_app.len, 7u64);
+    match c1.status == |wc|::CATALOG_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let c2: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(
+        @mutable members[..],
+        @mutable member_count,
+        c1.opaque_identity,
+        7u64,
+        sp_lib.offset,
+        sp_lib.len,
+        7u64
+    );
+    match c2.status == |wc|::CATALOG_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let foreign_ext: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(
+        @mutable members[..],
+        @mutable member_count,
+        |wc|::FIRST_SNAPSHOT + 99u64,
+        7u64,
+        sp_tool.offset,
+        sp_tool.len,
+        7u64
+    );
+    match foreign_ext.status == |wc|::CATALOG_ERR_FOREIGN_PREFIX {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable resolved_paths: [|wc|::PathSpan; 8];
+    let res_ok: |wc|::CatalogResolveResult = |wc|::resolve_workspace_paths(
+        @members[..],
+        member_count,
+        @pool[..],
+        c2.opaque_identity,
+        7u64,
+        @mutable resolved_paths[..]
+    );
+    match res_ok.status == |wc|::CATALOG_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match res_ok.count == 2u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match resolved_paths[0u64].offset == 0u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match resolved_paths[1u64].offset == 4u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let c_dup: |wc|::CatalogExtendResult = |wc|::extend_workspace_catalog(
+        @mutable members[..],
+        @mutable member_count,
+        c2.opaque_identity,
+        7u64,
+        sp_app.offset,
+        sp_app.len,
+        7u64
+    );
+    let res_dup: |wc|::CatalogResolveResult = |wc|::resolve_workspace_paths(
+        @members[..],
+        member_count,
+        @pool[..],
+        c_dup.opaque_identity,
+        7u64,
+        @mutable resolved_paths[..]
+    );
+    match res_dup.status == |wc|::CATALOG_ERR_DUPLICATE {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let services: [|opts|::ServiceNode; 3] = [
+        |opts|::ServiceNode {
+            identity_index: 10u32,
+            parent_start: 0u64,
+            parent_count: 0u64
+        },
+        |opts|::ServiceNode {
+            identity_index: 20u32,
+            parent_start: 0u64,
+            parent_count: 1u64
+        },
+        |opts|::ServiceNode {
+            identity_index: 30u32,
+            parent_start: 1u64,
+            parent_count: 1u64
+        }
+    ];
+    let parent_slots: [u64; 2] = [0u64, 1u64];
+
+    mutable issued_svcs: [|opts|::IssuedServiceRow; 8];
+    mutable issued_svc_count: u64 = 0u64;
+    let svc30: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 30u32, 11u64);
+    match svc30.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable deferred: [|opts|::DeferredServiceRow; 4];
+    mutable deferred_count: u64 = 0u64;
+    let def_m: |opts|::OptionIssueResult = |opts|::issue_deferred_service(@pool[..], @mutable deferred[..], @mutable deferred_count, sp_tool, 11u64);
+    match def_m.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable sets: [|opts|::IssuedOptionRow; 16];
+    mutable set_count: u64 = 0u64;
+
+    let o_net: |opts|::OptionIssueResult = |opts|::inherit_network_option(@mutable sets[..], @mutable set_count, 22u64);
+    let o_p1: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_net.opaque_identity, 22u64, sp_app, 22u64);
+    let o_p2: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_p1.opaque_identity, 22u64, sp_lib, 22u64);
+    let o_rm: |opts|::OptionIssueResult = |opts|::remap_directory_option(
+        @mutable sets[..],
+        @mutable set_count,
+        o_p2.opaque_identity,
+        22u64,
+        sp_app,
+        sp_tool,
+        22u64
+    );
+    let o_svc: |opts|::OptionIssueResult = |opts|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_svcs[..],
+        issued_svc_count,
+        @deferred[..],
+        deferred_count,
+        @mutable sets[..],
+        @mutable set_count,
+        o_rm.opaque_identity,
+        22u64,
+        svc30.opaque_identity,
+        11u64,
+        22u64
+    );
+    match o_svc.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let o_def: |opts|::OptionIssueResult = |opts|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_svcs[..],
+        issued_svc_count,
+        @deferred[..],
+        deferred_count,
+        @mutable sets[..],
+        @mutable set_count,
+        o_svc.opaque_identity,
+        22u64,
+        def_m.opaque_identity,
+        11u64,
+        22u64
+    );
+    match o_def.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    mutable visited: [u8; 4];
+    mutable work: [u64; 8];
+    mutable out_svcs: [u32; 8];
+    mutable out_def: [|wc|::PathSpan; 4];
+    mutable out_progs: [|wc|::PathSpan; 8];
+    mutable out_remaps: [|opts|::DirectoryRemapSpan; 8];
+
+    let summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        o_def.opaque_identity,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match summary.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match summary.inherit_network {
+        true -> {
+        },
+        false -> fail()
+    };
+    match summary.service_count == 3u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match summary.deferred_count == 1u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match summary.program_count == 2u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match summary.remap_count == 1u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match out_progs[0u64].offset == 0u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+    match out_progs[1u64].offset == 4u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let empty_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        0u64,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match empty_summary.status == |opts|::OPT_OK {
+        true -> {
+        },
+        false -> fail()
+    };
+    match empty_summary.inherit_network {
+        true -> fail(),
+        false -> {
+        }
+    };
+    match empty_summary.service_count == 0u64 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let dup_prog: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_p2.opaque_identity, 22u64, sp_app, 22u64);
+    let dup_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
+        @pool[..],
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @sets[..],
+        set_count,
+        dup_prog.opaque_identity,
+        22u64,
+        @mutable visited[..],
+        @mutable work[..],
+        @mutable out_svcs[..],
+        @mutable out_def[..],
+        @mutable out_progs[..],
+        @mutable out_remaps[..]
+    );
+    match dup_summary.status == |opts|::OPT_ERR_DUPLICATE_PROGRAM {
+        true -> {
+        },
+        false -> fail()
+    };
+}

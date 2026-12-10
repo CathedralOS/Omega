@@ -1,0 +1,313 @@
+public const FIRST_SNAPSHOT: u64 = 576460752303423488u64;
+public const SNAPSHOT_UPPER: u64 = 1152921504606846976u64;
+public const NO_PRIOR_MEMBER: u64 = 18446744073709551615u64;
+
+public const CATALOG_OK: u8 = 0u8;
+public const CATALOG_ERR_FOREIGN_PREFIX: u8 = 1u8;
+public const CATALOG_ERR_UNISSUED: u8 = 2u8;
+public const CATALOG_ERR_DUPLICATE: u8 = 3u8;
+public const CATALOG_ERR_INVALID_PATH: u8 = 4u8;
+public const CATALOG_ERR_CAPACITY: u8 = 5u8;
+
+public data WorkspaceMemberEntry [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    prior: u64;
+    path_offset: u64;
+    path_len: u64;
+}
+
+public data CatalogExtendResult [copy] {
+    status: u8;
+    opaque_identity: u64;
+    structural_type: u64;
+}
+
+public data CatalogResolveResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data PathSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public machine lookup_snapshot_index(
+    members: @[WorkspaceMemberEntry],
+    member_count: u64,
+    opaque_identity: u64,
+    structural_type: u64
+) -> u64 {
+    match opaque_identity < FIRST_SNAPSHOT {
+        true -> NO_PRIOR_MEMBER,
+        false -> {
+            let idx: u64 = opaque_identity - FIRST_SNAPSHOT;
+            match idx < member_count {
+                true ->
+                    match idx < members.length {
+                        true -> {
+                            let m: WorkspaceMemberEntry = members[idx];
+                            match m.opaque_identity == opaque_identity {
+                                true ->
+                                    match m.structural_type == structural_type {
+                                        true -> idx,
+                                        false -> NO_PRIOR_MEMBER
+                                    },
+                                false -> NO_PRIOR_MEMBER
+                            }
+                        },
+                        false -> NO_PRIOR_MEMBER
+                    },
+                false -> NO_PRIOR_MEMBER
+            }
+        }
+    }
+}
+
+public machine extend_workspace_catalog(
+    members: @mutable [WorkspaceMemberEntry],
+    member_count: @mutable u64,
+    prior_identity: u64,
+    prior_type: u64,
+    path_offset: u64,
+    path_len: u64,
+    structural_type: u64
+) -> CatalogExtendResult {
+    let count: u64 = $member_count;
+    let prefix: u64 = lookup_snapshot_index(@members[..], count, prior_identity, prior_type);
+    let in_snapshot_band: bool = match prior_identity >= FIRST_SNAPSHOT {
+        true -> {
+            prior_identity < SNAPSHOT_UPPER
+        },
+        false -> false
+    };
+    match prefix == NO_PRIOR_MEMBER {
+        true ->
+            match in_snapshot_band {
+                true -> CatalogExtendResult {
+                        status: CATALOG_ERR_FOREIGN_PREFIX,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    },
+                false -> append_member_entry(members, member_count, NO_PRIOR_MEMBER, path_offset, path_len, structural_type)
+            },
+        false -> append_member_entry(members, member_count, prefix, path_offset, path_len, structural_type)
+    }
+}
+
+machine append_member_entry(
+    members: @mutable [WorkspaceMemberEntry],
+    member_count: @mutable u64,
+    prefix: u64,
+    path_offset: u64,
+    path_len: u64,
+    structural_type: u64
+) -> CatalogExtendResult {
+    let count: u64 = $member_count;
+    match count >= FIRST_SNAPSHOT {
+        true -> CatalogExtendResult {
+                status: CATALOG_ERR_CAPACITY,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false ->
+            match count < members.length {
+                true -> {
+                    let minted_id: u64 = FIRST_SNAPSHOT + count;
+                    members[count] = WorkspaceMemberEntry {
+                        opaque_identity: minted_id,
+                        structural_type: structural_type,
+                        prior: prefix,
+                        path_offset: path_offset,
+                        path_len: path_len
+                    };
+                    $member_count = count + 1u64;
+                    CatalogExtendResult {
+                        status: CATALOG_OK,
+                        opaque_identity: minted_id,
+                        structural_type: structural_type
+                    }
+                },
+                false -> CatalogExtendResult {
+                        status: CATALOG_ERR_CAPACITY,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    }
+            }
+    }
+}
+
+machine slices_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    terminates?
+{
+    match idx < a.length {
+        true ->
+            match a[idx] == b[idx] {
+                true -> slices_equal_loop(a, b, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine spans_equal(
+    pool: @[u8],
+    a: PathSpan,
+    b: PathSpan
+) -> bool
+    terminates?
+{
+    match a.len == b.len {
+        true -> {
+            let a_off: u64 = a.offset;
+            let a_len: u64 = a.len;
+            let b_off: u64 = b.offset;
+            let b_len: u64 = b.len;
+            match a_off <= pool.length {
+                true ->
+                    match a_len <= pool.length - a_off {
+                        true ->
+                            match b_off <= pool.length {
+                                true ->
+                                    match b_len <= pool.length - b_off {
+                                        true -> slices_equal_loop(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64),
+                                        false -> false
+                                    },
+                                false -> false
+                            },
+                        false -> false
+                    },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine span_in_list_loop(
+    pool: @[u8],
+    out_spans: @[PathSpan],
+    count: u64,
+    needle: PathSpan,
+    idx: u64
+) -> bool
+    requires count <= out_spans.length
+    terminates?
+{
+    match idx < count {
+        true ->
+            match spans_equal(pool, out_spans[idx], needle) {
+                true -> true,
+                false -> span_in_list_loop(pool, @out_spans[..], count, needle, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine reverse_spans_loop(
+    spans: @mutable [PathSpan],
+    left: u64,
+    right: u64
+)
+    requires right < spans.length
+    terminates?
+{
+    match left < right {
+        true -> {
+            let tmp: PathSpan = spans[left];
+            spans[left] = spans[right];
+            spans[right] = tmp;
+            reverse_spans_loop(spans, left + 1u64, right - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine walk_catalog_loop(
+    members: @[WorkspaceMemberEntry],
+    member_count: u64,
+    pool: @[u8],
+    out_spans: @mutable [PathSpan],
+    cur_idx: u64,
+    out_count: u64,
+    fuel: u64
+) -> CatalogResolveResult
+    requires out_count <= out_spans.length
+    terminates?
+{
+    match cur_idx == NO_PRIOR_MEMBER {
+        true -> CatalogResolveResult { status: CATALOG_OK, count: out_count },
+        false ->
+            match fuel == 0u64 {
+                true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
+                false ->
+                    match cur_idx < member_count {
+                        true ->
+                            match cur_idx < members.length {
+                                true -> {
+                                    let m: WorkspaceMemberEntry = members[cur_idx];
+                                    let sp: PathSpan = PathSpan { offset: m.path_offset, len: m.path_len };
+                                    match sp.len == 0u64 {
+                                        true -> CatalogResolveResult { status: CATALOG_ERR_INVALID_PATH, count: 0u64 },
+                                        false ->
+                                            match span_in_list_loop(pool, @out_spans[..], out_count, sp, 0u64) {
+                                                true -> CatalogResolveResult { status: CATALOG_ERR_DUPLICATE, count: 0u64 },
+                                                false ->
+                                                    match out_count < out_spans.length {
+                                                        true -> {
+                                                            out_spans[out_count] = sp;
+                                                            walk_catalog_loop(members, member_count, pool, out_spans, m.prior, out_count + 1u64, fuel - 1u64)
+                                                        },
+                                                        false -> CatalogResolveResult { status: CATALOG_ERR_CAPACITY, count: 0u64 }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
+                            },
+                        false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine resolve_workspace_paths(
+    members: @[WorkspaceMemberEntry],
+    member_count: u64,
+    pool: @[u8],
+    opaque_identity: u64,
+    structural_type: u64,
+    out_spans: @mutable [PathSpan]
+) -> CatalogResolveResult
+    terminates?
+{
+    let head: u64 = lookup_snapshot_index(@members[..], member_count, opaque_identity, structural_type);
+    match head == NO_PRIOR_MEMBER {
+        true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
+        false -> {
+            let res: CatalogResolveResult = walk_catalog_loop(members, member_count, pool, out_spans, head, 0u64, member_count);
+            match res.status == CATALOG_OK {
+                true ->
+                    match res.count > 1u64 {
+                        true ->
+                            match res.count <= out_spans.length {
+                                true -> {
+                                    reverse_spans_loop(out_spans, 0u64, res.count - 1u64);
+                                    res
+                                },
+                                false -> res
+                            },
+                        false -> res
+                    },
+                false -> res
+            }
+        }
+    }
+}
