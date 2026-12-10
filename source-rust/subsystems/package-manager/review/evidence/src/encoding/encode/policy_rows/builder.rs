@@ -115,22 +115,26 @@ impl Builder {
         key(&mut measure)?;
         let (key_length, _, remaining) = measure.row_metrics()?;
         self.charge_elements(remaining);
-        self.charge_bytes(key_length)?;
-        let mut output = Encoder::row_output(
-            key_length,
-            None,
-            self.remaining_elements(),
-            self.limits.maximum_depth,
-        )?;
-        key(&mut output)?;
-        let (length, _, remaining) = output.row_metrics()?;
-        self.charge_elements(remaining);
-        if length != key_length {
-            return Err(rejected(
-                "package policy key sizing disagrees with emission",
-            ));
-        }
-        let (key_bytes, _) = output.finish_row()?;
+        let key_bytes = if key_length == 0 {
+            Vec::new()
+        } else {
+            self.charge_bytes(key_length)?;
+            let mut output = Encoder::row_output(
+                key_length,
+                None,
+                self.remaining_elements(),
+                self.limits.maximum_depth,
+            )?;
+            key(&mut output)?;
+            let (length, _, remaining) = output.row_metrics()?;
+            self.charge_elements(remaining);
+            if length != key_length {
+                return Err(rejected(
+                    "package policy key sizing disagrees with emission",
+                ));
+            }
+            output.finish_row()?.0
+        };
 
         let mut measure = Encoder::row_measure(
             self.limits.maximum_canonical_bytes,

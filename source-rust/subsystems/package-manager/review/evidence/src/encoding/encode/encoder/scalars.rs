@@ -135,8 +135,7 @@ impl Encoder<'_> {
         if let Some(text) = &mut self.text {
             text.bytes(kind, value);
         }
-        self.append(&count.to_le_bytes());
-        self.append(value);
+        self.append_length_prefixed(count, value);
         self.check()
     }
 }

@@ -108,23 +108,35 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(in crate::encoding::recovery) fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+    fn take_field(&mut self) -> Result<&'a [u8], Error> {
         let length = self.usize()?;
         if length > self.limits.maximum_field_bytes {
             return Err(Error::FieldTooLarge);
         }
-        let bytes = self.take(length)?;
-        self.allocate(length)?;
+        self.take(length)
+    }
+
+    pub(in crate::encoding::recovery) fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+        let bytes = self.take_field()?;
+        self.allocate(bytes.len())?;
         let mut owned = Vec::new();
         owned
-            .try_reserve_exact(length)
+            .try_reserve_exact(bytes.len())
             .map_err(|_| Error::AllocationFailed)?;
         owned.extend_from_slice(bytes);
         Ok(owned)
     }
 
     pub(in crate::encoding::recovery) fn string(&mut self) -> Result<String, Error> {
-        String::from_utf8(self.bytes()?).map_err(|_| Error::InvalidUtf8)
+        let bytes = self.take_field()?;
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?;
+        self.allocate(text.len())?;
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(text.len())
+            .map_err(|_| Error::AllocationFailed)?;
+        owned.push_str(text);
+        Ok(owned)
     }
 
     pub(in crate::encoding::recovery) fn sequence<T>(
