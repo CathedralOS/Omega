@@ -648,42 +648,47 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn emit_list_item_comma_and_trailing(
+    fn emit_list_item_comma_and_comments(
         &mut self,
-        item_start: usize,
-        item_end: usize,
-        comma: Option<usize>,
-        is_last: bool,
+        item_start_token_index: usize,
+        item_limit_token_index: usize,
+        following_comma_index: Option<usize>,
+        is_last_item: bool,
         indent: usize,
     ) {
-        if let Some(c_idx) = comma {
-            let keep_comma = !is_last || !matches!(self.rules.trailing_comma, TrailingComma::Never);
-            let item_has_trailing =
-                item_end > item_start && self.tokens[item_end - 1].has_trailing_comment();
-            let comma_has_leading = self.tokens[c_idx].has_leading_comments();
-            if item_has_trailing {
-                self.emit_trailing_comment(item_end - 1);
+        if let Some(comma_token_index) = following_comma_index {
+            let keep_comma =
+                !is_last_item || !matches!(self.rules.trailing_comma, TrailingComma::Never);
+            let item_has_trailing_comment = item_limit_token_index > item_start_token_index
+                && self.tokens[item_limit_token_index - 1].has_trailing_comment();
+            let comma_has_leading_comments = self.tokens[comma_token_index].has_leading_comments();
+            if item_has_trailing_comment {
+                self.emit_trailing_comment(item_limit_token_index - 1);
             }
-            if comma_has_leading {
-                self.emit_leading_comments_and_blank_lines(c_idx, indent, false);
+            if comma_has_leading_comments {
+                self.emit_leading_comments_and_blank_lines(comma_token_index, indent, false);
             }
             if keep_comma {
-                if item_has_trailing || comma_has_leading {
+                if item_has_trailing_comment || comma_has_leading_comments {
                     self.start_line(indent);
                 }
-                self.emit_token_text(c_idx);
-                self.emit_trailing_comment(c_idx);
+                self.emit_token_text(comma_token_index);
+                self.emit_trailing_comment(comma_token_index);
             } else {
-                let has_inline = self.tokens[c_idx].has_inline_comments();
-                let has_trailing = self.tokens[c_idx].has_trailing_comment();
-                if (item_has_trailing || comma_has_leading) && (has_inline || has_trailing) {
+                let comma_has_inline_comments =
+                    self.tokens[comma_token_index].has_inline_comments();
+                let comma_has_trailing_comment =
+                    self.tokens[comma_token_index].has_trailing_comment();
+                if (item_has_trailing_comment || comma_has_leading_comments)
+                    && (comma_has_inline_comments || comma_has_trailing_comment)
+                {
                     self.start_line(indent);
                 }
-                self.emit_inline_comments_before(c_idx);
-                self.emit_trailing_comment(c_idx);
+                self.emit_inline_comments_before(comma_token_index);
+                self.emit_trailing_comment(comma_token_index);
             }
-        } else if item_end > item_start {
-            self.emit_trailing_comment(item_end - 1);
+        } else if item_limit_token_index > item_start_token_index {
+            self.emit_trailing_comment(item_limit_token_index - 1);
         }
     }
 
@@ -748,7 +753,7 @@ impl<'a> Printer<'a> {
                         parameter_limit_token_index,
                         parameter_indent_columns,
                     );
-                    self.emit_list_item_comma_and_trailing(
+                    self.emit_list_item_comma_and_comments(
                         parameter_start_token_index,
                         parameter_limit_token_index,
                         following_comma_token_index,
@@ -1080,7 +1085,7 @@ impl<'a> Printer<'a> {
                 );
             }
 
-            self.emit_list_item_comma_and_trailing(
+            self.emit_list_item_comma_and_comments(
                 arm_start_token_index,
                 arm_limit_token_index,
                 following_comma_token_index,
@@ -1753,7 +1758,7 @@ impl<'a> Printer<'a> {
             );
             self.start_line(item_indent);
             self.format_expression_token_range(item_start_index, item_end_index, item_indent);
-            self.emit_list_item_comma_and_trailing(
+            self.emit_list_item_comma_and_comments(
                 item_start_index,
                 item_end_index,
                 following_comma_index,
@@ -1847,7 +1852,7 @@ impl<'a> Printer<'a> {
             );
             self.start_line(item_indent);
             self.format_expression_token_range(item_start_index, item_end_index, item_indent);
-            self.emit_list_item_comma_and_trailing(
+            self.emit_list_item_comma_and_comments(
                 item_start_index,
                 item_end_index,
                 following_comma_index,
@@ -1926,7 +1931,7 @@ impl<'a> Printer<'a> {
             );
             self.start_line(item_indent);
             self.format_expression_token_range(item_start_index, item_end_index, item_indent);
-            self.emit_list_item_comma_and_trailing(
+            self.emit_list_item_comma_and_comments(
                 item_start_index,
                 item_end_index,
                 following_comma_index,
