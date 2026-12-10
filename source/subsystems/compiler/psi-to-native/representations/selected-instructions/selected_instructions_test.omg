@@ -1,0 +1,197 @@
+use compaction_and_catalog.omg as cc;
+
+public data SiTestBufs {
+    ws: |cc|::CompactionWorkspace;
+    vregs: [|cc|::VregMeta; 5];
+    slots: [|cc|::LocalSlotRow; 4];
+    foreign_out: [|cc|::ForeignArgReg; 6];
+}
+
+public data SiTestFn = machine(bufs: @mutable SiTestBufs) crashes? Trap terminates?;
+
+public machine with_si_bufs<const Test: SiTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SiTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait SelectedInstructionsTests {
+    machine run(
+        bufs: @mutable SiTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_vreg_and_local_slot_compaction(
+    bufs: @mutable SiTestBufs
+)
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 5 vregs with sparse IDs:
+    //   id=2: EntryParameter (always survives -> new id 0)
+    //   id=5: InstructionResult of dead inst 9 (pruned)
+    //   id=7: ActivationOwner (live via SpillAddress target -> new id 1)
+    //   id=10: SpillAddress of live inst 3 pointing at vreg 7 (survives -> new id 2, remapped target 1)
+    //   id=12: InstructionResult of live inst 3, unused (pruned)
+    bufs.vregs[0u64] = |cc|::VregMeta {
+        id: 2u32,
+        origin_kind: |cc|::ORIGIN_ALWAYS_LIVE_PARAM,
+        owner_inst: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[1u64] = |cc|::VregMeta {
+        id: 5u32,
+        origin_kind: |cc|::ORIGIN_INST_OWNED,
+        owner_inst: 9u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[2u64] = |cc|::VregMeta {
+        id: 7u32,
+        origin_kind: |cc|::ORIGIN_ACTIVATION_OWNER,
+        owner_inst: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[3u64] = |cc|::VregMeta {
+        id: 10u32,
+        origin_kind: |cc|::ORIGIN_SPILL_ADDRESS,
+        owner_inst: 3u32,
+        spill_target_vreg: 7u32
+    };
+    bufs.vregs[4u64] = |cc|::VregMeta {
+        id: 12u32,
+        origin_kind: |cc|::ORIGIN_INST_OWNED,
+        owner_inst: 3u32,
+        spill_target_vreg: 0u32
+    };
+    let used_vregs: [u32; 2] = [5u32, 10u32];
+    let live_insts: [u32; 1] = [3u32];
+    let kept_vregs: u64 = |cc|::prune_and_renumber_vregs(@used_vregs[..], @live_insts[..], @mutable bufs.vregs[..], 5u64, @mutable bufs.ws);
+    require_ok(kept_vregs == 3u64);
+    require_ok(bufs.vregs[0u64].id == 0u32);
+    require_ok(bufs.vregs[1u64].id == 1u32);
+    require_ok(bufs.vregs[2u64].id == 2u32);
+    require_ok(bufs.vregs[2u64].spill_target_vreg == 1u32);
+
+    // Local slot pruning retains non-prunable slots and referenced prunable slots.
+    bufs.slots[0u64] = |cc|::LocalSlotRow { slot_id: 10u64, is_prunable: false };
+    bufs.slots[1u64] = |cc|::LocalSlotRow { slot_id: 20u64, is_prunable: true };
+    bufs.slots[2u64] = |cc|::LocalSlotRow { slot_id: 30u64, is_prunable: true };
+    bufs.slots[3u64] = |cc|::LocalSlotRow { slot_id: 40u64, is_prunable: true };
+    let live_slots: [u64; 1] = [30u64];
+    let kept_slots: u64 = |cc|::prune_dead_local_slots(@mutable bufs.slots[..], 4u64, @live_slots[..]);
+    require_ok(kept_slots == 2u64);
+    require_ok(bufs.slots[0u64].slot_id == 10u64);
+    require_ok(bufs.slots[1u64].slot_id == 30u64);
+}
+
+public machine test_effect_catalog_roster_validation(
+    bufs: @mutable SiTestBufs
+)
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.ws.remap[0u64] <= 4294967295u32);
+    let keys_ok: [u32; 3] = [10u32, 20u32, 30u32];
+    let keys_dup: [u32; 3] = [10u32, 20u32, 10u32];
+    let decls_ok: [|cc|::CatalogDeclPair; 2] = [
+        |cc|::CatalogDeclPair { semantic_tag: 1u32, constraint_key: 10u32 },
+        |cc|::CatalogDeclPair { semantic_tag: 2u32, constraint_key: 20u32 }
+    ];
+    let decls_unsorted: [|cc|::CatalogDeclPair; 2] = [
+        |cc|::CatalogDeclPair { semantic_tag: 2u32, constraint_key: 20u32 },
+        |cc|::CatalogDeclPair { semantic_tag: 1u32, constraint_key: 10u32 }
+    ];
+
+    require_ok(|cc|::validate_effect_catalog_roster(1u32, 1u32, true, true, @keys_ok[..], @decls_ok[..], @decls_ok[..]) == |cc|::CAT_OK);
+
+    require_ok(|cc|::validate_effect_catalog_roster(1u32, 2u32, true, true, @keys_ok[..], @decls_ok[..], @decls_ok[..]) == |cc|::CAT_ARCH_MISMATCH);
+
+    require_ok(|cc|::validate_effect_catalog_roster(1u32, 1u32, true, true, @keys_dup[..], @decls_ok[..], @decls_ok[..]) == |cc|::CAT_DUPLICATE_KEY);
+
+    require_ok(|cc|::validate_effect_catalog_roster(1u32, 1u32, true, true, @keys_ok[..], @decls_unsorted[..], @decls_ok[..]) == |cc|::CAT_NON_CANONICAL);
+}
+
+public machine test_foreign_argument_register_ordering(
+    bufs: @mutable SiTestBufs
+)
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Operands:
+    //   [0] Float reg 100
+    //   [1] Int callback param (excluded)
+    //   [2] Int reg 1
+    //   [3] Int stack-only (no direct reg, excluded)
+    //   [4] Float reg 101
+    //   [5] Int reg 2
+    // Expected order: (2, reg 1), (5, reg 2), (0, reg 100), (4, reg 101).
+    let ops: [|cc|::ForeignOperandSpec; 6] = [
+        |cc|::ForeignOperandSpec {
+            is_float_class: true,
+            is_callback_param: false,
+            has_direct_reg: true,
+            register_id: 100u32
+        },
+        |cc|::ForeignOperandSpec {
+            is_float_class: false,
+            is_callback_param: true,
+            has_direct_reg: true,
+            register_id: 99u32
+        },
+        |cc|::ForeignOperandSpec {
+            is_float_class: false,
+            is_callback_param: false,
+            has_direct_reg: true,
+            register_id: 1u32
+        },
+        |cc|::ForeignOperandSpec {
+            is_float_class: false,
+            is_callback_param: false,
+            has_direct_reg: false,
+            register_id: 0u32
+        },
+        |cc|::ForeignOperandSpec {
+            is_float_class: true,
+            is_callback_param: false,
+            has_direct_reg: true,
+            register_id: 101u32
+        },
+        |cc|::ForeignOperandSpec {
+            is_float_class: false,
+            is_callback_param: false,
+            has_direct_reg: true,
+            register_id: 2u32
+        }
+    ];
+    let n: u64 = |cc|::collect_foreign_argument_registers(@ops[..], @mutable bufs.foreign_out[..]);
+    require_ok(n == 4u64);
+    require_ok(bufs.foreign_out[0u64].operand_position == 2u64);
+    require_ok(bufs.foreign_out[0u64].register_id == 1u32);
+    require_ok(bufs.foreign_out[1u64].operand_position == 5u64);
+    require_ok(bufs.foreign_out[1u64].register_id == 2u32);
+    require_ok(bufs.foreign_out[2u64].operand_position == 0u64);
+    require_ok(bufs.foreign_out[2u64].register_id == 100u32);
+    require_ok(bufs.foreign_out[3u64].operand_position == 4u64);
+    require_ok(bufs.foreign_out[3u64].register_id == 101u32);
+}

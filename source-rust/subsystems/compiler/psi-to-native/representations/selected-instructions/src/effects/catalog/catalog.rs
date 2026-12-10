@@ -10,8 +10,6 @@ mod identity;
 #[path = "validation/validation.rs"]
 mod validation;
 
-use std::collections::BTreeSet;
-
 use register_model::PreparedRegisterConstraintCatalog;
 
 use validation::validate_declaration;
@@ -40,11 +38,12 @@ pub fn validate_machine_effect_catalog(
     if catalog.register_constraints != constraints.identity() {
         return Err(MachineEffectCatalogValidationError::RegisterConstraintRootMismatch);
     }
-    let selected = catalog.selected_keys.in_identity_order();
+    let mut selected = catalog.selected_keys.in_identity_order();
     if catalog.selected_keys.invoke_no_normal != catalog.selected_keys.ordinary_call_constraints() {
         return Err(MachineEffectCatalogValidationError::DeclarationRosterMismatch);
     }
-    if selected.iter().copied().collect::<BTreeSet<_>>().len() != selected.len() {
+    selected.sort_unstable();
+    if selected.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(MachineEffectCatalogValidationError::DuplicateSelectedConstraintKey);
     }
     if catalog

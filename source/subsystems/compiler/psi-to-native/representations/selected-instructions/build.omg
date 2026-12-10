@@ -1,0 +1,8 @@
+use selected_instructions_test.omg as sitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_selected_instructions" };
+    _ = builder.tests.group::<|sitest|::SelectedInstructionsTests::run, |sitest|::with_si_bufs>();
+}

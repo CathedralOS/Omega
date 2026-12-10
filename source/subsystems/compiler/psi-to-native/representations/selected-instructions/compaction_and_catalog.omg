@@ -1,0 +1,493 @@
+// 1:1 port of representations/selected-instructions core routines:
+// 1. analysis/compaction.rs (dead metadata pruning + dense vreg renumbering + flat live-slot compaction)
+// 2. effects/catalog/catalog.rs (machine effect catalog validation without BTreeSet)
+// 3. operations/calls/constraints.rs (two-pass O(n) foreign argument register ordering)
+// VirtualRegisterOrigin kinds.
+public const ORIGIN_ACTIVATION_OWNER: u8 = 0u8;
+public const ORIGIN_ALWAYS_LIVE_PARAM: u8 = 1u8;
+public const ORIGIN_INST_OWNED: u8 = 2u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+
+public const MAX_VREGS: u64 = 64u64;
+public const MAX_INSTS: u64 = 64u64;
+
+public data VregMeta [copy] {
+    id: u32;
+    origin_kind: u8;
+    owner_inst: u32;
+    spill_target_vreg: u32;
+}
+
+public data LocalSlotRow [copy] {
+    slot_id: u64;
+    is_prunable: bool;
+}
+
+public data CompactionWorkspace {
+    live_vregs: [bool; 64];
+    live_insts: [bool; 64];
+    remap: [u32; 64];
+}
+
+machine clear_bool64(
+    buf: @mutable [bool; 64],
+    idx: u64
+) -> u64
+    requires idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            buf[idx] = false;
+            clear_bool64(buf, idx + 1u64)
+        },
+        _ -> 64u64
+    }
+}
+
+machine mark_ids_loop(
+    ids: @[u32],
+    marks: @mutable [bool; 64],
+    idx: u64
+) -> u64
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx < ids.length {
+        true -> {
+            let v: u64 = ids[idx] as u64;
+            match v < 64u64 {
+                true -> {
+                    marks[v] = true;
+                    mark_ids_loop(ids, marks, idx + 1u64)
+                },
+                _ -> mark_ids_loop(ids, marks, idx + 1u64)
+            }
+        },
+        _ -> idx
+    }
+}
+
+machine mark_spill_targets_loop(
+    vregs: @[VregMeta],
+    len: u64,
+    ws: @mutable CompactionWorkspace,
+    idx: u64
+) -> u64
+    requires len <= vregs.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: VregMeta = vregs[idx];
+            match r.origin_kind == ORIGIN_SPILL_ADDRESS {
+                true -> {
+                    let rid: u64 = r.id as u64;
+                    let iid: u64 = r.owner_inst as u64;
+                    let tid: u64 = r.spill_target_vreg as u64;
+                    let r_live: bool = match rid < 64u64 {
+                        true -> ws.live_vregs[rid],
+                        _ -> false
+                    };
+                    let i_live: bool = match iid < 64u64 {
+                        true -> ws.live_insts[iid],
+                        _ -> false
+                    };
+                    match (r_live || i_live) && tid < 64u64 {
+                        true -> {
+                            ws.live_vregs[tid] = true;
+                            mark_spill_targets_loop(vregs, len, ws, idx + 1u64)
+                        },
+                        _ -> mark_spill_targets_loop(vregs, len, ws, idx + 1u64)
+                    }
+                },
+                _ -> mark_spill_targets_loop(vregs, len, ws, idx + 1u64)
+            }
+        },
+        _ -> len
+    }
+}
+
+machine vreg_survives(
+    r: VregMeta,
+    ws: @CompactionWorkspace
+) -> bool {
+    let rid: u64 = r.id as u64;
+    let iid: u64 = r.owner_inst as u64;
+    let r_live: bool = match rid < 64u64 {
+        true -> ws.live_vregs[rid],
+        _ -> false
+    };
+    let i_live: bool = match iid < 64u64 {
+        true -> ws.live_insts[iid],
+        _ -> false
+    };
+    match r.origin_kind == ORIGIN_ALWAYS_LIVE_PARAM {
+        true -> true,
+        _ -> {
+            match r.origin_kind == ORIGIN_ACTIVATION_OWNER {
+                true -> r_live,
+                _ -> r_live && i_live
+            }
+        }
+    }
+}
+
+machine retain_and_renumber_vregs_loop(
+    vregs: @mutable [VregMeta],
+    len: u64,
+    ws: @mutable CompactionWorkspace,
+    idx: u64,
+    written: u64
+) -> u64
+    requires len <= vregs.length && idx <= len && written <= idx
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: VregMeta = vregs[idx];
+            match vreg_survives(r, ws) {
+                true -> {
+                    let old_id: u64 = r.id as u64;
+                    let new_id_u32: u32 = match written <= 4294967295u64 {
+                        true -> written as u32,
+                        _ -> 4294967295u32
+                    };
+                    match old_id < 64u64 {
+                        true -> {
+                            ws.remap[old_id] = new_id_u32;
+                        },
+                        _ -> {
+                        }
+                    };
+                    vregs[written] = VregMeta {
+                        id: new_id_u32,
+                        origin_kind: r.origin_kind,
+                        owner_inst: r.owner_inst,
+                        spill_target_vreg: r.spill_target_vreg
+                    };
+                    retain_and_renumber_vregs_loop(vregs, len, ws, idx + 1u64, written + 1u64)
+                },
+                _ -> retain_and_renumber_vregs_loop(vregs, len, ws, idx + 1u64, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+machine remap_spill_targets_loop(
+    vregs: @mutable [VregMeta],
+    len: u64,
+    remap: @[u32; 64],
+    idx: u64
+) -> u64
+    requires len <= vregs.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: VregMeta = vregs[idx];
+            match r.origin_kind == ORIGIN_SPILL_ADDRESS {
+                true -> {
+                    let tid: u64 = r.spill_target_vreg as u64;
+                    match tid < 64u64 {
+                        true -> {
+                            vregs[idx] = VregMeta {
+                                id: r.id,
+                                origin_kind: r.origin_kind,
+                                owner_inst: r.owner_inst,
+                                spill_target_vreg: remap[tid]
+                            };
+                            remap_spill_targets_loop(vregs, len, remap, idx + 1u64)
+                        },
+                        _ -> remap_spill_targets_loop(vregs, len, remap, idx + 1u64)
+                    }
+                },
+                _ -> remap_spill_targets_loop(vregs, len, remap, idx + 1u64)
+            }
+        },
+        _ -> len
+    }
+}
+
+// Mirrors compaction.rs::prune_dead_metadata virtual register retention and
+// dense 0..new_len renumbering.
+public machine prune_and_renumber_vregs(
+    used_vreg_ids: @[u32],
+    live_inst_ids: @[u32],
+    vregs: @mutable [VregMeta],
+    vreg_len: u64,
+    ws: @mutable CompactionWorkspace
+) -> u64
+    requires vreg_len <= vregs.length
+    ensures result <= vreg_len
+{
+    _ = clear_bool64(@mutable ws.live_vregs, 0u64);
+    _ = clear_bool64(@mutable ws.live_insts, 0u64);
+    _ = mark_ids_loop(used_vreg_ids, @mutable ws.live_vregs, 0u64);
+    _ = mark_ids_loop(live_inst_ids, @mutable ws.live_insts, 0u64);
+    _ = mark_spill_targets_loop(vregs, vreg_len, ws, 0u64);
+    let new_len: u64 = retain_and_renumber_vregs_loop(vregs, vreg_len, ws, 0u64, 0u64);
+    _ = remap_spill_targets_loop(vregs, new_len, @ws.remap, 0u64);
+    new_len
+}
+
+// Flat live-slot retention without HashSet (mirrors our compaction.rs backport).
+machine slot_in_slice(
+    live_slots: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= live_slots.length
+    terminates by live_slots.length - idx
+{
+    transition idx < live_slots.length {
+        true -> {
+            match live_slots[idx] == target {
+                true -> true,
+                _ -> slot_in_slice(live_slots, target, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine prune_slots_loop(
+    slots: @mutable [LocalSlotRow],
+    len: u64,
+    live_slots: @[u64],
+    idx: u64,
+    written: u64
+) -> u64
+    requires len <= slots.length && idx <= len && written <= idx
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let s: LocalSlotRow = slots[idx];
+            match !s.is_prunable || slot_in_slice(live_slots, s.slot_id, 0u64) {
+                true -> {
+                    slots[written] = s;
+                    prune_slots_loop(slots, len, live_slots, idx + 1u64, written + 1u64)
+                },
+                _ -> prune_slots_loop(slots, len, live_slots, idx + 1u64, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+public machine prune_dead_local_slots(
+    slots: @mutable [LocalSlotRow],
+    len: u64,
+    live_slots: @[u64]
+) -> u64
+    requires len <= slots.length
+    ensures result <= len
+{
+    prune_slots_loop(slots, len, live_slots, 0u64, 0u64)
+}
+
+// =========================================================================
+// MachineEffectCatalog validation (`effects/catalog/catalog.rs`)
+// =========================================================================
+
+public const CAT_OK: u32 = 0u32;
+public const CAT_ARCH_MISMATCH: u32 = 1u32;
+public const CAT_ROOT_MISMATCH: u32 = 2u32;
+public const CAT_ROSTER_MISMATCH: u32 = 3u32;
+public const CAT_DUPLICATE_KEY: u32 = 4u32;
+public const CAT_NON_CANONICAL: u32 = 5u32;
+
+public data CatalogDeclPair [copy] {
+    semantic_tag: u32;
+    constraint_key: u32;
+}
+
+machine key_seen_earlier(
+    keys: @[u32],
+    target: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= keys.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match keys[scan] == target {
+                true -> true,
+                _ -> key_seen_earlier(keys, target, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine keys_all_unique(
+    keys: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= keys.length
+    terminates by keys.length - idx
+{
+    transition idx < keys.length {
+        true -> {
+            match key_seen_earlier(keys, keys[idx], idx, 0u64) {
+                true -> false,
+                _ -> keys_all_unique(keys, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine decls_non_decreasing(
+    decls: @[CatalogDeclPair],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition idx < decls.length {
+        true -> {
+            let ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> decls[idx - 1u64].semantic_tag <= decls[idx].semantic_tag
+            };
+            match ok {
+                true -> decls_non_decreasing(decls, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine decls_match_expected(
+    actual: @[CatalogDeclPair],
+    expected: @[CatalogDeclPair],
+    idx: u64
+) -> bool
+    requires actual.length == expected.length && idx <= actual.length
+    terminates by actual.length - idx
+{
+    transition idx < actual.length {
+        true -> {
+            let a: CatalogDeclPair = actual[idx];
+            let e: CatalogDeclPair = expected[idx];
+            match a.semantic_tag == e.semantic_tag && a.constraint_key == e.constraint_key {
+                true -> decls_match_expected(actual, expected, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors catalog.rs::validate_machine_effect_catalog validation order
+// without allocating a BTreeSet for duplicate key detection.
+public machine validate_effect_catalog_roster(
+    target_arch: u32,
+    constraints_arch: u32,
+    root_matches: bool,
+    invoke_matches_ordinary: bool,
+    selected_keys: @[u32],
+    declarations: @[CatalogDeclPair],
+    expected_declarations: @[CatalogDeclPair]
+) -> u32 {
+    match target_arch != constraints_arch {
+        true -> CAT_ARCH_MISMATCH,
+        _ -> {
+            match !root_matches {
+                true -> CAT_ROOT_MISMATCH,
+                _ -> {
+                    match !invoke_matches_ordinary {
+                        true -> CAT_ROSTER_MISMATCH,
+                        _ -> {
+                            match !keys_all_unique(selected_keys, 0u64) {
+                                true -> CAT_DUPLICATE_KEY,
+                                _ -> {
+                                    match !decls_non_decreasing(declarations, 0u64) {
+                                        true -> CAT_NON_CANONICAL,
+                                        _ -> {
+                                            match declarations.length != expected_declarations.length || !decls_match_expected(
+                                                    declarations,
+                                                    expected_declarations,
+                                                    0u64
+                                                ) {
+                                                true -> CAT_ROSTER_MISMATCH,
+                                                _ -> CAT_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Two-pass O(n) foreign call argument register ordering (`calls/constraints.rs`)
+// =========================================================================
+
+public data ForeignOperandSpec [copy] {
+    is_float_class: bool;
+    is_callback_param: bool;
+    has_direct_reg: bool;
+    register_id: u32;
+}
+
+public data ForeignArgReg [copy] {
+    operand_position: u64;
+    register_id: u32;
+}
+
+machine emit_foreign_arg_pass(
+    operands: @[ForeignOperandSpec],
+    want_float: bool,
+    idx: u64,
+    out: @mutable [ForeignArgReg],
+    written: u64
+) -> u64
+    requires idx <= operands.length && written <= out.length
+    ensures result <= out.length
+    terminates by operands.length - idx
+{
+    transition idx < operands.length {
+        true -> {
+            let op: ForeignOperandSpec = operands[idx];
+            match !op.is_callback_param && op.has_direct_reg && op.is_float_class == want_float {
+                true -> {
+                    match written < out.length {
+                        true -> {
+                            out[written] = ForeignArgReg { operand_position: idx, register_id: op.register_id };
+                            emit_foreign_arg_pass(operands, want_float, idx + 1u64, out, written + 1u64)
+                        },
+                        _ -> written
+                    }
+                },
+                _ -> emit_foreign_arg_pass(operands, want_float, idx + 1u64, out, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+// Mirrors foreign_argument_registers using two linear passes (non-float before
+// float) with zero intermediate Vec or sort.
+public machine collect_foreign_argument_registers(
+    operands: @[ForeignOperandSpec],
+    out: @mutable [ForeignArgReg]
+) -> u64
+    ensures result <= out.length
+{
+    let after_int: u64 = emit_foreign_arg_pass(operands, false, 0u64, out, 0u64);
+    emit_foreign_arg_pass(operands, true, 0u64, out, after_int)
+}
