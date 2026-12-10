@@ -216,7 +216,7 @@ fn transfer_descriptor_origins(
     };
     let mut outgoing = Vec::new();
     let mut incoming = Vec::new();
-    let mut moved = std::collections::BTreeSet::new();
+    let mut moved = Vec::new();
     if displaced.is_some() {
         super::references::subtree_leaves(
             function,

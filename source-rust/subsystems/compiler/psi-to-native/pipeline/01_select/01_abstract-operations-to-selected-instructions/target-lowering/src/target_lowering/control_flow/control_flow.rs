@@ -26,13 +26,12 @@ use references::{merge_arrivals, merge_borrowed_arrivals};
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,
 };
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{
     BoundarySettlementBinding, ScalarFunctionAbi, TargetControlTerminator, TargetFunction,
     TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
-use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalAffineCleanupAction};
+use terminal_psi::{StructuralAccess, TerminalAffineCleanupAction};
 #[path = "operations/mod.rs"]
 mod cf_operations;
 pub(crate) use cf_operations::{operations, scalar_sources};
@@ -110,7 +109,7 @@ pub(crate) use terminator::validate_external_completion_result;
 pub(crate) struct ReferenceEdgeStorage {
     target: semantic_vocabulary::BlockId,
     borrowed_sources: references::BorrowedSources,
-    references: BTreeMap<(PlaceId, Vec<StructuralPathSegment>), references::ReferenceStorage>,
+    references: references::ReferenceStorageMap,
     retired_reference_roots: DenseIdSet<PlaceId>,
 }
 
@@ -137,7 +136,7 @@ pub(crate) struct LiveDefinitions {
     owned_arrivals: IdSet<PlaceId>,
     lengths: DenseIdMap<ValueId, terminal_psi::StructuralArgument>,
     trivial_affine_locals: DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    references: BTreeMap<(PlaceId, Vec<StructuralPathSegment>), references::ReferenceStorage>,
+    references: references::ReferenceStorageMap,
     retired_reference_roots: DenseIdSet<PlaceId>,
     reference_edge_exits: Vec<ReferenceEdgeStorage>,
 }

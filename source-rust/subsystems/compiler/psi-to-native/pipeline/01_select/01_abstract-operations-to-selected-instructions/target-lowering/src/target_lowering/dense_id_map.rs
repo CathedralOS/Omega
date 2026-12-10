@@ -408,6 +408,14 @@ impl<K, V> SortedMap<K, V> {
         }
     }
 
+    pub(crate) const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(crate) fn keys(&self) -> impl Iterator<Item = &K> + '_ {
         self.entries.iter().map(|(key, _)| key)
     }
@@ -418,6 +426,11 @@ impl<K, V> SortedMap<K, V> {
 
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
         self.entries.iter_mut().map(|(_, value)| value)
+    }
+
+    pub(crate) fn retain(&mut self, mut predicate: impl FnMut(&K, &mut V) -> bool) {
+        self.entries
+            .retain_mut(|(key, value)| predicate(key, value));
     }
 }
 
@@ -444,6 +457,14 @@ impl<K: Ord, V> SortedMap<K, V> {
             .binary_search_by(|(existing, _)| existing.cmp(key))
             .ok()?;
         Some(&self.entries[index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()?;
+        Some(&mut self.entries[index].1)
     }
 
     pub(crate) fn get_or_insert_with(&mut self, key: K, init: impl FnOnce() -> V) -> &mut V {
@@ -476,6 +497,31 @@ impl<K: Ord, V> SortedMap<K, V> {
                 None
             }
         }
+    }
+
+    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+        let index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()?;
+        Some(self.entries.remove(index).1)
+    }
+}
+
+impl<K: Ord, V> Extend<(K, V)> for SortedMap<K, V> {
+    fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
+    }
+}
+
+impl<K, V> IntoIterator for SortedMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = std::vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
     }
 }
 

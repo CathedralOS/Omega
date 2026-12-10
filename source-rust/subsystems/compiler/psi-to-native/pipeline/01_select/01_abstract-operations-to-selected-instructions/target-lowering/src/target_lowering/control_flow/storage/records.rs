@@ -2,7 +2,6 @@ use super::RowSite;
 use super::aggregate_results::established_home;
 use crate::target_lowering::LoweringError;
 use abstract_operations::AbstractOperation;
-use std::collections::BTreeSet;
 use target_operations::TargetUnitOperation;
 use terminal_psi::StructuralPathSegment;
 use terminal_psi::{
@@ -128,7 +127,7 @@ pub(crate) fn establish(
     }
     let mut consumed = Vec::new();
     let mut relocations = Vec::new();
-    let mut moved_leaves = BTreeSet::new();
+    let mut moved_leaves = Vec::new();
     let element_type = match shape {
         StructuralTypeShape::FixedArray { element, .. }
         | StructuralTypeShape::ElementView { element, .. } => {

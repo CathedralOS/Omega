@@ -153,8 +153,8 @@ pub(crate) fn copied_leaves(
     source: PlaceId,
     path: &abstract_operations::StructuralCopyPath,
     package: Option<OpenedReferenceField>,
-) -> Result<BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>, LoweringError> {
-    let mut copied = BTreeMap::new();
+) -> Result<ReferenceStorageMap, LoweringError> {
+    let mut copied = ReferenceStorageMap::new();
     if !contains_reference(types, result.structural_type) {
         return Ok(copied);
     }
@@ -205,8 +205,8 @@ pub(crate) fn copied_leaves(
         }
         return Ok(copied);
     };
-    let mut candidates: BTreeMap<Vec<StructuralPathSegment>, Vec<ReferenceStorage>> =
-        BTreeMap::new();
+    let mut candidates: SortedMap<Vec<StructuralPathSegment>, Vec<ReferenceStorage>> =
+        SortedMap::new();
     for (carrier, prefix) in cursors {
         let root = source_contract(function, live, carrier)
             .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
@@ -274,8 +274,7 @@ pub(crate) fn copied_leaves(
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             candidates
-                .entry(relative.to_vec())
-                .or_default()
+                .get_or_insert_with(relative.to_vec(), Vec::new)
                 .push(original);
         }
         if !matched_resident
@@ -310,7 +309,9 @@ pub(crate) fn copied_leaves(
                 {
                     return Err(invalid());
                 }
-                candidates.entry(relative).or_default().push(original);
+                candidates
+                    .get_or_insert_with(relative, Vec::new)
+                    .push(original);
             }
         }
     }

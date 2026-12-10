@@ -2,8 +2,8 @@ use super::*;
 
 pub(crate) fn merge_arrivals(
     function: &AbstractFunction,
-    left: &mut BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>,
-    right: &BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>,
+    left: &mut ReferenceStorageMap,
+    right: &ReferenceStorageMap,
 ) -> Result<(), LoweringError> {
     for (key, incoming) in right {
         let Some(existing) = left.get_mut(key) else {
