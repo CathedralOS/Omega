@@ -334,10 +334,10 @@ fn transparent_refinement_removes_only_the_authored_operational_possibilities() 
     check("* blocks false", "", "blocks?", false);
     check("slow suspends false", "suspends?", "", false);
 
-    let forward = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { slow = may_block; } machine main() {}";
+    let forward = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine may_block() blocks? {} Choice satisfies Base { Base::slow = may_block; } machine main() {}";
     let (output, report) = program::invoke(forward, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("outside the callable contract"), "{report}");
+    assert!(report.contains("blocks ceiling is false"), "{report}");
 
     for ordinary in [
         "trait Base { machine slow() blocks false; }",
@@ -361,8 +361,8 @@ fn materialized_refinement_preserves_a_base_effect_until_explicitly_removed() {
         let source = format!(
             "trait Base {{ machine slow() reaches none blocks?; }}
              trait Refined = Base {{ machine slow {clause}; }}
-             Choice satisfies Base {{ machine slow() reaches none {effect} {{}} }}
-             machine main() {{ let value: Refined = Refined {{ slow: Choice::slow }}; }}"
+             machine selected() reaches none {effect} {{}}
+             machine main() {{ let value: Refined = Refined {{ slow: (selected satisfies Base::slow) }}; }}"
         );
         let (output, report) = program::invoke(&source, &["--check"]);
         assert_eq!(output.status.success(), accepted, "{source}\n{report}");
