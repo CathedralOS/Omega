@@ -1,4 +1,4 @@
-use super::super::selected_forms::{footprint, resolve_registers};
+use super::super::selected_forms::{footprint, resolve_gpr64};
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -142,7 +142,7 @@ pub fn encode_aarch64_selected_branch_if_zero_form(
         Fam::BranchIfNonZeroI64 => false,
         _ => return Err(Error::AlternativeMismatch),
     };
-    let reg = resolve_registers(physical, &[source])?[0];
+    let reg = resolve_gpr64(physical, source)?;
     let bytes = match form {
         Aarch64ConditionalBranchForm::CanonicalWordV1 => {
             let words = imm19_words(byte_displacement_from_instruction)?;
@@ -221,7 +221,7 @@ pub fn encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::NonCanonicalPhysicalModel);
     }
-    let reg = resolve_registers(physical, &[source])?[0];
+    let reg = resolve_gpr64(physical, source)?;
     let words = imm19_words(byte_displacement_from_instruction)?;
     let pc = aarch64_physical_register_model_ref()
         .view_named("pc")

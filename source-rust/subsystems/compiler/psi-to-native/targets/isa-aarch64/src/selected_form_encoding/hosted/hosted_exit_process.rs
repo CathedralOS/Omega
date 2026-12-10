@@ -1,4 +1,4 @@
-use super::super::selected_forms::resolve_registers;
+use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -10,13 +10,13 @@ use selected_instructions::{
 use target::NativeTarget;
 pub use target_aarch64::inspection::decode_aarch64_selected_hosted_exit_process_i32;
 
-pub fn encode_aarch64_selected_hosted_exit_process_form(
+fn build_hosted_exit_process_bytes(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Result<Encoded, Error> {
+) -> Result<[u8; 16], Error> {
     if ![NativeTarget::linux_arm64(), NativeTarget::macos_arm64()].contains(&target)
         || physical.identity() != crate::canonical_aarch64_physical_register_model_identity()
         || kind != Kind::HostedExitProcessI32
@@ -28,19 +28,31 @@ pub fn encode_aarch64_selected_hosted_exit_process_form(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs = resolve_registers(physical, operands)?;
-    let [reg] = regs.as_slice() else {
-        return Err(Error::EncodedFormMismatch);
+    let reg = match operands {
+        [only] => resolve_gpr64(physical, *only)?,
+        _ => {
+            for &id in operands {
+                let _ = resolve_gpr64(physical, id)?;
+            }
+            return Err(Error::EncodedFormMismatch);
+        }
     };
     let darwin = target == NativeTarget::macos_arm64();
-    let words = [
-        0x2a00_03e0 | (u32::from(*reg) << 16),
+    Ok(enc::words_to_bytes_16([
+        0x2a00_03e0 | (u32::from(reg) << 16),
         if darwin { 0xd280_0030 } else { 0xd280_0bc8 },
         if darwin { enc::SVC_80 } else { enc::SVC_0 },
         enc::BRK_0,
-    ];
+    ]))
+}
+
+fn finish_hosted_exit_process(
+    target: NativeTarget,
+    operands: &[RegisterViewId],
+    bytes: [u8; 16],
+) -> Result<Encoded, Error> {
     Ok(Encoded {
-        bytes: enc::to_bytes(&words),
+        bytes: bytes.to_vec(),
         footprint: Footprint {
             register_reads: operands.to_vec(),
             register_writes: Vec::new(),
@@ -51,6 +63,17 @@ pub fn encode_aarch64_selected_hosted_exit_process_form(
     })
 }
 
+pub fn encode_aarch64_selected_hosted_exit_process_form(
+    target: NativeTarget,
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<Encoded, Error> {
+    let bytes = build_hosted_exit_process_bytes(target, physical, kind, alternative, operands)?;
+    finish_hosted_exit_process(target, operands, bytes)
+}
+
 pub fn validate_aarch64_selected_hosted_exit_process_form(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
@@ -59,15 +82,9 @@ pub fn validate_aarch64_selected_hosted_exit_process_form(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<Encoded, Error> {
-    let expected = encode_aarch64_selected_hosted_exit_process_form(
-        target,
-        physical,
-        kind,
-        alternative,
-        operands,
-    )?;
-    if bytes != expected.bytes.as_slice() {
+    let expected = build_hosted_exit_process_bytes(target, physical, kind, alternative, operands)?;
+    if bytes != expected.as_slice() {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(expected)
+    finish_hosted_exit_process(target, operands, expected)
 }

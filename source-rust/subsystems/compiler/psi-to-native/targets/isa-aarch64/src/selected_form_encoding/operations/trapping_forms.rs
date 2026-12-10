@@ -17,10 +17,11 @@ const fn ext_code(carrier: C) -> u32 {
     }
 }
 
-pub(crate) fn append_words(w: &mut Vec<u32>, form: TrappingForm, regs: &[u8]) {
+pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &[u8]) {
     let c = form.carrier;
-    let skip_trap = |w: &mut Vec<u32>, cond: u8| w.extend([enc::b_cond(cond, 2), enc::BRK_0]);
-    let narrow_check = |w: &mut Vec<u32>, v: u8| {
+    let skip_trap =
+        |w: &mut enc::WordBuf<16>, cond: u8| w.extend_slice(&[enc::b_cond(cond, 2), enc::BRK_0]);
+    let narrow_check = |w: &mut enc::WordBuf<16>, v: u8| {
         w.push(0xeb20_001f | (u32::from(v) << 16) | (ext_code(c) << 13) | (u32::from(v) << 5));
         skip_trap(w, enc::EQ);
     };
@@ -71,7 +72,7 @@ pub(crate) fn append_words(w: &mut Vec<u32>, form: TrappingForm, regs: &[u8]) {
             } else {
                 0x9bc0_7c00
             };
-            w.extend([
+            w.extend_slice(&[
                 enc::rrr(hi_op, scratch, left, right),
                 enc::rrr(0x9b00_7c00, val, left, right),
                 if c.is_signed() {
@@ -83,9 +84,9 @@ pub(crate) fn append_words(w: &mut Vec<u32>, form: TrappingForm, regs: &[u8]) {
             skip_trap(w, enc::EQ);
         }
         Op::Divide | Op::Remainder => {
-            w.extend([enc::cbnz(right, 2), enc::BRK_0]);
+            w.extend_slice(&[enc::cbnz(right, 2), enc::BRK_0]);
             if c == C::I64 {
-                w.extend([
+                w.extend_slice(&[
                     0xb100_041f | (u32::from(right) << 5),
                     0xfa41_0800 | (u32::from(left) << 5),
                 ]);
@@ -133,7 +134,7 @@ pub(crate) fn append_words(w: &mut Vec<u32>, form: TrappingForm, regs: &[u8]) {
             if c.is_narrow() {
                 narrow_check(w, val);
             } else {
-                w.extend([
+                w.extend_slice(&[
                     enc::rrr(
                         if c.is_signed() {
                             0x9ac0_2800

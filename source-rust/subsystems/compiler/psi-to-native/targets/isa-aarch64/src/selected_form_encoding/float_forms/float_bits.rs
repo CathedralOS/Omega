@@ -1,4 +1,4 @@
-use super::super::selected_forms::resolve_registers;
+use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -42,7 +42,7 @@ pub(in crate::selected_form_encoding) fn encode(
         .filter(|n| *n <= 31)
         .filter(|_| float_view.bits == 64 && float_view.allocatable)
         .ok_or(Error::UnknownOrNonGpr64View(float_id))?;
-    let bits_reg = resolve_registers(physical, &[bits_id])?[0];
+    let bits_reg = resolve_gpr64(physical, bits_id)?;
     let word = if to_bits {
         enc::fmov_to_g(wide, bits_reg, float_reg)
     } else {

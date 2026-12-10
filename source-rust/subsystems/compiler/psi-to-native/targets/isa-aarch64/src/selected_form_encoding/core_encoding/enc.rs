@@ -126,6 +126,53 @@ pub(in crate::selected_form_encoding) const fn fmov_to_g(double: bool, rd: u8, v
     (if double { 0x9e66_0000 } else { 0x1e26_0000 }) | ((vn as u32) << 5) | rd as u32
 }
 
+pub(in crate::selected_form_encoding) struct WordBuf<const N: usize> {
+    words: [u32; N],
+    len: usize,
+}
+
+impl<const N: usize> WordBuf<N> {
+    pub(in crate::selected_form_encoding) const fn new() -> Self {
+        Self {
+            words: [0; N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub(in crate::selected_form_encoding) fn push(&mut self, word: u32) {
+        self.words[self.len] = word;
+        self.len += 1;
+    }
+
+    #[inline]
+    pub(in crate::selected_form_encoding) fn extend_slice(&mut self, words: &[u32]) {
+        let next = self.len + words.len();
+        self.words[self.len..next].copy_from_slice(words);
+        self.len = next;
+    }
+
+    pub(in crate::selected_form_encoding) fn into_bytes(self) -> Vec<u8> {
+        to_bytes(&self.words[..self.len])
+    }
+}
+
+pub(in crate::selected_form_encoding) fn words_to_bytes_16(words: [u32; 4]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (index, word) in words.into_iter().enumerate() {
+        out[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
+pub(in crate::selected_form_encoding) fn words_to_bytes_20(words: [u32; 5]) -> [u8; 20] {
+    let mut out = [0u8; 20];
+    for (index, word) in words.into_iter().enumerate() {
+        out[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
 pub(in crate::selected_form_encoding) fn to_bytes(words: &[u32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(words.len() * 4);
     for &word in words {

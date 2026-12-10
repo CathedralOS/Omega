@@ -14,6 +14,7 @@ use floating_control.omg as fc;
 use hosted_sequences.omg as hs;
 use frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
+use scalar_float_and_system_forms.omg as sfs;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];
@@ -505,4 +506,277 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
     assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16);
     assert_true(bufs.cb_fixups[1u64].byte_offset == 8u16 && bufs.cb_fixups[1u64].byte_count == 16u16);
     assert_true(word_at(@bufs.buf_a[0u64..28u64], 24u64) == |sfe|::BL_ZERO);
+}
+
+machine test_scalar_and_materialization_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Canonical movz / movn + movk materialization.
+    let m0: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 3u8, 0u64);
+    assert_true(m0.ok && m0.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_movz(3u8, 0u16, 0u8));
+
+    let m_neg1: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 2u8, 18446744073709551615u64);
+    // All ones: 0 non-ones chunks < 4 nonzero chunks -> single movn x2, #0, lsl #0.
+    assert_true(m_neg1.ok && m_neg1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfs|::word_movn(2u8, 0u16, 0u8));
+
+    let m_mix: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 18446744069414584320u64);
+    // 0xffff_ffff_0000_0000 -> 2 nonzero vs 2 non-ones -> movz shift 2 + movk shift 3 (8B).
+    assert_true(m_mix.ok && m_mix.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |sfe|::word_movz(1u8, 65535u16, 2u8));
+    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == |sfs|::word_movk(1u8, 65535u16, 3u8));
+
+    let m_full: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 4u8, 81985529216486895u64);
+    // 0x0123_4567_89ab_cdef -> 4 words (16B).
+    assert_true(m_full.ok && m_full.next_len == 16u64);
+
+    // Simple scalar forms: Copy elision vs register move, ROR64, REM alias rejection, LDP/STP, ImageAddress.
+    let cp_same: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_COPY,
+        0u32,
+        0u32,
+        0u16,
+        0u8,
+        5u8,
+        5u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cp_same.ok && cp_same.next_len == 0u64);
+    let cp_diff: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_COPY,
+        0u32,
+        0u32,
+        0u16,
+        0u8,
+        5u8,
+        6u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cp_diff.ok && cp_diff.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_mov(6u8, 5u8));
+    let rem_ok: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_REM,
+        2596277248u32,
+        0u32,
+        0u16,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(rem_ok.ok && rem_ok.next_len == 8u64);
+    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_REM, 2596277248u32, 0u32, 0u16, 0u8, 0u8, 1u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    let img: |io|::AppendBytesResult = |sfs|::encode_image_address(7u8, @mutable bufs.buf_a[..]);
+    assert_true(img.ok && img.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 2415919111u32);
+
+    let ldp_ok: |io|::AppendBytesResult = |sfs|::encode_load_store_64_pair(false, 29u8, 1u8, 2u8, 16u32, @mutable bufs.buf_a[..]);
+    assert_true(ldp_ok.ok && ldp_ok.next_len == 4u64);
+    assert_true(!|sfs|::encode_load_store_64_pair(false, 29u8, 1u8, 1u8, 16u32, @mutable bufs.buf_a[..]).ok);
+    let stp_ok: |io|::AppendBytesResult = |sfs|::encode_load_store_64_pair(true, 29u8, 1u8, 1u8, 504u32, @mutable bufs.buf_a[..]);
+    assert_true(stp_ok.ok && stp_ok.next_len == 4u64);
+    assert_true(!|sfs|::encode_load_store_64_pair(true, 29u8, 1u8, 2u8, 512u32, @mutable bufs.buf_a[..]).ok);
+}
+
+machine test_saturating_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Saturating integer forms: AddU64 (8B), ClampNarrow u8 (16B) vs i8 (28B), MulI64 (24B), DivI64 (24B).
+    let su: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_ADD_U64, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(su.ok && su.next_len == 8u64);
+    let cu8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sfs|::SAT_CLAMP_NARROW_ADD,
+        |sfs|::CARRIER_U8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cu8.ok && cu8.next_len == 16u64);
+    let ci8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sfs|::SAT_CLAMP_NARROW_SUB,
+        |sfs|::CARRIER_I8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ci8.ok && ci8.next_len == 28u64);
+    let smi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_MUL_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(smi.ok && smi.next_len == 24u64);
+    let sdi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_DIV_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(sdi.ok && sdi.next_len == 24u64);
+    // Late scratch aliasing left -> refused.
+    assert_true(!|sfs|::encode_saturating_form(|sfs|::SAT_MUL_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]).ok);
+}
+
+machine test_trapping_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Trapping integer forms: Convert u64->i8 (16B), Convert i64->i64 (4B), Add i64 (12B), Mul u64 (20B), Rem i64 (32B), Shl i64 (32B).
+    let tc1: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
+        |sfs|::TRAP_OP_CONVERT_UNSIGNED,
+        |sfs|::CARRIER_I8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tc1.ok && tc1.next_len == 16u64);
+    let tc2: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
+        |sfs|::TRAP_OP_CONVERT_SIGNED,
+        |sfs|::CARRIER_I64,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tc2.ok && tc2.next_len == 4u64);
+    let ta64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_ADD, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(ta64.ok && ta64.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 8u64) == |sfe|::BRK_0);
+    let tm64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_MUL, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(tm64.ok && tm64.next_len == 20u64);
+    let tr64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_REM, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(tr64.ok && tr64.next_len == 32u64);
+    let ts64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_SHL, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(ts64.ok && ts64.next_len == 32u64);
+}
+
+machine test_atomic_and_sysreg_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Atomics: Load64 (ldar 4B), Store8 (stlr 4B), CompareExchange 8-bit (40B) vs 64-bit (36B), CompareExchangeOnce 16-bit (44B), FetchAdd 64-bit (24B).
+    let al: |io|::AppendBytesResult = |sfs|::encode_atomic_form(|sfs|::ATOMIC_LOAD, |sfs|::ATOMIC_W64, 1u8, 2u8, 0u8, 0u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(al.ok && al.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3370122274u32); // 0xc8df_fc22
+    assert_true(!|sfs|::encode_atomic_form(|sfs|::ATOMIC_LOAD, |sfs|::ATOMIC_W64, 1u8, 1u8, 0u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    let cas8: |io|::AppendBytesResult = |sfs|::encode_atomic_form(|sfs|::ATOMIC_CMPXCHG, |sfs|::ATOMIC_W8, 9u8, 10u8, 11u8, 12u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(cas8.ok && cas8.next_len == 40u64 && word_at(@bufs.buf_a[0u64..40u64], 0u64) == |sfe|::DMB_ISH && word_at(@bufs.buf_a[0u64..40u64], 36u64) == |sfe|::DMB_ISH);
+    let cas64: |io|::AppendBytesResult = |sfs|::encode_atomic_form(
+        |sfs|::ATOMIC_CMPXCHG,
+        |sfs|::ATOMIC_W64,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cas64.ok && cas64.next_len == 36u64);
+    assert_true(!|sfs|::encode_atomic_form(|sfs|::ATOMIC_CMPXCHG, |sfs|::ATOMIC_W64, 0u8, 1u8, 2u8, 3u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    let cas_once16: |io|::AppendBytesResult = |sfs|::encode_atomic_form(
+        |sfs|::ATOMIC_CMPXCHG_ONCE,
+        |sfs|::ATOMIC_W16,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cas_once16.ok && cas_once16.next_len == 44u64 && word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::DMB_ISH);
+    let fa64: |io|::AppendBytesResult = |sfs|::encode_atomic_form(
+        |sfs|::ATOMIC_FETCH_ADD,
+        |sfs|::ATOMIC_W64,
+        9u8,
+        10u8,
+        11u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fa64.ok && fa64.next_len == 24u64);
+
+    // Memory fences and EL1 system registers.
+    let f_ld: |io|::AppendBytesResult = |sfs|::encode_memory_fence(|sfs|::FENCE_AARCH64_LOAD, @mutable bufs.buf_a[..]);
+    assert_true(f_ld.ok && f_ld.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3573759423u32);
+    let sr: |io|::AppendBytesResult = |sfs|::encode_system_register_access(true, |sfs|::SYSREG_TPIDR_EL1, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(sr.ok && sr.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3577270405u32); // 0xd538_d085
+}
+
+machine test_scalar_float_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Scalar float binary golden spot-checks matching Rust `scalar_float_reg::tests`:
+    // fsub d0, d0, d1 -> 0x1e61_3800 (509687808)
+    let fsub: |io|::AppendBytesResult = |sfs|::encode_scalar_float_binary_reg(|sfs|::FLOAT_OP_SUBTRACT, true, 0u8, 1u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(fsub.ok && fsub.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 509687808u32);
+    // Minimum(d1, d2) -> d0: [0x1e61_2040 (509681728), 0x1e62_cc20 (509791264)]
+    let fmin: |io|::AppendBytesResult = |sfs|::encode_scalar_float_binary_reg(|sfs|::FLOAT_OP_MINIMUM, true, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(fmin.ok && fmin.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 509681728u32 && word_at(@bufs.buf_a[0u64..8u64], 4u64) == 509791264u32);
+    // Maximum(d5, d7) -> d5: [0x1e67_20a0 (510075040), 0x1e67_cca5 (510119077)]
+    let fmax: |io|::AppendBytesResult = |sfs|::encode_scalar_float_binary_reg(|sfs|::FLOAT_OP_MAXIMUM, true, 5u8, 7u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(fmax.ok && fmax.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 510075040u32 && word_at(@bufs.buf_a[0u64..8u64], 4u64) == 510119077u32);
+
+    // Scalar float unary, compare reg, compare flags, bit transfer, and result policy.
+    let fsqrt: |io|::AppendBytesResult = |sfs|::encode_scalar_float_unary_reg(|sfs|::FLOAT_UNARY_SQRT, true, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(fsqrt.ok && fsqrt.next_len == 4u64);
+    let fcmp_r: |io|::AppendBytesResult = |sfs|::encode_scalar_float_compare_reg(|sfs|::FLOAT_REL_LE, false, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(fcmp_r.ok && fcmp_r.next_len == 8u64);
+    let fcmp_f: |io|::AppendBytesResult = |sfs|::encode_scalar_float_compare_flags(true, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(fcmp_f.ok && fcmp_f.next_len == 4u64);
+    let fbits: |io|::AppendBytesResult = |sfs|::encode_float_bit_transfer(true, true, 4u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(fbits.ok && fbits.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfs|::word_fmov_to_g(true, 5u8, 4u8));
+    let fp_trap: |io|::AppendBytesResult = |sfs|::encode_float_result_policy(|sfs|::FLOAT_POLICY_TRAPPING, true, 1u8, 0u8, 0u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(fp_trap.ok && fp_trap.next_len == 28u64);
+    let fp_can: |io|::AppendBytesResult = |sfs|::encode_float_result_policy(
+        |sfs|::FLOAT_POLICY_CANONICALIZE,
+        false,
+        2u8,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(fp_can.ok && fp_can.next_len == 72u64);
+}
+
+machine test_call_and_hosted_forms(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    // System call (20B), table call (20B), hosted exit process (16B), hosted write byte (short & large SP disp).
+    let sc: |io|::AppendBytesResult = |sfs|::encode_system_call_form(64u64, @mutable bufs.buf_a[..]);
+    assert_true(sc.ok && sc.next_len == 20u64 && word_at(@bufs.buf_a[0u64..20u64], 16u64) == |sfe|::SVC_0);
+    let tc: |io|::AppendBytesResult = |sfs|::encode_table_call_form(19u8, 128u32, @mutable bufs.buf_a[..]);
+    assert_true(tc.ok && tc.next_len == 20u64 && word_at(@bufs.buf_a[0u64..20u64], 16u64) == 3594453536u32);
+    let he_lin: |io|::AppendBytesResult = |sfs|::encode_hosted_exit_process_form(false, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(he_lin.ok && he_lin.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 8u64) == |sfe|::SVC_0 && word_at(@bufs.buf_a[0u64..16u64], 12u64) == |sfe|::BRK_0);
+    let he_mac: |io|::AppendBytesResult = |sfs|::encode_hosted_exit_process_form(true, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(he_mac.ok && he_mac.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 8u64) == |sfe|::SVC_80);
+    let hw_short: |io|::AppendBytesResult = |sfs|::encode_hosted_write_byte_form(false, 4u8, 32u32, @mutable bufs.buf_a[..]);
+    assert_true(hw_short.ok && hw_short.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 32u64) == |sfe|::BRK_0);
+    let hw_mac_big: |io|::AppendBytesResult = |sfs|::encode_hosted_write_byte_form(true, 4u8, 8192u32, @mutable bufs.buf_a[..]);
+    assert_true(hw_mac_big.ok && hw_mac_big.next_len == 44u64 && word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::BRK_0);
 }

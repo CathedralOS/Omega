@@ -1,4 +1,4 @@
-use super::super::movn_materialization::append_canonical_materialization;
+use super::super::movn_materialization::canonical_materialization_words;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits, packed_neon,
@@ -51,9 +51,10 @@ pub fn encode_aarch64_selected_form(
         return float_bits::encode(physical, kind, alternative, operands);
     }
     validate_request(physical, kind, alternative, operands)?;
-    let regs = resolve_scalar_registers(physical, kind, operands)?;
-    validate_return_home(kind, &regs)?;
-    let bytes = encode_words(kind, &regs)?;
+    let (regs_buf, regs_len) = resolve_scalar_registers(physical, kind, operands)?;
+    let regs = &regs_buf[..regs_len];
+    validate_return_home(kind, regs)?;
+    let bytes = encode_words(kind, regs)?;
     Ok(Encoded {
         bytes,
         footprint: footprint(kind, operands),
@@ -153,7 +154,7 @@ impl SimpleForm {
         }
     }
 
-    fn emit(self, w: &mut Vec<u32>, r: &[u8]) -> Result<(), Error> {
+    fn emit(self, w: &mut enc::WordBuf<16>, r: &[u8]) -> Result<(), Error> {
         match self {
             Self::Fixed(word) => w.push(word),
             Self::Cset(cond) => {
@@ -224,7 +225,7 @@ impl SimpleForm {
                 if r[2] == r[0] || r[2] == r[1] {
                     return Err(Error::EncodedFormMismatch);
                 }
-                w.extend([
+                w.extend_slice(&[
                     enc::rrr(div_op, r[2], r[0], r[1]),
                     enc::msub(r[2], r[2], r[1], r[0]),
                 ]);
@@ -486,14 +487,14 @@ fn resolve_scalar_registers(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     operands: &[RegisterViewId],
-) -> Result<Vec<u8>, Error> {
+) -> Result<([u8; 8], usize), Error> {
     if kind == Kind::ReturnScalar
         && physical
             .model()
             .view_named("d0")
             .is_some_and(|v| operands == [v.id])
     {
-        return Ok(vec![0]);
+        return Ok(([0; 8], 1));
     }
     if kind == (Kind::ReturnAggregate { fragment_count: 1 })
         && physical
@@ -501,9 +502,13 @@ fn resolve_scalar_registers(
             .view_named("q0")
             .is_some_and(|v| operands == [v.id])
     {
-        return Ok(vec![0]);
+        return Ok(([0; 8], 1));
     }
-    resolve_registers(physical, operands)
+    let mut regs = [0u8; 8];
+    for (index, &id) in operands.iter().enumerate() {
+        regs[index] = resolve_gpr64(physical, id)?;
+    }
+    Ok((regs, operands.len()))
 }
 
 pub(in crate::selected_form_encoding) fn request_registers<const COUNT: usize>(
@@ -519,13 +524,36 @@ pub(in crate::selected_form_encoding) fn request_registers<const COUNT: usize>(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
-    let regs: [u8; COUNT] = resolve_registers(physical, operands)?
-        .try_into()
-        .map_err(|_| Error::OperandCountMismatch)?;
+    let mut regs = [0u8; COUNT];
+    for (index, &id) in operands.iter().enumerate() {
+        let reg = resolve_gpr64(physical, id)?;
+        if index < COUNT {
+            regs[index] = reg;
+        }
+    }
+    if operands.len() != COUNT {
+        return Err(Error::OperandCountMismatch);
+    }
     if (first_early..COUNT).any(|slot| regs[..slot].contains(&regs[slot])) {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(regs)
+}
+
+#[inline]
+pub(crate) fn resolve_gpr64(
+    physical: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Result<u8, Error> {
+    let view = physical
+        .model()
+        .view(id)
+        .ok_or(Error::UnknownOrNonGpr64View(id))?;
+    view.name
+        .strip_prefix('x')
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&i| i <= 30 && view.bits == 64 && view.allocatable)
+        .ok_or(Error::UnknownOrNonGpr64View(id))
 }
 
 pub(crate) fn resolve_registers(
@@ -534,17 +562,7 @@ pub(crate) fn resolve_registers(
 ) -> Result<Vec<u8>, Error> {
     operands
         .iter()
-        .map(|&id| {
-            let view = physical
-                .model()
-                .view(id)
-                .ok_or(Error::UnknownOrNonGpr64View(id))?;
-            view.name
-                .strip_prefix('x')
-                .and_then(|s| s.parse::<u8>().ok())
-                .filter(|&i| i <= 30 && view.bits == 64 && view.allocatable)
-                .ok_or(Error::UnknownOrNonGpr64View(id))
-        })
+        .map(|&id| resolve_gpr64(physical, id))
         .collect()
 }
 
@@ -565,10 +583,10 @@ fn u12(value: IntegerValue) -> Result<u16, Error> {
 }
 
 fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut w = Vec::with_capacity(8);
     if let Some((_, form)) = simple_form(kind) {
+        let mut w = enc::WordBuf::<16>::new();
         form.emit(&mut w, r)?;
-        return Ok(enc::to_bytes(&w));
+        return Ok(w.into_bytes());
     }
     match kind {
         Kind::AccessorScalarAccess { .. } => return Err(Error::EncodedFormMismatch),
@@ -591,6 +609,10 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         Kind::RegisterAccess { operation } => {
             return super::super::register_access::encode(operation, r);
         }
+        _ => {}
+    }
+    let mut w = enc::WordBuf::<16>::new();
+    match kind {
         Kind::TrappingInteger { form } => {
             let s = form.source_count();
             if r[s..]
@@ -603,10 +625,11 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
             super::super::trapping_forms::append_words(&mut w, form, r);
         }
         Kind::MaterializeI64 { value } => {
-            append_canonical_materialization(&mut w, r[0], integer_bits(value)?);
+            let (buf, len) = canonical_materialization_words(r[0], integer_bits(value)?);
+            w.extend_slice(&buf[..len]);
         }
         Kind::ImageAddress { .. } => {
-            w.extend([
+            w.extend_slice(&[
                 0x9000_0000 | u32::from(r[0]),
                 enc::rri12(0x9100_0000, r[0], r[0], 0),
             ]);
@@ -648,7 +671,7 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         }
         _ => return Err(Error::LayoutDependentForm),
     }
-    Ok(enc::to_bytes(&w))
+    Ok(w.into_bytes())
 }
 
 fn bound_word(bound: u64, rd: u8) -> Result<u32, Error> {
@@ -659,7 +682,7 @@ fn bound_word(bound: u64, rd: u8) -> Result<u32, Error> {
         .ok_or(Error::EncodedFormMismatch)
 }
 
-fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error> {
+fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(), Error> {
     let real = SaturatingRealization::of_kind(kind).ok_or(Error::EncodedFormMismatch)?;
     let (left, right, val) = (r[0], r[1], r[2]);
     if real.operand_count() == 4
@@ -668,11 +691,11 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
         return Err(Error::EncodedFormMismatch);
     }
     match real {
-        SaturatingRealization::AddU64 => w.extend([
+        SaturatingRealization::AddU64 => w.extend_slice(&[
             enc::rrr(0xab00_0000, val, left, right),
             enc::rr(0xda9f_3000, val, val),
         ]),
-        SaturatingRealization::SubtractUnsigned => w.extend([
+        SaturatingRealization::SubtractUnsigned => w.extend_slice(&[
             enc::rrr(0xeb00_0000, val, left, right),
             enc::rr(0x9a9f_2000, val, val),
         ]),
@@ -683,7 +706,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
             if val == left || val == right {
                 return Err(Error::EncodedFormMismatch);
             }
-            w.extend([
+            w.extend_slice(&[
                 enc::rrr(
                     if signed { 0x9ac0_0c00 } else { 0x9ac0_0800 },
                     val,
@@ -709,7 +732,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
                 } else {
                     enc::LT
                 };
-                w.extend([
+                w.extend_slice(&[
                     bound_word(bound, s)?,
                     enc::cmp_reg(val, s),
                     enc::csel(val, s, val, cond),
@@ -718,7 +741,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
         }
         SaturatingRealization::MultiplyI64 => {
             let s = r[3];
-            w.extend([
+            w.extend_slice(&[
                 enc::rrr(0x9b40_7c00, s, left, right),
                 enc::rrr(0x9b00_7c00, val, left, right),
                 0xeb80_fc1f | (u32::from(val) << 16) | (u32::from(s) << 5),
@@ -729,7 +752,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
         }
         SaturatingRealization::MultiplyU64 => {
             let s = r[3];
-            w.extend([
+            w.extend_slice(&[
                 enc::rrr(0x9bc0_7c00, s, left, right),
                 enc::rrr(0x9b00_7c00, val, left, right),
                 enc::cmp_imm(true, s, 0),
@@ -738,7 +761,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
         }
         SaturatingRealization::OverflowI64 { subtract } => {
             let s = r[3];
-            w.extend([
+            w.extend_slice(&[
                 enc::rr(0x937f_fc00, s, left),
                 enc::rr(0xd240_f800, s, s),
                 enc::rrr(
@@ -752,7 +775,7 @@ fn append_saturating(w: &mut Vec<u32>, kind: Kind, r: &[u8]) -> Result<(), Error
         }
         SaturatingRealization::DivideI64 => {
             let s = r[3];
-            w.extend([
+            w.extend_slice(&[
                 enc::rrr(0x9ac0_0c00, val, left, right),
                 bound_word(i64::MIN as u64, s)?,
                 enc::cmp_reg(val, s),

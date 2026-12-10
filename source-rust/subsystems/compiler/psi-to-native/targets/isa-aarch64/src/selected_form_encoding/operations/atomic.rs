@@ -54,18 +54,19 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     };
     let ldxr = |rt, rn| size | enc::rr(0x085f_fc00, rt, rn);
     let stxr = |rs, rt, rn| size | enc::rrr(0x0800_fc00, rt, rn, rs);
-    let words: Vec<u32> = match form.operation {
-        Op::Load => vec![size | enc::rr(0x08df_fc00, regs[1], regs[0])],
-        Op::Store => vec![size | enc::rr(0x089f_fc00, regs[1], regs[0])],
+    let mut words = enc::WordBuf::<12>::new();
+    match form.operation {
+        Op::Load => words.push(size | enc::rr(0x08df_fc00, regs[1], regs[0])),
+        Op::Store => words.push(size | enc::rr(0x089f_fc00, regs[1], regs[0])),
         Op::CompareExchange => {
-            let mut w = vec![enc::DMB_ISH, ldxr(12, 9)];
+            words.extend_slice(&[enc::DMB_ISH, ldxr(12, 9)]);
             let exp: u8 = if let Some(norm) = narrow_norm {
-                w.push(enc::rr(norm, 16, 10));
+                words.push(enc::rr(norm, 16, 10));
                 16
             } else {
                 10
             };
-            w.extend([
+            words.extend_slice(&[
                 cmp_op | (u32::from(exp) << 16) | (12 << 5),
                 enc::b_cond(enc::NE, 4),
                 stxr(17, 11, 9),
@@ -74,18 +75,17 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 enc::CLREX,
                 enc::DMB_ISH,
             ]);
-            w
         }
         Op::CompareExchangeOnce => {
             let [addr, exp, repl, obs, out] = [regs[0], regs[1], regs[2], regs[3], regs[4]];
-            let mut w = vec![enc::DMB_ISH, ldxr(obs, addr)];
+            words.extend_slice(&[enc::DMB_ISH, ldxr(obs, addr)]);
             let cmp_exp = if let Some(norm) = narrow_norm {
-                w.push(enc::rr(norm, out, exp));
+                words.push(enc::rr(norm, out, exp));
                 out
             } else {
                 exp
             };
-            w.extend([
+            words.extend_slice(&[
                 cmp_op | (u32::from(cmp_exp) << 16) | (u32::from(obs) << 5),
                 enc::b_cond(enc::NE, 4),
                 stxr(out, repl, addr),
@@ -95,7 +95,6 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 0x5280_0000 | u32::from(out),
                 enc::DMB_ISH,
             ]);
-            w
         }
         op => {
             let alu = match op {
@@ -108,15 +107,15 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             };
             let wide = u32::from(form.width == W::Bits64) << 31;
             let left = if op == Op::Swap { 31 } else { 11 };
-            vec![
+            words.extend_slice(&[
                 enc::DMB_ISH,
                 ldxr(11, 9),
                 wide | enc::rrr(alu, 16, left, 10),
                 stxr(17, 16, 9),
                 0x35ff_ffb1,
                 enc::DMB_ISH,
-            ]
+            ]);
         }
-    };
-    Ok(enc::to_bytes(&words))
+    }
+    Ok(words.into_bytes())
 }
