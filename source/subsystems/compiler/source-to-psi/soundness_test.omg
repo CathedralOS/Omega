@@ -1108,3 +1108,35 @@ public machine soundness_crash_guard_twins(
 {
     require_zero(crash_guard_twin_status(ts, prog, ir, cs));
 }
+
+public machine soundness_float_bit_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accept_nan: bool = |drv|::check_source(
+        "machine bits() -> bool ensures result == true { let value: f32 = |float|::from_bits(0xFF80_0123u32); value != value && |float|::to_bits(value) == 0xFF80_0123u32 }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let reject_finite: bool = !|drv|::check_source(
+        "machine bits() -> bool ensures result == true { let value: f32 = |float|::from_bits(0xBF80_0123u32); value != value && |float|::to_bits(value) == 0xBF80_0123u32 }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_POSTCOND;
+    require_zero(
+        match accept_nan && reject_finite {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
