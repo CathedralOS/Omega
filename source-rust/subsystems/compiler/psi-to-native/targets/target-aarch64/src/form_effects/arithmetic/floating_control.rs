@@ -12,52 +12,31 @@ use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn clobbers(_restore: bool) -> Vec<register_model::RegisterUnitId> {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let mut units = physical
-        .view_named("x9")
-        .expect("canonical floating-control scratch")
-        .units
-        .clone();
-    units.extend(
-        physical
-            .view_named("x16")
-            .expect("canonical floating-control address scratch")
-            .units
-            .iter()
-            .copied(),
-    );
-    units.sort_unstable();
-    units
+    crate::form_effects::cached_units()
+        .floating_control_clobbers
+        .to_vec()
 }
 
 pub fn effects(restore: bool) -> MachineEncodedEffects {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let view = |name| {
-        physical
-            .view_named(name)
-            .expect("canonical floating-control register")
-    };
-    let mut uses = view("sp").units.clone();
-    uses.extend(view("fpcr").units.iter().copied());
-    uses.sort_unstable();
+    let units = crate::form_effects::cached_units();
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
-        implicit_unit_uses: uses,
+        implicit_unit_uses: units.sp_fpcr_units.to_vec(),
         implicit_unit_defs: if restore {
-            view("fpcr").units.clone()
+            units.fpcr_units.to_vec()
         } else {
             Vec::new()
         },
-        implicit_unit_clobbers: clobbers(restore),
+        implicit_unit_clobbers: units.floating_control_clobbers.to_vec(),
         memory: if restore {
             MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                stack_pointer: view("sp").id,
+                stack_pointer: units.sp_view,
                 byte_count: 8,
             }
         } else {
             MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                stack_pointer: view("sp").id,
+                stack_pointer: units.sp_view,
                 byte_count: 8,
             }
         },

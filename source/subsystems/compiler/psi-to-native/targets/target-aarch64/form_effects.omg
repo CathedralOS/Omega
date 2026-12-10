@@ -1,0 +1,1279 @@
+// Target semantics, register effects, byte-size declarations, and table-call
+// eligibility for selected AArch64 forms.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/form_effects/` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_target}/target_profile.omg as tp;
+use float_sizes.omg as fs;
+use saturating_forms.omg as sat;
+
+// Canonical AArch64 physical register unit and view IDs (pinned by `physical_model.omg`).
+public const UNIT_X0: u16 = 0u16;
+public const UNIT_X1: u16 = 1u16;
+public const UNIT_X2: u16 = 2u16;
+public const UNIT_X8: u16 = 8u16;
+public const UNIT_X9: u16 = 9u16;
+public const UNIT_X10: u16 = 10u16;
+public const UNIT_X11: u16 = 11u16;
+public const UNIT_X15: u16 = 15u16;
+public const UNIT_X16: u16 = 16u16;
+public const UNIT_X17: u16 = 17u16;
+public const UNIT_SP: u16 = 31u16;
+public const UNIT_Q16_LO: u16 = 65u16;
+public const UNIT_Q16_HI: u16 = 66u16;
+public const UNIT_Q17_LO: u16 = 67u16;
+public const UNIT_Q17_HI: u16 = 68u16;
+public const UNIT_Q18_LO: u16 = 69u16;
+public const UNIT_Q18_HI: u16 = 70u16;
+public const UNIT_NZCV: u16 = 97u16;
+public const UNIT_FPCR: u16 = 98u16;
+public const UNIT_PC: u16 = 100u16;
+public const VIEW_SP: u16 = 62u16;
+
+// Pinned MachineMemoryEffect / MachineEncodedMemoryEffect tags.
+public const MEM_NONE: u8 = 0u8;
+public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
+public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
+public const MEM_HOSTED_READ_BYTE: u8 = 8u8;
+public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
+public const MEM_ATOMIC_POINTER: u8 = 11u8;
+public const MEM_ATOMIC_FENCE: u8 = 18u8;
+public const MEM_CATALOG_FENCE: u8 = 28u8;
+
+// Pinned MachineTrapBehavior / MachineEncodedTrapBehavior tags.
+public const TRAP_NEVER: u8 = 0u8;
+public const TRAP_MAY_ARCHITECTURAL_FAULT: u8 = 1u8;
+public const TRAP_HOSTED_WRITE_FAILURE: u8 = 2u8;
+public const TRAP_HOSTED_EXIT_RETURNED: u8 = 3u8;
+public const TRAP_HOSTED_READ_FAILURE: u8 = 4u8;
+public const TRAP_EXPLICIT_CRASH: u8 = 5u8;
+public const TRAP_TRAPPING_INTEGER: u8 = 6u8;
+
+// Pinned MachineEncodedControlEffect tags.
+public const CTRL_FALL_THROUGH: u8 = 0u8;
+public const CTRL_HOSTED_WRITE_RETURN_OR_TRAP: u8 = 6u8;
+public const CTRL_HOSTED_EXIT_OR_TRAP: u8 = 7u8;
+public const CTRL_HOSTED_READ_RETURN_OR_TRAP: u8 = 8u8;
+public const CTRL_CRASH: u8 = 9u8;
+public const CTRL_FALL_THROUGH_OR_TRAP: u8 = 10u8;
+public const CTRL_ATOMIC_RETRY_UNTIL_COMMIT: u8 = 12u8;
+
+// Pinned MachineBarrier tags.
+public const BARRIER_NONE: u8 = 0u8;
+public const BARRIER_CONTROL_FLOW: u8 = 1u8;
+public const BARRIER_EXTERNAL_EFFECT: u8 = 2u8;
+
+// Pinned MachineSizeKnowledge tags.
+public const SIZE_EXACT: u8 = 0u8;
+public const SIZE_ENCODER_RESOLVED: u8 = 1u8;
+
+// Pinned AtomicOperation ordinals (0..=9).
+public const ATOMIC_OP_LOAD: u8 = 0u8;
+public const ATOMIC_OP_STORE: u8 = 1u8;
+public const ATOMIC_OP_FETCH_ADD: u8 = 2u8;
+public const ATOMIC_OP_FETCH_SUB: u8 = 3u8;
+public const ATOMIC_OP_FETCH_AND: u8 = 4u8;
+public const ATOMIC_OP_FETCH_OR: u8 = 5u8;
+public const ATOMIC_OP_FETCH_XOR: u8 = 6u8;
+public const ATOMIC_OP_SWAP: u8 = 7u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE: u8 = 8u8;
+public const ATOMIC_OP_COMPARE_EXCHANGE_ONCE: u8 = 9u8;
+
+// Pinned AtomicWidth ordinals (0..=3).
+public const ATOMIC_WIDTH_8: u8 = 0u8;
+public const ATOMIC_WIDTH_16: u8 = 1u8;
+public const ATOMIC_WIDTH_32: u8 = 2u8;
+public const ATOMIC_WIDTH_64: u8 = 3u8;
+
+// Pinned TrappingOperation ordinals (0..=6).
+public const TRAP_OP_CONVERT: u8 = 0u8;
+public const TRAP_OP_ADD: u8 = 1u8;
+public const TRAP_OP_SUBTRACT: u8 = 2u8;
+public const TRAP_OP_MULTIPLY: u8 = 3u8;
+public const TRAP_OP_DIVIDE: u8 = 4u8;
+public const TRAP_OP_REMAINDER: u8 = 5u8;
+public const TRAP_OP_SHIFT_LEFT: u8 = 6u8;
+public const TRAP_OP_SHIFT_RIGHT: u8 = 7u8;
+
+// Pinned semantic family tags for AArch64 form effects.
+public const SEM_CRASH: u8 = 0u8;
+public const SEM_SYSREG_READ: u8 = 1u8;
+public const SEM_SYSREG_WRITE: u8 = 2u8;
+public const SEM_ATOMIC_FENCE: u8 = 3u8;
+public const SEM_MEMORY_FENCE: u8 = 4u8;
+public const SEM_ATOMIC_ACCESS: u8 = 5u8;
+public const SEM_SAVE_FLOATING_CONTROL: u8 = 6u8;
+public const SEM_RESTORE_FLOATING_CONTROL: u8 = 7u8;
+public const SEM_FLOAT_RESULT_POLICY: u8 = 8u8;
+public const SEM_IEEE_FLOAT_ARITHMETIC: u8 = 9u8;
+public const SEM_TRAPPING_INTEGER: u8 = 10u8;
+public const SEM_HOSTED_EXIT_PROCESS: u8 = 11u8;
+public const SEM_HOSTED_READ_BYTE: u8 = 12u8;
+public const SEM_HOSTED_WRITE_BYTE: u8 = 13u8;
+
+// Atomic retry update byte size (`memory/atomic.rs`).
+public const RETRY_UPDATE_BYTES: u16 = 24u16;
+
+// Address word-count bounds (`form_effects/mod.rs`).
+public const MAX_ADDRESS_BYTES: u16 = 1032u16;
+public const MAX_FPCR_SEQUENCE_BYTES: u16 = 1048u16;
+public const MAX_STORE64_BYTES: u16 = 1032u16;
+
+public data UnitList [copy] {
+    len: u8;
+    units: [u16; 8];
+}
+
+public data SizeKnowledge [copy] {
+    kind: u8;
+    minimum_bytes: u16;
+    has_maximum: bool;
+    maximum_bytes: u16;
+}
+
+public data EncodedFormEffects [copy] {
+    read_count: u8;
+    reads: [u16; 4];
+    write_count: u8;
+    writes: [u16; 4];
+    uses: UnitList;
+    defs: UnitList;
+    clobbers: UnitList;
+    memory_tag: u8;
+    memory_sp_or_ptr: u16;
+    memory_bytes: u16;
+    memory_atomic_ordinal: u8;
+    trap: u8;
+    control: u8;
+}
+
+public data FormEffectDeclaration [copy] {
+    semantic_kind: u8;
+    constraint_key: u32;
+    memory_effect: u8;
+    trap_behavior: u8;
+    barrier: u8;
+    size: SizeKnowledge;
+    effects: EncodedFormEffects;
+}
+
+public data OptHighBit [copy] {
+    some: bool;
+    bit: u8;
+}
+
+public data TableLoc [copy] {
+    is_register: bool;
+    is_indirect: bool;
+    reg: |na|::MachineRegister;
+    byte_size: u16;
+    value_byte_offset: u16;
+}
+
+public data TableParamSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data OptTableAddress [copy] {
+    some: bool;
+    register: u8;
+    byte_offset: u32;
+}
+
+// --- Address-sequence word count (`form_effects/mod.rs`) ---
+
+public machine address_word_count(
+    amount: u64
+) -> u64
+    ensures result <= 2000000000000u64
+{
+    let shifted: u64 = amount >> 12u64;
+    let pages: u64 = (shifted + 4094u64) / 4095u64;
+    match (amount & 4095u64) != 0u64 || amount == 0u64 {
+        true -> pages + 1u64,
+        _ -> pages
+    }
+}
+
+machine unit_list_empty(
+) -> UnitList {
+    mutable u: [u16; 8];
+    UnitList { len: 0u8, units: u }
+}
+
+machine unit_list_1(
+    a: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    UnitList { len: 1u8, units: u }
+}
+
+machine unit_list_2(
+    a: u16,
+    b: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    u[1u64] = b;
+    UnitList { len: 2u8, units: u }
+}
+
+machine unit_list_3(
+    a: u16,
+    b: u16,
+    c: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    u[1u64] = b;
+    u[2u64] = c;
+    UnitList { len: 3u8, units: u }
+}
+
+machine unit_list_4(
+    a: u16,
+    b: u16,
+    c: u16,
+    d: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    u[1u64] = b;
+    u[2u64] = c;
+    u[3u64] = d;
+    UnitList { len: 4u8, units: u }
+}
+
+machine unit_list_5(
+    a: u16,
+    b: u16,
+    c: u16,
+    d: u16,
+    e: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    u[1u64] = b;
+    u[2u64] = c;
+    u[3u64] = d;
+    u[4u64] = e;
+    UnitList { len: 5u8, units: u }
+}
+
+machine unit_list_6(
+    a: u16,
+    b: u16,
+    c: u16,
+    d: u16,
+    e: u16,
+    f: u16
+) -> UnitList {
+    mutable u: [u16; 8];
+    u[0u64] = a;
+    u[1u64] = b;
+    u[2u64] = c;
+    u[3u64] = d;
+    u[4u64] = e;
+    u[5u64] = f;
+    UnitList { len: 6u8, units: u }
+}
+
+machine seq_u16_4(
+    start: u16,
+    count: u8
+) -> [u16; 4]
+    requires count <= 4u8 && start <= 1000u16
+{
+    mutable arr: [u16; 4];
+    match count >= 1u8 {
+        true -> {
+            arr[0u64] = start;
+        },
+        _ -> {
+        }
+    };
+    match count >= 2u8 {
+        true -> {
+            arr[1u64] = start + 1u16;
+        },
+        _ -> {
+        }
+    };
+    match count >= 3u8 {
+        true -> {
+            arr[2u64] = start + 2u16;
+        },
+        _ -> {
+        }
+    };
+    match count >= 4u8 {
+        true -> {
+            arr[3u64] = start + 3u16;
+        },
+        _ -> {
+        }
+    };
+    arr
+}
+
+machine exact_size(
+    bytes: u16
+) -> SizeKnowledge {
+    SizeKnowledge {
+        kind: SIZE_EXACT,
+        minimum_bytes: bytes,
+        has_maximum: true,
+        maximum_bytes: bytes
+    }
+}
+
+machine resolved_size(
+    min_bytes: u16,
+    max_bytes: u16
+) -> SizeKnowledge {
+    SizeKnowledge {
+        kind: SIZE_ENCODER_RESOLVED,
+        minimum_bytes: min_bytes,
+        has_maximum: true,
+        maximum_bytes: max_bytes
+    }
+}
+
+// --- Crash (`form_effects/crash.rs`) ---
+
+public machine crash_declaration(
+    constraint_key: u32,
+    pc_uses: UnitList
+) -> FormEffectDeclaration {
+    mutable empty4: [u16; 4];
+    let eff: EncodedFormEffects = EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 0u8,
+        writes: empty4,
+        uses: pc_uses,
+        defs: pc_uses,
+        clobbers: unit_list_empty(),
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_EXPLICIT_CRASH,
+        control: CTRL_CRASH
+    };
+    FormEffectDeclaration {
+        semantic_kind: SEM_CRASH,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: TRAP_EXPLICIT_CRASH,
+        barrier: BARRIER_CONTROL_FLOW,
+        size: exact_size(4u16),
+        effects: eff
+    }
+}
+
+// --- System register read/write (`form_effects/register_access.rs`) ---
+
+public machine register_access_effects(
+    read: bool
+) -> EncodedFormEffects {
+    let clobbers: UnitList = match read {
+        true -> unit_list_2(UNIT_X9, UNIT_X15),
+        _ -> unit_list_4(UNIT_X9, UNIT_X10, UNIT_X11, UNIT_X15)
+    };
+    let rc: u8 = match read {
+        true -> 0u8,
+        _ -> 1u8
+    };
+    let wc: u8 = match read {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    EncodedFormEffects {
+        read_count: rc,
+        reads: seq_u16_4(0u16, rc),
+        write_count: wc,
+        writes: seq_u16_4(0u16, wc),
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: clobbers,
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        control: CTRL_FALL_THROUGH
+    }
+}
+
+public machine register_access_declaration(
+    read: bool,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    let sem: u8 = match read {
+        true -> SEM_SYSREG_READ,
+        _ -> SEM_SYSREG_WRITE
+    };
+    FormEffectDeclaration {
+        semantic_kind: sem,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(4u16),
+        effects: register_access_effects(read)
+    }
+}
+
+// --- Memory & atomic fences (`form_effects/memory/{atomic_fence,memory_fence}.rs`) ---
+
+public machine atomic_fence_declaration(
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    mutable empty4: [u16; 4];
+    let eff: EncodedFormEffects = EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: unit_list_empty(),
+        memory_tag: MEM_ATOMIC_FENCE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_NEVER,
+        control: CTRL_FALL_THROUGH
+    };
+    FormEffectDeclaration {
+        semantic_kind: SEM_ATOMIC_FENCE,
+        constraint_key: constraint_key,
+        memory_effect: MEM_ATOMIC_FENCE,
+        trap_behavior: TRAP_NEVER,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(4u16),
+        effects: eff
+    }
+}
+
+public machine memory_fence_declaration(
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    mutable empty4: [u16; 4];
+    let eff: EncodedFormEffects = EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: unit_list_empty(),
+        memory_tag: MEM_CATALOG_FENCE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_NEVER,
+        control: CTRL_FALL_THROUGH
+    };
+    FormEffectDeclaration {
+        semantic_kind: SEM_MEMORY_FENCE,
+        constraint_key: constraint_key,
+        memory_effect: MEM_CATALOG_FENCE,
+        trap_behavior: TRAP_NEVER,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(4u16),
+        effects: eff
+    }
+}
+
+// --- Atomic operations (`form_effects/memory/atomic.rs`) ---
+
+public machine atomic_retries_until_commit(
+    op: u8
+) -> bool {
+    op >= ATOMIC_OP_FETCH_ADD && op <= ATOMIC_OP_COMPARE_EXCHANGE
+}
+
+public machine atomic_input_count(
+    op: u8
+) -> u8
+    ensures result <= 3u8
+{
+    transition op == ATOMIC_OP_LOAD {
+        true -> 1u8,
+        _ -> {
+            match op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+                true -> 3u8,
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+public machine atomic_output_count(
+    op: u8
+) -> u8
+    ensures result <= 2u8
+{
+    transition op == ATOMIC_OP_STORE {
+        true -> 0u8,
+        _ -> {
+            match op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+                true -> 2u8,
+                _ -> 1u8
+            }
+        }
+    }
+}
+
+public machine compare_exchange_byte_count(
+    width: u8
+) -> u16 {
+    match width == ATOMIC_WIDTH_8 || width == ATOMIC_WIDTH_16 {
+        true -> 40u16,
+        _ -> 36u16
+    }
+}
+
+public machine compare_exchange_once_byte_count(
+    width: u8
+) -> u16 {
+    match width == ATOMIC_WIDTH_8 || width == ATOMIC_WIDTH_16 {
+        true -> 44u16,
+        _ -> 40u16
+    }
+}
+
+public machine atomic_byte_count(
+    op: u8,
+    width: u8
+) -> u16 {
+    transition op == ATOMIC_OP_LOAD || op == ATOMIC_OP_STORE {
+        true -> 4u16,
+        _ -> {
+            transition op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+                true -> compare_exchange_once_byte_count(width),
+                _ -> {
+                    match op == ATOMIC_OP_COMPARE_EXCHANGE {
+                        true -> compare_exchange_byte_count(width),
+                        _ -> RETRY_UPDATE_BYTES
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_effects(
+    op: u8,
+    width: u8
+) -> EncodedFormEffects
+    requires op <= 9u8 && width <= 3u8
+{
+    let retry: bool = atomic_retries_until_commit(op);
+    let compares: bool = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
+    let in_c: u8 = atomic_input_count(op);
+    let out_c: u8 = atomic_output_count(op);
+    let ctrl: u8 = match retry {
+        true -> CTRL_ATOMIC_RETRY_UNTIL_COMMIT,
+        _ -> CTRL_FALL_THROUGH
+    };
+    let clobbers: UnitList = atomic_clobbers(retry, compares);
+    EncodedFormEffects {
+        read_count: in_c,
+        reads: seq_u16_4(0u16, in_c),
+        write_count: out_c,
+        writes: seq_u16_4(in_c as u16, out_c),
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: clobbers,
+        memory_tag: MEM_ATOMIC_POINTER,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: op * 4u8 + width,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        control: ctrl
+    }
+
+    machine atomic_clobbers(
+        retry: bool,
+        compares: bool
+    ) -> UnitList {
+        transition retry && compares {
+            true -> unit_list_3(UNIT_X16, UNIT_X17, UNIT_NZCV),
+            _ -> {
+                transition retry {
+                    true -> unit_list_2(UNIT_X16, UNIT_X17),
+                    _ -> {
+                        match compares {
+                            true -> unit_list_1(UNIT_NZCV),
+                            _ -> unit_list_empty()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_declaration(
+    op: u8,
+    width: u8,
+    constraint_key: u32
+) -> FormEffectDeclaration
+    requires op <= 9u8 && width <= 3u8
+{
+    FormEffectDeclaration {
+        semantic_kind: SEM_ATOMIC_ACCESS,
+        constraint_key: constraint_key,
+        memory_effect: MEM_ATOMIC_POINTER,
+        trap_behavior: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(atomic_byte_count(op, width)),
+        effects: atomic_effects(op, width)
+    }
+}
+
+// --- Floating-control save/restore (`form_effects/arithmetic/floating_control.rs`) ---
+
+public machine floating_control_clobbers(
+) -> UnitList {
+    unit_list_2(UNIT_X9, UNIT_X16)
+}
+
+public machine floating_control_effects(
+    restore: bool
+) -> EncodedFormEffects {
+    mutable empty4: [u16; 4];
+    let defs: UnitList = match restore {
+        true -> unit_list_1(UNIT_FPCR),
+        _ -> unit_list_empty()
+    };
+    let mem_tag: u8 = match restore {
+        true -> MEM_READ_FRAME_STORAGE,
+        _ -> MEM_WRITE_FRAME_STORAGE
+    };
+    EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_2(UNIT_SP, UNIT_FPCR),
+        defs: defs,
+        clobbers: floating_control_clobbers(),
+        memory_tag: mem_tag,
+        memory_sp_or_ptr: VIEW_SP,
+        memory_bytes: 8u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        control: CTRL_FALL_THROUGH
+    }
+}
+
+public machine floating_control_declaration(
+    restore: bool,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    let sem: u8 = match restore {
+        true -> SEM_RESTORE_FLOATING_CONTROL,
+        _ -> SEM_SAVE_FLOATING_CONTROL
+    };
+    let mem: u8 = match restore {
+        true -> MEM_READ_FRAME_STORAGE,
+        _ -> MEM_WRITE_FRAME_STORAGE
+    };
+    FormEffectDeclaration {
+        semantic_kind: sem,
+        constraint_key: constraint_key,
+        memory_effect: mem,
+        trap_behavior: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: resolved_size(8u16, MAX_FPCR_SEQUENCE_BYTES),
+        effects: floating_control_effects(restore)
+    }
+}
+
+// --- Float result policy (`form_effects/arithmetic/float_result_policy.rs`) ---
+
+public machine float_result_policy_clobbers(
+    policy: u8
+) -> UnitList {
+    match policy == |fs|::FLOAT_POLICY_TRAPPING {
+        true -> unit_list_3(UNIT_Q16_LO, UNIT_Q16_HI, UNIT_NZCV),
+        _ -> unit_list_5(UNIT_Q16_LO, UNIT_Q16_HI, UNIT_Q17_LO, UNIT_Q17_HI, UNIT_NZCV)
+    }
+}
+
+public machine float_result_policy_effects(
+    policy: u8,
+    operand_count: u8
+) -> EncodedFormEffects
+    requires operand_count <= 4u8
+{
+    let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trap: u8 = match trapping {
+        true -> TRAP_TRAPPING_INTEGER,
+        _ -> TRAP_NEVER
+    };
+    let ctrl: u8 = match trapping {
+        true -> CTRL_FALL_THROUGH_OR_TRAP,
+        _ -> CTRL_FALL_THROUGH
+    };
+    EncodedFormEffects {
+        read_count: operand_count,
+        reads: seq_u16_4(0u16, operand_count),
+        write_count: 1u8,
+        writes: seq_u16_4(operand_count as u16, 1u8),
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: float_result_policy_clobbers(policy),
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: trap,
+        control: ctrl
+    }
+}
+
+public machine float_result_policy_declaration(
+    policy: u8,
+    operand_count: u8,
+    constraint_key: u32
+) -> FormEffectDeclaration
+    requires operand_count <= 4u8
+{
+    let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trap: u8 = match trapping {
+        true -> TRAP_TRAPPING_INTEGER,
+        _ -> TRAP_NEVER
+    };
+    let barrier: u8 = match trapping {
+        true -> BARRIER_EXTERNAL_EFFECT,
+        _ -> BARRIER_NONE
+    };
+    FormEffectDeclaration {
+        semantic_kind: SEM_FLOAT_RESULT_POLICY,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: trap,
+        barrier: barrier,
+        size: exact_size(|fs|::float_result_policy_size(policy)),
+        effects: float_result_policy_effects(policy, operand_count)
+    }
+}
+
+// --- Nearest IEEE float arithmetic (`form_effects/arithmetic/ieee_float_arithmetic.rs`) ---
+
+public machine ieee_float_implicit_uses(
+) -> UnitList {
+    unit_list_1(UNIT_FPCR)
+}
+
+public machine ieee_float_clobbers(
+) -> UnitList {
+    unit_list_6(UNIT_Q16_LO, UNIT_Q16_HI, UNIT_Q17_LO, UNIT_Q17_HI, UNIT_Q18_LO, UNIT_Q18_HI)
+}
+
+public machine ieee_float_is_trapping(
+    op_kind: u8,
+    trunc_domain: u8
+) -> bool {
+    op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING
+}
+
+public machine ieee_float_effects(
+    op_kind: u8,
+    trunc_domain: u8,
+    operand_count: u8
+) -> EncodedFormEffects
+    requires operand_count <= 4u8
+{
+    let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
+    let trap: u8 = match trapping {
+        true -> TRAP_TRAPPING_INTEGER,
+        _ -> TRAP_NEVER
+    };
+    let ctrl: u8 = match trapping {
+        true -> CTRL_FALL_THROUGH_OR_TRAP,
+        _ -> CTRL_FALL_THROUGH
+    };
+    EncodedFormEffects {
+        read_count: operand_count,
+        reads: seq_u16_4(0u16, operand_count),
+        write_count: 1u8,
+        writes: seq_u16_4(operand_count as u16, 1u8),
+        uses: ieee_float_implicit_uses(),
+        defs: unit_list_empty(),
+        clobbers: ieee_float_clobbers(),
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: trap,
+        control: ctrl
+    }
+}
+
+public machine ieee_float_declaration(
+    op_kind: u8,
+    format: u8,
+    int_carrier: u8,
+    trunc_domain: u8,
+    cmp_op: u8,
+    operand_count: u8,
+    constraint_key: u32
+) -> FormEffectDeclaration
+    requires operand_count <= 4u8
+{
+    let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
+    let trap: u8 = match trapping {
+        true -> TRAP_TRAPPING_INTEGER,
+        _ -> TRAP_NEVER
+    };
+    let barrier: u8 = match trapping {
+        true -> BARRIER_EXTERNAL_EFFECT,
+        _ -> BARRIER_NONE
+    };
+    FormEffectDeclaration {
+        semantic_kind: SEM_IEEE_FLOAT_ARITHMETIC,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: trap,
+        barrier: barrier,
+        size: exact_size(|fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain, cmp_op)),
+        effects: ieee_float_effects(op_kind, trunc_domain, operand_count)
+    }
+}
+
+// --- Trapping integer forms (`form_effects/arithmetic/trapping_forms.rs`) ---
+
+public machine carrier_bits(
+    carrier: u8
+) -> u8
+    ensures result >= 8u8 && result <= 64u8
+{
+    match carrier {
+        0u8 -> 8u8,
+        1u8 -> 16u8,
+        2u8 -> 32u8,
+        3u8 -> 64u8,
+        4u8 -> 8u8,
+        5u8 -> 16u8,
+        6u8 -> 32u8,
+        _ -> 64u8
+    }
+}
+
+public machine carrier_is_narrow(
+    carrier: u8
+) -> bool {
+    carrier != |sat|::SAT_CARRIER_I64 && carrier != |sat|::SAT_CARRIER_U64
+}
+
+public machine trapping_source_count(
+    op: u8
+) -> u8
+    ensures result <= 2u8
+{
+    match op == TRAP_OP_CONVERT {
+        true -> 1u8,
+        _ -> 2u8
+    }
+}
+
+public machine trapping_operand_count(
+    op: u8
+) -> u8 {
+    trapping_source_count(op) + 2u8
+}
+
+public machine trapping_conversion_high_bit(
+    source_signed: bool,
+    carrier: u8
+) -> OptHighBit {
+    let dst_signed: bool = |sat|::carrier_is_signed(carrier);
+    transition (source_signed && carrier == |sat|::SAT_CARRIER_I64) || (!source_signed && carrier == |sat|::SAT_CARRIER_U64) {
+        true -> OptHighBit { some: false, bit: 0u8 },
+        _ -> {
+            transition source_signed && dst_signed {
+                true -> OptHighBit { some: false, bit: 0u8 },
+                _ -> {
+                    transition source_signed && carrier == |sat|::SAT_CARRIER_U64 {
+                        true -> OptHighBit { some: true, bit: 63u8 },
+                        _ -> {
+                            let bits: u8 = carrier_bits(carrier);
+                            match dst_signed {
+                                true -> OptHighBit { some: true, bit: bits - 1u8 },
+                                _ -> OptHighBit { some: true, bit: bits }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine trapping_byte_size(
+    op: u8,
+    source_signed: bool,
+    carrier: u8
+) -> u16 {
+    let narrow: bool = carrier_is_narrow(carrier);
+    let signed: bool = |sat|::carrier_is_signed(carrier);
+    let words: u16 = trapping_word_count(op, source_signed, carrier, narrow, signed);
+    words * 4u16
+
+    machine trapping_word_count(
+        op: u8,
+        source_signed: bool,
+        carrier: u8,
+        narrow: bool,
+        signed: bool
+    ) -> u16
+        ensures result <= 16u16
+    {
+        transition op == TRAP_OP_CONVERT {
+            true -> {
+                let hb: OptHighBit = trapping_conversion_high_bit(source_signed, carrier);
+                match hb.some || (source_signed && carrier != |sat|::SAT_CARRIER_I64) {
+                    true -> 4u16,
+                    _ -> 1u16
+                }
+            },
+            _ -> {
+                transition op == TRAP_OP_ADD || op == TRAP_OP_SUBTRACT {
+                    true -> {
+                        match narrow {
+                            true -> 4u16,
+                            _ -> 3u16
+                        }
+                    },
+                    _ -> {
+                        transition op == TRAP_OP_MULTIPLY {
+                            true -> {
+                                match narrow {
+                                    true -> 4u16,
+                                    _ -> 5u16
+                                }
+                            },
+                            _ -> {
+                                transition op == TRAP_OP_DIVIDE || op == TRAP_OP_REMAINDER {
+                                    true -> {
+                                        let ovf: u16 = match carrier == |sat|::SAT_CARRIER_I64 {
+                                            true -> 4u16,
+                                            _ -> {
+                                                match signed && narrow {
+                                                    true -> 3u16,
+                                                    _ -> 0u16
+                                                }
+                                            }
+                                        };
+                                        let rem: u16 = match op == TRAP_OP_REMAINDER {
+                                            true -> 1u16,
+                                            _ -> 0u16
+                                        };
+                                        3u16 + ovf + rem
+                                    },
+                                    _ -> {
+                                        transition op == TRAP_OP_SHIFT_RIGHT {
+                                            true -> 4u16,
+                                            _ -> {
+                                                match narrow {
+                                                    true -> 7u16,
+                                                    _ -> 8u16
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine trapping_effects(
+    op: u8
+) -> EncodedFormEffects {
+    let sources: u8 = trapping_source_count(op);
+    EncodedFormEffects {
+        read_count: sources,
+        reads: seq_u16_4(0u16, sources),
+        write_count: 2u8,
+        writes: seq_u16_4(sources as u16, 2u8),
+        uses: unit_list_empty(),
+        defs: unit_list_empty(),
+        clobbers: unit_list_1(UNIT_NZCV),
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_TRAPPING_INTEGER,
+        control: CTRL_FALL_THROUGH_OR_TRAP
+    }
+}
+
+public machine trapping_declaration(
+    op: u8,
+    source_signed: bool,
+    carrier: u8,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    FormEffectDeclaration {
+        semantic_kind: SEM_TRAPPING_INTEGER,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: TRAP_TRAPPING_INTEGER,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(trapping_byte_size(op, source_signed, carrier)),
+        effects: trapping_effects(op)
+    }
+}
+
+// --- Hosted process / byte I/O (`form_effects/hosted/*.rs`) ---
+
+public machine hosted_exit_process_effects(
+    target: |tp|::NativeTarget
+) -> EncodedFormEffects {
+    mutable empty4: [u16; 4];
+    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> unit_list_3(UNIT_X0, UNIT_X16, UNIT_NZCV),
+        _ -> unit_list_3(UNIT_X0, UNIT_X8, UNIT_NZCV)
+    };
+    EncodedFormEffects {
+        read_count: 1u8,
+        reads: seq_u16_4(0u16, 1u8),
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_1(UNIT_PC),
+        defs: unit_list_empty(),
+        clobbers: clobbers,
+        memory_tag: MEM_NONE,
+        memory_sp_or_ptr: 0u16,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_HOSTED_EXIT_RETURNED,
+        control: CTRL_HOSTED_EXIT_OR_TRAP
+    }
+}
+
+public machine hosted_exit_process_declaration(
+    target: |tp|::NativeTarget,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    FormEffectDeclaration {
+        semantic_kind: SEM_HOSTED_EXIT_PROCESS,
+        constraint_key: constraint_key,
+        memory_effect: MEM_NONE,
+        trap_behavior: TRAP_HOSTED_EXIT_RETURNED,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(16u16),
+        effects: hosted_exit_process_effects(target)
+    }
+}
+
+public machine hosted_read_byte_size(
+    target: |tp|::NativeTarget
+) -> SizeKnowledge {
+    match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> resolved_size(64u16, 56u16 + 2u16 * MAX_ADDRESS_BYTES),
+        _ -> resolved_size(56u16, 52u16 + MAX_ADDRESS_BYTES)
+    }
+}
+
+public machine hosted_read_byte_effects(
+    target: |tp|::NativeTarget
+) -> EncodedFormEffects {
+    mutable empty4: [u16; 4];
+    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> unit_list_6(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X9, UNIT_X16, UNIT_NZCV),
+        _ -> unit_list_6(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X8, UNIT_X9, UNIT_NZCV)
+    };
+    EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_2(UNIT_SP, UNIT_PC),
+        defs: unit_list_empty(),
+        clobbers: clobbers,
+        memory_tag: MEM_HOSTED_READ_BYTE,
+        memory_sp_or_ptr: VIEW_SP,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_HOSTED_READ_FAILURE,
+        control: CTRL_HOSTED_READ_RETURN_OR_TRAP
+    }
+}
+
+public machine hosted_read_byte_declaration(
+    target: |tp|::NativeTarget,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    FormEffectDeclaration {
+        semantic_kind: SEM_HOSTED_READ_BYTE,
+        constraint_key: constraint_key,
+        memory_effect: MEM_HOSTED_READ_BYTE,
+        trap_behavior: TRAP_HOSTED_READ_FAILURE,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: hosted_read_byte_size(target),
+        effects: hosted_read_byte_effects(target)
+    }
+}
+
+public machine hosted_write_byte_size(
+    target: |tp|::NativeTarget
+) -> SizeKnowledge {
+    let short_bytes: u16 = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> 40u16,
+        _ -> 36u16
+    };
+    resolved_size(short_bytes, short_bytes + MAX_ADDRESS_BYTES)
+}
+
+public machine hosted_write_byte_effects(
+    target: |tp|::NativeTarget
+) -> EncodedFormEffects {
+    mutable empty4: [u16; 4];
+    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+        true -> unit_list_5(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X16, UNIT_NZCV),
+        _ -> unit_list_5(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X8, UNIT_NZCV)
+    };
+    EncodedFormEffects {
+        read_count: 1u8,
+        reads: seq_u16_4(0u16, 1u8),
+        write_count: 0u8,
+        writes: empty4,
+        uses: unit_list_2(UNIT_SP, UNIT_PC),
+        defs: unit_list_empty(),
+        clobbers: clobbers,
+        memory_tag: MEM_HOSTED_WRITE_BYTE,
+        memory_sp_or_ptr: VIEW_SP,
+        memory_bytes: 0u16,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_HOSTED_WRITE_FAILURE,
+        control: CTRL_HOSTED_WRITE_RETURN_OR_TRAP
+    }
+}
+
+public machine hosted_write_byte_declaration(
+    target: |tp|::NativeTarget,
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    FormEffectDeclaration {
+        semantic_kind: SEM_HOSTED_WRITE_BYTE,
+        constraint_key: constraint_key,
+        memory_effect: MEM_HOSTED_WRITE_BYTE,
+        trap_behavior: TRAP_HOSTED_WRITE_FAILURE,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: hosted_write_byte_size(target),
+        effects: hosted_write_byte_effects(target)
+    }
+}
+
+// --- Table dispatch address eligibility (`form_effects/table_call.rs`) ---
+
+machine loc_uses_table_scratch(
+    loc: TableLoc,
+    dispatch_only: bool
+) -> bool {
+    let direct: bool = loc.is_register || loc.is_indirect;
+    let is_x17: bool = direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 17u8;
+    let is_x16: bool = dispatch_only && direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 16u8;
+    is_x17 || is_x16
+}
+
+public machine table_call_address(
+    has_table_dispatch: bool,
+    byte_offset: u32,
+    dispatch_only: bool,
+    has_callbacks: bool,
+    param_locs: @[TableLoc],
+    result_locs: @[TableLoc],
+    operand_spans: @[TableParamSpan],
+    operand_locs: @[TableLoc],
+    has_table_operand_index: bool,
+    table_operand_index: u64
+) -> OptTableAddress
+    terminates?
+{
+    transition !has_table_dispatch || has_callbacks || !has_table_operand_index {
+        true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
+        _ -> {
+            transition any_param_scratch(param_locs, dispatch_only, 0u64) || any_indirect_result_scratch(result_locs, dispatch_only, 0u64) {
+                true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
+                _ -> {
+                    transition table_operand_index >= operand_spans.length {
+                        true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
+                        _ -> {
+                            let span: TableParamSpan = operand_spans[table_operand_index];
+                            transition span.len != 1u64 || span.start >= operand_locs.length {
+                                true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
+                                _ -> {
+                                    let loc: TableLoc = operand_locs[span.start];
+                                    let valid: bool = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
+                                        && loc.value_byte_offset == 0u16 && loc.reg.index <= 30u8 && loc.reg.index != 17u8;
+                                    match valid {
+                                        true -> OptTableAddress {
+                                                some: true,
+                                                register: loc.reg.index,
+                                                byte_offset: byte_offset
+                                            },
+                                        _ -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_param_scratch(
+        locs: @[TableLoc],
+        dispatch_only: bool,
+        i: u64
+    ) -> bool
+        requires i <= locs.length
+        terminates?
+    {
+        transition i < locs.length {
+            true -> {
+                transition loc_uses_table_scratch(locs[i], dispatch_only) {
+                    true -> true,
+                    _ -> any_param_scratch(locs, dispatch_only, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine any_indirect_result_scratch(
+        locs: @[TableLoc],
+        dispatch_only: bool,
+        i: u64
+    ) -> bool
+        requires i <= locs.length
+        terminates?
+    {
+        transition i < locs.length {
+            true -> {
+                let loc: TableLoc = locs[i];
+                transition loc.is_indirect && loc_uses_table_scratch(loc, dispatch_only) {
+                    true -> true,
+                    _ -> any_indirect_result_scratch(locs, dispatch_only, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}

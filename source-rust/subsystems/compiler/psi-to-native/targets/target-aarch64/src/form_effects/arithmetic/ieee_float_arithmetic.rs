@@ -1,6 +1,5 @@
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
-use register_model::sorted_units;
 use selected_instructions::IeeeFloatArithmeticForm;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -22,11 +21,13 @@ pub fn view_units(name: &str) -> Vec<RegisterUnitId> {
 }
 
 pub fn implicit_uses() -> Vec<RegisterUnitId> {
-    sorted_units(view_units("fpcr"))
+    crate::form_effects::cached_units().fpcr_units.to_vec()
 }
 
 pub fn clobbers() -> Vec<RegisterUnitId> {
-    sorted_units(["q16", "q17", "q18"].into_iter().flat_map(view_units))
+    crate::form_effects::cached_units()
+        .ieee_float_clobbers
+        .to_vec()
 }
 
 pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {

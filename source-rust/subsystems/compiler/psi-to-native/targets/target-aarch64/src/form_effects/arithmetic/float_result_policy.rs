@@ -11,21 +11,12 @@ use selected_instructions::MachineSemanticKind;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn clobbers(form: FloatResultPolicyForm) -> Vec<RegisterUnitId> {
-    let physical = crate::aarch64_physical_register_model_ref();
-    let names: &[&str] = if form.can_trap() {
-        &["q16", "nzcv"]
+    let units = crate::form_effects::cached_units();
+    if form.can_trap() {
+        units.float_policy_trapping_clobbers.to_vec()
     } else {
-        &["q16", "q17", "nzcv"]
-    };
-    let mut units = names
-        .iter()
-        .copied()
-        .flat_map(|name| physical.views.iter().filter(move |view| view.name == name))
-        .flat_map(|view| view.units.iter().copied())
-        .collect::<Vec<_>>();
-    units.sort_unstable();
-    units.dedup();
-    units
+        units.float_policy_saturating_clobbers.to_vec()
+    }
 }
 
 pub fn effects(form: FloatResultPolicyForm) -> MachineEncodedEffects {
