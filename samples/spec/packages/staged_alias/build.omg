@@ -1,0 +1,9 @@
+use {omega}/build/dependency.omg;
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+    mutable input: DependencyDescription = |dependency|::from_source(Source::Path { location: "build_dep" });
+    |dependency|::with_alias(@mutable input, "shared_alias");
+    _ = Build::dependency(plan, input);
+}

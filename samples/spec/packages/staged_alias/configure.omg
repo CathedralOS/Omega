@@ -1,0 +1,17 @@
+use {omega}/build/dependency.omg;
+use {shared_alias}/value.omg as config;
+use main.omg as app;
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: |config|::name() };
+    mutable input: DependencyDescription = |dependency|::from_source(Source::Path { location: "product_dep" });
+    |dependency|::with_alias(@mutable input, "shared_alias");
+    _ = Build::dependency(plan, input);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
