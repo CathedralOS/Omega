@@ -9602,8 +9602,53 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine contract(index: i32) {
         transition index < self.bound_count[state_index] {
             true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
-            _ -> return (minimum == 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
-                (self.entry_order_path(state_index, -1, 0, root, offset, field, 1) == 1)
+            _ -> contract_end()
+        }
+    }
+    machine contract_end() {
+        transition (minimum == 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
+            (self.entry_order_path(state_index, -1, 0, root, offset, field, 1) == 1) {
+            true -> return 1
+            _ -> entry_guard_start()
+        }
+    }
+    machine entry_guard_start() {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) && (field < 0) {
+            true -> entry_guard_next(first, first + self.state_parameter_count(state_index))
+            _ -> return 0
+        }
+    }
+    machine entry_guard_next(slot: i32, end: i32) {
+        transition slot < end {
+            true -> entry_guard_kind(slot, end, self.parameter_types[slot])
+            _ -> return 0
+        }
+    }
+    machine entry_guard_kind(slot: i32, end: i32, slot_type: i32) {
+        transition omega_unsigned_width(slot_type) > 0 {
+            true -> entry_guard_slot(slot, 0, slot_type, end)
+            _ -> entry_guard_slice(slot, end, slot_type)
+        }
+    }
+    machine entry_guard_slice(slot: i32, end: i32, slot_type: i32) {
+        transition omega_slice_element(slot_type) > 0 {
+            true -> entry_guard_slot(slot, 8, 64, end)
+            _ -> entry_guard_next(slot + 1, end)
+        }
+    }
+    machine entry_guard_slot(slot: i32, slot_off: i32, slot_kind: i32, end: i32) {
+        transition (slot != root) && (self.preserve_entry_place(state_index, before, slot, slot_off) == 1) &&
+            (((self.entry_order_path(state_index, root, offset, slot, slot_off, -1, 0) == 1) &&
+              ((self.guard_bound(slot, slot_off, 0, maximum, guard, truth) == 1) ||
+               (self.statement_arm_goal(state_index, before, slot, slot_off, -1, slot_kind,
+                   OmegaGuardGoal::Interval(slot, slot_off, 0, maximum)) == 1))) ||
+             ((maximum < 2147483647) && (self.entry_order_path(state_index, root, offset, slot, slot_off, -1, 1) == 1) &&
+              ((self.guard_bound(slot, slot_off, 0, maximum + 1, guard, truth) == 1) ||
+               (self.statement_arm_goal(state_index, before, slot, slot_off, -1, slot_kind,
+                   OmegaGuardGoal::Interval(slot, slot_off, 0, maximum + 1)) == 1)))) {
+            true -> return 1
+            _ -> entry_guard_next(slot + 1, end)
         }
     }
     machine bound(index: i32, bound: OmegaEntryBound) {
