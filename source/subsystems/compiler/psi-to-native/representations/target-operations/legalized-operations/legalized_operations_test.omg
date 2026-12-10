@@ -1,0 +1,279 @@
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/arithmetic.omg as arith;
+use {target_vocabulary}/execution_facts.omg as ef;
+use legalized_plan.omg as lp;
+use native_geometry.omg as ng;
+use interrupt_geometry.omg as ig;
+
+public trait LegalizedOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_prepared_plan_and_lookups()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
+        vocabulary_marker: 1u16,
+        program_fingerprint: sample_digest(0x11u8)
+    };
+    let unit_dig: [u8; 32] = sample_digest(0x22u8);
+    let val_dig: [u8; 32] = sample_digest(0x33u8);
+    let exec_roots: |ef|::NativeExecutionRoots = |ef|::NativeExecutionRoots {
+        psi: psi_id,
+        optimization_unit: unit_dig,
+        work_schedule_marker: 1u64,
+        selection: sample_digest(0x44u8),
+        budget_per_pass: [10u64, 10u64, 10u64, 10u64, 10u64],
+        entry: 1u64
+    };
+    let plan: |lp|::LegalizedOperationPlanSummary = |lp|::LegalizedOperationPlanSummary {
+        psi: psi_id,
+        optimization_unit: unit_dig,
+        work_schedule_marker: 1u64,
+        target: |tp|::target_macos_arm64(),
+        has_profile: true,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        entry: 1u64,
+        has_execution: true,
+        execution_roots: exec_roots
+    };
+
+    let sealed: |lp|::PlanSealResult = |lp|::seal_prepared_execution_plan(plan, 2u64, val_dig);
+    require_true(sealed.error == |lp|::PLAN_SEAL_OK && sealed.receipt.function_count == 2u64);
+
+    // Missing execution or mismatched entry refuses sealing.
+    let no_exec: |lp|::LegalizedOperationPlanSummary = |lp|::LegalizedOperationPlanSummary {
+        psi: psi_id,
+        optimization_unit: unit_dig,
+        work_schedule_marker: 1u64,
+        target: |tp|::target_macos_arm64(),
+        has_profile: true,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        entry: 1u64,
+        has_execution: false,
+        execution_roots: exec_roots
+    };
+    require_true(|lp|::seal_prepared_execution_plan(no_exec, 2u64, val_dig).error == |lp|::PLAN_SEAL_ERR_NO_EXECUTION);
+
+    let bad_entry: |lp|::LegalizedOperationPlanSummary = |lp|::LegalizedOperationPlanSummary {
+        psi: psi_id,
+        optimization_unit: unit_dig,
+        work_schedule_marker: 1u64,
+        target: |tp|::target_macos_arm64(),
+        has_profile: true,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        entry: 9u64,
+        has_execution: true,
+        execution_roots: exec_roots
+    };
+    require_true(|lp|::seal_prepared_execution_plan(bad_entry, 2u64, val_dig).error == |lp|::PLAN_SEAL_ERR_ROOTS_MISMATCH);
+
+    // Function ABI binary search, total op count, and callable invocation routing.
+    let abis: [|lp|::FunctionAbiRow; 3] = [
+        |lp|::FunctionAbiRow { machine_id: 1u64, param_count: 0u32, has_result: true },
+        |lp|::FunctionAbiRow { machine_id: 5u64, param_count: 2u32, has_result: false },
+        |lp|::FunctionAbiRow { machine_id: 12u64, param_count: 1u32, has_result: true }
+    ];
+    let hit: |lp|::IndexLookup = |lp|::plan_find_function_abi(@abis[..], 5u64);
+    require_true(hit.found && hit.index == 1u64);
+    require_true(!|lp|::plan_find_function_abi(@abis[..], 7u64).found);
+
+    let funcs: [|lp|::LegalizedFunctionSummary; 2] = [
+        |lp|::LegalizedFunctionSummary { machine_id: 1u64, instruction_count: 14u64 },
+        |lp|::LegalizedFunctionSummary { machine_id: 5u64, instruction_count: 9u64 }
+    ];
+    require_true(|lp|::plan_target_operation_count(@funcs[..]) == 23u64);
+
+    let exec_entries: [|ef|::EntrySummarySpan; 1] = [|ef|::EntrySummarySpan { entry: 5u64, roots_start: 0u64, roots_len: 1u64, reached_start: 0u64, reached_len: 1u64, bytes_start: 0u64, bytes_len: 0u64 }];
+    let inv_main: |lp|::IndexLookup = |lp|::plan_callable_invocations_from(1u64, @exec_entries[..], @funcs[..], 1u64);
+    require_true(inv_main.found && inv_main.index == 0u64);
+    let inv_ent: |lp|::IndexLookup = |lp|::plan_callable_invocations_from(1u64, @exec_entries[..], @funcs[..], 5u64);
+    require_true(inv_ent.found && inv_ent.index == 1u64);
+    require_true(!|lp|::plan_callable_invocations_from(1u64, @exec_entries[..], @funcs[..], 99u64).found);
+}
+
+public machine test_native_and_interrupt_geometry()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Catalog key lookup (single-element fast path and multi-element binary search).
+    let k0: |ng|::CatalogSliceKey = |ng|::CatalogSliceKey {
+        decl_ptr: 100u64,
+        decl_len: 4u64,
+        seq_ptr: 0u64,
+        seq_len: 0u64,
+        pkg_ptr: 0u64,
+        pkg_len: 0u64,
+        exec_ptr: 0u64,
+        exec_len: 0u64,
+        disable_x86_vec128: false
+    };
+    let k1: |ng|::CatalogSliceKey = |ng|::CatalogSliceKey {
+        decl_ptr: 100u64,
+        decl_len: 4u64,
+        seq_ptr: 0u64,
+        seq_len: 0u64,
+        pkg_ptr: 0u64,
+        pkg_len: 0u64,
+        exec_ptr: 0u64,
+        exec_len: 0u64,
+        disable_x86_vec128: true
+    };
+    let k2: |ng|::CatalogSliceKey = |ng|::CatalogSliceKey {
+        decl_ptr: 200u64,
+        decl_len: 2u64,
+        seq_ptr: 0u64,
+        seq_len: 0u64,
+        pkg_ptr: 0u64,
+        pkg_len: 0u64,
+        exec_ptr: 0u64,
+        exec_len: 0u64,
+        disable_x86_vec128: false
+    };
+    let keys: [|ng|::CatalogSliceKey; 3] = [k0, k1, k2];
+    let one: |ng|::CatalogLookup = |ng|::find_catalog_key(@keys[..], 1u64, k0);
+    require_true(one.found && one.index == 0u64);
+    let many: |ng|::CatalogLookup = |ng|::find_catalog_key(@keys[..], 3u64, k1);
+    require_true(many.found && many.index == 1u64);
+
+    // Structural producer sorting and range partition_point lookup.
+    mutable prods: [|ng|::StructuralProducer; 4] = [
+        |ng|::StructuralProducer { place_id: 7u64, block_idx: 0u64, inst_idx: 2u64 },
+        |ng|::StructuralProducer { place_id: 3u64, block_idx: 1u64, inst_idx: 0u64 },
+        |ng|::StructuralProducer { place_id: 7u64, block_idx: 2u64, inst_idx: 1u64 },
+        |ng|::StructuralProducer { place_id: 5u64, block_idx: 0u64, inst_idx: 4u64 }
+    ];
+    |ng|::sort_structural_producers(@mutable prods[..], 4u64);
+    let rng: |ng|::ProducerRange = |ng|::find_structural_producers_range(@prods[..], 4u64, 7u64);
+    require_true(rng.start == 2u64 && rng.len == 2u64);
+
+    // Exact cast native carriers.
+    let i32_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_SIGNED,
+        bits: 32u16
+    };
+    let u64_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let u128_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 128u16
+    };
+    require_true(|ng|::exact_cast_has_native_carriers(i32_d, u64_d));
+    require_true(!|ng|::exact_cast_has_native_carriers(i32_d, u128_d));
+
+    // Installed interrupt operand layout derivation (valid x86-64 geometry vs invalid TSS).
+    let good_int: |ig|::InstalledInterruptInputs = |ig|::InstalledInterruptInputs {
+        table_bytes: 4096u32,
+        gdt_bytes: 56u32,
+        tss_bytes: 104u32,
+        stack_record_valid: true,
+        stack_size: 17u32,
+        stack_align: 8u16,
+        stack_words_offset: 0u32,
+        stack_ist_offset: 16u32,
+        arrival_record_valid: true,
+        arrival_size: 8u32,
+        arrival_align: 4u16,
+        arrival_vector_offset: 0u32,
+        arrival_frame_offset: 4u32,
+        frame_case_count: 3u32,
+        frame_all_cases_empty: true,
+        frame_tag_byte_offset: 0u32,
+        frame_tag_byte_size: 4u32
+    };
+    let derived: |ig|::InstalledInterruptOperandLayout = |ig|::derive_installed_interrupt_layout(good_int);
+    require_true(derived.error == |ig|::INT_GEOM_OK);
+    require_true(derived.stack_stride == 24u32 && derived.arrival_stride == 8u32);
+    require_true(derived.no_error_tag == 0u64 && derived.error_tag == 1u64 && derived.opaque_fatal_tag == 2u64);
+
+    let bad_tss: |ig|::InstalledInterruptInputs = |ig|::InstalledInterruptInputs {
+        table_bytes: 4096u32,
+        gdt_bytes: 56u32,
+        tss_bytes: 100u32,
+        stack_record_valid: true,
+        stack_size: 17u32,
+        stack_align: 8u16,
+        stack_words_offset: 0u32,
+        stack_ist_offset: 16u32,
+        arrival_record_valid: true,
+        arrival_size: 8u32,
+        arrival_align: 4u16,
+        arrival_vector_offset: 0u32,
+        arrival_frame_offset: 4u32,
+        frame_case_count: 3u32,
+        frame_all_cases_empty: true,
+        frame_tag_byte_offset: 0u32,
+        frame_tag_byte_size: 4u32
+    };
+    require_true(|ig|::derive_installed_interrupt_layout(bad_tss).error == |ig|::INT_GEOM_ERR_EXTENT);
+}

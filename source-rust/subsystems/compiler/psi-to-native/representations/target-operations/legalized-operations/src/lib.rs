@@ -192,15 +192,12 @@ impl PreparedExecutionPlan {
         &self,
         entry: MachineId,
     ) -> Option<&terminal_semantics::callable_values::ReachableCallableInvocations> {
-        if !self
-            .plan
+        let summary = self.execution.callable_invocations_from(entry)?;
+        self.plan
             .scalar_functions
             .iter()
             .any(|function| function.machine == entry)
-        {
-            return None;
-        }
-        self.execution.callable_invocations_from(entry)
+            .then_some(summary)
     }
 }
 
