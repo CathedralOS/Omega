@@ -374,6 +374,18 @@ def rooted_application_cases():
     yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
     yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
+    wasm_targets = (b'wasm32_wasi', b'wasm32_freestanding', b'wasm32_wasi_p2', b'wasm64_wasi', b'wasm64_freestanding')
+    wasm_bindings = b''.join(b'Build::bind(builder,' + target + b'::ProgramEntry,|main_file|::entry_start);'
+                             for target in wasm_targets)
+    yield trial('build-concrete-wasm-entries', config[:-1] + wasm_bindings + b'}', outcome=42)
+    yield trial('build-duplicate-wasm-entry', config[:-1] + wasm_bindings + wasm_bindings + b'}')
+    yield trial('build-absent-wasm-entry', config[:-1] + wasm_bindings.replace(b'|main_file|::entry_start', b'|main_file|::absent') + b'}')
+    yield trial('build-interpreter-entry-without-slot',
+                config[:-1] + b'Build::bind(builder,interpreter::ProgramEntry,|main_file|::entry_start);}')
+    profiles = (b'cross_platform_cli', b'local_unchecked', b'interpreter')
+    selections = b''.join(selection.replace(b'alpha_bootstrap', target) for target in (*wasm_targets, *profiles))
+    yield trial('build-wasm-and-profile-selections', config[:-1] + selections + b'}', outcome=42)
+    yield trial('build-duplicate-wasm-selection', config[:-1] + selections + selection.replace(b'alpha_bootstrap', wasm_targets[0]) + b'}')
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')
     input_driver = (ROOT / 'tests/fixtures/bootstrap/construction_input/pass/last_row/main.omg').read_bytes()
