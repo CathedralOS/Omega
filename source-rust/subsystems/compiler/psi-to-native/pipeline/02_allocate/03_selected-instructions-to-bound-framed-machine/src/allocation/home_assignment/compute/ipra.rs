@@ -28,7 +28,7 @@ use selected_instruction_analyses::{
 };
 use selected_instructions::{
     ArchitecturalUnitActionKind, FunctionLiveRanges, LiveRangePoint, SelectedBlockId,
-    SelectedFunction, SelectedInstructionPlan, terminator_instruction,
+    SelectedFunction, SelectedInstructionKind, SelectedInstructionPlan, terminator_instruction,
 };
 use semantic_vocabulary::MachineId;
 use target::Architecture;
@@ -133,7 +133,7 @@ pub(crate) struct CallGraphOrderEntry {
     /// True iff the function is in a singleton acyclic SCC (no self-recursion,
     /// no mutual recursion) and is not a hardware entry.
     pub(crate) ipra_eligible: bool,
-    /// True iff the function is `ipra_eligible` and has at least one direct
+    /// True iff the function is a small IPRA-eligible leaf with at least one direct
     /// internal caller (`SelectedCallTarget::Machine`), so avoiding argument
     /// register clobbers lets callers keep arguments resident across calls.
     pub(crate) preserve_arg_regs: bool,
@@ -155,13 +155,24 @@ impl CallGraphOrder {
             .collect();
         machine_to_index.sort_unstable_by_key(|&(machine, _)| machine);
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut has_any_call = vec![false; count];
         let mut has_self_loop = vec![false; count];
         let mut has_direct_internal_caller = vec![false; count];
         for (u, func) in plan.functions.iter().enumerate() {
             for block in &func.blocks {
                 let term = terminator_instruction(&block.terminator);
                 for inst in block.instructions.iter().chain(std::iter::once(term)) {
-                    if let Some(callee_machine) = inst.kind.machine_callee()
+                    let Some(target) = inst.kind.call_target() else {
+                        if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::NormalizedForeignCall { .. }
+                        ) {
+                            has_any_call[u] = true;
+                        }
+                        continue;
+                    };
+                    has_any_call[u] = true;
+                    if let Some(callee_machine) = target.machine()
                         && let Ok(pos) =
                             machine_to_index.binary_search_by_key(&callee_machine, |&(m, _)| m)
                     {
@@ -239,7 +250,10 @@ impl CallGraphOrder {
                             entries.push(CallGraphOrderEntry {
                                 index: node,
                                 ipra_eligible: eligible,
-                                preserve_arg_regs: eligible && has_direct_internal_caller[node],
+                                preserve_arg_regs: eligible
+                                    && has_direct_internal_caller[node]
+                                    && !has_any_call[node]
+                                    && plan.functions[node].virtual_registers.len() <= 16,
                             });
                         } else {
                             scc.sort_unstable();
@@ -1079,6 +1093,56 @@ mod tests {
             .collect();
         let view = &env.physical().model().views[usize::from(view_id.0)];
         view.units.iter().all(|u| callee_saved.contains(u))
+    }
+
+    #[test]
+    fn preserve_arg_regs_skips_non_leaf_and_high_pressure_callees() {
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let id = |i| MachineId::new(i).unwrap();
+        let caller = |i, target| {
+            make_caller_fn(
+                id(i),
+                &env,
+                SelectedInstructionKind::CallUnit { target },
+                env.selected_keys().call_unit[0],
+            )
+        };
+        let direct = |i| SelectedCallTarget::Machine(id(i));
+        for count in [16, 17] {
+            let mut leaf = make_leaf_fn(id(3), &env);
+            let regs = &mut Arc::make_mut(&mut leaf.contracts).virtual_registers;
+            let class = regs[0].class;
+            regs.extend((1..count).map(|i| make_vreg(i, class, i)));
+            let program = make_program(
+                target,
+                vec![caller(1, direct(2)), caller(2, direct(3)), leaf],
+            );
+            let order = CallGraphOrder::compute(&program.plan);
+            assert_eq!(order.entries.len(), 3);
+            for entry in order.entries {
+                assert!(entry.ipra_eligible);
+                assert_eq!(entry.preserve_arg_regs, entry.index == 2 && count == 16);
+            }
+        }
+        // Neither an indirect call nor a foreign call contributes an internal graph edge.
+        for kind in [
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Callable {
+                    contract: CallableContractId::new(1).unwrap(),
+                },
+            },
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+        ] {
+            let callee = make_caller_fn(id(2), &env, kind, env.selected_keys().call_unit[0]);
+            let program = make_program(target, vec![caller(1, direct(2)), callee]);
+            let order = CallGraphOrder::compute(&program.plan);
+            let callee = order.entries.iter().find(|entry| entry.index == 1).unwrap();
+            assert!(callee.ipra_eligible && !callee.preserve_arg_regs);
+        }
     }
 
     #[test]

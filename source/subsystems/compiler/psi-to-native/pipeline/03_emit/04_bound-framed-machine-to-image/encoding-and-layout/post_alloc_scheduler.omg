@@ -2,6 +2,8 @@
 // 64-bit successor bitmask DAG and conservative memory-aliasing analysis.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/post_alloc_opt/{scheduler.rs,aarch64_ldpstp.rs}` 1:1.
 
+use {backend_target}/target_profile.omg as tp;
+
 public const MAX_SCHED_REGION: u64 = 64u64;
 
 public const MEM_NONE: u8 = 0u8;
@@ -102,31 +104,38 @@ public machine mem_may_alias_across(
 // `ws.order[0..insns.length]` using stack-only 64-bit successor bitmasks,
 // critical-path height, and earliest-ready cycle selection.
 public machine schedule_region(
+    architecture: u8,
     insns: @[DecodedInsn],
     ws: @mutable SchedulerWorkspace
 ) -> ScheduleResult
     ensures result.count <= 64u64
     reaches none
 {
-    let n: u64 = insns.length;
-    match n > MAX_SCHED_REGION {
+    let count: u64 = insns.length;
+    match count > MAX_SCHED_REGION {
         true -> ScheduleResult { ok: false, changed: false, count: 0u64 },
-        false ->
-            match n < 3u64 {
+        false -> {
+            let n: u64 = match count > 0u64 && insns[count - 1u64].writes_flags {
+                true -> count - 1u64,
+                _ -> count
+            };
+            match architecture != |tp|::ARCH_X86_64 || n < 3u64 {
                 true -> {
-                    let _id: u64 = write_identity(ws, 0u64, n);
-                    ScheduleResult { ok: true, changed: false, count: n }
+                    let _identity: u64 = write_identity(ws, 0u64, count);
+                    ScheduleResult { ok: true, changed: false, count: count }
                 },
                 false -> {
+                    let _suffix: u64 = write_identity(ws, n, count);
                     let _clr: u64 = clear_nodes(ws, 0u64, n);
-                    let _dag: u64 = build_dag_outer(insns, ws, 0u64, n);
-                    let _ht: u64 = compute_heights(insns, ws, n, n);
+                    let _dag: u64 = build_dag_outer(@insns[0u64..n], ws, 0u64, n);
+                    let _ht: u64 = compute_heights(@insns[0u64..n], ws, n, n);
                     let ready_len: u64 = init_ready(ws, 0u64, n, 0u64);
                     let emitted: u64 = list_schedule(ws, n, ready_len, 0u64, 0u32);
                     let diff: bool = is_non_identity(ws, 0u64, n);
-                    ScheduleResult { ok: emitted == n, changed: diff, count: n }
+                    ScheduleResult { ok: emitted == n, changed: diff, count: count }
                 }
             }
+        }
     }
 
     machine write_identity(

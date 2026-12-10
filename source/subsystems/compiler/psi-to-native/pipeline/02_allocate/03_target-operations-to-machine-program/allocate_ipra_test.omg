@@ -124,13 +124,13 @@ machine g1_tarjan_scc_bottom_up_order()
 {
     mutable cg: |ipra|::CallGraph;
     |ipra|::call_graph_init(@mutable cg, 7);
-    |ipra|::call_graph_set_decl(@mutable cg, 0, 100);
-    |ipra|::call_graph_set_decl(@mutable cg, 1, 101);
-    |ipra|::call_graph_set_decl(@mutable cg, 2, 102);
-    |ipra|::call_graph_set_decl(@mutable cg, 3, 103);
-    |ipra|::call_graph_set_decl(@mutable cg, 4, 104);
-    |ipra|::call_graph_set_decl(@mutable cg, 5, 105);
-    |ipra|::call_graph_set_decl(@mutable cg, 6, 106);
+    |ipra|::call_graph_set_decl(@mutable cg, 0, 100, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 1, 101, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 2, 102, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 3, 103, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 4, 104, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 5, 105, 16);
+    |ipra|::call_graph_set_decl(@mutable cg, 6, 106, 16);
 
     let e0: bool = |ipra|::call_graph_add_edge(@mutable cg, 0, 1); // main -> mid
     let e1: bool = |ipra|::call_graph_add_edge(@mutable cg, 1, 2); // mid -> leaf
@@ -149,7 +149,7 @@ machine g1_tarjan_scc_bottom_up_order()
     let pos_pong: u64 = find_order_pos(@ord, 5);
 
     let dag_ok: bool = ord.count == 7 && pos_leaf < pos_mid && pos_mid < pos_main && find_order_elig(@ord, 0) == 1 && find_order_elig(@ord, 1) == 1
-        && find_order_elig(@ord, 2) == 1 && find_order_preserve(@ord, 0) == 0 && find_order_preserve(@ord, 1) == 1 && find_order_preserve(@ord, 2) == 1;
+        && find_order_elig(@ord, 2) == 1 && find_order_preserve(@ord, 0) == 0 && find_order_preserve(@ord, 1) == 0 && find_order_preserve(@ord, 2) == 1;
 
     let neg_ok: bool = find_order_elig(@ord, 3) == 0 && find_order_elig(@ord, 4) == 0 && find_order_elig(@ord, 5) == 0 && find_order_elig(@ord, 6) == 0
         && find_order_preserve(@ord, 3) == 0 && find_order_preserve(@ord, 4) == 0 && find_order_preserve(@ord, 5) == 0 && find_order_preserve(@ord, 6) == 0

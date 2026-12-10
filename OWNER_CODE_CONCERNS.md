@@ -75,6 +75,14 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Linux calling-policy evaluation blocks backend comparison tests
+
+- Category: Verifying costs more than writing.
+- Where: [Linux x86-64 application entry](source/library/system/targets/linux_x86_64/entry.omg#L269) and [IPRA test registration](source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra/build.omg#L7).
+- Saw: On main `b64e44de441`, `omega build --compare-tests` on the IPRA, encoding-and-layout, and verified-image test packages reports `StructuralIdentityExhausted` during `EstablishZeroedStructural` in calling-policy execution.
+- Cost: The planner cannot schedule the registered tests, so their native and Psi results cannot be compared.
+- Reported: 2026-12-10, Codex, while validating backend register allocation and scheduling.
+
 ### Register-environment ABI tests use stale form inventories
 
 - Category: One idea, several implementations.

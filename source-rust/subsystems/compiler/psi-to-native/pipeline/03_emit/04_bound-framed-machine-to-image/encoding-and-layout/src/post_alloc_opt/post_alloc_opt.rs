@@ -11,7 +11,7 @@ mod scheduler;
 mod x86_decode;
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
-use aarch64_decode::{DecodedInsn, decode_aarch64, read_u32_le};
+use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
 use aarch64_ldpstp::optimize_aarch64_region;
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentControlProvenance,
@@ -22,9 +22,8 @@ use target::Architecture;
 use x86_decode::decode_x86_64;
 
 /// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
-/// post-index addressing + local basic-block latency list scheduling on AArch64
-/// and x86-64), updating `fragment.bytes`, block/instruction offsets, fixups,
-/// and `epilogues` when any change is made.
+/// post-index addressing, or local basic-block latency list scheduling on x86-64).
+/// Update fragment bytes, offsets, fixups, and epilogues when the layout changes.
 pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
@@ -125,10 +124,12 @@ fn optimize_region(
         }
     }
 
-    // Pass 2 (AArch64 & x86-64): Local latency list scheduling on pure non-barrier sub-regions.
-    // Empty (elided/folded) 0-byte rows are skipped when building the active scheduling slice
-    // so paired `ldp` and post-index `ldr` instructions still schedule together with their
-    // consumers and independent ALU ops.
+    // Wide out-of-order AArch64 cores schedule locally and benefit from keeping
+    // flag producers adjacent to their conditional branches.
+    if architecture == Architecture::Aarch64 {
+        return changed;
+    }
+
     let mut active_indices = [0usize; MAX_SCHED_REGION];
     let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
     let mut order = [0usize; MAX_SCHED_REGION];
@@ -141,7 +142,7 @@ fn optimize_region(
                 cursor += 1;
                 continue;
             }
-            let d = decode_for_arch(&region[cursor].bytes, architecture);
+            let d = decode_x86_64(&region[cursor].bytes);
             if d.is_barrier {
                 break;
             }
@@ -149,6 +150,10 @@ fn optimize_region(
             decoded[active_len] = d;
             active_len += 1;
             cursor += 1;
+        }
+        // Keep cmp/test adjacent to a branch at the region boundary.
+        if active_len > 0 && decoded[active_len - 1].writes & REG_FLAGS != 0 {
+            active_len -= 1;
         }
         if active_len >= 3 && schedule_region_into(&decoded[..active_len], &mut order) {
             changed = true;
@@ -178,14 +183,6 @@ fn optimize_region(
     }
 
     changed
-}
-
-fn decode_for_arch(bytes: &[u8], architecture: Architecture) -> DecodedInsn {
-    match architecture {
-        Architecture::Aarch64 => read_u32_le(bytes).map_or(DecodedInsn::BARRIER, decode_aarch64),
-        Architecture::X86_64 => decode_x86_64(bytes),
-        Architecture::Wasm32 | Architecture::Wasm64 => DecodedInsn::BARRIER,
-    }
 }
 
 fn rebuild_fragment_layout(
