@@ -308,7 +308,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) -> usize {
         self.start_line(indent);
-        let semicolon_index = self.find_top_level(
+        let semicolon_index = self.find_top_level_punctuation(
             import_start_index,
             end_token_index,
             PunctuationKind::Semicolon,
@@ -855,7 +855,7 @@ impl<'a> Printer<'a> {
         transition_end_index: usize,
         indent: usize,
     ) -> usize {
-        let Some(open_brace_index) = self.find_top_level(
+        let Some(open_brace_index) = self.find_top_level_punctuation(
             transition_start_index + 1,
             transition_end_index,
             PunctuationKind::LeftBrace,
@@ -945,9 +945,11 @@ impl<'a> Printer<'a> {
             );
             self.start_line(indent);
 
-            if let Some(arrow_index) =
-                self.find_top_level(arm_start_index, arm_end_index, PunctuationKind::Arrow)
-            {
+            if let Some(arrow_index) = self.find_top_level_punctuation(
+                arm_start_index,
+                arm_end_index,
+                PunctuationKind::Arrow,
+            ) {
                 self.format_inline_tokens(arm_start_index, arrow_index, indent);
                 let before_arrow_index = if arrow_index > arm_start_index {
                     Some(arrow_index - 1)
@@ -1068,7 +1070,11 @@ impl<'a> Printer<'a> {
         token_index < end_token_index
             && self.is_ident(token_index, "asm")
             && self
-                .find_top_level(token_index + 1, end_token_index, PunctuationKind::LeftBrace)
+                .find_top_level_punctuation(
+                    token_index + 1,
+                    end_token_index,
+                    PunctuationKind::LeftBrace,
+                )
                 .is_some()
     }
 
@@ -1079,7 +1085,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) -> usize {
         self.start_line(indent);
-        let Some(open_brace_index) = self.find_top_level(
+        let Some(open_brace_index) = self.find_top_level_punctuation(
             statement_start_index + 1,
             statement_limit_index,
             PunctuationKind::LeftBrace,
@@ -1173,7 +1179,7 @@ impl<'a> Printer<'a> {
             );
             is_first_instruction = false;
             self.start_line(indent);
-            let semicolon_index = self.find_top_level(
+            let semicolon_index = self.find_top_level_punctuation(
                 instruction_start_index,
                 body_end_index,
                 PunctuationKind::Semicolon,
@@ -1229,7 +1235,7 @@ impl<'a> Printer<'a> {
             // Exclude `data Foo = Bar { ... };` (alias to record literal) by checking no top-level `=` before `{`.
             let open_brace_index = body_delimiter_index.unwrap();
             return self
-                .find_top_level(
+                .find_top_level_punctuation(
                     declaration_start_index,
                     open_brace_index,
                     PunctuationKind::Equal,
@@ -1239,10 +1245,13 @@ impl<'a> Printer<'a> {
         // Also recognize `public Impl satisfies Trait { ... }` conformances!
         if has_opening_brace {
             let open_brace_index = body_delimiter_index.unwrap();
-            let has_satisfies_keyword =
-                self.has_top_level_ident(declaration_start_index, open_brace_index, "satisfies");
+            let has_satisfies_keyword = self.has_top_level_identifier(
+                declaration_start_index,
+                open_brace_index,
+                "satisfies",
+            );
             let has_top_level_equals = self
-                .find_top_level(
+                .find_top_level_punctuation(
                     declaration_start_index,
                     open_brace_index,
                     PunctuationKind::Equal,
@@ -1484,7 +1493,11 @@ impl<'a> Printer<'a> {
                 token.kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
             ) && self
-                .find_top_level(token_index + 1, end_token_index, PunctuationKind::LeftBrace)
+                .find_top_level_punctuation(
+                    token_index + 1,
+                    end_token_index,
+                    PunctuationKind::LeftBrace,
+                )
                 .is_some()
             {
                 self.emit_token_gap(
@@ -1701,7 +1714,7 @@ impl<'a> Printer<'a> {
     ) {
         // Distinguish `{ stmt; ... }` statement block from `Type { field: val, ... }` record literal.
         let has_semicolon = self
-            .find_top_level(
+            .find_top_level_punctuation(
                 open_brace_index + 1,
                 close_brace_index,
                 PunctuationKind::Semicolon,
@@ -2112,15 +2125,20 @@ impl<'a> Printer<'a> {
         None
     }
 
-    fn find_top_level(&self, start: usize, end: usize, target: PunctuationKind) -> Option<usize> {
-        let mut token_index = start;
+    fn find_top_level_punctuation(
+        &self,
+        start_token_index: usize,
+        end_token_index: usize,
+        punctuation_kind: PunctuationKind,
+    ) -> Option<usize> {
+        let mut token_index = start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end {
+        while token_index < end_token_index {
             let token_kind = self.tokens[token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
-                if token_kind == TokenKind::Punctuation(target) {
+                if token_kind == TokenKind::Punctuation(punctuation_kind) {
                     return Some(token_index);
                 }
                 if matches!(
@@ -2134,7 +2152,7 @@ impl<'a> Printer<'a> {
                     let encoded_closing_index = self.matching_delimiter_indexes[token_index];
                     if encoded_closing_index != 0 {
                         let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end {
+                        if closing_index < end_token_index {
                             token_index = closing_index + 1;
                             continue;
                         }
@@ -2161,15 +2179,20 @@ impl<'a> Printer<'a> {
         None
     }
 
-    fn has_top_level_ident(&self, start: usize, end: usize, name: &str) -> bool {
-        let mut token_index = start;
+    fn has_top_level_identifier(
+        &self,
+        start_token_index: usize,
+        end_token_index: usize,
+        identifier_text: &str,
+    ) -> bool {
+        let mut token_index = start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < end {
+        while token_index < end_token_index {
             let token = &self.tokens[token_index];
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
-                if token.kind == TokenKind::Identifier && token.text == name {
+                if token.kind == TokenKind::Identifier && token.text == identifier_text {
                     return true;
                 }
                 if matches!(
@@ -2183,7 +2206,7 @@ impl<'a> Printer<'a> {
                     let encoded_closing_index = self.matching_delimiter_indexes[token_index];
                     if encoded_closing_index != 0 {
                         let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end {
+                        if closing_index < end_token_index {
                             token_index = closing_index + 1;
                             continue;
                         }
@@ -2585,7 +2608,8 @@ impl<'a> Printer<'a> {
     fn split_transition_arms_into(&mut self, start: usize, end: usize) {
         let mut arm_start = start;
         while arm_start < end {
-            let Some(arrow_index) = self.find_top_level(arm_start, end, PunctuationKind::Arrow)
+            let Some(arrow_index) =
+                self.find_top_level_punctuation(arm_start, end, PunctuationKind::Arrow)
             else {
                 self.scratch_items.push((arm_start, end, None));
                 break;
@@ -2616,7 +2640,7 @@ impl<'a> Printer<'a> {
             }
             // Otherwise scan for top-level `,`.
             if let Some(comma_index) =
-                self.find_top_level(arrow_index + 1, end, PunctuationKind::Comma)
+                self.find_top_level_punctuation(arrow_index + 1, end, PunctuationKind::Comma)
             {
                 self.scratch_items
                     .push((arm_start, comma_index, Some(comma_index)));
