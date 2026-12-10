@@ -91,7 +91,7 @@ impl<'a> BlockCtx<'a> {
             |s| self.local_slots.contains(&s),
             |v| self.multi_def_vregs.contains(&v),
         );
-        for (&vreg, &orig) in &self.ptr_origin {
+        for (vreg, &orig) in self.ptr_origin.iter() {
             block_local_ptrs.get_or_insert_with(vreg.0, || orig);
         }
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
@@ -1632,7 +1632,7 @@ impl<'a> BlockCtx<'a> {
         if self
             .vreg_use_blocks
             .get(&vreg)
-            .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
+            .is_some_and(|&use_block| use_block != self.current_block_idx)
         {
             return true;
         }

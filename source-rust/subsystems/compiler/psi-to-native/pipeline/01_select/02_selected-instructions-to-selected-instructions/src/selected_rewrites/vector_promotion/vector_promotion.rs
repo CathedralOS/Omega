@@ -549,7 +549,7 @@ struct PendingVecWrite {
 
 fn match_gpr32_zero_ext_bytes(
     bytes: &[SymByte; 8],
-    gpr_bytes: &HashMap<VirtualRegisterId, [SymByte; 8]>,
+    gpr_bytes: &VregMap<[SymByte; 8]>,
 ) -> Option<VirtualRegisterId> {
     let src = match_gpr_bytes(&bytes[..4])?;
     let known = gpr_bytes.get(&src)?;
@@ -1605,30 +1605,32 @@ fn promote_function(
         slot_chunk_lookup.insert(chunk, ci);
     }
 
-    let mut mem_remap: HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>> =
-        HashMap::new();
-    let mut mem_delete: HashSet<SelectedInstructionId> = HashSet::new();
+    let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
+    let mut mem_delete: InstSet = InstSet::new();
     let mut folded_ext_load_groups: Vec<FoldedExtLoadGroup> = Vec::new();
     let mut forwarded_state: HashMap<usize, SavedBlockCtxState> = HashMap::new();
 
-    let mut vreg_use_blocks: HashMap<VirtualRegisterId, HashSet<usize>> = HashMap::new();
+    let mut vreg_use_blocks: VregMap<usize> = VregMap::new();
+    let mut record_vreg_use = |vreg: VirtualRegisterId, b_idx: usize| {
+        if let Some(&prev) = vreg_use_blocks.get(&vreg) {
+            if prev != b_idx {
+                vreg_use_blocks.insert(vreg, usize::MAX);
+            }
+        } else {
+            vreg_use_blocks.insert(vreg, b_idx);
+        }
+    };
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
-                    vreg_use_blocks
-                        .entry(op.virtual_register)
-                        .or_default()
-                        .insert(b_idx);
+                    record_vreg_use(op.virtual_register, b_idx);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                vreg_use_blocks
-                    .entry(op.virtual_register)
-                    .or_default()
-                    .insert(b_idx);
+                record_vreg_use(op.virtual_register, b_idx);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -1637,7 +1639,7 @@ fn promote_function(
                     argument, ..
                 } = binding.transport
                 {
-                    vreg_use_blocks.entry(argument).or_default().insert(b_idx);
+                    record_vreg_use(argument, b_idx);
                 }
             }
             for sb in &succ.structural_bindings {
@@ -1654,7 +1656,7 @@ fn promote_function(
                         argument: r,
                         ..
                     } => {
-                        vreg_use_blocks.entry(r).or_default().insert(b_idx);
+                        record_vreg_use(r, b_idx);
                     }
                     selected_instructions::SelectedStructuralTransport::Address {
                         base: selected_instructions::SelectedAddressBase::Local(_),
@@ -2035,7 +2037,7 @@ fn promote_function(
             packed_keys,
             vec128_class,
             |slot| slot_analysis.non_escaping_slots.contains(&slot),
-            ctx.ptr_origin.iter().map(|(&v, &orig)| (v, orig)),
+            ctx.ptr_origin.iter().map(|(v, &orig)| (v, orig)),
             |vreg| multi_def_vregs.contains(&vreg),
             ctx.next_inst_id,
             ctx.next_vreg_id,
@@ -2106,6 +2108,7 @@ fn promote_function(
     );
 
     let multi_def_for_vec256 = multi_def_vregs.iter().copied().collect();
+    let mut vec256_mem_delete = Default::default();
     let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_vec256(
         function,
         environment,
@@ -2115,8 +2118,9 @@ fn promote_function(
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
-        &mut mem_delete,
+        &mut vec256_mem_delete,
     )?;
+    mem_delete.extend(vec256_mem_delete);
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
     all_non_escaping.extend(vec256_non_escaping);
@@ -3077,7 +3081,7 @@ mod strength_reduce;
 mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
-use block_state::{BlockCtx, SavedBlockCtxState, VregMap, VregSet};
+use block_state::{BlockCtx, InstMap, InstSet, SavedBlockCtxState, VregMap, VregSet};
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
     is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,

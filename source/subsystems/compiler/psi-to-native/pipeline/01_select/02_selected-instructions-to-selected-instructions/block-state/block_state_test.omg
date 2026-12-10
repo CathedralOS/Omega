@@ -1,0 +1,176 @@
+use block_state.omg as bs;
+
+public trait BlockStateTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_resolve_ptr_overlap_and_rehome()
+    satisfies BlockStateTests::run
+    crashes? Trap
+{
+    let origins: [|bs|::PtrOrigin; 4] = [
+        |bs|::PtrOrigin { kind: |bs|::PTR_LOCAL, slot_or_base: 2u64, offset: 16u32 },
+        |bs|::PtrOrigin { kind: |bs|::PTR_NONE, slot_or_base: 0u64, offset: 0u32 },
+        |bs|::PtrOrigin { kind: |bs|::PTR_NONE, slot_or_base: 0u64, offset: 0u32 },
+        |bs|::PtrOrigin { kind: |bs|::PTR_EXTERNAL, slot_or_base: 9u64, offset: 8u32 }
+    ];
+    let multi_mask: u64 = |bs|::bit_u64(2u64);
+    let r0: |bs|::PtrOrigin = |bs|::resolve_ptr(0u64, @origins[..], 4u64, multi_mask);
+    require_true(r0.kind == |bs|::PTR_LOCAL && r0.slot_or_base == 2u64 && r0.offset == 16u32);
+    let r1: |bs|::PtrOrigin = |bs|::resolve_ptr(1u64, @origins[..], 4u64, multi_mask);
+    require_true(r1.kind == |bs|::PTR_EXTERNAL && r1.slot_or_base == 1u64 && r1.offset == 0u32);
+    let r2: |bs|::PtrOrigin = |bs|::resolve_ptr(2u64, @origins[..], 4u64, multi_mask);
+    require_true(r2.kind == |bs|::PTR_NONE);
+
+    // Pending overlap partitioning with drop_fully_covered = true.
+    let pending: [|bs|::PendingVecWrite; 3] = [
+        |bs|::PendingVecWrite { offset: 0u32, len: 8u32, vreg: 10u64, is_gpr: false },
+        |bs|::PendingVecWrite { offset: 16u32, len: 16u32, vreg: 11u64, is_gpr: false },
+        |bs|::PendingVecWrite { offset: 24u32, len: 8u32, vreg: 12u64, is_gpr: true }
+    ];
+    let empty_pw: |bs|::PendingVecWrite = |bs|::PendingVecWrite { offset: 0u32, len: 0u32, vreg: 0u64, is_gpr: false };
+    mutable kept: [|bs|::PendingVecWrite; 3] = [empty_pw, empty_pw, empty_pw];
+    mutable flushed: [|bs|::PendingVecWrite; 3] = [empty_pw, empty_pw, empty_pw];
+    let counts: |bs|::PartitionCounts = |bs|::partition_pending_overlap(@pending[..], 3u64, 20u32, 16u32, true, @mutable kept[..], @mutable flushed[..]);
+    // [0..8) disjoint -> kept; [16..32) partially overlaps [20..36) -> flushed; [24..32) fully covered -> dropped.
+    require_true(counts.kept_len == 1u64 && kept[0u64].vreg == 10u64);
+    require_true(counts.flush_len == 1u64 && flushed[0u64].vreg == 11u64);
+
+    // Rehoming promoted origins.
+    mutable regs: [|bs|::VregOriginRecord; 3] = [
+        |bs|::VregOriginRecord {
+            vreg: 1u64,
+            kind: |bs|::ORIGIN_INST_RESULT,
+            instruction: 100u64,
+            operand: 0u16
+        },
+        |bs|::VregOriginRecord {
+            vreg: 2u64,
+            kind: |bs|::ORIGIN_INST_SCRATCH,
+            instruction: 200u64,
+            operand: 1u16
+        },
+        |bs|::VregOriginRecord {
+            vreg: 3u64,
+            kind: |bs|::ORIGIN_OTHER,
+            instruction: 300u64,
+            operand: 0u16
+        }
+    ];
+    let rehomes: [|bs|::RehomeEntry; 3] = [
+        |bs|::RehomeEntry {
+            vreg: 1u64,
+            old_inst: 100u64,
+            new_inst: 150u64,
+            new_operand: 0u16
+        },
+        |bs|::RehomeEntry {
+            vreg: 2u64,
+            old_inst: 200u64,
+            new_inst: 250u64,
+            new_operand: 3u16
+        },
+        |bs|::RehomeEntry {
+            vreg: 3u64,
+            old_inst: 300u64,
+            new_inst: 350u64,
+            new_operand: 2u16
+        }
+    ];
+    let updated: u64 = |bs|::rehome_promoted_origins(@mutable regs[..], 3u64, @rehomes[..], 3u64);
+    require_true(updated == 2u64);
+    require_true(regs[0u64].instruction == 150u64);
+    require_true(regs[1u64].instruction == 250u64 && regs[1u64].operand == 3u16);
+    require_true(regs[2u64].instruction == 300u64);
+}
+
+public machine test_splats_u32_bounds_and_use_blocks()
+    satisfies BlockStateTests::run
+    crashes? Trap
+{
+    // max_u32_value and u32_sum_fits_u32.
+    let b_u16: [|bs|::SymByte; 8] = [
+        |bs|::sym_gpr(5u64, 0u8),
+        |bs|::sym_gpr(5u64, 1u8),
+        |bs|::sym_const(0u8),
+        |bs|::sym_const(0u8),
+        |bs|::sym_const(0u8),
+        |bs|::sym_const(0u8),
+        |bs|::sym_const(0u8),
+        |bs|::sym_const(0u8)
+    ];
+    let bound: |bs|::U32Bound = |bs|::max_u32_value(@b_u16[..]);
+    require_true(bound.valid && bound.max_val == 65535u32);
+    require_true(|bs|::u32_sum_fits_u32(bound.max_val, 1000u64));
+    require_true(!|bs|::u32_sum_fits_u32(4294967290u32, 10u64));
+
+    // FPR 4-byte splat across 16 bytes.
+    let fpr_slice: [|bs|::SymByte; 16] = [
+        |bs|::sym_fpr(7u64, 0u8),
+        |bs|::sym_fpr(7u64, 1u8),
+        |bs|::sym_fpr(7u64, 2u8),
+        |bs|::sym_fpr(7u64, 3u8),
+        |bs|::sym_fpr(7u64, 0u8),
+        |bs|::sym_fpr(7u64, 1u8),
+        |bs|::sym_fpr(7u64, 2u8),
+        |bs|::sym_fpr(7u64, 3u8),
+        |bs|::sym_fpr(7u64, 0u8),
+        |bs|::sym_fpr(7u64, 1u8),
+        |bs|::sym_fpr(7u64, 2u8),
+        |bs|::sym_fpr(7u64, 3u8),
+        |bs|::sym_fpr(7u64, 0u8),
+        |bs|::sym_fpr(7u64, 1u8),
+        |bs|::sym_fpr(7u64, 2u8),
+        |bs|::sym_fpr(7u64, 3u8)
+    ];
+    let fm: |bs|::SplatMatch = |bs|::match_fpr_splat(@fpr_slice[..]);
+    require_true(fm.matched && fm.vreg == 7u64 && fm.lane_bytes == 4u8);
+
+    // Direct GPR 2-byte splat across 8 bytes.
+    let gpr_slice: [|bs|::SymByte; 8] = [
+        |bs|::sym_gpr(4u64, 0u8),
+        |bs|::sym_gpr(4u64, 1u8),
+        |bs|::sym_gpr(4u64, 0u8),
+        |bs|::sym_gpr(4u64, 1u8),
+        |bs|::sym_gpr(4u64, 0u8),
+        |bs|::sym_gpr(4u64, 1u8),
+        |bs|::sym_gpr(4u64, 0u8),
+        |bs|::sym_gpr(4u64, 1u8)
+    ];
+    let gm: |bs|::SplatMatch = |bs|::match_direct_gpr_splat(@gpr_slice[..], 8u64);
+    require_true(gm.matched && gm.vreg == 4u64 && gm.lane_bytes == 2u8);
+
+    // Single-use-block vreg escape table.
+    mutable use_blocks: [u64; 4] = [|bs|::NO_BLOCK, |bs|::NO_BLOCK, |bs|::NO_BLOCK, |bs|::NO_BLOCK];
+    |bs|::record_vreg_use_block(@mutable use_blocks[..], 1u64, 2u64);
+    |bs|::record_vreg_use_block(@mutable use_blocks[..], 1u64, 2u64);
+    |bs|::record_vreg_use_block(@mutable use_blocks[..], 2u64, 2u64);
+    |bs|::record_vreg_use_block(@mutable use_blocks[..], 2u64, 3u64);
+    require_true(!|bs|::vreg_used_outside_block(@use_blocks[..], 0u64, 2u64));
+    require_true(!|bs|::vreg_used_outside_block(@use_blocks[..], 1u64, 2u64));
+    require_true(|bs|::vreg_used_outside_block(@use_blocks[..], 1u64, 3u64));
+    require_true(|bs|::vreg_used_outside_block(@use_blocks[..], 2u64, 2u64));
+    require_true(|bs|::vreg_used_outside_block(@use_blocks[..], 2u64, 3u64));
+}
