@@ -1934,3 +1934,57 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     );
     assert_eq!(ctx.validate(&math_prop), Ok(()));
 }
+
+#[test]
+fn scalar_term_value_queries_shallow_and_deep_short_circuit() {
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let v1 = ValueId::new(1).unwrap();
+
+    // Non-constant left operand short-circuits without evaluating constant right operand.
+    let non_const_int = ScalarTerm::ExactIntegerAdd {
+        scalar_type: u32_ty,
+        left: Box::new(ScalarTerm::Value {
+            id: v1,
+            scalar_type: ScalarType::Integer(u32_ty),
+        }),
+        right: Box::new(ScalarTerm::Integer {
+            scalar_type: u32_ty,
+            value: IntegerValue::Unsigned(99),
+        }),
+    };
+    assert_eq!(non_const_int.integer_big(), None);
+    assert_eq!(non_const_int.integer_value(), None);
+
+    // Deep constant integer and boolean chains (> INLINE_QUERY_DEPTH = 32) agree with iterative fallback.
+    let mut sum = ScalarTerm::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(0),
+    };
+    for _ in 0..48u64 {
+        sum = ScalarTerm::WrappingIntegerAdd {
+            scalar_type: u32_ty,
+            left: Box::new(sum),
+            right: Box::new(ScalarTerm::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(1),
+            }),
+        };
+    }
+    assert_eq!(
+        sum.integer_value(),
+        Some((u32_ty, IntegerValue::Unsigned(48)))
+    );
+
+    let mut parity = ScalarTerm::Boolean(true);
+    for _ in 0..49 {
+        parity = ScalarTerm::BooleanNot {
+            operand: Box::new(parity),
+        };
+    }
+    assert_eq!(parity.boolean_value(), Some(false));
+    let eq_chain = ScalarTerm::BooleanEqual {
+        left: Box::new(parity),
+        right: Box::new(ScalarTerm::Boolean(false)),
+    };
+    assert_eq!(eq_chain.boolean_value(), Some(true));
+}

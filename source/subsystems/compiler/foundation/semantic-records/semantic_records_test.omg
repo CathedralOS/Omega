@@ -20,6 +20,7 @@ use semantic-records/storage_records.omg as str;
 use semantic-records/source_records.omg as src;
 use semantic-records/float_integer_conversions.omg as fic;
 use semantic-records/integer_types.omg as it;
+use semantic-records/propositions.omg as pr;
 use numerics/integer_carrier.omg as ic;
 use numerics/float_projection.omg as fp;
 use numerics/float_semantics.omg as fs;
@@ -32,6 +33,10 @@ public data SemanticRecordsTestBufs {
     fm_dst: |fm|::FloatMeaningClause;
     fm_scratch: |fm|::FloatMeaningScratch;
     dde: |dde|::DomainDigestEncoder;
+    scalars: |pr|::ScalarArena;
+    props: |pr|::PropArena;
+    prop_ctx: |pr|::PropContext;
+    eval_table: |pr|::ScalarEvalTable;
 }
 
 public trait SemanticRecordsTests {
@@ -1332,4 +1337,214 @@ public machine test_integer_types_carriers_casts_and_arithmetic(
 {
     check_int_types_carriers_and_casts(bufs);
     check_int_types_arith_and_cmp();
+}
+
+machine zero_scalar_node(
+) -> |pr|::ScalarNode {
+    |pr|::ScalarNode {
+        kind: |pr|::ST_BOOLEAN,
+        bool_val: false,
+        int_val: |it|::int_val_u(0u64),
+        int_type: |it|::int_type_width_binder(),
+        target_type: |it|::int_type_width_binder(),
+        scalar_type: |pr|::scalar_type_bool(),
+        value_id: 0u64,
+        root_place: 0u64,
+        has_index: false,
+        left: 0u16,
+        right: 0u16
+    }
+}
+
+machine zero_prop_node(
+) -> |pr|::PropNode {
+    |pr|::PropNode {
+        kind: |pr|::PROP_TRUTH,
+        atom_id: 0u64,
+        binder_place: 0u64,
+        left: 0u16,
+        right: 0u16,
+        child_start: 0u16,
+        child_len: 0u16
+    }
+}
+
+machine mk_scalar_int(
+    t: |it|::IntegerType,
+    v: |it|::IntegerVal
+) -> |pr|::ScalarNode {
+    mutable n: |pr|::ScalarNode = zero_scalar_node();
+    n.kind = |pr|::ST_INTEGER;
+    n.int_val = v;
+    n.int_type = t;
+    n
+}
+
+machine mk_scalar_bin(
+    k: u8,
+    t: |it|::IntegerType,
+    l: u16,
+    r: u16
+) -> |pr|::ScalarNode {
+    mutable n: |pr|::ScalarNode = zero_scalar_node();
+    n.kind = k;
+    n.int_type = t;
+    n.left = l;
+    n.right = r;
+    n
+}
+
+machine mk_scalar_widen(
+    src: |it|::IntegerType,
+    dst: |it|::IntegerType,
+    op: u16
+) -> |pr|::ScalarNode {
+    mutable n: |pr|::ScalarNode = zero_scalar_node();
+    n.kind = |pr|::ST_INT_WIDEN;
+    n.int_type = src;
+    n.target_type = dst;
+    n.left = op;
+    n
+}
+
+machine mk_prop_bin(
+    k: u8,
+    l: u16,
+    r: u16
+) -> |pr|::PropNode {
+    mutable p: |pr|::PropNode = zero_prop_node();
+    p.kind = k;
+    p.left = l;
+    p.right = r;
+    p
+}
+
+machine mk_prop_list(
+    k: u8,
+    start: u16,
+    len: u16
+) -> |pr|::PropNode {
+    mutable p: |pr|::PropNode = zero_prop_node();
+    p.kind = k;
+    p.child_start = start;
+    p.child_len = len;
+    p
+}
+
+machine check_scalar_arena_eval_and_validation(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+    terminates?
+{
+    let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
+    let u16_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 16u16);
+    require_true(u8_opt.some && u16_opt.some);
+    let u8_t: |it|::IntegerType = u8_opt.value;
+    let u16_t: |it|::IntegerType = u16_opt.value;
+
+    // 0: u8(250), 1: u8(10), 2: wrap_add(0, 1) -> u8(4), 3: exact_add(0, 1) -> none,
+    // 4: widen u8->u16 of node 2 -> u16(4), 5: bool(true), 6: bool_not(5) -> false,
+    // 7: int_lt(2, 1) -> true (4 < 10), 8: opaque callable, 9: Value(v=7, u8)
+    bufs.scalars.nodes[0u64] = mk_scalar_int(u8_t, |it|::int_val_u(250u64));
+    bufs.scalars.nodes[1u64] = mk_scalar_int(u8_t, |it|::int_val_u(10u64));
+    bufs.scalars.nodes[2u64] = mk_scalar_bin(|pr|::ST_INT_WRAP_ADD, u8_t, 0u16, 1u16);
+    bufs.scalars.nodes[3u64] = mk_scalar_bin(|pr|::ST_INT_EXACT_ADD, u8_t, 0u16, 1u16);
+    bufs.scalars.nodes[4u64] = mk_scalar_widen(u8_t, u16_t, 2u16);
+    mutable n5: |pr|::ScalarNode = zero_scalar_node();
+    n5.bool_val = true;
+    bufs.scalars.nodes[5u64] = n5;
+    mutable n6: |pr|::ScalarNode = zero_scalar_node();
+    n6.kind = |pr|::ST_BOOL_NOT;
+    n6.left = 5u16;
+    bufs.scalars.nodes[6u64] = n6;
+    bufs.scalars.nodes[7u64] = mk_scalar_bin(|pr|::ST_INT_LT, u8_t, 2u16, 1u16);
+    mutable n8: |pr|::ScalarNode = zero_scalar_node();
+    n8.kind = |pr|::ST_CALLABLE;
+    n8.scalar_type = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_CALLABLE,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 99u64
+    };
+    bufs.scalars.nodes[8u64] = n8;
+    mutable n9: |pr|::ScalarNode = zero_scalar_node();
+    n9.kind = |pr|::ST_VALUE;
+    n9.scalar_type = |pr|::scalar_type_from_int(u8_t);
+    n9.value_id = 7u64;
+    bufs.scalars.nodes[9u64] = n9;
+    bufs.scalars.len = 10u64;
+
+    require_true(|pr|::scalar_arena_validate_prefix(@bufs.scalars, 8u64) == |pr|::PROP_OK);
+    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 8u64) == |pr|::PROP_ERR_OPAQUE_CALLABLE);
+    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 9u64) == |pr|::PROP_OK);
+
+    |pr|::scalar_arena_eval_all(@bufs.scalars, @mutable bufs.eval_table);
+    let ev_wrap: |pr|::OptTypedInt = bufs.eval_table.ints[2u64];
+    require_true(ev_wrap.some && ev_wrap.value.unsigned_val == 4u64);
+    require_true(!bufs.eval_table.ints[3u64].some);
+    let ev_widen: |pr|::OptTypedInt = bufs.eval_table.ints[4u64];
+    require_true(ev_widen.some && ev_widen.int_type.width.bits == 16u16 && ev_widen.value.unsigned_val == 4u64);
+    let ev_not: |pr|::OptBool = bufs.eval_table.bools[6u64];
+    require_true(ev_not.some && !ev_not.value);
+    let ev_lt: |pr|::OptBool = bufs.eval_table.bools[7u64];
+    require_true(ev_lt.some && ev_lt.value);
+}
+
+machine check_prop_arena_and_context(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+    terminates?
+{
+    let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
+    require_true(u8_opt.some);
+    let u8_desc: |sc|::ScalarTypeDesc = |pr|::scalar_type_from_int(u8_opt.value);
+
+    // Build propositions over the scalar arena populated by check_scalar_arena_eval_and_validation:
+    // 0: Equal(0, 1), 1: Equal(1, 0), 2: LessThan(5, 6) [invalid: bool], 3: Conjunction([0]) [invalid arity],
+    // 4: Conjunction([0, 1]), 5: Conjunction([1, 0]), 6: PortWritten(u16=4, u8=2) [valid].
+    bufs.props.nodes[0u64] = mk_prop_bin(|pr|::PROP_EQUAL, 0u16, 1u16);
+    bufs.props.nodes[1u64] = mk_prop_bin(|pr|::PROP_EQUAL, 1u16, 0u16);
+    bufs.props.nodes[2u64] = mk_prop_bin(|pr|::PROP_LESS_THAN, 5u16, 6u16);
+    bufs.props.nodes[3u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 1u16);
+    bufs.props.nodes[4u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 2u16);
+    bufs.props.nodes[5u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 2u16, 2u16);
+    bufs.props.nodes[6u64] = mk_prop_bin(|pr|::PROP_PORT_WRITTEN, 4u16, 2u16);
+    bufs.props.len = 7u64;
+    bufs.props.children[0u64] = 0u16;
+    bufs.props.children[1u64] = 1u16;
+    bufs.props.children[2u64] = 1u16;
+    bufs.props.children[3u64] = 0u16;
+    bufs.props.child_len = 4u64;
+
+    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 0u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 2u64) == |pr|::PROP_ERR_ORDERED_REQUIRES_INT);
+    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 3u64) == |pr|::PROP_ERR_ARITY);
+    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 4u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 6u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_same_commutative(@bufs.props, 0u64, 1u64));
+    require_true(|pr|::prop_same_commutative(@bufs.props, 4u64, 5u64));
+
+    // Context insertion, duplicate-consistent acceptance, conflict refusal, and value check.
+    bufs.prop_ctx.value_len = 0u64;
+    bufs.prop_ctx.place_len = 0u64;
+    require_true(|pr|::prop_context_check_scalar_node(@bufs.prop_ctx, @bufs.scalars, 9u64) == |pr|::PROP_ERR_UNKNOWN_VALUE);
+    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, u8_desc) == |pr|::PROP_OK);
+    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, u8_desc) == |pr|::PROP_OK);
+    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, |pr|::scalar_type_bool()) == |pr|::PROP_ERR_CONFLICTING_VALUE);
+    require_true(|pr|::prop_context_check_scalar_node(@bufs.prop_ctx, @bufs.scalars, 9u64) == |pr|::PROP_OK);
+}
+
+public machine test_propositions_and_scalar_terms_arena(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    check_scalar_arena_eval_and_validation(bufs);
+    check_prop_arena_and_context(bufs);
 }

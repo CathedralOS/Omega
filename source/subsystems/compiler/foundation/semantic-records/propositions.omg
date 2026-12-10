@@ -1,0 +1,1149 @@
+// Flat-arena DAG ScalarTerm, Proposition, and PropositionContext records,
+// single-pass bottom-up validation, closed-term evaluation, and commutative
+// predicate equivalence (zero non-terminal recursion, O(N) over flat tables).
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/`
+// (`scalar_terms/scalar_terms.rs`, `scalar_terms/value_queries.rs`,
+//  `scalar_terms/validation/validation.rs`, and `propositions/propositions.rs`) 1:1.
+
+use numerics/integer_carrier.omg as ic;
+use semantic-records/scalars.omg as sc;
+use semantic-records/integer_types.omg as it;
+
+// ScalarTerm node kinds.
+public const ST_BOOLEAN: u8 = 0u8;
+public const ST_INTEGER: u8 = 1u8;
+public const ST_VALUE: u8 = 2u8;
+public const ST_BOOL_NOT: u8 = 3u8;
+public const ST_BOOL_EQ: u8 = 4u8;
+public const ST_INT_EQ: u8 = 5u8;
+public const ST_INT_LT: u8 = 6u8;
+public const ST_INT_LE: u8 = 7u8;
+public const ST_INT_EXACT_ADD: u8 = 8u8;
+public const ST_INT_WRAP_ADD: u8 = 9u8;
+public const ST_INT_WRAP_SUB: u8 = 10u8;
+public const ST_INT_BITWISE_NOT: u8 = 11u8;
+public const ST_INT_WIDEN: u8 = 12u8;
+public const ST_INT_EXACT_CAST: u8 = 13u8;
+public const ST_STRUCTURAL_READ: u8 = 14u8;
+public const ST_FLOAT_LITERAL: u8 = 15u8;
+public const ST_FLOAT_BITS: u8 = 16u8;
+public const ST_CALLABLE: u8 = 17u8;
+
+// Proposition node kinds.
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_ATOM: u8 = 2u8;
+public const PROP_EQUAL: u8 = 3u8;
+public const PROP_LESS_THAN: u8 = 4u8;
+public const PROP_LESS_OR_EQUAL: u8 = 5u8;
+public const PROP_CONJUNCTION: u8 = 6u8;
+public const PROP_DISJUNCTION: u8 = 7u8;
+public const PROP_IMPLICATION: u8 = 8u8;
+public const PROP_IS_MERE: u8 = 9u8;
+public const PROP_SQUASH: u8 = 10u8;
+public const PROP_BOXED: u8 = 11u8;
+public const PROP_UNIVERSAL: u8 = 12u8;
+public const PROP_PORT_WRITTEN: u8 = 13u8;
+public const PROP_MSR_WRITTEN: u8 = 14u8;
+
+// Validation status codes matching `PropositionError`.
+public const PROP_OK: u8 = 0u8;
+public const PROP_ERR_OUT_OF_BOUNDS: u8 = 1u8;
+public const PROP_ERR_OPAQUE_CALLABLE: u8 = 2u8;
+public const PROP_ERR_TYPE_MISMATCH: u8 = 3u8;
+public const PROP_ERR_ORDERED_REQUIRES_INT: u8 = 4u8;
+public const PROP_ERR_ARITY: u8 = 5u8;
+public const PROP_ERR_STRUCTURAL_READ_INDEX: u8 = 6u8;
+public const PROP_ERR_INVALID_CAST_OR_WIDEN: u8 = 7u8;
+public const PROP_ERR_WORD_REQUIRES_WIDTH: u8 = 8u8;
+public const PROP_ERR_LITERAL_OUTSIDE_TYPE: u8 = 9u8;
+public const PROP_ERR_UNKNOWN_VALUE: u8 = 10u8;
+public const PROP_ERR_VALUE_TYPE_MISMATCH: u8 = 11u8;
+public const PROP_ERR_UNKNOWN_PLACE: u8 = 12u8;
+public const PROP_ERR_CONFLICTING_VALUE: u8 = 13u8;
+public const PROP_ERR_CONFLICTING_PLACE: u8 = 14u8;
+
+public const MAX_SCALAR_NODES: u64 = 32u64;
+public const MAX_PROP_NODES: u64 = 32u64;
+public const MAX_PROP_CHILDREN: u64 = 32u64;
+public const MAX_CTX_VALUES: u64 = 16u64;
+public const MAX_CTX_PLACES: u64 = 16u64;
+
+public data ScalarNode [copy] {
+    kind: u8;
+    bool_val: bool;
+    int_val: |it|::IntegerVal;
+    int_type: |it|::IntegerType;
+    target_type: |it|::IntegerType;
+    scalar_type: |sc|::ScalarTypeDesc;
+    value_id: u64;
+    root_place: u64;
+    has_index: bool;
+    left: u16;
+    right: u16;
+}
+
+public data PropNode [copy] {
+    kind: u8;
+    atom_id: u64;
+    binder_place: u64;
+    left: u16;
+    right: u16;
+    child_start: u16;
+    child_len: u16;
+}
+
+public data ScalarArena {
+    nodes: [ScalarNode; 32];
+    len: u64;
+}
+
+public data PropArena {
+    nodes: [PropNode; 32];
+    len: u64;
+    children: [u16; 32];
+    child_len: u64;
+}
+
+public data CtxValueEntry [copy] {
+    id: u64;
+    scalar_type: |sc|::ScalarTypeDesc;
+}
+
+public data CtxPlaceEntry [copy] {
+    id: u64;
+    kind: u8;
+}
+
+public data PropContext {
+    values: [CtxValueEntry; 16];
+    value_len: u64;
+    places: [CtxPlaceEntry; 16];
+    place_len: u64;
+}
+
+public data OptBool [copy] {
+    some: bool;
+    value: bool;
+}
+
+public data OptTypedInt [copy] {
+    some: bool;
+    int_type: |it|::IntegerType;
+    value: |it|::IntegerVal;
+}
+
+public data ScalarEvalTable {
+    ints: [OptTypedInt; 32];
+    bools: [OptBool; 32];
+}
+
+public machine scalar_type_bool(
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine scalar_type_from_int(
+    t: |it|::IntegerType
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: t.carrier,
+        int_sign: t.sign,
+        int_bits: t.width.bits,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine scalar_type_float(
+    fmt: u8
+) -> |sc|::ScalarTypeDesc {
+    |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: fmt,
+        callable_contract_id: 0u64
+    }
+}
+
+public machine scalar_type_eq(
+    a: |sc|::ScalarTypeDesc,
+    b: |sc|::ScalarTypeDesc
+) -> bool {
+    match a.kind == b.kind {
+        false -> false,
+        true ->
+            match a.kind {
+                1u8 -> true,
+                2u8 -> a.int_carrier == b.int_carrier && a.int_sign == b.int_sign && a.int_bits == b.int_bits,
+                3u8 -> a.float_format == b.float_format,
+                4u8 -> a.callable_contract_id == b.callable_contract_id,
+                _ -> false
+            }
+    }
+}
+
+public machine scalar_node_type(
+    n: @ScalarNode
+) -> |sc|::ScalarTypeDesc {
+    match n.kind {
+        0u8 -> scalar_type_bool(),
+        3u8 -> scalar_type_bool(),
+        4u8 -> scalar_type_bool(),
+        5u8 -> scalar_type_bool(),
+        6u8 -> scalar_type_bool(),
+        7u8 -> scalar_type_bool(),
+        1u8 -> scalar_type_from_int(n.int_type),
+        8u8 -> scalar_type_from_int(n.int_type),
+        9u8 -> scalar_type_from_int(n.int_type),
+        10u8 -> scalar_type_from_int(n.int_type),
+        11u8 -> scalar_type_from_int(n.int_type),
+        12u8 -> scalar_type_from_int(n.target_type),
+        13u8 -> scalar_type_from_int(n.target_type),
+        16u8 ->
+            match n.scalar_type.float_format == |sc|::IEEE_FMT_BINARY32 {
+                true ->
+                    |sc|::ScalarTypeDesc {
+                        kind: |sc|::SCALAR_TYPE_INTEGER,
+                        int_carrier: |sc|::INT_CARRIER_FIXED,
+                        int_sign: |ic|::SIGN_UNSIGNED,
+                        int_bits: 32u16,
+                        float_format: 0u8,
+                        callable_contract_id: 0u64
+                    },
+                _ ->
+                    |sc|::ScalarTypeDesc {
+                        kind: |sc|::SCALAR_TYPE_INTEGER,
+                        int_carrier: |sc|::INT_CARRIER_FIXED,
+                        int_sign: |ic|::SIGN_UNSIGNED,
+                        int_bits: 64u16,
+                        float_format: 0u8,
+                        callable_contract_id: 0u64
+                    }
+            },
+        _ -> n.scalar_type
+    }
+}
+
+// Validate a single scalar node assuming all operands `op < idx` are already valid.
+public machine scalar_node_validate_at(
+    arena: @ScalarArena,
+    idx: u64
+) -> u8
+    requires idx < MAX_SCALAR_NODES
+{
+    let ty: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[idx]);
+    match ty.kind == |sc|::SCALAR_TYPE_CALLABLE {
+        true -> PROP_ERR_OPAQUE_CALLABLE,
+        false -> check_kind(arena, idx)
+    }
+
+    machine check_kind(
+        arena: @ScalarArena,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        let k: u8 = arena.nodes[idx].kind;
+        let l: u64 = arena.nodes[idx].left as u64;
+        let r: u64 = arena.nodes[idx].right as u64;
+        match k {
+            0u8 -> PROP_OK,
+            2u8 -> PROP_OK,
+            15u8 -> PROP_OK,
+            1u8 ->
+                match |it|::int_type_admits_val(arena.nodes[idx].int_type, arena.nodes[idx].int_val) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_LITERAL_OUTSIDE_TYPE
+                },
+            3u8 ->
+                match l < idx {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true ->
+                        match scalar_node_type(@arena.nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        }
+                },
+            4u8 ->
+                match l < idx && r < idx {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true ->
+                        match scalar_node_type(@arena.nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@arena.nodes[r]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        }
+                },
+            5u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
+            6u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
+            7u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
+            8u8 -> check_exact_add(arena, arena.nodes[idx].int_type, l, r, idx),
+            9u8 -> check_word_pair(arena, arena.nodes[idx].int_type, l, r, idx),
+            10u8 -> check_word_pair(arena, arena.nodes[idx].int_type, l, r, idx),
+            11u8 -> check_word_not(arena, arena.nodes[idx].int_type, l, idx),
+            12u8 -> check_widen(arena, arena.nodes[idx].int_type, arena.nodes[idx].target_type, l, idx),
+            13u8 -> check_exact_cast(arena, arena.nodes[idx].int_type, arena.nodes[idx].target_type, l, idx),
+            14u8 -> check_sread(arena, idx, l),
+            16u8 ->
+                match l < idx {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true ->
+                        match scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_float(arena.nodes[idx].scalar_type.float_format)) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        }
+                },
+            _ -> PROP_ERR_OPAQUE_CALLABLE
+        }
+    }
+
+    machine check_same_int(
+        arena: @ScalarArena,
+        it_ty: |it|::IntegerType,
+        l: u64,
+        r: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match l < idx && r < idx {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(it_ty);
+                match scalar_type_eq(scalar_node_type(@arena.nodes[l]), exp) && scalar_type_eq(scalar_node_type(@arena.nodes[r]), exp) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_TYPE_MISMATCH
+                }
+            }
+        }
+    }
+
+    machine check_exact_add(
+        arena: @ScalarArena,
+        res_ty: |it|::IntegerType,
+        l: u64,
+        r: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match l < idx && r < idx {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[l]);
+                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[r]);
+                let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(res_ty);
+                let cnt: |sc|::ScalarTypeDesc = scalar_type_from_int(|it|::int_type_width_binder());
+                match |it|::int_type_is_address(res_ty) {
+                    true ->
+                        match (scalar_type_eq(lt, exp) && scalar_type_eq(rt, cnt)) || (scalar_type_eq(lt, cnt) && scalar_type_eq(rt, exp)) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        },
+                    false ->
+                        match scalar_type_eq(lt, exp) && scalar_type_eq(rt, exp) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_word_pair(
+        arena: @ScalarArena,
+        it_ty: |it|::IntegerType,
+        l: u64,
+        r: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
+            true -> PROP_ERR_WORD_REQUIRES_WIDTH,
+            false -> check_same_int(arena, it_ty, l, r, idx)
+        }
+    }
+
+    machine check_word_not(
+        arena: @ScalarArena,
+        it_ty: |it|::IntegerType,
+        l: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match |it|::int_type_is_unbounded(it_ty) {
+            true -> PROP_ERR_WORD_REQUIRES_WIDTH,
+            false ->
+                match l < idx {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true ->
+                        match scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(it_ty)) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_TYPE_MISMATCH
+                        }
+                }
+        }
+    }
+
+    machine check_widen(
+        arena: @ScalarArena,
+        src: |it|::IntegerType,
+        dst: |it|::IntegerType,
+        l: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match l < idx {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true ->
+                match |it|::int_type_can_widen_to(src, dst) && scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(src)) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
+                }
+        }
+    }
+
+    machine check_exact_cast(
+        arena: @ScalarArena,
+        src: |it|::IntegerType,
+        dst: |it|::IntegerType,
+        l: u64,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match l < idx {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true ->
+                match |it|::int_type_can_exact_cast_to(src, dst) && scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(src)) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
+                }
+        }
+    }
+
+    machine check_sread(
+        arena: @ScalarArena,
+        idx: u64,
+        l: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+    {
+        match !arena.nodes[idx].has_index {
+            true -> PROP_OK,
+            false ->
+                match l < idx {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true -> {
+                        let d: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[l]);
+                        match d.kind == |sc|::SCALAR_TYPE_INTEGER && d.int_carrier != |sc|::INT_CARRIER_ADDRESS {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_STRUCTURAL_READ_INDEX
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Single-pass bottom-up O(N) DAG validator for the entire scalar arena.
+public machine scalar_arena_validate_prefix(
+    arena: @ScalarArena,
+    limit: u64
+) -> u8
+    terminates?
+{
+    match limit > arena.len || limit > MAX_SCALAR_NODES {
+        true -> PROP_ERR_OUT_OF_BOUNDS,
+        false -> scan(arena, 0u64, limit)
+    }
+
+    machine scan(
+        arena: @ScalarArena,
+        i: u64,
+        limit: u64
+    ) -> u8
+        requires i <= limit && limit <= MAX_SCALAR_NODES
+        terminates by limit - i
+    {
+        transition i < limit {
+            false -> PROP_OK,
+            true -> {
+                let r: u8 = scalar_node_validate_at(arena, i);
+                match r != PROP_OK {
+                    true -> r,
+                    false -> scan(arena, i + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass bottom-up O(N) closed-term evaluator for both integer and boolean queries.
+public machine scalar_arena_eval_all(
+    arena: @ScalarArena,
+    out: @mutable ScalarEvalTable
+)
+    terminates?
+{
+    let limit: u64 = match arena.len <= MAX_SCALAR_NODES {
+        true -> arena.len,
+        _ -> MAX_SCALAR_NODES
+    };
+    scan(arena, out, 0u64, limit)
+
+    machine none_int(
+    ) -> OptTypedInt {
+        OptTypedInt {
+            some: false,
+            int_type: |it|::int_type_width_binder(),
+            value: |it|::int_val_u(0u64)
+        }
+    }
+
+    machine none_bool(
+    ) -> OptBool {
+        OptBool { some: false, value: false }
+    }
+
+    machine scan(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64,
+        limit: u64
+    )
+        requires i <= limit && limit <= MAX_SCALAR_NODES
+        terminates by limit - i
+    {
+        transition i < limit {
+            false -> done(),
+            true -> {
+                out.ints[i] = eval_int_at(arena, out, i);
+                out.bools[i] = eval_bool_at(arena, out, i);
+                scan(arena, out, i + 1u64, limit)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine eval_int_at(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64
+    ) -> OptTypedInt
+        requires i < MAX_SCALAR_NODES
+    {
+        let k: u8 = arena.nodes[i].kind;
+        let l: u64 = arena.nodes[i].left as u64;
+        let r: u64 = arena.nodes[i].right as u64;
+        match k {
+            1u8 -> OptTypedInt {
+                    some: true,
+                    int_type: arena.nodes[i].int_type,
+                    value: arena.nodes[i].int_val
+                },
+            8u8 -> eval_bin_int(arena, out, i, 8u8, l, r),
+            9u8 -> eval_bin_int(arena, out, i, 9u8, l, r),
+            10u8 -> eval_bin_int(arena, out, i, 10u8, l, r),
+            11u8 -> eval_un_int(arena, out, i, 11u8, l),
+            12u8 -> eval_un_int(arena, out, i, 12u8, l),
+            13u8 -> eval_un_int(arena, out, i, 13u8, l),
+            _ -> none_int()
+        }
+    }
+
+    machine eval_un_int(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64,
+        k: u8,
+        l: u64
+    ) -> OptTypedInt
+        requires i < MAX_SCALAR_NODES
+    {
+        match l < i {
+            false -> none_int(),
+            true -> {
+                let op: OptTypedInt = out.ints[l];
+                match op.some && |it|::int_type_eq(op.int_type, arena.nodes[i].int_type) {
+                    false -> none_int(),
+                    true -> {
+                        let res: |it|::OptIntegerVal = match k {
+                            11u8 -> |it|::int_type_bitwise_not(arena.nodes[i].int_type, op.value),
+                            12u8 -> |it|::int_type_widen_val(arena.nodes[i].int_type, arena.nodes[i].target_type, op.value),
+                            _ -> |it|::int_type_exact_cast_val(arena.nodes[i].int_type, arena.nodes[i].target_type, op.value)
+                        };
+                        let out_ty: |it|::IntegerType = match k == 11u8 {
+                            true -> arena.nodes[i].int_type,
+                            _ -> arena.nodes[i].target_type
+                        };
+                        match res.some {
+                            true -> OptTypedInt { some: true, int_type: out_ty, value: res.value },
+                            _ -> none_int()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_bin_int(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64,
+        k: u8,
+        l: u64,
+        r: u64
+    ) -> OptTypedInt
+        requires i < MAX_SCALAR_NODES
+    {
+        match l < i && r < i {
+            false -> none_int(),
+            true -> {
+                let lv: OptTypedInt = out.ints[l];
+                let rv: OptTypedInt = out.ints[r];
+                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, arena.nodes[i].int_type) && |it|::int_type_eq(rv.int_type, arena.nodes[i].int_type) {
+                    false -> none_int(),
+                    true -> {
+                        let res: |it|::OptIntegerVal = match k {
+                            8u8 -> |it|::int_type_exact_add(arena.nodes[i].int_type, lv.value, rv.value),
+                            9u8 -> |it|::int_type_wrapping_add(arena.nodes[i].int_type, lv.value, rv.value),
+                            _ -> |it|::int_type_wrapping_sub(arena.nodes[i].int_type, lv.value, rv.value)
+                        };
+                        match res.some {
+                            true -> OptTypedInt {
+                                    some: true,
+                                    int_type: arena.nodes[i].int_type,
+                                    value: res.value
+                                },
+                            _ -> none_int()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_bool_at(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64
+    ) -> OptBool
+        requires i < MAX_SCALAR_NODES
+    {
+        let k: u8 = arena.nodes[i].kind;
+        let l: u64 = arena.nodes[i].left as u64;
+        let r: u64 = arena.nodes[i].right as u64;
+        match k {
+            0u8 -> OptBool { some: true, value: arena.nodes[i].bool_val },
+            3u8 ->
+                match l < i && out.bools[l].some {
+                    true -> OptBool { some: true, value: !out.bools[l].value },
+                    _ -> none_bool()
+                },
+            4u8 ->
+                match l < i && r < i && out.bools[l].some && out.bools[r].some {
+                    true -> OptBool { some: true, value: out.bools[l].value == out.bools[r].value },
+                    _ -> none_bool()
+                },
+            5u8 -> eval_int_cmp(arena, out, i, 5u8, l, r),
+            6u8 -> eval_int_cmp(arena, out, i, 6u8, l, r),
+            7u8 -> eval_int_cmp(arena, out, i, 7u8, l, r),
+            _ -> none_bool()
+        }
+    }
+
+    machine eval_int_cmp(
+        arena: @ScalarArena,
+        out: @mutable ScalarEvalTable,
+        i: u64,
+        k: u8,
+        l: u64,
+        r: u64
+    ) -> OptBool
+        requires i < MAX_SCALAR_NODES
+    {
+        match l < i && r < i {
+            false -> none_bool(),
+            true -> {
+                let lv: OptTypedInt = out.ints[l];
+                let rv: OptTypedInt = out.ints[r];
+                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, arena.nodes[i].int_type) {
+                    false -> none_bool(),
+                    true -> {
+                        let cmp: u8 = |it|::int_type_compare_with(lv.int_type, lv.value, rv.int_type, rv.value);
+                        match cmp == |it|::INT_CMP_INVALID {
+                            true -> none_bool(),
+                            false ->
+                                match k {
+                                    5u8 -> OptBool { some: true, value: cmp == |it|::INT_CMP_EQ },
+                                    6u8 -> OptBool { some: true, value: cmp == |it|::INT_CMP_LT },
+                                    _ -> OptBool { some: true, value: cmp != |it|::INT_CMP_GT }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate a single proposition node assuming all prior propositions `< idx` and scalar nodes are valid.
+public machine prop_node_validate_at(
+    props: @PropArena,
+    scalars: @ScalarArena,
+    idx: u64
+) -> u8
+    requires idx < MAX_PROP_NODES
+    terminates?
+{
+    let k: u8 = props.nodes[idx].kind;
+    let l: u64 = props.nodes[idx].left as u64;
+    let r: u64 = props.nodes[idx].right as u64;
+    match k {
+        0u8 -> PROP_OK,
+        1u8 -> PROP_OK,
+        2u8 -> PROP_OK,
+        3u8 -> check_equal(scalars, l, r),
+        4u8 -> check_ordered(scalars, l, r),
+        5u8 -> check_ordered(scalars, l, r),
+        6u8 -> check_children(props, props.nodes[idx].child_start as u64, props.nodes[idx].child_len as u64, idx),
+        7u8 -> check_children(props, props.nodes[idx].child_start as u64, props.nodes[idx].child_len as u64, idx),
+        8u8 ->
+            match l < idx && r < idx {
+                true -> PROP_OK,
+                _ -> PROP_ERR_OUT_OF_BOUNDS
+            },
+        9u8 ->
+            match l < idx {
+                true -> PROP_OK,
+                _ -> PROP_ERR_OUT_OF_BOUNDS
+            },
+        10u8 ->
+            match l < idx {
+                true -> PROP_OK,
+                _ -> PROP_ERR_OUT_OF_BOUNDS
+            },
+        11u8 ->
+            match l < idx {
+                true -> PROP_OK,
+                _ -> PROP_ERR_OUT_OF_BOUNDS
+            },
+        12u8 ->
+            match l < idx {
+                true -> PROP_OK,
+                _ -> PROP_ERR_OUT_OF_BOUNDS
+            },
+        13u8 -> check_hw_pair(scalars, l, 16u16, r, 8u16),
+        14u8 -> check_hw_pair(scalars, l, 32u16, r, 64u16),
+        _ -> PROP_ERR_OUT_OF_BOUNDS
+    }
+
+    machine check_equal(
+        scalars: @ScalarArena,
+        l: u64,
+        r: u64
+    ) -> u8 {
+        match l < scalars.len && r < scalars.len && l < MAX_SCALAR_NODES && r < MAX_SCALAR_NODES {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true ->
+                match scalar_type_eq(scalar_node_type(@scalars.nodes[l]), scalar_node_type(@scalars.nodes[r])) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_TYPE_MISMATCH
+                }
+        }
+    }
+
+    machine check_ordered(
+        scalars: @ScalarArena,
+        l: u64,
+        r: u64
+    ) -> u8 {
+        match l < scalars.len && r < scalars.len && l < MAX_SCALAR_NODES && r < MAX_SCALAR_NODES {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[l]);
+                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[r]);
+                match scalar_type_eq(lt, rt) {
+                    false -> PROP_ERR_TYPE_MISMATCH,
+                    true ->
+                        match lt.kind == |sc|::SCALAR_TYPE_INTEGER {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_ORDERED_REQUIRES_INT
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_children(
+        props: @PropArena,
+        start: u64,
+        count: u64,
+        idx: u64
+    ) -> u8
+        terminates?
+    {
+        match count < 2u64 {
+            true -> PROP_ERR_ARITY,
+            false ->
+                match start <= props.child_len && count <= props.child_len - start && start + count <= MAX_PROP_CHILDREN {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true -> scan_kids(props, start, start + count, idx)
+                }
+        }
+    }
+
+    machine scan_kids(
+        props: @PropArena,
+        pos: u64,
+        end: u64,
+        idx: u64
+    ) -> u8
+        requires pos <= end && end <= MAX_PROP_CHILDREN
+        terminates by end - pos
+    {
+        transition pos < end {
+            false -> PROP_OK,
+            true ->
+                match (props.children[pos] as u64) < idx {
+                    true -> scan_kids(props, pos + 1u64, end, idx),
+                    false -> PROP_ERR_OUT_OF_BOUNDS
+                }
+        }
+    }
+
+    machine check_hw_pair(
+        scalars: @ScalarArena,
+        a: u64,
+        a_bits: u16,
+        b: u64,
+        b_bits: u16
+    ) -> u8 {
+        match a < scalars.len && b < scalars.len && a < MAX_SCALAR_NODES && b < MAX_SCALAR_NODES {
+            false -> PROP_ERR_OUT_OF_BOUNDS,
+            true -> {
+                let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[a]);
+                let tb: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[b]);
+                let ok_a: bool = ta.kind == |sc|::SCALAR_TYPE_INTEGER && ta.int_carrier == |sc|::INT_CARRIER_FIXED && ta.int_sign == |ic|::SIGN_UNSIGNED
+                    && ta.int_bits == a_bits;
+                let ok_b: bool = tb.kind == |sc|::SCALAR_TYPE_INTEGER && tb.int_carrier == |sc|::INT_CARRIER_FIXED && tb.int_sign == |ic|::SIGN_UNSIGNED
+                    && tb.int_bits == b_bits;
+                match ok_a && ok_b {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_TYPE_MISMATCH
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PropositionContext` insertion with duplicate/conflict checking.
+public machine prop_context_insert_value(
+    ctx: @mutable PropContext,
+    id: u64,
+    scalar_type: |sc|::ScalarTypeDesc
+) -> u8
+    terminates?
+{
+    scan(ctx, id, scalar_type, 0u64)
+
+    machine scan(
+        ctx: @mutable PropContext,
+        id: u64,
+        scalar_type: |sc|::ScalarTypeDesc,
+        i: u64
+    ) -> u8
+        requires i <= MAX_CTX_VALUES
+        terminates by MAX_CTX_VALUES - i
+    {
+        match i < ctx.value_len && i < MAX_CTX_VALUES {
+            true ->
+                match ctx.values[i].id == id {
+                    true ->
+                        match scalar_type_eq(ctx.values[i].scalar_type, scalar_type) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_CONFLICTING_VALUE
+                        },
+                    false -> scan(ctx, id, scalar_type, i + 1u64)
+                },
+            false ->
+                match ctx.value_len < MAX_CTX_VALUES {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true -> {
+                        let pos: u64 = ctx.value_len;
+                        ctx.values[pos] = CtxValueEntry { id: id, scalar_type: scalar_type };
+                        ctx.value_len = pos + 1u64;
+                        PROP_OK
+                    }
+                }
+        }
+    }
+}
+
+public machine prop_context_insert_place(
+    ctx: @mutable PropContext,
+    id: u64,
+    kind: u8
+) -> u8
+    terminates?
+{
+    scan(ctx, id, kind, 0u64)
+
+    machine scan(
+        ctx: @mutable PropContext,
+        id: u64,
+        kind: u8,
+        i: u64
+    ) -> u8
+        requires i <= MAX_CTX_PLACES
+        terminates by MAX_CTX_PLACES - i
+    {
+        match i < ctx.place_len && i < MAX_CTX_PLACES {
+            true ->
+                match ctx.places[i].id == id {
+                    true ->
+                        match ctx.places[i].kind == kind {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_CONFLICTING_PLACE
+                        },
+                    false -> scan(ctx, id, kind, i + 1u64)
+                },
+            false ->
+                match ctx.place_len < MAX_CTX_PLACES {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true -> {
+                        let pos: u64 = ctx.place_len;
+                        ctx.places[pos] = CtxPlaceEntry { id: id, kind: kind };
+                        ctx.place_len = pos + 1u64;
+                        PROP_OK
+                    }
+                }
+        }
+    }
+}
+
+public machine prop_context_check_scalar_node(
+    ctx: @PropContext,
+    arena: @ScalarArena,
+    idx: u64
+) -> u8
+    terminates?
+{
+    match idx >= arena.len || idx >= MAX_SCALAR_NODES {
+        true -> PROP_ERR_OUT_OF_BOUNDS,
+        false -> check_s(ctx, arena, idx)
+    }
+
+    machine find_val(
+        ctx: @PropContext,
+        id: u64,
+        expected: |sc|::ScalarTypeDesc,
+        i: u64
+    ) -> u8
+        requires i <= MAX_CTX_VALUES
+        terminates by MAX_CTX_VALUES - i
+    {
+        match i < ctx.value_len && i < MAX_CTX_VALUES {
+            false -> PROP_ERR_UNKNOWN_VALUE,
+            true ->
+                match ctx.values[i].id == id {
+                    true ->
+                        match scalar_type_eq(ctx.values[i].scalar_type, expected) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_VALUE_TYPE_MISMATCH
+                        },
+                    false -> find_val(ctx, id, expected, i + 1u64)
+                }
+        }
+    }
+
+    machine has_place(
+        ctx: @PropContext,
+        id: u64,
+        i: u64
+    ) -> bool
+        requires i <= MAX_CTX_PLACES
+        terminates by MAX_CTX_PLACES - i
+    {
+        match i < ctx.place_len && i < MAX_CTX_PLACES {
+            false -> false,
+            true ->
+                match ctx.places[i].id == id {
+                    true -> true,
+                    false -> has_place(ctx, id, i + 1u64)
+                }
+        }
+    }
+
+    machine check_s(
+        ctx: @PropContext,
+        arena: @ScalarArena,
+        idx: u64
+    ) -> u8
+        requires idx < MAX_SCALAR_NODES
+        terminates?
+    {
+        let k: u8 = arena.nodes[idx].kind;
+        match k {
+            2u8 -> find_val(ctx, arena.nodes[idx].value_id, arena.nodes[idx].scalar_type, 0u64),
+            14u8 ->
+                match has_place(ctx, arena.nodes[idx].root_place, 0u64) {
+                    true -> PROP_OK,
+                    false -> PROP_ERR_UNKNOWN_PLACE
+                },
+            _ -> PROP_OK
+        }
+    }
+}
+
+// Mirrors `Proposition::same_commutative_predicate` for atomic / symmetric Equal / Conjunction / Disjunction.
+machine prop_same_atomic_or_eq(
+    props: @PropArena,
+    a: u64,
+    b: u64
+) -> bool {
+    match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
+        true -> false,
+        false -> cmp_flat(props, a, b)
+    }
+
+    machine cmp_flat(
+        props: @PropArena,
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES
+    {
+        let ka: u8 = props.nodes[a].kind;
+        let kb: u8 = props.nodes[b].kind;
+        match ka == kb {
+            false -> false,
+            true ->
+                match ka {
+                    0u8 -> true,
+                    1u8 -> true,
+                    2u8 -> props.nodes[a].atom_id == props.nodes[b].atom_id,
+                    3u8 ->
+                        (props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right) || (props.nodes[a].left == props.nodes[b].right
+                            && props.nodes[a].right == props.nodes[b].left),
+                    _ -> props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right
+                }
+        }
+    }
+}
+
+public machine prop_same_commutative(
+    props: @PropArena,
+    a: u64,
+    b: u64
+) -> bool
+    terminates?
+{
+    match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
+        true -> false,
+        false -> cmp_top(props, a, b)
+    }
+
+    machine cmp_top(
+        props: @PropArena,
+        a: u64,
+        b: u64
+    ) -> bool
+        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES
+        terminates?
+    {
+        let ka: u8 = props.nodes[a].kind;
+        let kb: u8 = props.nodes[b].kind;
+        match ka == kb {
+            false -> false,
+            true ->
+                match ka == PROP_CONJUNCTION || ka == PROP_DISJUNCTION {
+                    true ->
+                        all_in(
+                            props,
+                            props.nodes[a].child_start as u64,
+                            props.nodes[a].child_len as u64,
+                            props.nodes[b].child_start as u64,
+                            props.nodes[b].child_len as u64
+                        ) && all_in(
+                            props,
+                            props.nodes[b].child_start as u64,
+                            props.nodes[b].child_len as u64,
+                            props.nodes[a].child_start as u64,
+                            props.nodes[a].child_len as u64
+                        ),
+                    false -> prop_same_atomic_or_eq(props, a, b)
+                }
+        }
+    }
+
+    machine all_in(
+        props: @PropArena,
+        s1: u64,
+        n1: u64,
+        s2: u64,
+        n2: u64
+    ) -> bool
+        terminates?
+    {
+        match s1 <= props.child_len && n1 <= props.child_len - s1 && s1 + n1 <= MAX_PROP_CHILDREN && s2 <= props.child_len && n2 <= props.child_len - s2
+                && s2 + n2 <= MAX_PROP_CHILDREN {
+            false -> false,
+            true -> loop_a(props, s1, s1 + n1, s2, s2 + n2)
+        }
+    }
+
+    machine loop_a(
+        props: @PropArena,
+        pos: u64,
+        end: u64,
+        s2: u64,
+        e2: u64
+    ) -> bool
+        requires pos <= end && end <= MAX_PROP_CHILDREN && s2 <= e2 && e2 <= MAX_PROP_CHILDREN
+        terminates by end - pos
+    {
+        transition pos < end {
+            false -> true,
+            true ->
+                match any_in(props, props.children[pos] as u64, s2, e2) {
+                    true -> loop_a(props, pos + 1u64, end, s2, e2),
+                    false -> false
+                }
+        }
+    }
+
+    machine any_in(
+        props: @PropArena,
+        target: u64,
+        pos: u64,
+        end: u64
+    ) -> bool
+        requires pos <= end && end <= MAX_PROP_CHILDREN
+        terminates by end - pos
+    {
+        transition pos < end {
+            false -> false,
+            true ->
+                match prop_same_atomic_or_eq(props, target, props.children[pos] as u64) {
+                    true -> true,
+                    false -> any_in(props, target, pos + 1u64, end)
+                }
+        }
+    }
+}
