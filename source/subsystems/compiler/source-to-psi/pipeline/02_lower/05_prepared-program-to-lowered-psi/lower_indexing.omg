@@ -1022,7 +1022,8 @@ machine lower_contract_plain_leaf(
                 true -> leaf_acc + fi.leaf_slot,
                 _ -> 255
             };
-            let valid: bool = fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000 && fi.byte_off <= 10000000;
+            let valid: bool = fi.found && fi.type_id != |fir|::TY_NONE && leaf_acc < 255 && fi.leaf_slot < 255 - leaf_acc && off_acc <= 10000000
+                && fi.byte_off <= 10000000 - off_acc;
             let is_sl_f: bool = valid && |fir|::strip_domains(prog, fi.type_id) == |fir|::TY_SLICE;
             let is_sl_len: bool = is_sl_f && cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
                 && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur_i + 3, base), |lcor|::ctok_len(ts, cur_i + 3), "length");
