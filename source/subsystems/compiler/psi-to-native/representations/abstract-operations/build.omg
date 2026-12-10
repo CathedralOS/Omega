@@ -1,0 +1,8 @@
+use abstract_operations_test.omg as aotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_abstract_operations" };
+    _ = builder.tests.group::<|aotest|::AbstractOperationsTests::run, |aotest|::with_ao_bufs>();
+}

@@ -3,7 +3,7 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralCaseId,
     StructuralFieldId, StructuralPlaceKind,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     BindingRelevance, StructuralAccess, StructuralCaseDeclaration, StructuralFieldDeclaration,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
