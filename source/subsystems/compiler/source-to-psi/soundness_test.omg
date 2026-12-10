@@ -1272,3 +1272,35 @@ public machine soundness_stripped_issuance_twins(
         }
     );
 }
+
+public machine soundness_projected_slice_windows(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let disjoint: bool = |drv|::check_source(
+        "data Buffer { before: u64; values: [i32; 4]; } machine write(buffer: @mutable Buffer) { let items: @mutable [i32] = @mutable buffer.values[..]; let first: @mutable [i32] = @mutable items[0..2]; let second: @mutable [i32] = @mutable items[2..4]; first[0] = 11; second[1] = 41; }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let overlap: bool = !|drv|::check_source(
+        "data Buffer { before: u64; values: [i32; 4]; } machine write(buffer: @mutable Buffer) { let items: @mutable [i32] = @mutable buffer.values[..]; let first: @mutable [i32] = @mutable items[0..2]; let second: @mutable [i32] = @mutable items[1..4]; first[0] = 11; second[1] = 41; }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    require_zero(
+        match disjoint && overlap {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
