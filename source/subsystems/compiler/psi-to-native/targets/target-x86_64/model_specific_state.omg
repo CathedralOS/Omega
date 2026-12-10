@@ -1,0 +1,100 @@
+// Architectural state affected by selected x86-64 model-specific registers.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/model_specific_state.rs` 1:1.
+
+use {backend_calling_conventions}/vocabulary.omg as voc;
+
+public const IA32_PAT: u32 = 631u32; // 0x0000_0277
+public const IA32_X2APIC_EOI: u32 = 2059u32; // 0x0000_080b
+public const IA32_EFER: u32 = 3221225600u32; // 0xc000_0080
+public const IA32_STAR: u32 = 3221225601u32; // 0xc000_0081
+public const IA32_LSTAR: u32 = 3221225602u32; // 0xc000_0082
+public const IA32_CSTAR: u32 = 3221225603u32; // 0xc000_0083
+public const IA32_FMASK: u32 = 3221225604u32; // 0xc000_0084
+public const IA32_FS_BASE: u32 = 3221225728u32; // 0xc000_0100
+public const IA32_GS_BASE: u32 = 3221225729u32; // 0xc000_0101
+public const IA32_KERNEL_GS_BASE: u32 = 3221225730u32; // 0xc000_0102
+
+public const MSR_OP_READ: u8 = 0u8;
+public const MSR_OP_WRITE: u8 = 1u8;
+public const MSR_OP_OTHER: u8 = 2u8;
+
+public const MSR_OK: u8 = 0u8;
+public const MSR_ERR_UNMODELED_READ: u8 = 1u8;
+public const MSR_ERR_MISSING_READ_SELECTOR: u8 = 2u8;
+public const MSR_ERR_UNMODELED_WRITE: u8 = 3u8;
+public const MSR_ERR_MISSING_WRITE_SELECTOR: u8 = 4u8;
+public const MSR_ERR_WRONG_OPERATION: u8 = 5u8;
+
+public data MsrStateEffectsResult [copy] {
+    error: u8;
+    machine_state: |voc|::MachineStateSet;
+    clobbered_state: |voc|::MachineStateSet;
+}
+
+public machine x86_64_model_specific_register_state(
+    op_kind: u8,
+    has_selector: bool,
+    selector: u32
+) -> MsrStateEffectsResult {
+    let ctrl: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE) };
+    let seg: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_SEGMENT_STATE) };
+    let empty: |voc|::MachineStateSet = |voc|::mstate_set_empty();
+    let is_ctrl_common: bool = selector == IA32_EFER || selector == IA32_PAT || selector == IA32_STAR || selector == IA32_LSTAR || selector == IA32_CSTAR
+        || selector == IA32_FMASK;
+    let is_seg: bool = selector == IA32_FS_BASE || selector == IA32_GS_BASE || selector == IA32_KERNEL_GS_BASE;
+    transition op_kind {
+        0u8 -> {
+            transition !has_selector {
+                true -> MsrStateEffectsResult {
+                        error: MSR_ERR_MISSING_READ_SELECTOR,
+                        machine_state: empty,
+                        clobbered_state: empty
+                    },
+                _ -> {
+                    transition is_ctrl_common {
+                        true -> MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: empty },
+                        _ -> {
+                            transition is_seg {
+                                true -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: empty },
+                                _ -> MsrStateEffectsResult {
+                                        error: MSR_ERR_UNMODELED_READ,
+                                        machine_state: empty,
+                                        clobbered_state: empty
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            transition !has_selector {
+                true -> MsrStateEffectsResult {
+                        error: MSR_ERR_MISSING_WRITE_SELECTOR,
+                        machine_state: empty,
+                        clobbered_state: empty
+                    },
+                _ -> {
+                    transition is_ctrl_common || selector == IA32_X2APIC_EOI {
+                        true -> MsrStateEffectsResult { error: MSR_OK, machine_state: ctrl, clobbered_state: ctrl },
+                        _ -> {
+                            transition is_seg {
+                                true -> MsrStateEffectsResult { error: MSR_OK, machine_state: seg, clobbered_state: seg },
+                                _ -> MsrStateEffectsResult {
+                                        error: MSR_ERR_UNMODELED_WRITE,
+                                        machine_state: empty,
+                                        clobbered_state: empty
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> MsrStateEffectsResult {
+                error: MSR_ERR_WRONG_OPERATION,
+                machine_state: empty,
+                clobbered_state: empty
+            }
+    }
+}

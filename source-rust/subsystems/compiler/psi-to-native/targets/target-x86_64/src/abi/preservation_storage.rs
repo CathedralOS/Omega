@@ -8,12 +8,46 @@ canonical save/restore groups.
 
 use register_model::{
     PreservationStorageCatalog, PreservationStorageCatalogValidationError,
-    PreservationStorageGroup, PreservationStorageGroupId, ValidatedPhysicalRegisterModel,
-    ValidatedPreservationStorageCatalog, validate_preservation_storage_catalog,
+    PreservationStorageGroup, PreservationStorageGroupId, RegisterViewId,
+    ValidatedPhysicalRegisterModel, ValidatedPreservationStorageCatalog,
+    validate_preservation_storage_catalog,
 };
 use target::NativeTarget;
 
-use crate::register_model::x86_64_preservation_convention_for_target;
+use crate::register_model::{
+    VIEW_R12, VIEW_R13, VIEW_R14, VIEW_R15, VIEW_RBP, VIEW_RBX, VIEW_RDI, VIEW_RSI, VIEW_XMM0_BASE,
+    x86_64_preservation_convention_for_target,
+};
+
+const SYSTEM_V_GROUPS: [(&str, RegisterViewId, bool); 6] = [
+    ("rbx", VIEW_RBX, false),
+    ("rbp", VIEW_RBP, false),
+    ("r12", VIEW_R12, false),
+    ("r13", VIEW_R13, false),
+    ("r14", VIEW_R14, false),
+    ("r15", VIEW_R15, false),
+];
+
+const MICROSOFT_X64_GROUPS: [(&str, RegisterViewId, bool); 18] = [
+    ("rbx", VIEW_RBX, false),
+    ("rsi", VIEW_RSI, false),
+    ("rdi", VIEW_RDI, false),
+    ("rbp", VIEW_RBP, false),
+    ("r12", VIEW_R12, false),
+    ("r13", VIEW_R13, false),
+    ("r14", VIEW_R14, false),
+    ("r15", VIEW_R15, false),
+    ("xmm6", RegisterViewId(VIEW_XMM0_BASE + 6), true),
+    ("xmm7", RegisterViewId(VIEW_XMM0_BASE + 7), true),
+    ("xmm8", RegisterViewId(VIEW_XMM0_BASE + 8), true),
+    ("xmm9", RegisterViewId(VIEW_XMM0_BASE + 9), true),
+    ("xmm10", RegisterViewId(VIEW_XMM0_BASE + 10), true),
+    ("xmm11", RegisterViewId(VIEW_XMM0_BASE + 11), true),
+    ("xmm12", RegisterViewId(VIEW_XMM0_BASE + 12), true),
+    ("xmm13", RegisterViewId(VIEW_XMM0_BASE + 13), true),
+    ("xmm14", RegisterViewId(VIEW_XMM0_BASE + 14), true),
+    ("xmm15", RegisterViewId(VIEW_XMM0_BASE + 15), true),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X86_64PreservationStorageCatalogError {
@@ -34,44 +68,32 @@ pub fn x86_64_preservation_storage_catalog(
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64PreservationStorageCatalogError::PhysicalRegisterModelMismatch);
     }
-    let group_names: Vec<String> =
+    let group_specs: &[(&str, RegisterViewId, bool)] =
         if target == NativeTarget::linux_x64() || target == NativeTarget::macos_x64() {
-            ["rbx", "rbp", "r12", "r13", "r14", "r15"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
+            &SYSTEM_V_GROUPS
         } else if target == NativeTarget::windows_x64() {
-            ["rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15"]
-                .into_iter()
-                .map(str::to_owned)
-                .chain((6..=15).map(|index| format!("xmm{index}")))
-                .collect()
+            &MICROSOFT_X64_GROUPS
         } else {
             return Err(X86_64PreservationStorageCatalogError::UnsupportedTarget);
         };
     let convention = x86_64_preservation_convention_for_target(model, target)
         .ok_or(X86_64PreservationStorageCatalogError::UnsupportedTarget)?;
-    let groups = group_names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let view = model
-                .model()
-                .view_named(name)
-                .expect("canonical x86 preservation view exists");
-            let vector = name.starts_with("xmm");
-            PreservationStorageGroup {
-                id: PreservationStorageGroupId(
-                    u16::try_from(index).expect("x86 preservation group id fits u16"),
-                ),
-                name: name.clone(),
-                storage_view: view.id,
-                preserved_units: view.units.clone(),
-                size_bytes: if vector { 16 } else { 8 },
-                alignment_bytes: if vector { 16 } else { 8 },
-            }
-        })
-        .collect();
+    let views = &model.model().views;
+    let mut groups = Vec::with_capacity(group_specs.len());
+    for (index, &(name, view_id, vector)) in group_specs.iter().enumerate() {
+        let view = &views[usize::from(view_id.0)];
+        debug_assert_eq!(view.name, name);
+        groups.push(PreservationStorageGroup {
+            id: PreservationStorageGroupId(
+                u16::try_from(index).expect("x86 preservation group id fits u16"),
+            ),
+            name: name.to_owned(),
+            storage_view: view.id,
+            preserved_units: view.units.clone(),
+            size_bytes: if vector { 16 } else { 8 },
+            alignment_bytes: if vector { 16 } else { 8 },
+        });
+    }
     validate_preservation_storage_catalog(
         PreservationStorageCatalog {
             physical_register_model: model.identity(),

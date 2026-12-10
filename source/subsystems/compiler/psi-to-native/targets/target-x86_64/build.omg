@@ -1,0 +1,14 @@
+use {omega}/build/dependency.omg;
+use target_x86_64_test.omg as txtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_x86_64" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = builder.tests.group::<|txtest|::TargetX86Tests::run, |txtest|::with_x86_bufs>();
+}

@@ -1,0 +1,64 @@
+// Hosted Linux and Darwin x86-64 kernel syscall tables.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/hosted_kernel.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+
+public const DARWIN_UNIX_CLASS: u32 = 33554432u32; // 0x0200_0000
+public const DARWIN_READ: u32 = 33554435u32; // DARWIN_UNIX_CLASS | 3
+public const DARWIN_READ_BYTE_LEAF_BYTES: u64 = 67u64;
+
+public data HostedKernel [copy] {
+    write: u32;
+    exit: u32;
+    carry_reports_failure: bool;
+}
+
+public data OptHostedKernel [copy] {
+    some: bool;
+    value: HostedKernel;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public machine hosted_kernel(
+    target: |tp|::NativeTarget
+) -> OptHostedKernel {
+    transition |tp|::native_target_eq(target, |tp|::target_linux_x64()) {
+        true -> OptHostedKernel {
+                some: true,
+                value: HostedKernel { write: 1u32, exit: 231u32, carry_reports_failure: false }
+            },
+        _ -> {
+            transition |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
+                true -> OptHostedKernel {
+                        some: true,
+                        value: HostedKernel {
+                            write: 33554436u32,
+                            exit: 33554433u32,
+                            carry_reports_failure: true
+                        }
+                    },
+                _ -> OptHostedKernel {
+                        some: false,
+                        value: HostedKernel { write: 0u32, exit: 0u32, carry_reports_failure: false }
+                    }
+            }
+        }
+    }
+}
+
+public machine hosted_syscall_target(
+    target: |tp|::NativeTarget
+) -> bool {
+    hosted_kernel(target).some
+}
+
+public machine hosted_exit_syscall_number(
+    target: |tp|::NativeTarget
+) -> OptU32 {
+    let k: OptHostedKernel = hosted_kernel(target);
+    OptU32 { some: k.some, value: k.value.exit }
+}

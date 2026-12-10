@@ -1,0 +1,117 @@
+// Byte widths of x86-64 private callback field materialization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/abi/callback_geometry.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+
+public data OptU16 [copy] {
+    some: bool;
+    value: u16;
+}
+
+public machine callback_field_bytes(
+    root: |na|::MachineRegister,
+    placements: @[|sf|::LayoutPlacementReport]
+) -> OptU16
+    terminates?
+{
+    transition placements.length == 0u64 {
+        true -> OptU16 { some: false, value: 0u16 },
+        _ -> {
+            let gpr: |voc|::OptU8 = |voc|::gpr_code(root);
+            transition !gpr.some || gpr.value == 0u8 || gpr.value == 10u8 || gpr.value == 11u8 {
+                true -> OptU16 { some: false, value: 0u16 },
+                _ -> {
+                    // REX, opcode, ModR/M and disp32. RSP (4) and R12 (12) also require a SIB byte.
+                    let sib_extra: u16 = match (gpr.value & 7u8) == 4u8 {
+                        true -> 1u16,
+                        _ -> 0u16
+                    };
+                    let memory: u16 = 7u16 + sib_extra;
+                    // A RIP-relative LEA loads the callback address into r11 (7 bytes).
+                    walk(placements, memory, 0u64, 7u16)
+                }
+            }
+        }
+    }
+
+    machine walk(
+        placements: @[|sf|::LayoutPlacementReport],
+        memory: u16,
+        i: u64,
+        total: u16
+    ) -> OptU16
+        requires i <= placements.length && memory <= 8u16
+        terminates?
+    {
+        transition i < placements.length {
+            true -> {
+                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[i], 2147483647u64);
+                transition !res.ok {
+                    true -> OptU16 { some: false, value: 0u16 },
+                    _ -> {
+                        let frag: |sf|::ScalarFragment = res.fragment;
+                        let count: u32 = (frag.container_width_bits / 8u16) as u32;
+                        let mem32: u32 = memory as u32;
+                        transition count == 0u32 || count > 8u32 {
+                            true -> OptU16 { some: false, value: 0u16 },
+                            _ -> {
+                                let whole: bool = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                                let load_b: u32 = match count {
+                                    1u32 -> {
+                                        mem32 + 1u32
+                                    },
+                                    2u32 -> {
+                                        mem32 + 1u32
+                                    },
+                                    4u32 -> mem32,
+                                    8u32 -> mem32,
+                                    _ -> {
+                                        3u32 + count * (mem32 + 8u32)
+                                    }
+                                };
+                                let store_b: u32 = match count {
+                                    1u32 -> mem32,
+                                    2u32 -> {
+                                        mem32 + 1u32
+                                    },
+                                    4u32 -> mem32,
+                                    8u32 -> mem32,
+                                    _ -> {
+                                        count * mem32 + (count - 1u32) * 4u32
+                                    }
+                                };
+                                let dst_sh: u32 = match frag.destination_lsb != 0u16 {
+                                    true -> 4u32,
+                                    _ -> 0u32
+                                };
+                                let src_sh: u32 = match frag.source_lsb != 0u16 {
+                                    true -> 4u32,
+                                    _ -> 0u32
+                                };
+                                let trunc_b: u32 = match frag.width < 64u16 {
+                                    true -> 8u32,
+                                    _ -> 0u32
+                                };
+                                let ins_b: u32 = match whole {
+                                    true -> 0u32,
+                                    _ -> {
+                                        load_b + 8u32 + 2u32 * dst_sh + 3u32
+                                    }
+                                };
+                                let step: u32 = 3u32 + src_sh + trunc_b + dst_sh + ins_b + store_b;
+                                let rem: u32 = 65535u32 - (total as u32);
+                                transition step > rem {
+                                    true -> OptU16 { some: false, value: 0u16 },
+                                    _ -> walk(placements, memory, i + 1u64, total + (step as u16))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> OptU16 { some: true, value: total }
+        }
+    }
+}
