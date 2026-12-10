@@ -1,4 +1,5 @@
 use records.omg as r;
+use verification.omg as ver;
 use wire_format.omg as wf;
 
 public data ComponentDescriptionTestBufs [copy] {
@@ -378,4 +379,119 @@ machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     require_true(enc_assump.ok && enc_assump.written <= 4096u64);
     let err_assump: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_assump.written], @mutable bufs.dst);
     require_true(err_assump == |r|::DEC_ERR_NON_CANONICAL_ORDER);
+}
+
+machine test_verify_entries_exports_and_assumptions(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+    terminates?
+{
+    populate_full_description(@mutable bufs.src);
+    populate_full_description(@mutable bufs.dst);
+
+    // Align assumptions so entry[1] (`make_digest(0x30)`) is declared in `bufs.src.assumptions`.
+    bufs.src.assumptions[0u64] = make_digest(0x30u8);
+    bufs.src.assumption_count = 1u64;
+    // `bufs.dst` represents derived inventory (module-derived entries only: entry[0]).
+    bufs.dst.entry_count = 1u64;
+
+    // 1. Valid entries + assumption bound + matching exports -> VER_OK.
+    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_OK);
+    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_OK);
+
+    // 2. Undeclared assumption on entry[1] -> VER_UNBOUND_ASSUMPTION.
+    bufs.src.assumption_count = 0u64;
+    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNBOUND_ASSUMPTION);
+    bufs.src.assumption_count = 1u64;
+
+    // 3. Extra ModuleDerived entry not in derived inventory -> VER_UNEXPECTED_DERIVED_ENTRY.
+    bufs.dst.entry_count = 0u64;
+    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_ENTRY);
+    bufs.dst.entry_count = 1u64;
+
+    // 4. Missing derived entry -> VER_MISSING_COMPONENT_ENTRY.
+    bufs.src.entry_count = 0u64;
+    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_COMPONENT_ENTRY);
+    bufs.src.entry_count = 2u64;
+
+    // 5. Missing and unexpected exports.
+    bufs.src.export_count = 1u64;
+    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_EXPORT);
+    bufs.src.export_count = 2u64;
+    bufs.dst.export_count = 1u64;
+    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_EXPORT);
+}
+
+machine test_verify_imports_obligations_and_providers(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+    terminates?
+{
+    populate_full_description(@mutable bufs.src);
+
+    // Configure matching unsealed outgoing requirement, import slot, import obligation,
+    // and local-root custody + resource admission obligation.
+    let req0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:net");
+    let root0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "root:local0");
+    let det0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "detail");
+
+    bufs.src.outgoing[0u64] = |r|::OutgoingAuthority {
+        class_tag: |r|::OUT_BOUNDARY_REQUIREMENT,
+        identity: req0,
+        evidence_kind: |r|::OUT_EV_MODULE_DERIVED,
+        ..
+    };
+    bufs.src.outgoing_count = 1u64;
+
+    bufs.src.imports[0u64] = |r|::ImportSlot {
+        slot: 0u32,
+        requirement_identity: req0,
+        contract_identity: make_digest(0x11u8)
+    };
+    bufs.src.import_count = 1u64;
+
+    bufs.src.custody[0u64] = |r|::CustodyConstraint {
+        kind: |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO,
+        identity: root0,
+        evidence_kind: |r|::EV_MODULE_DERIVED,
+        ..
+    };
+    bufs.src.custody_count = 1u64;
+
+    bufs.src.obligations[0u64] = |r|::InstallationObligation { kind: |r|::OBL_IMPORT_BINDING, identity: req0, detail: det0 };
+    bufs.src.obligations[1u64] = |r|::InstallationObligation {
+        kind: |r|::OBL_RESOURCE_ADMISSION,
+        identity: root0,
+        detail: det0
+    };
+    bufs.src.obligation_count = 2u64;
+
+    // 1. Valid imports, obligations, and provider roster -> VER_OK.
+    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_OK);
+    require_true(|ver|::verify_obligations(@bufs.src) == |ver|::VER_OK);
+    require_true(|ver|::verify_provider_roster_invariants(@bufs.src) == |ver|::VER_OK);
+
+    // 2. Missing import slot for unsealed requirement -> VER_UNBOUND_REQUIREMENT.
+    bufs.src.import_count = 0u64;
+    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
+    bufs.src.import_count = 1u64;
+
+    // 3. Smuggled import slot with no unsealed outgoing requirement -> VER_SMUGGLED_IMPORT.
+    bufs.src.outgoing_count = 0u64;
+    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_SMUGGLED_IMPORT);
+    bufs.src.outgoing_count = 1u64;
+
+    // 4. Missing resource-admission obligation -> VER_MISSING_OBLIGATION.
+    bufs.src.obligation_count = 1u64;
+    require_true(|ver|::verify_obligations(@bufs.src) == |ver|::VER_MISSING_OBLIGATION);
+    bufs.src.obligation_count = 2u64;
+
+    // 5. Duplicate provider plan digest -> VER_INCONSISTENT_PROVIDER.
+    bufs.src.providers[1u64] = bufs.src.providers[0u64];
+    bufs.src.provider_count = 2u64;
+    require_true(|ver|::verify_provider_roster_invariants(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
 }

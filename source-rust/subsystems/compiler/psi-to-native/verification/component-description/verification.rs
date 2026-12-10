@@ -337,20 +337,20 @@ impl VerifiedComponent {
     /// Complete coordinates of the rows that rely on each environmental premise.
     /// The closure commits to the exact subject, description and verification profile.
     pub fn assumption_rows(&self) -> Result<BTreeMap<[u8; 32], Vec<String>>, &'static str> {
-        let mut rows: BTreeMap<_, BTreeSet<_>> = self
+        let mut rows: BTreeMap<[u8; 32], Vec<String>> = self
             .assumptions()
             .iter()
-            .map(|&digest| (digest, BTreeSet::new()))
+            .map(|&digest| (digest, Vec::new()))
             .collect();
         if rows.is_empty() {
             return Ok(BTreeMap::new());
         }
         let closure = hex(self.closure());
         let mut bind = |digest, family, kind, identity: &str| {
-            let set = rows
+            let list = rows
                 .get_mut(&digest)
                 .ok_or("component evidence uses an undeclared assumption")?;
-            set.insert(format!(
+            list.push(format!(
                 "{family} {kind} {identity} in verified closure {closure}"
             ));
             Ok::<_, &'static str>(())
@@ -382,14 +382,16 @@ impl VerifiedComponent {
                 bind(digest, "custody", custody.kind.tag(), &custody.identity)?;
             }
         }
-        rows.into_iter()
-            .map(|(digest, coordinates)| {
-                if coordinates.is_empty() {
-                    return Err("a component assumption has no bound review row");
-                }
-                Ok((digest, coordinates.into_iter().collect()))
-            })
-            .collect()
+        for coordinates in rows.values_mut() {
+            if coordinates.is_empty() {
+                return Err("a component assumption has no bound review row");
+            }
+            if coordinates.len() > 1 {
+                coordinates.sort();
+                coordinates.dedup();
+            }
+        }
+        Ok(rows)
     }
 
     pub const fn realization_identity(&self) -> Option<&[u8; 32]> {
@@ -485,17 +487,19 @@ pub fn verify_component(
 
 macro_rules! check_derived_roster {
     ($description:expr, $inventory:expr, $rows:ident, $evidence:ident, $unexpected:ident, $missing:ident) => {{
-        let derived: BTreeSet<(u8, &str)> = $inventory
+        let mut derived: Vec<(u8, &str)> = $inventory
             .$rows
             .iter()
             .map(|row| (row.kind.tag(), row.identity.as_str()))
             .collect();
-        let mut seen = BTreeSet::new();
+        derived.sort_unstable();
+        derived.dedup();
+        let mut seen = Vec::with_capacity($description.$rows.len());
         for row in &$description.$rows {
+            let key = (row.kind.tag(), row.identity.as_str());
             match row.evidence {
                 $evidence::ModuleDerived => {
-                    let key = (row.kind.tag(), row.identity.as_str());
-                    if !derived.contains(&key) {
+                    if derived.binary_search(&key).is_err() {
                         return Err(ComponentVerificationRejection::$unexpected(
                             row.identity.clone(),
                         ));
@@ -505,10 +509,12 @@ macro_rules! check_derived_roster {
                     require_bound_assumption(&$description.assumptions, digest)?;
                 }
             }
-            seen.insert((row.kind.tag(), row.identity.as_str()));
+            seen.push(key);
         }
+        seen.sort_unstable();
+        seen.dedup();
         for (tag, identity) in derived {
-            if !seen.contains(&(tag, identity)) {
+            if seen.binary_search(&(tag, identity)).is_err() {
                 return Err(ComponentVerificationRejection::$missing(
                     identity.to_string(),
                 ));
@@ -536,25 +542,29 @@ fn check_exports(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
-    let derived: BTreeSet<&str> = inventory
+    let mut derived: Vec<&str> = inventory
         .export_contracts
         .iter()
         .map(|contract| contract.identity.as_str())
         .collect();
+    derived.sort_unstable();
+    derived.dedup();
     for export in &description.exports {
-        if !derived.contains(export.identity.as_str()) {
+        if derived.binary_search(&export.identity.as_str()).is_err() {
             return Err(ComponentVerificationRejection::UnexpectedDerivedExport(
                 export.identity.clone(),
             ));
         }
     }
-    let described: BTreeSet<&str> = description
+    let mut described: Vec<&str> = description
         .exports
         .iter()
         .map(|export| export.identity.as_str())
         .collect();
+    described.sort_unstable();
+    described.dedup();
     for identity in derived {
-        if !described.contains(identity) {
+        if described.binary_search(&identity).is_err() {
             return Err(ComponentVerificationRejection::MissingExport(
                 identity.to_string(),
             ));
@@ -566,41 +576,61 @@ fn check_exports(
 fn check_outgoing(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
-) -> Result<BTreeMap<String, [u8; 32]>, ComponentVerificationRejection> {
-    let provider_requirements: BTreeMap<[u8; 32], BTreeSet<&str>> = description
+) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
+    let mut provider_requirements: Vec<([u8; 32], Vec<&str>)> = description
         .providers
         .iter()
         .map(|provider| {
-            (
-                provider.plan_digest,
-                provider
-                    .requirement_identities
-                    .iter()
-                    .map(String::as_str)
-                    .collect(),
-            )
+            let mut reqs: Vec<&str> = provider
+                .requirement_identities
+                .iter()
+                .map(String::as_str)
+                .collect();
+            reqs.sort_unstable();
+            reqs.dedup();
+            (provider.plan_digest, reqs)
         })
         .collect();
+    provider_requirements.sort_by_key(|(digest, _)| *digest);
+    // Keep last entry on duplicate plan_digest to match BTreeMap::from_iter.
+    let mut dedup_providers: Vec<([u8; 32], Vec<&str>)> =
+        Vec::with_capacity(provider_requirements.len());
+    for entry in provider_requirements {
+        if let Some(last) = dedup_providers.last_mut()
+            && last.0 == entry.0
+        {
+            *last = entry;
+        } else {
+            dedup_providers.push(entry);
+        }
+    }
+    let provider_requirements = dedup_providers;
 
     // Physical premises bind one exact operation derived from the module.
-    let mut derived_keys = BTreeMap::new();
+    let mut derived_keys: Vec<((OutgoingAuthorityClass, String), Option<[u8; 32]>)> =
+        Vec::with_capacity(
+            inventory.called_requirement_identities.len()
+                + inventory.port_writes.len()
+                + inventory.register_accesses.len()
+                + inventory.concrete_service_reach.len(),
+        );
     for requirement in &inventory.called_requirement_identities {
-        derived_keys.insert(
+        derived_keys.push((
             (
                 OutgoingAuthorityClass::BoundaryRequirement,
                 requirement.clone(),
             ),
             None,
-        );
+        ));
     }
     for &(service, port, value) in &inventory.port_writes {
         let identity = format!("port-write:{}:{port}:{value}", service.get());
-        derived_keys.insert(
+        derived_keys.push((
             (OutgoingAuthorityClass::PortSpaceWrite, identity),
             Some(crate::inventory::port_mechanism_assumption(
                 service, port, value,
             )),
-        );
+        ));
     }
     for &(service, operation) in &inventory.register_accesses {
         let identity = format!(
@@ -608,22 +638,29 @@ fn check_outgoing(
             service.get(),
             operation.catalog_tag()
         );
-        derived_keys.insert(
+        derived_keys.push((
             (OutgoingAuthorityClass::RegisterAccess, identity),
             Some(crate::inventory::register_mechanism_assumption(
                 service, operation,
             )),
-        );
+        ));
     }
     for service in &inventory.concrete_service_reach {
         let identity = format!("service-ceiling:{}", service.get());
-        derived_keys.insert((OutgoingAuthorityClass::ServiceCeiling, identity), None);
+        derived_keys.push(((OutgoingAuthorityClass::ServiceCeiling, identity), None));
     }
+    derived_keys.sort_by(|a, b| a.0.cmp(&b.0));
+    derived_keys.dedup_by(|a, b| a.0 == b.0);
 
-    let mut sealed: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+    let mut sealed: Vec<(String, [u8; 32])> = Vec::new();
     for row in &description.outgoing {
-        let key = (row.class, row.identity.clone());
-        let expected = derived_keys.get(&key);
+        let expected = derived_keys
+            .binary_search_by(|((c, id), _)| {
+                c.cmp(&row.class)
+                    .then_with(|| id.as_str().cmp(&row.identity))
+            })
+            .ok()
+            .map(|idx| &derived_keys[idx].1);
         let derived = expected.is_some();
         match (row.class, row.evidence, derived) {
             (
@@ -636,15 +673,24 @@ fn check_outgoing(
                 OutgoingEvidence::ProviderSealed(plan_digest),
                 true,
             ) => {
-                let requirements = provider_requirements.get(&plan_digest).ok_or_else(|| {
-                    ComponentVerificationRejection::UnsealedProvider(row.identity.clone())
-                })?;
-                if !requirements.contains(row.identity.as_str()) {
+                let req_idx = provider_requirements
+                    .binary_search_by_key(&plan_digest, |(digest, _)| *digest)
+                    .map_err(|_| {
+                        ComponentVerificationRejection::UnsealedProvider(row.identity.clone())
+                    })?;
+                if provider_requirements[req_idx]
+                    .1
+                    .binary_search(&row.identity.as_str())
+                    .is_err()
+                {
                     return Err(ComponentVerificationRejection::UnsealedProvider(
                         row.identity.clone(),
                     ));
                 }
-                sealed.insert(row.identity.clone(), plan_digest);
+                match sealed.binary_search_by(|(id, _)| id.as_str().cmp(&row.identity)) {
+                    Ok(idx) => sealed[idx].1 = plan_digest,
+                    Err(idx) => sealed.insert(idx, (row.identity.clone(), plan_digest)),
+                }
             }
             (OutgoingAuthorityClass::ServiceCeiling, OutgoingEvidence::ModuleDerived, true) => {}
             (
@@ -670,13 +716,18 @@ fn check_outgoing(
         }
     }
 
-    let described_keys: BTreeSet<(OutgoingAuthorityClass, &str)> = description
+    let mut described_keys: Vec<(OutgoingAuthorityClass, &str)> = description
         .outgoing
         .iter()
         .map(|row| (row.class, row.identity.as_str()))
         .collect();
-    for (class, identity) in derived_keys.into_keys() {
-        if !described_keys.contains(&(class, identity.as_str())) {
+    described_keys.sort_unstable();
+    described_keys.dedup();
+    for ((class, identity), _) in derived_keys {
+        if described_keys
+            .binary_search(&(class, identity.as_str()))
+            .is_err()
+        {
             return Err(ComponentVerificationRejection::MissingOutgoingAuthority(
                 identity,
             ));
@@ -685,24 +736,31 @@ fn check_outgoing(
 
     // Each called requirement reads the first boundary-requirement row that
     // names it, so keep only the first evidence per identity.
-    let mut boundary_evidence: BTreeMap<&str, OutgoingEvidence> = BTreeMap::new();
+    let mut boundary_evidence: Vec<(&str, OutgoingEvidence)> = Vec::new();
     for row in &description.outgoing {
-        if row.class == OutgoingAuthorityClass::BoundaryRequirement {
-            boundary_evidence
-                .entry(row.identity.as_str())
-                .or_insert(row.evidence);
+        if row.class == OutgoingAuthorityClass::BoundaryRequirement
+            && let Err(idx) =
+                boundary_evidence.binary_search_by(|(id, _)| (*id).cmp(row.identity.as_str()))
+        {
+            boundary_evidence.insert(idx, (row.identity.as_str(), row.evidence));
         }
     }
-    let imported: BTreeSet<&str> = description
+    let mut imported: Vec<&str> = description
         .imports
         .iter()
         .map(|slot| slot.requirement_identity.as_str())
         .collect();
+    imported.sort_unstable();
+    imported.dedup();
     for requirement in &inventory.called_requirement_identities {
-        match boundary_evidence.get(requirement.as_str()) {
+        let ev = boundary_evidence
+            .binary_search_by(|(id, _)| (*id).cmp(requirement.as_str()))
+            .ok()
+            .map(|idx| boundary_evidence[idx].1);
+        match ev {
             Some(OutgoingEvidence::ProviderSealed(_)) => {}
             Some(OutgoingEvidence::ModuleDerived) => {
-                if !imported.contains(requirement.as_str()) {
+                if imported.binary_search(&requirement.as_str()).is_err() {
                     return Err(ComponentVerificationRejection::UnboundRequirement(
                         requirement.clone(),
                     ));
@@ -722,20 +780,25 @@ fn check_providers(
     description: &ComponentDescription,
     module: &terminal_psi::TerminalModule,
     inventory: &DerivedInventory,
-    sealed: &BTreeMap<String, [u8; 32]>,
+    sealed: &[(String, [u8; 32])],
 ) -> Result<(), ComponentVerificationRejection> {
-    let called: BTreeSet<&str> = inventory
+    let mut called: Vec<&str> = inventory
         .called_requirement_identities
         .iter()
         .map(String::as_str)
         .collect();
-    let mut claimed: BTreeSet<&str> = BTreeSet::new();
-    let mut plan_digests: BTreeSet<[u8; 32]> = BTreeSet::new();
+    called.sort_unstable();
+    called.dedup();
+    let mut claimed: Vec<&str> = Vec::new();
+    let mut plan_digests: Vec<[u8; 32]> = Vec::with_capacity(description.providers.len());
     for provider in &description.providers {
-        if !plan_digests.insert(provider.plan_digest) {
-            return Err(ComponentVerificationRejection::InconsistentProviderClosure(
-                "two retained providers share one plan digest",
-            ));
+        match plan_digests.binary_search(&provider.plan_digest) {
+            Ok(_) => {
+                return Err(ComponentVerificationRejection::InconsistentProviderClosure(
+                    "two retained providers share one plan digest",
+                ));
+            }
+            Err(idx) => plan_digests.insert(idx, provider.plan_digest),
         }
         if provider.plan_digest == [0; 32] {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
@@ -749,7 +812,9 @@ fn check_providers(
         }
         let plan = ProviderPlanInput::read(&provider.plan_input, &provider.plan_digest)
             .map_err(ComponentVerificationRejection::InconsistentProviderClosure)?;
-        let planned: BTreeSet<&str> = plan.rows.iter().map(|row| row.requirement).collect();
+        let mut planned: Vec<&str> = plan.rows.iter().map(|row| row.requirement).collect();
+        planned.sort_unstable();
+        planned.dedup();
         if provider
             .requirement_identities
             .windows(2)
@@ -757,7 +822,7 @@ fn check_providers(
             || provider
                 .requirement_identities
                 .iter()
-                .any(|requirement| !planned.contains(requirement.as_str()))
+                .any(|requirement| planned.binary_search(&requirement.as_str()).is_err())
         {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                 "retained requirement claims are not a canonical subset of the complete committed plan",
@@ -772,9 +837,13 @@ fn check_providers(
                 .is_ok()
         }) {
             let requirement = row.requirement;
-            if called.contains(requirement) {
-                match sealed.get(requirement) {
-                    Some(digest) if *digest == provider.plan_digest => {}
+            if called.binary_search(&requirement).is_ok() {
+                let sealed_digest = sealed
+                    .binary_search_by(|(id, _)| id.as_str().cmp(requirement))
+                    .ok()
+                    .map(|idx| sealed[idx].1);
+                match sealed_digest {
+                    Some(digest) if digest == provider.plan_digest => {}
                     _ => {
                         return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                             "a called provider requirement is not sealed to that provider's plan",
@@ -786,10 +855,13 @@ fn check_providers(
                     requirement.to_owned(),
                 ));
             }
-            if !claimed.insert(requirement) {
-                return Err(ComponentVerificationRejection::InconsistentProviderClosure(
-                    "two providers claim the same requirement",
-                ));
+            match claimed.binary_search(&requirement) {
+                Ok(_) => {
+                    return Err(ComponentVerificationRejection::InconsistentProviderClosure(
+                        "two providers claim the same requirement",
+                    ));
+                }
+                Err(idx) => claimed.insert(idx, requirement),
             }
         }
     }
@@ -871,23 +943,31 @@ fn check_service_bounds(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
-    let derived: BTreeSet<&InstallationServiceBound> = inventory.service_bounds.iter().collect();
-    let declared: BTreeSet<&InstallationServiceBound> = description.service_bounds.iter().collect();
-    if let Some(row) = derived.difference(&declared).next() {
-        return Err(ComponentVerificationRejection::MissingServiceBound(
-            row.requirement_identity.clone(),
-        ));
+    let mut derived: Vec<&InstallationServiceBound> = inventory.service_bounds.iter().collect();
+    derived.sort_unstable();
+    derived.dedup();
+    let mut declared: Vec<&InstallationServiceBound> = description.service_bounds.iter().collect();
+    declared.sort_unstable();
+    declared.dedup();
+    for row in &derived {
+        if declared.binary_search(row).is_err() {
+            return Err(ComponentVerificationRejection::MissingServiceBound(
+                row.requirement_identity.clone(),
+            ));
+        }
     }
-    if let Some(row) = declared.difference(&derived).next() {
-        return Err(ComponentVerificationRejection::UnexpectedServiceBound(
-            row.requirement_identity.clone(),
-        ));
+    for row in &declared {
+        if derived.binary_search(row).is_err() {
+            return Err(ComponentVerificationRejection::UnexpectedServiceBound(
+                row.requirement_identity.clone(),
+            ));
+        }
     }
     Ok(())
 }
 
 fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVerificationRejection> {
-    let unsealed: BTreeSet<&str> = description
+    let mut unsealed: Vec<&str> = description
         .outgoing
         .iter()
         .filter(|row| {
@@ -896,9 +976,14 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
         })
         .map(|row| row.identity.as_str())
         .collect();
-    let mut slotted: BTreeSet<&str> = BTreeSet::new();
+    unsealed.sort_unstable();
+    unsealed.dedup();
+    let mut slotted: Vec<&str> = Vec::with_capacity(description.imports.len());
     for slot in &description.imports {
-        if !unsealed.contains(slot.requirement_identity.as_str()) {
+        if unsealed
+            .binary_search(&slot.requirement_identity.as_str())
+            .is_err()
+        {
             return Err(ComponentVerificationRejection::SmuggledImport(
                 slot.requirement_identity.clone(),
             ));
@@ -908,10 +993,12 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
                 slot.requirement_identity.clone(),
             ));
         }
-        slotted.insert(slot.requirement_identity.as_str());
+        slotted.push(slot.requirement_identity.as_str());
     }
+    slotted.sort_unstable();
+    slotted.dedup();
     for requirement in unsealed {
-        if !slotted.contains(requirement) {
+        if slotted.binary_search(&requirement).is_err() {
             return Err(ComponentVerificationRejection::UnboundRequirement(
                 requirement.to_string(),
             ));
@@ -924,13 +1011,18 @@ fn check_obligations(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
-    let present: BTreeSet<(u8, &str)> = description
+    let mut present: Vec<(u8, &str)> = description
         .obligations
         .iter()
         .map(|obligation| (obligation.kind.tag(), obligation.identity.as_str()))
         .collect();
+    present.sort_unstable();
+    present.dedup();
     let require = |kind: ObligationKind, identity: String| {
-        if !present.contains(&(kind.tag(), identity.as_str())) {
+        if present
+            .binary_search(&(kind.tag(), identity.as_str()))
+            .is_err()
+        {
             return Err(ComponentVerificationRejection::MissingObligation(identity));
         }
         Ok(())
