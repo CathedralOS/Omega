@@ -127,6 +127,98 @@ impl<T: Copy> VregMap<T> {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct InstSet {
+    bits: Vec<bool>,
+}
+
+impl InstSet {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn contains(&self, key: &SelectedInstructionId) -> bool {
+        self.bits.get(key.0 as usize).copied().unwrap_or(false)
+    }
+
+    pub(super) fn insert(&mut self, key: SelectedInstructionId) -> bool {
+        let idx = key.0 as usize;
+        if idx >= self.bits.len() {
+            self.bits.resize(idx + 1, false);
+        }
+        let was_present = self.bits[idx];
+        self.bits[idx] = true;
+        !was_present
+    }
+
+    pub(super) fn extend<I: IntoIterator<Item = SelectedInstructionId>>(&mut self, iter: I) {
+        for key in iter {
+            self.insert(key);
+        }
+    }
+}
+
+pub(super) struct InstMapEntry<'a, T> {
+    slot: &'a mut Option<T>,
+}
+
+impl<'a, T: Default> InstMapEntry<'a, T> {
+    pub(super) fn or_default(self) -> &'a mut T {
+        self.slot.get_or_insert_with(T::default)
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct InstMap<T> {
+    slots: Vec<Option<T>>,
+}
+
+impl<T> Default for InstMap<T> {
+    fn default() -> Self {
+        Self { slots: Vec::new() }
+    }
+}
+
+impl<T> InstMap<T> {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn contains_key(&self, key: &SelectedInstructionId) -> bool {
+        self.slots.get(key.0 as usize).is_some_and(Option::is_some)
+    }
+
+    pub(super) fn get(&self, key: &SelectedInstructionId) -> Option<&T> {
+        self.slots.get(key.0 as usize).and_then(Option::as_ref)
+    }
+
+    pub(super) fn insert(&mut self, key: SelectedInstructionId, value: T) {
+        let idx = key.0 as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize_with(idx + 1, || None);
+        }
+        self.slots[idx] = Some(value);
+    }
+
+    pub(super) fn entry(&mut self, key: SelectedInstructionId) -> InstMapEntry<'_, T> {
+        let idx = key.0 as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize_with(idx + 1, || None);
+        }
+        InstMapEntry {
+            slot: &mut self.slots[idx],
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.slots.iter_mut().filter_map(Option::as_mut)
+    }
+}
+
 pub(super) struct BlockCtx<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) keys: &'a SelectedConstraintKeys,
@@ -138,32 +230,32 @@ pub(super) struct BlockCtx<'a> {
     pub(super) raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
     pub(super) structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
     pub(super) multi_def_vregs: &'a VregSet,
-    pub(super) vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
+    pub(super) vreg_use_blocks: &'a VregMap<usize>,
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
     pub(super) added_vregs: &'a mut Vec<VirtualRegister>,
     pub(super) slot_bytes: HashMap<LocalStorageSlotId, Vec<SymByte>>,
     pub(super) pending_vec_writes: HashMap<LocalStorageSlotId, Vec<PendingVecWrite>>,
-    pub(super) ptr_origin: HashMap<VirtualRegisterId, PtrOrigin>,
-    pub(super) gpr_const: HashMap<VirtualRegisterId, u64>,
-    pub(super) gpr_bytes: HashMap<VirtualRegisterId, [SymByte; 8]>,
-    pub(super) vec_high8_zero: HashMap<VirtualRegisterId, bool>,
+    pub(super) ptr_origin: VregMap<PtrOrigin>,
+    pub(super) gpr_const: VregMap<u64>,
+    pub(super) gpr_bytes: VregMap<[SymByte; 8]>,
+    pub(super) vec_high8_zero: VregMap<bool>,
     pub(super) materialized_zero_xmm: Option<VirtualRegisterId>,
     pub(super) materialized_const_xmm: HashMap<(u64, u64), VirtualRegisterId>,
     pub(super) materialized_const_gpr: HashMap<u64, VirtualRegisterId>,
     pub(super) materialized_local_addr: HashMap<LocalStorageSlotId, VirtualRegisterId>,
-    pub(super) gpr_linear_offset: HashMap<VirtualRegisterId, (VirtualRegisterId, u64)>,
-    pub(super) gpr_scaled: HashMap<VirtualRegisterId, (VirtualRegisterId, u64, u64)>,
+    pub(super) gpr_linear_offset: VregMap<(VirtualRegisterId, u64)>,
+    pub(super) gpr_scaled: VregMap<(VirtualRegisterId, u64, u64)>,
     pub(super) materialized_scaled_mul: HashMap<(VirtualRegisterId, u64), VirtualRegisterId>,
     pub(super) materialized_indexed_base:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
-    pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
-    pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_store_info: InstMap<ExtStoreInfo>,
+    pub(super) ext_load8_origin: VregMap<ExtLoad8Origin>,
+    pub(super) ext_load4_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load2_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load_single_vec: VregMap<VirtualRegisterId>,
     pub(super) ext_load16_vec:
         HashMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
     pub(super) ext_load4_quad_vec: HashMap<
@@ -181,13 +273,12 @@ pub(super) struct BlockCtx<'a> {
     pub(super) bits_to_f64_origin: VregMap<VirtualRegisterId>,
     pub(super) gpr_to_fpr_origin: VregMap<(VirtualRegisterId, bool)>,
     pub(super) fpr_copy_origin: VregMap<VirtualRegisterId>,
-    pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) clmul_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_andnot_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
-    pub(super) mem_remap:
-        &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
-    pub(super) mem_delete: &'a mut HashSet<SelectedInstructionId>,
+    pub(super) mem_remap: &'a mut InstMap<Vec<(bool, SelectedInstructionId)>>,
+    pub(super) mem_delete: &'a mut InstSet,
     pub(super) rehomed_origins: &'a mut Vec<(
         VirtualRegisterId,
         SelectedInstructionId,
@@ -242,26 +333,26 @@ pub(super) fn rehome_promoted_origins(
 pub(super) struct SavedBlockCtxState {
     pub(super) slot_bytes: HashMap<LocalStorageSlotId, Vec<SymByte>>,
     pub(super) pending_vec_writes: HashMap<LocalStorageSlotId, Vec<PendingVecWrite>>,
-    pub(super) ptr_origin: HashMap<VirtualRegisterId, PtrOrigin>,
-    pub(super) gpr_const: HashMap<VirtualRegisterId, u64>,
-    pub(super) gpr_bytes: HashMap<VirtualRegisterId, [SymByte; 8]>,
-    pub(super) vec_high8_zero: HashMap<VirtualRegisterId, bool>,
+    pub(super) ptr_origin: VregMap<PtrOrigin>,
+    pub(super) gpr_const: VregMap<u64>,
+    pub(super) gpr_bytes: VregMap<[SymByte; 8]>,
+    pub(super) vec_high8_zero: VregMap<bool>,
     pub(super) materialized_zero_xmm: Option<VirtualRegisterId>,
     pub(super) materialized_const_xmm: HashMap<(u64, u64), VirtualRegisterId>,
     pub(super) materialized_const_gpr: HashMap<u64, VirtualRegisterId>,
     pub(super) materialized_local_addr: HashMap<LocalStorageSlotId, VirtualRegisterId>,
-    pub(super) gpr_linear_offset: HashMap<VirtualRegisterId, (VirtualRegisterId, u64)>,
-    pub(super) gpr_scaled: HashMap<VirtualRegisterId, (VirtualRegisterId, u64, u64)>,
+    pub(super) gpr_linear_offset: VregMap<(VirtualRegisterId, u64)>,
+    pub(super) gpr_scaled: VregMap<(VirtualRegisterId, u64, u64)>,
     pub(super) materialized_scaled_mul: HashMap<(VirtualRegisterId, u64), VirtualRegisterId>,
     pub(super) materialized_indexed_base:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_store_info: HashMap<SelectedInstructionId, ExtStoreInfo>,
-    pub(super) ext_load8_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
-    pub(super) ext_load4_origin: HashMap<VirtualRegisterId, ExtLoad8Origin>,
+    pub(super) ext_store_info: InstMap<ExtStoreInfo>,
+    pub(super) ext_load8_origin: VregMap<ExtLoad8Origin>,
+    pub(super) ext_load4_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load2_origin: VregMap<ExtLoad8Origin>,
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
-    pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load_single_vec: VregMap<VirtualRegisterId>,
     pub(super) ext_load16_vec:
         HashMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
     pub(super) ext_load4_quad_vec: HashMap<
@@ -279,7 +370,7 @@ pub(super) struct SavedBlockCtxState {
     pub(super) bits_to_f64_origin: VregMap<VirtualRegisterId>,
     pub(super) gpr_to_fpr_origin: VregMap<(VirtualRegisterId, bool)>,
     pub(super) fpr_copy_origin: VregMap<VirtualRegisterId>,
-    pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) clmul_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_andnot_origin: VregMap<(VirtualRegisterId, VirtualRegisterId)>,
 }
@@ -298,13 +389,13 @@ impl<'a> BlockCtx<'a> {
         raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
         structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
         multi_def_vregs: &'a VregSet,
-        vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
+        vreg_use_blocks: &'a VregMap<usize>,
         next_inst_id: &'a mut u32,
         next_vreg_id: &'a mut u32,
         added_vregs: &'a mut Vec<VirtualRegister>,
         folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
-        mem_remap: &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
-        mem_delete: &'a mut HashSet<SelectedInstructionId>,
+        mem_remap: &'a mut InstMap<Vec<(bool, SelectedInstructionId)>>,
+        mem_delete: &'a mut InstSet,
         rehomed_origins: &'a mut Vec<(
             VirtualRegisterId,
             SelectedInstructionId,
@@ -332,24 +423,24 @@ impl<'a> BlockCtx<'a> {
                 .map(|&s| (s, vec![SymByte::Unknown; slot_sizes[&s]]))
                 .collect(),
             pending_vec_writes: HashMap::new(),
-            ptr_origin: HashMap::new(),
-            gpr_const: HashMap::new(),
-            gpr_bytes: HashMap::new(),
-            vec_high8_zero: HashMap::new(),
+            ptr_origin: VregMap::new(),
+            gpr_const: VregMap::new(),
+            gpr_bytes: VregMap::new(),
+            vec_high8_zero: VregMap::new(),
             materialized_zero_xmm: None,
             materialized_const_xmm: HashMap::new(),
             materialized_const_gpr: HashMap::new(),
             materialized_local_addr: HashMap::new(),
-            gpr_linear_offset: HashMap::new(),
-            gpr_scaled: HashMap::new(),
+            gpr_linear_offset: VregMap::new(),
+            gpr_scaled: VregMap::new(),
             materialized_scaled_mul: HashMap::new(),
             materialized_indexed_base: HashMap::new(),
-            ext_store_info: HashMap::new(),
-            ext_load8_origin: HashMap::new(),
-            ext_load4_origin: HashMap::new(),
+            ext_store_info: InstMap::new(),
+            ext_load8_origin: VregMap::new(),
+            ext_load4_origin: VregMap::new(),
             ext_load2_origin: VregMap::new(),
             ext_load_pair_vec: HashMap::new(),
-            ext_load_single_vec: HashMap::new(),
+            ext_load_single_vec: VregMap::new(),
             ext_load16_vec: HashMap::new(),
             ext_load4_quad_vec: HashMap::new(),
             gpr_splat_vec: HashMap::new(),
@@ -358,7 +449,7 @@ impl<'a> BlockCtx<'a> {
             bits_to_f64_origin: VregMap::new(),
             gpr_to_fpr_origin: VregMap::new(),
             fpr_copy_origin: VregMap::new(),
-            clmul_origin: HashMap::new(),
+            clmul_origin: VregMap::new(),
             bit_and_origin: VregMap::new(),
             bit_andnot_origin: VregMap::new(),
             folded_ext_load_groups,
@@ -1687,8 +1778,8 @@ impl<'a> BlockCtx<'a> {
         // lets DCE remove any superseded pack instruction.
         self.gpr_bytes
             .iter()
-            .filter(|&(&vreg, bytes)| !self.multi_def_vregs.contains(&vreg) && &bytes[0..4] == lane)
-            .map(|(&vreg, _)| vreg)
+            .filter(|&(vreg, bytes)| !self.multi_def_vregs.contains(&vreg) && &bytes[0..4] == lane)
+            .map(|(vreg, _)| vreg)
             .max_by_key(|&vreg| (self.is_upper32_zero(vreg), vreg.0))
             .map(Gpr32Lane::Reg)
     }
@@ -1819,10 +1910,10 @@ impl BlockCtx<'_> {
         }
         self.gpr_bytes
             .iter()
-            .filter(|&(&vreg, known)| {
+            .filter(|&(vreg, known)| {
                 !self.multi_def_vregs.contains(&vreg) && known[..lane.len()] == *lane
             })
-            .map(|(&vreg, _)| vreg)
+            .map(|(vreg, _)| vreg)
             .min_by_key(|v| v.0)
     }
 

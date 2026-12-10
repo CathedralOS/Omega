@@ -1,0 +1,552 @@
+// 1:1 Omega port of core block-state symbolic tracking, pending write overlap
+// partitioning, FPR/GPR splat matching, u32 range bounds, origin rehoming,
+// and single-block vreg escape tracking from
+// `selected_rewrites/vector_promotion/block_state.rs`.
+
+public const SYM_UNKNOWN: u32 = 0u32;
+public const SYM_CONST: u32 = 1u32;
+public const SYM_VEC_LANE: u32 = 2u32;
+public const SYM_GPR_BYTE: u32 = 3u32;
+public const SYM_FPR_BYTE: u32 = 4u32;
+
+public const PTR_NONE: u32 = 0u32;
+public const PTR_LOCAL: u32 = 1u32;
+public const PTR_EXTERNAL: u32 = 2u32;
+
+public const ORIGIN_OTHER: u32 = 0u32;
+public const ORIGIN_INST_RESULT: u32 = 1u32;
+public const ORIGIN_STRUCTURAL_OBS: u32 = 2u32;
+public const ORIGIN_SCALAR_ABI_ADDR: u32 = 3u32;
+public const ORIGIN_ABI_TRANSPORT: u32 = 4u32;
+public const ORIGIN_INST_SCRATCH: u32 = 5u32;
+
+public const NO_BLOCK: u64 = 18446744073709551615u64;
+public const MULTI_BLOCK: u64 = 18446744073709551614u64;
+public const NO_VREG: u64 = 18446744073709551615u64;
+public const MAX_U32_U64: u64 = 4294967295u64;
+
+public data SymByte [copy] {
+    kind: u32;
+    vreg: u64;
+    byte_index: u8;
+    value: u8;
+}
+
+public data PtrOrigin [copy] {
+    kind: u32;
+    slot_or_base: u64;
+    offset: u32;
+}
+
+public data PendingVecWrite [copy] {
+    offset: u32;
+    len: u32;
+    vreg: u64;
+    is_gpr: bool;
+}
+
+public data PartitionCounts [copy] {
+    kept_len: u64;
+    flush_len: u64;
+}
+
+public data VregOriginRecord [copy] {
+    vreg: u64;
+    kind: u32;
+    instruction: u64;
+    operand: u16;
+}
+
+public data RehomeEntry [copy] {
+    vreg: u64;
+    old_inst: u64;
+    new_inst: u64;
+    new_operand: u16;
+}
+
+public data SplatMatch [copy] {
+    matched: bool;
+    vreg: u64;
+    lane_bytes: u8;
+}
+
+public data U32Bound [copy] {
+    valid: bool;
+    max_val: u32;
+}
+
+public machine sym_unknown(
+) -> SymByte {
+    SymByte { kind: SYM_UNKNOWN, vreg: 0u64, byte_index: 0u8, value: 0u8 }
+}
+
+public machine sym_const(
+    val: u8
+) -> SymByte {
+    SymByte { kind: SYM_CONST, vreg: 0u64, byte_index: 0u8, value: val }
+}
+
+public machine sym_gpr(
+    vreg: u64,
+    byte_index: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_GPR_BYTE,
+        vreg: vreg,
+        byte_index: byte_index,
+        value: 0u8
+    }
+}
+
+public machine sym_fpr(
+    vreg: u64,
+    byte_index: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_FPR_BYTE,
+        vreg: vreg,
+        byte_index: byte_index,
+        value: 0u8
+    }
+}
+
+public machine sym_byte_eq(
+    a: SymByte,
+    b: SymByte
+) -> bool {
+    a.kind == b.kind && a.vreg == b.vreg && a.byte_index == b.byte_index && a.value == b.value
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+public machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    let sum: u64 = (a as u64) + (b as u64);
+    match sum > MAX_U32_U64 {
+        true -> 4294967295u32,
+        _ -> sum as u32
+    }
+}
+
+/// 1:1 port of `BlockCtx::resolve_ptr`.
+public machine resolve_ptr(
+    vreg: u64,
+    ptr_origins: @[PtrOrigin],
+    num_vregs: u64,
+    multi_def_mask: u64
+) -> PtrOrigin
+    requires num_vregs <= ptr_origins.length && num_vregs <= 64u64
+{
+    match vreg < num_vregs {
+        true -> {
+            let orig: PtrOrigin = ptr_origins[vreg];
+            match orig.kind != PTR_NONE {
+                true -> orig,
+                _ ->
+                    match (multi_def_mask & bit_u64(vreg)) == 0u64 {
+                        true -> PtrOrigin { kind: PTR_EXTERNAL, slot_or_base: vreg, offset: 0u32 },
+                        _ -> PtrOrigin { kind: PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
+                    }
+            }
+        },
+        _ -> PtrOrigin { kind: PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
+    }
+}
+
+/// 1:1 port of the overlap partitioning step in `BlockCtx::flush_pending_overlap`.
+public machine partition_pending_overlap(
+    entries: @[PendingVecWrite],
+    n: u64,
+    write_off: u32,
+    write_len: u32,
+    drop_fully_covered: bool,
+    kept_out: @mutable [PendingVecWrite],
+    flush_out: @mutable [PendingVecWrite]
+) -> PartitionCounts
+    requires n <= entries.length && n <= kept_out.length && n <= flush_out.length
+{
+    let w_end: u32 = sat_add_u32(write_off, write_len);
+    step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, 0u64, 0u64, 0u64)
+
+    machine step(
+        entries: @[PendingVecWrite],
+        n: u64,
+        write_off: u32,
+        w_end: u32,
+        drop_fully_covered: bool,
+        kept_out: @mutable [PendingVecWrite],
+        flush_out: @mutable [PendingVecWrite],
+        i: u64,
+        k: u64,
+        f: u64
+    ) -> PartitionCounts
+        requires n <= entries.length && n <= kept_out.length && n <= flush_out.length && i <= n && k <= i && f <= i
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let entry: PendingVecWrite = entries[i];
+                let e_end: u32 = sat_add_u32(entry.offset, entry.len);
+                let overlaps: bool = entry.offset < w_end && write_off < e_end;
+                match !overlaps {
+                    true -> {
+                        kept_out[k] = entry;
+                        step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k + 1u64, f)
+                    },
+                    _ -> {
+                        let covered: bool = drop_fully_covered && write_off <= entry.offset && e_end <= w_end;
+                        match !covered {
+                            true -> {
+                                flush_out[f] = entry;
+                                step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f + 1u64)
+                            },
+                            _ -> step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f)
+                        }
+                    }
+                }
+            },
+            _ -> PartitionCounts { kept_len: k, flush_len: f }
+        }
+    }
+}
+
+/// 1:1 port of `block_state::rehome_promoted_origins`.
+public machine rehome_promoted_origins(
+    regs: @mutable [VregOriginRecord],
+    num_regs: u64,
+    rehomes: @[RehomeEntry],
+    num_rehomes: u64
+) -> u64
+    requires num_regs <= regs.length && num_rehomes <= rehomes.length
+{
+    apply_all(regs, num_regs, rehomes, num_rehomes, 0u64, 0u64)
+
+    machine apply_one(
+        regs: @mutable [VregOriginRecord],
+        num_regs: u64,
+        entry: RehomeEntry,
+        j: u64
+    ) -> bool
+        requires num_regs <= regs.length && j <= num_regs
+        terminates by num_regs - j
+    {
+        transition j < num_regs {
+            true -> {
+                let r: VregOriginRecord = regs[j];
+                match r.vreg == entry.vreg {
+                    true -> {
+                        let matches_inst: bool = r.instruction == entry.old_inst;
+                        match matches_inst {
+                            true -> {
+                                let is_inst_only: bool = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR
+                                    || r.kind == ORIGIN_ABI_TRANSPORT;
+                                match is_inst_only {
+                                    true -> {
+                                        regs[j] = VregOriginRecord {
+                                            vreg: r.vreg,
+                                            kind: r.kind,
+                                            instruction: entry.new_inst,
+                                            operand: r.operand
+                                        };
+                                        true
+                                    },
+                                    _ ->
+                                        match r.kind == ORIGIN_INST_SCRATCH {
+                                            true -> {
+                                                regs[j] = VregOriginRecord {
+                                                    vreg: r.vreg,
+                                                    kind: r.kind,
+                                                    instruction: entry.new_inst,
+                                                    operand: entry.new_operand
+                                                };
+                                                true
+                                            },
+                                            _ -> false
+                                        }
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> apply_one(regs, num_regs, entry, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine apply_all(
+        regs: @mutable [VregOriginRecord],
+        num_regs: u64,
+        rehomes: @[RehomeEntry],
+        num_rehomes: u64,
+        i: u64,
+        updated: u64
+    ) -> u64
+        requires num_regs <= regs.length && num_rehomes <= rehomes.length && i <= num_rehomes && updated <= i
+        terminates by num_rehomes - i
+    {
+        transition i < num_rehomes {
+            true -> {
+                let did: bool = apply_one(regs, num_regs, rehomes[i], 0u64);
+                let next_updated: u64 = match did {
+                    true -> updated + 1u64,
+                    _ -> updated
+                };
+                apply_all(regs, num_regs, rehomes, num_rehomes, i + 1u64, next_updated)
+            },
+            _ -> updated
+        }
+    }
+}
+
+/// 1:1 port of `BlockCtx::max_u32_value`.
+public machine max_u32_value(
+    bytes: @[SymByte]
+) -> U32Bound
+    requires bytes.length >= 8u64
+{
+    let upper_zero: bool = bytes[4u64].kind == SYM_CONST && bytes[4u64].value == 0u8 && bytes[5u64].kind == SYM_CONST && bytes[5u64].value == 0u8
+        && bytes[6u64].kind == SYM_CONST && bytes[6u64].value == 0u8 && bytes[7u64].kind == SYM_CONST && bytes[7u64].value == 0u8;
+    match upper_zero {
+        false -> U32Bound { valid: false, max_val: 0u32 },
+        _ -> {
+            let b0: u32 = max_byte(bytes[0u64]) as u32;
+            let b1: u32 = max_byte(bytes[1u64]) as u32;
+            let b2: u32 = max_byte(bytes[2u64]) as u32;
+            let b3: u32 = max_byte(bytes[3u64]) as u32;
+            let val: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+            U32Bound { valid: true, max_val: val }
+        }
+    }
+
+    machine max_byte(
+        b: SymByte
+    ) -> u8 {
+        match b.kind == SYM_CONST {
+            true -> b.value,
+            _ -> 255u8
+        }
+    }
+}
+
+/// 1:1 port of the overflow check in `BlockCtx::record_upper32_zero_if_u32_sum`.
+public machine u32_sum_fits_u32(
+    max_lhs: u32,
+    max_rhs: u64
+) -> bool {
+    let lhs_u64: u64 = max_lhs as u64;
+    match max_rhs <= MAX_U32_U64 && lhs_u64 <= MAX_U32_U64 - max_rhs {
+        true -> true,
+        _ -> false
+    }
+}
+
+/// 1:1 port of `block_state::match_fpr_bytes`.
+public machine match_fpr_bytes(
+    slice: @[SymByte],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= slice.length && len <= slice.length - start && len <= 16u64
+{
+    match len == 0u64 || start >= slice.length {
+        true -> NO_VREG,
+        _ -> {
+            let first: SymByte = slice[start];
+            match first.kind == SYM_FPR_BYTE && first.byte_index == 0u8 {
+                false -> NO_VREG,
+                _ -> check(slice, start, len, first.vreg, 0u64)
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        start: u64,
+        len: u64,
+        vreg: u64,
+        i: u64
+    ) -> u64
+        requires start <= slice.length && len <= slice.length - start && len <= 16u64 && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let b: SymByte = slice[start + i];
+                match b.kind == SYM_FPR_BYTE && b.vreg == vreg && (b.byte_index as u64) == i {
+                    true -> check(slice, start, len, vreg, i + 1u64),
+                    _ -> NO_VREG
+                }
+            },
+            _ -> vreg
+        }
+    }
+}
+
+/// 1:1 port of `block_state::match_fpr_splat`.
+public machine match_fpr_splat(
+    slice: @[SymByte]
+) -> SplatMatch
+    requires slice.length >= 16u64
+{
+    let f4: u64 = match_fpr_bytes(slice, 0u64, 4u64);
+    let ok4: bool = f4 != NO_VREG && match_fpr_bytes(slice, 4u64, 4u64) == f4 && match_fpr_bytes(slice, 8u64, 4u64) == f4 && match_fpr_bytes(slice, 12u64, 4u64) == f4;
+    match ok4 {
+        true -> SplatMatch { matched: true, vreg: f4, lane_bytes: 4u8 },
+        _ -> {
+            let f8: u64 = match_fpr_bytes(slice, 0u64, 8u64);
+            let ok8: bool = f8 != NO_VREG && match_fpr_bytes(slice, 8u64, 8u64) == f8;
+            match ok8 {
+                true -> SplatMatch { matched: true, vreg: f8, lane_bytes: 8u8 },
+                _ -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 }
+            }
+        }
+    }
+}
+
+/// 1:1 port of direct GPR lane matching (`match_gpr_bytes`).
+public machine match_gpr_bytes(
+    slice: @[SymByte],
+    start: u64,
+    len: u64
+) -> u64
+    requires start <= slice.length && len <= slice.length - start && len <= 16u64
+{
+    match len == 0u64 || start >= slice.length {
+        true -> NO_VREG,
+        _ -> {
+            let first: SymByte = slice[start];
+            match first.kind == SYM_GPR_BYTE && first.byte_index == 0u8 {
+                false -> NO_VREG,
+                _ -> check(slice, start, len, first.vreg, 0u64)
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        start: u64,
+        len: u64,
+        vreg: u64,
+        i: u64
+    ) -> u64
+        requires start <= slice.length && len <= slice.length - start && len <= 16u64 && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let b: SymByte = slice[start + i];
+                match b.kind == SYM_GPR_BYTE && b.vreg == vreg && (b.byte_index as u64) == i {
+                    true -> check(slice, start, len, vreg, i + 1u64),
+                    _ -> NO_VREG
+                }
+            },
+            _ -> vreg
+        }
+    }
+}
+
+/// 1:1 port of direct GPR splat matching across 4, 8, or 16 bytes.
+public machine match_direct_gpr_splat(
+    slice: @[SymByte],
+    len: u64
+) -> SplatMatch
+    requires len <= slice.length && len <= 16u64
+{
+    match len == 4u64 || len == 8u64 || len == 16u64 {
+        false -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 },
+        _ -> try_lane(slice, len, 1u64)
+    }
+
+    machine chunks_equal(
+        slice: @[SymByte],
+        len: u64,
+        lane_bytes: u64,
+        pos: u64
+    ) -> bool
+        requires len <= slice.length && len <= 16u64 && lane_bytes >= 1u64 && lane_bytes <= len && pos <= len
+        terminates by len - pos
+    {
+        transition pos < len {
+            true -> {
+                let idx_in_lane: u64 = pos % lane_bytes;
+                match sym_byte_eq(slice[pos], slice[idx_in_lane]) {
+                    true -> chunks_equal(slice, len, lane_bytes, pos + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine try_lane(
+        slice: @[SymByte],
+        len: u64,
+        lane_bytes: u64
+    ) -> SplatMatch
+        requires len <= slice.length && len <= 16u64 && (lane_bytes == 1u64 || lane_bytes == 2u64 || lane_bytes == 4u64 || lane_bytes == 8u64)
+        terminates by 16u64 - lane_bytes
+    {
+        match lane_bytes <= len {
+            false -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 },
+            _ -> {
+                let g: u64 = match_gpr_bytes(slice, 0u64, lane_bytes);
+                match g != NO_VREG && chunks_equal(slice, len, lane_bytes, lane_bytes) {
+                    true -> SplatMatch { matched: true, vreg: g, lane_bytes: lane_bytes as u8 },
+                    _ ->
+                        match lane_bytes {
+                            1u64 -> try_lane(slice, len, 2u64),
+                            2u64 -> try_lane(slice, len, 4u64),
+                            4u64 -> try_lane(slice, len, 8u64),
+                            _ -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of our flat single-use-block vreg escape table (`VregMap<usize>`).
+public machine record_vreg_use_block(
+    use_blocks: @mutable [u64],
+    vreg: u64,
+    block_idx: u64
+)
+    requires vreg < use_blocks.length && block_idx < MULTI_BLOCK
+{
+    let prev: u64 = use_blocks[vreg];
+    match prev == NO_BLOCK {
+        true -> {
+            use_blocks[vreg] = block_idx;
+        },
+        _ ->
+            match prev != block_idx {
+                true -> {
+                    use_blocks[vreg] = MULTI_BLOCK;
+                },
+                _ -> {
+                }
+            }
+    }
+}
+
+public machine vreg_used_outside_block(
+    use_blocks: @[u64],
+    vreg: u64,
+    current_block_idx: u64
+) -> bool
+    requires vreg < use_blocks.length && current_block_idx < MULTI_BLOCK
+{
+    let ub: u64 = use_blocks[vreg];
+    ub != NO_BLOCK && ub != current_block_idx
+}
