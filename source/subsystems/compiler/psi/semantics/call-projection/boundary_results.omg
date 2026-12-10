@@ -1,0 +1,425 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/references/boundary_results.rs`.
+
+public const B_ACCESS_NONE: u8 = 0u8;
+public const B_ACCESS_OWNED: u8 = 1u8;
+public const B_ACCESS_SHARED: u8 = 2u8;
+public const B_ACCESS_MUTABLE: u8 = 3u8;
+public const B_ACCESS_WRITE_ONLY: u8 = 4u8;
+
+public const B_SEG_FIELD: u8 = 0u8;
+public const B_SEG_CASE: u8 = 1u8;
+public const B_SEG_FIXED_INDEX: u8 = 2u8;
+public const B_SEG_ALL_ELEMENTS: u8 = 3u8;
+public const B_SEG_REFERENT: u8 = 4u8;
+
+public const LEAF_COV_OK: u8 = 0u8;
+public const LEAF_COV_NON_UNIQUE: u8 = 1u8;
+public const LEAF_COV_UNCOVERED_DECLARED: u8 = 2u8;
+
+public const OUT_OK: u8 = 0u8;
+public const OUT_DUPLICATE_DEST: u8 = 1u8;
+public const OUT_NOT_WRITABLE: u8 = 2u8;
+public const OUT_EMPTY_ANCHORS: u8 = 3u8;
+public const OUT_DUPLICATE_ANCHOR: u8 = 4u8;
+public const OUT_BAD_ANCHOR_ACCESS: u8 = 5u8;
+
+public data BoundaryPathSeg [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data BoundaryParamRow [copy] {
+    position: u32;
+    access: u8;
+}
+
+public data BoundaryAnchorRow [copy] {
+    is_stored: bool;
+    arg_index: u32;
+    access: u8;
+    path_tag: u32;
+}
+
+public data BoundaryRefOutputRow [copy] {
+    dest_param: u32;
+    dest_path_tag: u32;
+    output_access: u8;
+    anchors_start: u64;
+    anchors_len: u64;
+}
+
+// Mirrors `family_path_covers(pattern, actual)`.
+machine family_covers_step(
+    segs: @[BoundaryPathSeg],
+    pat_start: u64,
+    act_start: u64,
+    offset: u64,
+    len: u64
+) -> bool
+    requires offset <= len
+    requires pat_start <= segs.length
+    requires len <= segs.length - pat_start
+    requires act_start <= segs.length
+    requires len <= segs.length - act_start
+    terminates?
+{
+    transition offset == len {
+        true -> true,
+        false -> {
+            let p: BoundaryPathSeg = segs[pat_start + offset];
+            let a: BoundaryPathSeg = segs[act_start + offset];
+            let matched: bool = (p.kind == a.kind && p.value == a.value) || (p.kind == B_SEG_ALL_ELEMENTS && a.kind == B_SEG_FIXED_INDEX);
+            transition matched {
+                false -> false,
+                true -> family_covers_step(segs, pat_start, act_start, offset + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine family_path_covers(
+    segs: @[BoundaryPathSeg],
+    pattern: PathSlice,
+    actual: PathSlice
+) -> bool
+    terminates?
+{
+    transition pattern.len != actual.len {
+        true -> false,
+        false -> {
+            transition pattern.start <= segs.length {
+                false -> false,
+                true -> {
+                    transition actual.start <= segs.length {
+                        false -> false,
+                        true -> {
+                            transition pattern.len <= segs.length - pattern.start {
+                                false -> false,
+                                true -> {
+                                    transition actual.len <= segs.length - actual.start {
+                                        false -> false,
+                                        true -> family_covers_step(segs, pattern.start, actual.start, 0u64, pattern.len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_covering_declared_step(
+    segs: @[BoundaryPathSeg],
+    declared: @[PathSlice],
+    idx: u64,
+    decl_len: u64,
+    leaf: PathSlice,
+    acc: u64
+) -> u64
+    requires idx <= decl_len
+    requires decl_len <= declared.length
+    requires acc <= 2u64
+    terminates?
+{
+    transition idx == decl_len {
+        true -> acc,
+        false -> {
+            transition family_path_covers(segs, declared[idx], leaf) {
+                true -> {
+                    transition acc < 2u64 {
+                        true -> count_covering_declared_step(segs, declared, idx + 1u64, decl_len, leaf, acc + 1u64),
+                        false -> 2u64
+                    }
+                },
+                false -> count_covering_declared_step(segs, declared, idx + 1u64, decl_len, leaf, acc)
+            }
+        }
+    }
+}
+
+machine check_leaves_unique_step(
+    segs: @[BoundaryPathSeg],
+    declared: @[PathSlice],
+    decl_len: u64,
+    leaves: @[PathSlice],
+    leaf_idx: u64,
+    leaf_len: u64
+) -> bool
+    requires decl_len <= declared.length
+    requires leaf_idx <= leaf_len
+    requires leaf_len <= leaves.length
+    terminates?
+{
+    transition leaf_idx == leaf_len {
+        true -> true,
+        false -> {
+            let cov: u64 = count_covering_declared_step(segs, declared, 0u64, decl_len, leaves[leaf_idx], 0u64);
+            transition cov == 1u64 {
+                false -> false,
+                true -> check_leaves_unique_step(segs, declared, decl_len, leaves, leaf_idx + 1u64, leaf_len)
+            }
+        }
+    }
+}
+
+machine declared_covers_any_leaf_step(
+    segs: @[BoundaryPathSeg],
+    pattern: PathSlice,
+    leaves: @[PathSlice],
+    leaf_idx: u64,
+    leaf_len: u64
+) -> bool
+    requires leaf_idx <= leaf_len
+    requires leaf_len <= leaves.length
+    terminates?
+{
+    transition leaf_idx == leaf_len {
+        true -> false,
+        false -> {
+            transition family_path_covers(segs, pattern, leaves[leaf_idx]) {
+                true -> true,
+                false -> declared_covers_any_leaf_step(segs, pattern, leaves, leaf_idx + 1u64, leaf_len)
+            }
+        }
+    }
+}
+
+machine check_declared_nonempty_step(
+    segs: @[BoundaryPathSeg],
+    declared: @[PathSlice],
+    decl_idx: u64,
+    decl_len: u64,
+    leaves: @[PathSlice],
+    leaf_len: u64
+) -> bool
+    requires decl_idx <= decl_len
+    requires decl_len <= declared.length
+    requires leaf_len <= leaves.length
+    terminates?
+{
+    transition decl_idx == decl_len {
+        true -> true,
+        false -> {
+            transition declared_covers_any_leaf_step(segs, declared[decl_idx], leaves, 0u64, leaf_len) {
+                false -> false,
+                true -> check_declared_nonempty_step(segs, declared, decl_idx + 1u64, decl_len, leaves, leaf_len)
+            }
+        }
+    }
+}
+
+// Mirrors `declared_result_leaves` coverage checks.
+public machine validate_declared_result_leaves(
+    segs: @[BoundaryPathSeg],
+    declared: @[PathSlice],
+    decl_len: u64,
+    leaves: @[PathSlice],
+    leaf_len: u64
+) -> u8
+    requires decl_len <= declared.length
+    requires leaf_len <= leaves.length
+    terminates?
+{
+    transition check_leaves_unique_step(segs, declared, decl_len, leaves, 0u64, leaf_len) {
+        false -> LEAF_COV_NON_UNIQUE,
+        true -> {
+            transition check_declared_nonempty_step(segs, declared, 0u64, decl_len, leaves, leaf_len) {
+                false -> LEAF_COV_UNCOVERED_DECLARED,
+                true -> LEAF_COV_OK
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_descriptor_access` shared-borrow degradation rule.
+public machine resolve_boundary_descriptor_access(
+    param_access: u8,
+    declared_endpoint_access: u8
+) -> u8
+    terminates?
+{
+    transition declared_endpoint_access == B_ACCESS_NONE {
+        true -> B_ACCESS_NONE,
+        false -> {
+            transition param_access == B_ACCESS_SHARED {
+                true -> {
+                    transition declared_endpoint_access == B_ACCESS_SHARED || declared_endpoint_access == B_ACCESS_MUTABLE {
+                        true -> B_ACCESS_SHARED,
+                        false -> B_ACCESS_NONE
+                    }
+                },
+                false -> declared_endpoint_access
+            }
+        }
+    }
+}
+
+machine has_dup_dest_before_step(
+    outputs: @[BoundaryRefOutputRow],
+    idx: u64,
+    target_idx: u64
+) -> bool
+    requires idx <= target_idx
+    requires target_idx < outputs.length
+    terminates?
+{
+    transition idx == target_idx {
+        true -> false,
+        false -> {
+            let a: BoundaryRefOutputRow = outputs[idx];
+            let b: BoundaryRefOutputRow = outputs[target_idx];
+            transition a.dest_param == b.dest_param && a.dest_path_tag == b.dest_path_tag {
+                true -> true,
+                false -> has_dup_dest_before_step(outputs, idx + 1u64, target_idx)
+            }
+        }
+    }
+}
+
+machine has_dup_anchor_before_step(
+    anchors: @[BoundaryAnchorRow],
+    start: u64,
+    idx: u64,
+    target_idx: u64
+) -> bool
+    requires start <= idx
+    requires idx <= target_idx
+    requires target_idx < anchors.length
+    terminates?
+{
+    transition idx == target_idx {
+        true -> false,
+        false -> {
+            let a: BoundaryAnchorRow = anchors[idx];
+            let b: BoundaryAnchorRow = anchors[target_idx];
+            transition a.is_stored == b.is_stored && a.arg_index == b.arg_index && a.access == b.access && a.path_tag == b.path_tag {
+                true -> true,
+                false -> has_dup_anchor_before_step(anchors, start, idx + 1u64, target_idx)
+            }
+        }
+    }
+}
+
+machine validate_anchors_step(
+    params: @[BoundaryParamRow],
+    anchors: @[BoundaryAnchorRow],
+    start: u64,
+    idx: u64,
+    end: u64
+) -> u8
+    requires start <= idx
+    requires idx <= end
+    requires end <= anchors.length
+    terminates?
+{
+    transition idx == end {
+        true -> OUT_OK,
+        false -> {
+            transition has_dup_anchor_before_step(anchors, start, start, idx) {
+                true -> OUT_DUPLICATE_ANCHOR,
+                false -> {
+                    let dep: BoundaryAnchorRow = anchors[idx];
+                    let pos: u64 = dep.arg_index as u64;
+                    transition pos < params.length {
+                        false -> OUT_BAD_ANCHOR_ACCESS,
+                        true -> {
+                            let param: BoundaryParamRow = params[pos];
+                            let valid: bool = (!dep.is_stored && dep.access != B_ACCESS_OWNED && param.access == dep.access) || (dep.is_stored
+                                && param.access != B_ACCESS_WRITE_ONLY && dep.access != B_ACCESS_OWNED);
+                            transition valid {
+                                false -> OUT_BAD_ANCHOR_ACCESS,
+                                true -> validate_anchors_step(params, anchors, start, idx + 1u64, end)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_outputs_step(
+    params: @[BoundaryParamRow],
+    outputs: @[BoundaryRefOutputRow],
+    out_idx: u64,
+    out_len: u64,
+    anchors: @[BoundaryAnchorRow]
+) -> u8
+    requires out_idx <= out_len
+    requires out_len <= outputs.length
+    terminates?
+{
+    transition out_idx == out_len {
+        true -> OUT_OK,
+        false -> {
+            transition has_dup_dest_before_step(outputs, 0u64, out_idx) {
+                true -> OUT_DUPLICATE_DEST,
+                false -> {
+                    let row: BoundaryRefOutputRow = outputs[out_idx];
+                    let p_idx: u64 = row.dest_param as u64;
+                    transition p_idx < params.length {
+                        false -> OUT_NOT_WRITABLE,
+                        true -> {
+                            let param: BoundaryParamRow = params[p_idx];
+                            let writable: bool = param.access == B_ACCESS_MUTABLE || param.access == B_ACCESS_WRITE_ONLY;
+                            transition !writable {
+                                true -> OUT_NOT_WRITABLE,
+                                false -> {
+                                    transition row.anchors_len == 0u64 {
+                                        true -> OUT_EMPTY_ANCHORS,
+                                        false -> {
+                                            transition row.anchors_start <= anchors.length {
+                                                false -> OUT_BAD_ANCHOR_ACCESS,
+                                                true -> {
+                                                    transition row.anchors_len <= anchors.length - row.anchors_start {
+                                                        false -> OUT_BAD_ANCHOR_ACCESS,
+                                                        true -> {
+                                                            let st: u8 = validate_anchors_step(
+                                                                params,
+                                                                anchors,
+                                                                row.anchors_start,
+                                                                row.anchors_start,
+                                                                row.anchors_start + row.anchors_len
+                                                            );
+                                                            transition st != OUT_OK {
+                                                                true -> st,
+                                                                false -> validate_outputs_step(params, outputs, out_idx + 1u64, out_len, anchors)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_declared_boundary_reference_outputs`.
+public machine validate_boundary_reference_outputs(
+    params: @[BoundaryParamRow],
+    outputs: @[BoundaryRefOutputRow],
+    out_len: u64,
+    anchors: @[BoundaryAnchorRow]
+) -> u8
+    requires out_len <= outputs.length
+    terminates?
+{
+    transition out_len == 0u64 {
+        true -> OUT_OK,
+        false -> validate_outputs_step(params, outputs, 0u64, out_len, anchors)
+    }
+}

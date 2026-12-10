@@ -1,0 +1,290 @@
+use call_projection.omg as cp;
+use boundary_results.omg as br;
+
+public trait PsiSemanticsCallProjectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine call_projection_translation_test()
+    satisfies PsiSemanticsCallProjectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two instantiations of the same record declaration (decl_identity = 10)
+    // with distinct field IDs (100 -> 200), holding a shared reference (2 -> 3)
+    // to an element view (4 -> 5).
+    mutable types: [|cp|::TypeRow; 6];
+    types[0u64] = |cp|::TypeRow {
+        type_id: 1u32,
+        decl_identity: 10u32,
+        shape: |cp|::SHAPE_RECORD,
+        access: |cp|::ACCESS_NONE,
+        child_type: |cp|::NO_TYPE,
+        length_or_cap: 0u64,
+        items_start: 0u64,
+        items_len: 2u64
+    };
+    types[1u64] = |cp|::TypeRow {
+        type_id: 2u32,
+        decl_identity: 10u32,
+        shape: |cp|::SHAPE_RECORD,
+        access: |cp|::ACCESS_NONE,
+        child_type: |cp|::NO_TYPE,
+        length_or_cap: 0u64,
+        items_start: 2u64,
+        items_len: 2u64
+    };
+    types[2u64] = |cp|::TypeRow {
+        type_id: 3u32,
+        decl_identity: 0u32,
+        shape: |cp|::SHAPE_REFERENCE,
+        access: |cp|::ACCESS_SHARED,
+        child_type: 5u32,
+        length_or_cap: 0u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[3u64] = |cp|::TypeRow {
+        type_id: 4u32,
+        decl_identity: 0u32,
+        shape: |cp|::SHAPE_REFERENCE,
+        access: |cp|::ACCESS_MUTABLE,
+        child_type: 6u32,
+        length_or_cap: 0u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[4u64] = |cp|::TypeRow {
+        type_id: 5u32,
+        decl_identity: 0u32,
+        shape: |cp|::SHAPE_BYTE_BOUNDED_VIEW,
+        access: |cp|::ACCESS_SHARED,
+        child_type: |cp|::NO_TYPE,
+        length_or_cap: 16u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[5u64] = |cp|::TypeRow {
+        type_id: 6u32,
+        decl_identity: 0u32,
+        shape: |cp|::SHAPE_BYTE_BOUNDED_VIEW,
+        access: |cp|::ACCESS_MUTABLE,
+        child_type: |cp|::NO_TYPE,
+        length_or_cap: 8u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+
+    mutable fields: [|cp|::FieldRow; 4];
+    fields[0u64] = |cp|::FieldRow {
+        field_id: 100u32,
+        decl_identity: 50u32,
+        erased: false,
+        relevance: 1u8,
+        next_type: 3u32
+    };
+    fields[1u64] = |cp|::FieldRow {
+        field_id: 101u32,
+        decl_identity: 51u32,
+        erased: true,
+        relevance: 1u8,
+        next_type: |cp|::NO_TYPE
+    };
+    fields[2u64] = |cp|::FieldRow {
+        field_id: 200u32,
+        decl_identity: 50u32,
+        erased: false,
+        relevance: 1u8,
+        next_type: 4u32
+    };
+    fields[3u64] = |cp|::FieldRow {
+        field_id: 201u32,
+        decl_identity: 51u32,
+        erased: true,
+        relevance: 1u8,
+        next_type: |cp|::NO_TYPE
+    };
+
+    mutable cases: [|cp|::CaseRow; 1];
+    cases[0u64] = |cp|::CaseRow {
+        case_id: 0u32,
+        decl_identity: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable path: [|cp|::ProjStep; 3];
+    path[0u64] = |cp|::ProjStep { kind: |cp|::PROJ_FIELD, id_or_index: 100u64 };
+    path[1u64] = |cp|::ProjStep { kind: |cp|::PROJ_REFERENT, id_or_index: 0u64 };
+    path[2u64] = |cp|::ProjStep { kind: |cp|::PROJ_FIXED_INDEX, id_or_index: 5u64 };
+
+    mutable out: [|cp|::ProjStep; 3];
+    out[0u64] = |cp|::ProjStep { kind: 0u8, id_or_index: 0u64 };
+    out[1u64] = |cp|::ProjStep { kind: 0u8, id_or_index: 0u64 };
+    out[2u64] = |cp|::ProjStep { kind: 0u8, id_or_index: 0u64 };
+
+    // Shared formal -> Mutable actual reference & bounded view within cap 8 succeeds,
+    // remapping field 100 -> 200.
+    let res: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 3u64, @mutable out[..]);
+    expect(res.ok && res.written == 3u64);
+    expect(out[0u64].kind == |cp|::PROJ_FIELD && out[0u64].id_or_index == 200u64);
+    expect(out[1u64].kind == |cp|::PROJ_REFERENT);
+    expect(out[2u64].kind == |cp|::PROJ_FIXED_INDEX && out[2u64].id_or_index == 5u64);
+
+    // Out-of-bounds index (>= destination bounded view capacity 8) is refused.
+    path[2u64] = |cp|::ProjStep { kind: |cp|::PROJ_FIXED_INDEX, id_or_index: 8u64 };
+    let oob: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 3u64, @mutable out[..]);
+    expect(!oob.ok);
+
+    // Identity fast-path copies path unchanged even without lookup.
+    let ident: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 1u32, @path[..], 3u64, @mutable out[..]);
+    expect(ident.ok && out[0u64].id_or_index == 100u64);
+
+    // Erased field is rejected.
+    path[0u64] = |cp|::ProjStep { kind: |cp|::PROJ_FIELD, id_or_index: 101u64 };
+    let erased: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 1u64, @mutable out[..]);
+    expect(!erased.ok);
+}
+
+machine boundary_family_path_and_leaf_coverage_test()
+    satisfies PsiSemanticsCallProjectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Segment buffer:
+    // [0..2]: Field(1), AllElements   (declared family pattern)
+    // [2..4]: Field(1), FixedIndex(0) (leaf 0)
+    // [4..6]: Field(1), FixedIndex(1) (leaf 1)
+    // [6..8]: Field(2), FixedIndex(0) (uncovered pattern)
+    mutable segs: [|br|::BoundaryPathSeg; 8];
+    segs[0u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIELD, value: 1u64 };
+    segs[1u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_ALL_ELEMENTS, value: 0u64 };
+    segs[2u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIELD, value: 1u64 };
+    segs[3u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIXED_INDEX, value: 0u64 };
+    segs[4u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIELD, value: 1u64 };
+    segs[5u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIXED_INDEX, value: 1u64 };
+    segs[6u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIELD, value: 2u64 };
+    segs[7u64] = |br|::BoundaryPathSeg { kind: |br|::B_SEG_FIXED_INDEX, value: 0u64 };
+
+    mutable declared: [|br|::PathSlice; 2];
+    declared[0u64] = |br|::PathSlice { start: 0u64, len: 2u64 };
+    declared[1u64] = |br|::PathSlice { start: 6u64, len: 2u64 };
+
+    mutable leaves: [|br|::PathSlice; 2];
+    leaves[0u64] = |br|::PathSlice { start: 2u64, len: 2u64 };
+    leaves[1u64] = |br|::PathSlice { start: 4u64, len: 2u64 };
+
+    // Single family pattern covers both FixedIndex(0) and FixedIndex(1) uniquely.
+    expect(|br|::validate_declared_result_leaves(@segs[..], @declared[..], 1u64, @leaves[..], 2u64) == |br|::LEAF_COV_OK);
+
+    // Extra declared path covering no leaf is rejected.
+    expect(|br|::validate_declared_result_leaves(@segs[..], @declared[..], 2u64, @leaves[..], 2u64) == |br|::LEAF_COV_UNCOVERED_DECLARED);
+
+    // Overlapping declared paths (family + FixedIndex(0)) fail uniqueness.
+    declared[1u64] = |br|::PathSlice { start: 2u64, len: 2u64 };
+    expect(|br|::validate_declared_result_leaves(@segs[..], @declared[..], 2u64, @leaves[..], 2u64) == |br|::LEAF_COV_NON_UNIQUE);
+}
+
+machine boundary_descriptor_access_and_outputs_test()
+    satisfies PsiSemanticsCallProjectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Shared parameter degrades mutable endpoint to shared, rejects write-only.
+    expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_MUTABLE) == |br|::B_ACCESS_SHARED);
+    expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_WRITE_ONLY) == |br|::B_ACCESS_NONE);
+    expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_MUTABLE, |br|::B_ACCESS_MUTABLE) == |br|::B_ACCESS_MUTABLE);
+
+    mutable params: [|br|::BoundaryParamRow; 3];
+    params[0u64] = |br|::BoundaryParamRow { position: 0u32, access: |br|::B_ACCESS_MUTABLE };
+    params[1u64] = |br|::BoundaryParamRow { position: 1u32, access: |br|::B_ACCESS_SHARED };
+    params[2u64] = |br|::BoundaryParamRow { position: 2u32, access: |br|::B_ACCESS_WRITE_ONLY };
+
+    mutable anchors: [|br|::BoundaryAnchorRow; 3];
+    anchors[0u64] = |br|::BoundaryAnchorRow {
+        is_stored: false,
+        arg_index: 1u32,
+        access: |br|::B_ACCESS_SHARED,
+        path_tag: 0u32
+    };
+    anchors[1u64] = |br|::BoundaryAnchorRow {
+        is_stored: false,
+        arg_index: 1u32,
+        access: |br|::B_ACCESS_SHARED,
+        path_tag: 0u32
+    };
+    anchors[2u64] = |br|::BoundaryAnchorRow {
+        is_stored: true,
+        arg_index: 2u32,
+        access: |br|::B_ACCESS_SHARED,
+        path_tag: 7u32
+    };
+
+    mutable outputs: [|br|::BoundaryRefOutputRow; 2];
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 0u64,
+        anchors_len: 1u64
+    };
+    outputs[1u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 0u64,
+        anchors_len: 1u64
+    };
+
+    // Valid single output with shared referent anchor.
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_OK);
+
+    // Duplicate destination rejected.
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 2u64, @anchors[..]) == |br|::OUT_DUPLICATE_DEST);
+
+    // Duplicate anchor rejected.
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 0u64,
+        anchors_len: 2u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_DUPLICATE_ANCHOR);
+
+    // Reading stored anchor from write-only parameter rejected.
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 2u64,
+        anchors_len: 1u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_BAD_ANCHOR_ACCESS);
+
+    // Non-writable destination parameter rejected.
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 1u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 0u64,
+        anchors_len: 1u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_NOT_WRITABLE);
+}

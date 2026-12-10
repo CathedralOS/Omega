@@ -82,6 +82,23 @@ fn walk<T: Clone>(
             )
         )
     };
+    let view_compatible = |left_access: Option<StructuralAccess>,
+                           right_access: Option<StructuralAccess>| match (
+        left_access,
+        right_access,
+    ) {
+        (None, None) => true,
+        (None, Some(actual)) => actual != StructuralAccess::WriteOnlyBorrow,
+        (Some(StructuralAccess::SharedBorrow), None) => true,
+        (Some(formal), Some(actual)) => access_compatible(formal, actual),
+        _ => false,
+    };
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
+    if source == destination {
+        return Some(path.to_vec());
+    }
     // Both sides step to their elements when they are arrays, or element
     // views whose access the formal's covers.
     let elements = |left: &StructuralTypeShape, right: &StructuralTypeShape| match (left, right) {
@@ -105,14 +122,7 @@ fn walk<T: Clone>(
                 access: right_access,
             },
         ) => {
-            let compatible = match (*left_access, *right_access) {
-                (None, None) => true,
-                (None, Some(actual)) => actual != StructuralAccess::WriteOnlyBorrow,
-                (Some(StructuralAccess::SharedBorrow), None) => true,
-                (Some(formal), Some(actual)) => access_compatible(formal, actual),
-                _ => false,
-            };
-            compatible.then_some((*left_element, *right_element))
+            view_compatible(*left_access, *right_access).then_some((*left_element, *right_element))
         }
         _ => None,
     };
@@ -142,7 +152,6 @@ fn walk<T: Clone>(
             Step::Element => return None,
             Step::Segment(segment, rebuilt) => (segment, rebuilt),
         };
-        let rebuild = |segment| Some(rebuilt(segment));
         match segment {
             Field(field) if same_declaration => {
                 let (left_fields, right_fields) = match payload.take() {
@@ -161,7 +170,7 @@ fn walk<T: Clone>(
                 if matching.next().is_some() {
                     return None;
                 }
-                translated.push(rebuild(Field(corresponding.id))?);
+                translated.push(rebuilt(Field(corresponding.id)));
                 if position + 1 < path.len() {
                     source = field.field_type.as_structural().or(field.inline_carrier)?;
                     destination = corresponding
@@ -186,7 +195,7 @@ fn walk<T: Clone>(
                 if matching.next().is_some() {
                     return None;
                 }
-                translated.push(rebuild(Case(corresponding.id))?);
+                translated.push(rebuilt(Case(corresponding.id)));
                 payload = Some((case.fields.as_slice(), corresponding.fields.as_slice()));
             }
             FixedIndex(index) if payload.is_none() => {
@@ -195,14 +204,6 @@ fn walk<T: Clone>(
                     StructuralTypeShape::ByteSequence(right_carrier),
                 ) = (&left.shape, &right.shape)
                 {
-                    let view_compatible =
-                        |left_access, right_access| match (left_access, right_access) {
-                            (None, None) => true,
-                            (None, Some(actual)) => actual != StructuralAccess::WriteOnlyBorrow,
-                            (Some(StructuralAccess::SharedBorrow), None) => true,
-                            (Some(formal), Some(actual)) => access_compatible(formal, actual),
-                            _ => false,
-                        };
                     let compatible = position + 1 == path.len()
                         && match (left_carrier, right_carrier) {
                             (
@@ -232,7 +233,7 @@ fn walk<T: Clone>(
                     if !compatible {
                         return None;
                     }
-                    translated.push(rebuild(FixedIndex(index))?);
+                    translated.push(rebuilt(FixedIndex(index)));
                     continue;
                 }
                 if let (
@@ -250,7 +251,7 @@ fn walk<T: Clone>(
                     return None;
                 }
                 (source, destination) = elements(&left.shape, &right.shape)?;
-                translated.push(rebuild(FixedIndex(index))?);
+                translated.push(rebuilt(FixedIndex(index)));
             }
             Referent if payload.is_none() => {
                 let (
@@ -269,7 +270,7 @@ fn walk<T: Clone>(
                 if !access_compatible(*left_access, *right_access) {
                     return None;
                 }
-                translated.push(rebuild(Referent)?);
+                translated.push(rebuilt(Referent));
                 source = *left_referent;
                 destination = *right_referent;
             }

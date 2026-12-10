@@ -80,7 +80,10 @@ fn declared_result_leaves(
     groups: &[DeclaredResultLifetime],
     count: usize,
 ) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
-    let declared: Vec<_> = groups.iter().flat_map(|group| &group.results).collect();
+    let mut declared = Vec::with_capacity(count);
+    for group in groups {
+        declared.extend(group.results.iter());
+    }
     let family = declared
         .iter()
         .any(|path| path.contains(&StructuralPathSegment::AllElements));
@@ -121,7 +124,7 @@ pub(crate) fn provider_lifetime_debts(
     parameters: &[StructuralParameterDeclaration],
     dependencies: &[BoundaryLifetimeDependency],
 ) -> Result<Vec<DescriptorLifetimeDebt<DescriptorStoredOrigin>>, &'static str> {
-    let mut debts = Vec::new();
+    let mut debts = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
         match dependency {
             BoundaryLifetimeDependency::Referent {
@@ -311,6 +314,9 @@ pub fn validate_declared_boundary_reference_outputs(
     if !crate::descriptor_results::provider_outputs_cover_writable_slots(types, boundary) {
         return Err("boundary reference parameter contract has incomplete leaf coverage");
     }
+    if boundary.reference_outputs.is_empty() {
+        return Ok(());
+    }
     let parameter = |position: u32| {
         boundary
             .structural_parameters
@@ -318,9 +324,12 @@ pub fn validate_declared_boundary_reference_outputs(
             .filter(|parameter| parameter.position == position)
             .ok_or("boundary reference contract names an absent parameter")
     };
+    let check_duplicate_destinations = boundary.reference_outputs.len() > 1;
     let mut destinations = std::collections::BTreeSet::new();
     for output in &boundary.reference_outputs {
-        if !destinations.insert((output.destination, output.path.clone())) {
+        if check_duplicate_destinations
+            && !destinations.insert((output.destination, output.path.as_slice()))
+        {
             return Err("boundary reference contract repeats an output destination");
         }
         let destination = match output.destination {
@@ -339,9 +348,10 @@ pub fn validate_declared_boundary_reference_outputs(
         if output.dependencies.is_empty() {
             return Err("boundary reference output has no lifetime anchor");
         }
+        let check_duplicate_dependencies = output.dependencies.len() > 1;
         let mut dependencies = std::collections::BTreeSet::new();
         for dependency in &output.dependencies {
-            if !dependencies.insert(dependency) {
+            if check_duplicate_dependencies && !dependencies.insert(dependency) {
                 return Err("boundary reference output repeats a lifetime anchor");
             }
             match dependency {
@@ -407,7 +417,7 @@ pub fn boundary_result_slots(
     kind: DescriptorSlotKind,
     result: &terminal_psi::StructuralOperationResult,
 ) -> Result<Vec<DescriptorResultSlot>, &'static str> {
-    let groups = boundary_result_lifetimes(types, boundary)?;
+    let (groups, leaves) = boundary_result_lifetimes_and_leaves(types, boundary)?;
     let BoundaryMachineResult::Structural(declared) = &boundary.result else {
         return Err("boundary descriptor result has no structural declaration");
     };
@@ -419,10 +429,17 @@ pub fn boundary_result_slots(
     let mut inventory = kind
         .owned_slots(types, result.place, result.structural_type)
         .ok_or("boundary result has no complete descriptor inventory")?;
-    inventory.sort_unstable();
+    if inventory.len() > 1 {
+        inventory.sort_unstable();
+    }
     let mut slots = Vec::with_capacity(inventory.len());
-    let count = groups.iter().map(|group| group.results.len()).sum();
-    let leaves = declared_result_leaves(types, declared, groups, count)?;
+    let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::AccessView
+                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+        )
+    });
     for group in groups {
         let dependencies =
             provider_lifetime_debts(types, &boundary.structural_parameters, &group.inputs)?;
@@ -444,13 +461,6 @@ pub fn boundary_result_slots(
             if inventory.binary_search(&descriptor).is_err() {
                 continue;
             }
-            let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
-                matches!(
-                    decl.execution,
-                    terminal_psi::CheckedBoundaryExecution::AccessView
-                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                )
-            });
             slots.push(DescriptorResultSlot {
                 path: descriptor.path,
                 origins: vec![DescriptorStoredOrigin::Provider(DescriptorProviderOrigin {
@@ -464,7 +474,9 @@ pub fn boundary_result_slots(
             });
         }
     }
-    slots.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    if slots.len() > 1 {
+        slots.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
     Ok(slots)
 }
 
@@ -504,6 +516,19 @@ pub fn boundary_result_lifetimes<'boundary>(
     types: &[StructuralTypeDeclaration],
     boundary: &'boundary BoundaryMachineDeclaration,
 ) -> Result<&'boundary [DeclaredResultLifetime], &'static str> {
+    boundary_result_lifetimes_and_leaves(types, boundary).map(|(groups, _)| groups)
+}
+
+fn boundary_result_lifetimes_and_leaves<'boundary>(
+    types: &[StructuralTypeDeclaration],
+    boundary: &'boundary BoundaryMachineDeclaration,
+) -> Result<
+    (
+        &'boundary [DeclaredResultLifetime],
+        Vec<Vec<StructuralPathSegment>>,
+    ),
+    &'static str,
+> {
     // The spatial completion protocol does not carry independent keepalive
     // debts. Neither contract may silently replace the other in its replay.
     if !boundary.result_reference_regions.is_empty() {
@@ -518,19 +543,19 @@ pub fn boundary_result_lifetimes<'boundary>(
             {
                 Err("boundary result has an unresolved declared lifetime frontier")
             } else {
-                Ok(&[])
+                Ok((&[], Vec::new()))
             };
         }
     };
     let count = super::validate_result_lifetime_groups(groups)?;
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return if groups.is_empty() {
-            Ok(groups)
+            Ok((groups, Vec::new()))
         } else {
             Err("nonstructural boundary result advertises borrowed lifetime leaves")
         };
     };
-    declared_result_leaves(types, result, groups, count)?;
+    let leaves = declared_result_leaves(types, result, groups, count)?;
     for input in groups.iter().flat_map(|group| &group.inputs) {
         let (position, access) = match input {
             BoundaryLifetimeDependency::Referent {
@@ -568,7 +593,7 @@ pub fn boundary_result_lifetimes<'boundary>(
             }
         }
     }
-    Ok(groups)
+    Ok((groups, leaves))
 }
 
 /// Component modules number identities independently. Compare the declared
@@ -637,6 +662,9 @@ pub fn boundary_result_lifetimes_match(
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<Vec<Group<'a>>, &'static str> {
         let declared = boundary_result_lifetimes(&module.types.structural_types, boundary)?;
+        if declared.is_empty() {
+            return Ok(Vec::new());
+        }
         let types = std::cell::OnceCell::new();
         let mut groups = Vec::with_capacity(declared.len());
         for group in declared {
@@ -672,11 +700,17 @@ pub fn boundary_result_lifetimes_match(
                 };
                 results.push(path(module, &types, root.structural_type, result)?);
             }
-            inputs.sort_unstable();
-            results.sort_unstable();
+            if inputs.len() > 1 {
+                inputs.sort_unstable();
+            }
+            if results.len() > 1 {
+                results.sort_unstable();
+            }
             groups.push((inputs, results));
         }
-        groups.sort_unstable();
+        if groups.len() > 1 {
+            groups.sort_unstable();
+        }
         Ok(groups)
     }
     Ok(groups(left, left_boundary)? == groups(right, right_boundary)?)
