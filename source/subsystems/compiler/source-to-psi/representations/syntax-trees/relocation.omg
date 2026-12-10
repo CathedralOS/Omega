@@ -1,0 +1,72 @@
+// Standalone unit-page coordinate relocation (`PageRelocation`).
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/relocation.rs` 1:1.
+
+public data PageHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data PageHandleSpan [copy] {
+    start: PageHandle;
+    count: u32;
+}
+
+public data SyntaxSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data SyntaxSourceSpan [copy] {
+    source_id: u64;
+    span: SyntaxSpan;
+}
+
+public data PageRelocation [copy] {
+    from_generation: u32;
+    generation: u32;
+    from_source: u64;
+    source: u64;
+}
+
+public machine relocate_handle(
+    h: PageHandle,
+    reloc: PageRelocation
+) -> PageHandle {
+    match h.generation == reloc.from_generation {
+        true -> PageHandle { arena_index: h.arena_index, generation: reloc.generation },
+        _ -> h
+    }
+}
+
+public machine relocate_handle_span(
+    span: PageHandleSpan,
+    reloc: PageRelocation
+) -> PageHandleSpan {
+    match span.count == 0u32 {
+        true -> PageHandleSpan {
+                start: PageHandle { arena_index: 0u32, generation: 0u32 },
+                count: 0u32
+            },
+        _ -> PageHandleSpan { start: relocate_handle(span.start, reloc), count: span.count }
+    }
+}
+
+public machine relocate_source_id(
+    source_id: u64,
+    reloc: PageRelocation
+) -> u64 {
+    match source_id == reloc.from_source {
+        true -> reloc.source,
+        _ -> source_id
+    }
+}
+
+public machine relocate_source_span(
+    s: SyntaxSourceSpan,
+    reloc: PageRelocation
+) -> SyntaxSourceSpan {
+    SyntaxSourceSpan {
+        source_id: relocate_source_id(s.source_id, reloc),
+        span: s.span
+    }
+}

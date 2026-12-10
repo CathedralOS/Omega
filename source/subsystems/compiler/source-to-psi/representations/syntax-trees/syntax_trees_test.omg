@@ -1,0 +1,129 @@
+// Unit & parity tests for `relocation.omg` and `identifiers.omg`.
+
+use identifiers.omg as id;
+use relocation.omg as rel;
+
+public data SyntaxTreesTestBufs {
+    arena: |id|::IdentifierTextArena;
+    joined: |id|::JoinedBytes;
+}
+
+public trait SyntaxTreesTests {
+    machine run(
+        bufs: @mutable SyntaxTreesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) crashes? Trap terminates?;
+
+public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SyntaxTreesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_relocation_and_identifier_paths(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+    terminates?
+{
+    // PageRelocation handle, span, and source-id relocation
+    let reloc: |rel|::PageRelocation = |rel|::PageRelocation {
+        from_generation: 7u32,
+        generation: 42u32,
+        from_source: 1u64,
+        source: 9u64
+    };
+    let h_match: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 7u32 }, reloc);
+    let h_other: |rel|::PageHandle = |rel|::relocate_handle(|rel|::PageHandle { arena_index: 5u32, generation: 8u32 }, reloc);
+    require_true(h_match.arena_index == 5u32 && h_match.generation == 42u32);
+    require_true(h_other.arena_index == 5u32 && h_other.generation == 8u32);
+
+    let sp: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
+        |rel|::PageHandleSpan {
+            start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
+            count: 3u32
+        },
+        reloc
+    );
+    require_true(sp.start.generation == 42u32 && sp.count == 3u32);
+    let sp_empty: |rel|::PageHandleSpan = |rel|::relocate_handle_span(
+        |rel|::PageHandleSpan {
+            start: |rel|::PageHandle { arena_index: 2u32, generation: 7u32 },
+            count: 0u32
+        },
+        reloc
+    );
+    require_true(sp_empty.count == 0u32 && sp_empty.start.generation == 0u32);
+
+    // Identifiers: source-backed single-segment from_path preserves SourceBacked with zero owned bytes
+    |id|::ident_text_arena_init(@mutable bufs.arena);
+    let src: [u8; 11] = [
+        102u8,
+        111u8,
+        111u8,
+        58u8,
+        58u8,
+        98u8,
+        97u8,
+        114u8,
+        58u8,
+        58u8,
+        122u8
+    ]; // "foo::bar::z"
+    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, @src[..]));
+
+    let m0: |id|::Identifier = |id|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 1u64, span: |rel|::SyntaxSpan { start: 0u64, end: 3u64 } });
+    let m1: |id|::Identifier = |id|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 1u64, span: |rel|::SyntaxSpan { start: 5u64, end: 8u64 } });
+    let m2: |id|::Identifier = |id|::ident_source_backed(
+        1u32,
+        |rel|::SyntaxSourceSpan {
+            source_id: 1u64,
+            span: |rel|::SyntaxSpan { start: 10u64, end: 11u64 }
+        }
+    );
+
+    let single: [|id|::Identifier; 1] = [m0];
+    let p_single: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @single[..], @mutable bufs.joined);
+    require_true(p_single.kind == |id|::IDENT_KIND_SOURCE_BACKED);
+    require_true(bufs.arena.owned_len == 0u64);
+    require_true(|id|::ident_is_source_backed(p_single));
+
+    // Multi-segment from_path joins with "::" and retains outer span [0..11]
+    let triple: [|id|::Identifier; 3] = [m0, m1, m2];
+    let p_triple: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @triple[..], @mutable bufs.joined);
+    require_true(p_triple.kind == |id|::IDENT_KIND_OWNED);
+    require_true(p_triple.owned_len == 11u64);
+    require_true(p_triple.source_span.span.start == 0u64 && p_triple.source_span.span.end == 11u64);
+    require_true(bufs.arena.owned_bytes[0] == 102u8 && bufs.arena.owned_bytes[3] == 58u8 && bufs.arena.owned_bytes[10] == 122u8);
+
+    // trailing_span and relocation
+    let tail: |rel|::SyntaxSourceSpan = |id|::ident_trailing_span(p_triple, 1u64);
+    require_true(tail.span.start == 10u64 && tail.span.end == 11u64);
+    let moved: |id|::Identifier = |id|::ident_relocate(p_triple, reloc);
+    require_true(moved.source_span.source_id == 9u64);
+}

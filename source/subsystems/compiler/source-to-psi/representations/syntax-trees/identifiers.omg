@@ -1,0 +1,320 @@
+// Source-backed and owned syntax identifiers and path joining (`Identifier`, `JoinedSyntaxPath`).
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/text/identifiers.rs` 1:1
+// with single-segment zero-copy `from_path` preservation.
+
+use relocation.omg as rel;
+
+public const IDENT_KIND_MISSING: u8 = 0u8;
+public const IDENT_KIND_OWNED: u8 = 1u8;
+public const IDENT_KIND_SOURCE_BACKED: u8 = 2u8;
+
+public const IDENT_TEXT_CAP: u64 = 1024u64;
+
+public data Identifier [copy] {
+    kind: u8;
+    source_gen: u32;
+    owned_start: u64;
+    owned_len: u64;
+    source_span: |rel|::SyntaxSourceSpan;
+}
+
+public data IdentifierTextArena {
+    source_len: u64;
+    source_bytes: [u8; 1024];
+    owned_len: u64;
+    owned_bytes: [u8; 1024];
+}
+
+public data JoinedBytes {
+    len: u64;
+    bytes: [u8; 1024];
+}
+
+public machine ident_text_arena_init(
+    a: @mutable IdentifierTextArena
+) {
+    a.source_len = 0u64;
+    a.owned_len = 0u64;
+}
+
+machine copy_u8_1024(
+    dst: @mutable [u8; 1024],
+    base: u64,
+    src: @[u8],
+    i: u64
+)
+    requires i <= src.length && base <= 1024u64 && src.length <= 1024u64 - base
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[base + i] = src[i];
+            copy_u8_1024(dst, base, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_u8_slice_1024(
+    dst: @mutable [u8; 1024],
+    dst_base: u64,
+    src: @[u8; 1024],
+    src_base: u64,
+    len: u64,
+    i: u64
+)
+    requires i <= len && dst_base <= 1024u64 && len <= 1024u64 - dst_base && src_base <= 1024u64 && len <= 1024u64 - src_base
+    terminates?
+{
+    transition i < len {
+        true -> {
+            dst[dst_base + i] = src[src_base + i];
+            copy_u8_slice_1024(dst, dst_base, src, src_base, len, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine ident_arena_set_source(
+    a: @mutable IdentifierTextArena,
+    text: @[u8]
+) -> bool
+    terminates?
+{
+    match text.length <= IDENT_TEXT_CAP {
+        true -> {
+            copy_u8_1024(@mutable a.source_bytes, 0u64, text, 0u64);
+            a.source_len = text.length;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine ident_missing(
+) -> Identifier {
+    Identifier {
+        kind: IDENT_KIND_MISSING,
+        source_gen: 0u32,
+        owned_start: 0u64,
+        owned_len: 0u64,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 0u64 }
+        }
+    }
+}
+
+public machine ident_source_backed(
+    source_gen: u32,
+    source_span: |rel|::SyntaxSourceSpan
+) -> Identifier {
+    Identifier {
+        kind: IDENT_KIND_SOURCE_BACKED,
+        source_gen: source_gen,
+        owned_start: 0u64,
+        owned_len: 0u64,
+        source_span: source_span
+    }
+}
+
+public machine ident_new_owned(
+    a: @mutable IdentifierTextArena,
+    text: @[u8],
+    source_span: |rel|::SyntaxSourceSpan
+) -> Identifier
+    terminates?
+{
+    let base: u64 = a.owned_len;
+    match base <= IDENT_TEXT_CAP && text.length <= IDENT_TEXT_CAP - base {
+        true -> {
+            copy_u8_1024(@mutable a.owned_bytes, base, text, 0u64);
+            a.owned_len = base + text.length;
+            Identifier {
+                kind: IDENT_KIND_OWNED,
+                source_gen: 0u32,
+                owned_start: base,
+                owned_len: text.length,
+                source_span: source_span
+            }
+        },
+        _ -> ident_missing()
+    }
+}
+
+public machine ident_is_source_backed(
+    id: Identifier
+) -> bool {
+    id.source_span.span.start != id.source_span.span.end
+}
+
+public machine ident_trailing_span(
+    id: Identifier,
+    length: u64
+) -> |rel|::SyntaxSourceSpan {
+    let sp: |rel|::SyntaxSourceSpan = id.source_span;
+    match sp.span.end >= length {
+        true -> |rel|::SyntaxSourceSpan {
+                source_id: sp.source_id,
+                span: |rel|::SyntaxSpan { start: sp.span.end - length, end: sp.span.end }
+            },
+        _ -> sp
+    }
+}
+
+public machine ident_relocate(
+    id: Identifier,
+    reloc: |rel|::PageRelocation
+) -> Identifier {
+    Identifier {
+        kind: id.kind,
+        source_gen: id.source_gen,
+        owned_start: id.owned_start,
+        owned_len: id.owned_len,
+        source_span: |rel|::relocate_source_span(id.source_span, reloc)
+    }
+}
+
+machine append_ident_bytes(
+    a: @IdentifierTextArena,
+    id: Identifier,
+    out: @mutable JoinedBytes
+)
+    terminates?
+{
+    let cur: u64 = out.len;
+    match id.kind == IDENT_KIND_OWNED {
+        true -> {
+            let start: u64 = id.owned_start;
+            let len: u64 = id.owned_len;
+            match cur <= IDENT_TEXT_CAP && len <= IDENT_TEXT_CAP - cur && start <= IDENT_TEXT_CAP && len <= IDENT_TEXT_CAP - start {
+                true -> {
+                    copy_u8_slice_1024(@mutable out.bytes, cur, @a.owned_bytes, start, len, 0u64);
+                    out.len = cur + len;
+                },
+                _ -> {
+                }
+            }
+        },
+        _ ->
+            match id.kind == IDENT_KIND_SOURCE_BACKED {
+                true -> {
+                    let start: u64 = id.source_span.span.start;
+                    let end: u64 = id.source_span.span.end;
+                    match end >= start {
+                        true -> {
+                            let len: u64 = end - start;
+                            match cur <= IDENT_TEXT_CAP && len <= IDENT_TEXT_CAP - cur && start <= IDENT_TEXT_CAP && len <= IDENT_TEXT_CAP - start {
+                                true -> {
+                                    copy_u8_slice_1024(@mutable out.bytes, cur, @a.source_bytes, start, len, 0u64);
+                                    out.len = cur + len;
+                                },
+                                _ -> {
+                                }
+                            }
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+    }
+}
+
+public machine ident_join_path_with(
+    a: @IdentifierTextArena,
+    members: @[Identifier],
+    sep: @[u8],
+    out: @mutable JoinedBytes
+)
+    terminates?
+{
+    out.len = 0u64;
+    match members.length == 0u64 {
+        true -> {
+        },
+        _ ->
+            match members.length == 1u64 {
+                true -> append_ident_bytes(a, members[0], out),
+                _ -> emit_members(a, members, sep, 0u64, out)
+            }
+    };
+
+    machine emit_members(
+        a: @IdentifierTextArena,
+        members: @[Identifier],
+        sep: @[u8],
+        i: u64,
+        out: @mutable JoinedBytes
+    )
+        requires i <= members.length
+        terminates?
+    {
+        transition i < members.length {
+            true -> {
+                match i > 0u64 {
+                    true -> {
+                        let cur: u64 = out.len;
+                        match cur <= IDENT_TEXT_CAP && sep.length <= IDENT_TEXT_CAP - cur {
+                            true -> {
+                                copy_u8_1024(@mutable out.bytes, cur, sep, 0u64);
+                                out.len = cur + sep.length;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                append_ident_bytes(a, members[i], out);
+                emit_members(a, members, sep, i + 1u64, out)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine ident_from_path(
+    a: @mutable IdentifierTextArena,
+    members: @[Identifier],
+    scratch: @mutable JoinedBytes
+) -> Identifier
+    requires members.length >= 1u64
+    terminates?
+{
+    match members.length == 1u64 {
+        true -> members[0],
+        _ -> {
+            let sep: [u8; 2] = [58u8, 58u8];
+            ident_join_path_with(a, members, @sep[..], scratch);
+            let first: |rel|::SyntaxSourceSpan = members[0].source_span;
+            let last: |rel|::SyntaxSourceSpan = members[members.length - 1u64].source_span;
+            let combined: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: first.source_id,
+                span: |rel|::SyntaxSpan { start: first.span.start, end: last.span.end }
+            };
+            let jlen: u64 = scratch.len;
+            let base: u64 = a.owned_len;
+            match jlen <= IDENT_TEXT_CAP && base <= IDENT_TEXT_CAP && jlen <= IDENT_TEXT_CAP - base {
+                true -> {
+                    copy_u8_slice_1024(@mutable a.owned_bytes, base, @scratch.bytes, 0u64, jlen, 0u64);
+                    a.owned_len = base + jlen;
+                    Identifier {
+                        kind: IDENT_KIND_OWNED,
+                        source_gen: 0u32,
+                        owned_start: base,
+                        owned_len: jlen,
+                        source_span: combined
+                    }
+                },
+                _ -> ident_missing()
+            }
+        }
+    }
+}
