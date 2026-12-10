@@ -1,0 +1,355 @@
+use loan_choices.omg as lc;
+
+public trait LoanChoicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_returned_family_validation()
+    satisfies LoanChoicesTests::run
+    crashes? Trap
+{
+    // Complete 3-alternative family (out of order ordinals 2, 0, 1) -> valid.
+    let valid_family: [|lc|::ReturnedCandidate; 3] = [
+        |lc|::ReturnedCandidate {
+            loan_id: 10u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 3u32,
+                source: 2u32
+            }
+        },
+        |lc|::ReturnedCandidate {
+            loan_id: 11u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 3u32,
+                source: 0u32
+            }
+        },
+        |lc|::ReturnedCandidate {
+            loan_id: 12u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 3u32,
+                source: 1u32
+            }
+        }
+    ];
+    require_true(|lc|::returned_family_valid(@valid_family[..]));
+
+    // Duplicate ordinal -> rejected.
+    let dup_ordinal: [|lc|::ReturnedCandidate; 2] = [
+        |lc|::ReturnedCandidate {
+            loan_id: 10u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 2u32,
+                source: 0u32
+            }
+        },
+        |lc|::ReturnedCandidate {
+            loan_id: 11u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 2u32,
+                source: 0u32
+            }
+        }
+    ];
+    require_true(!|lc|::returned_family_valid(@dup_ordinal[..]));
+
+    // Mismatched leaf -> rejected.
+    let wrong_leaf: [|lc|::ReturnedCandidate; 2] = [
+        |lc|::ReturnedCandidate {
+            loan_id: 10u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 5u32,
+                leaf_loc: 1u32,
+                alternatives: 2u32,
+                source: 0u32
+            }
+        },
+        |lc|::ReturnedCandidate {
+            loan_id: 11u32,
+            origin: |lc|::ReturnedOrigin {
+                leaf_pos: 6u32,
+                leaf_loc: 1u32,
+                alternatives: 2u32,
+                source: 1u32
+            }
+        }
+    ];
+    require_true(!|lc|::returned_family_valid(@wrong_leaf[..]));
+
+    // Incomplete family (1 of 2 alternatives) -> rejected.
+    let incomplete: [|lc|::ReturnedCandidate; 1] = [|lc|::ReturnedCandidate { loan_id: 10u32, origin: |lc|::ReturnedOrigin { leaf_pos: 5u32, leaf_loc: 1u32, alternatives: 2u32, source: 0u32 } }];
+    require_true(!|lc|::returned_family_valid(@incomplete[..]));
+}
+
+public machine test_joined_loan_authority_and_cycle_grounding()
+    satisfies LoanChoicesTests::run
+    crashes? Trap
+{
+    // Case 1: Diamond join of Loan(1) from pos 1 and Incoming(2) from pos 2 into pos 3.
+    let diamond_facts: [|lc|::LifetimeFact; 4] = [
+        |lc|::LifetimeFact {
+            pos: 1u32,
+            loc: 10u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: true
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 20u32,
+            source_id: 2u32,
+            is_incoming: true,
+            is_live: true,
+            is_authorized: true
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 30u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 30u32,
+            source_id: 2u32,
+            is_incoming: true,
+            is_live: true,
+            is_authorized: false
+        }
+    ];
+    let diamond_edges: [|lc|::TransportEdge; 2] = [
+        |lc|::TransportEdge {
+            from_pos: 1u32,
+            to_pos: 3u32,
+            edge_id: 100u32,
+            src_loc: 10u32,
+            dst_loc: 30u32
+        },
+        |lc|::TransportEdge {
+            from_pos: 2u32,
+            to_pos: 3u32,
+            edge_id: 101u32,
+            src_loc: 20u32,
+            dst_loc: 30u32
+        }
+    ];
+    let diamond_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(3u32, 30u32, @diamond_facts[..], @diamond_edges[..]);
+    require_true(diamond_res.valid);
+    require_true(diamond_res.node_count == 3u64);
+    require_true(diamond_res.arrival_edge_count == 2u64);
+    require_true(diamond_res.includes_incoming);
+
+    // Case 2: Grounded loop cycle (entry pos 1 -> header pos 2 -> body pos 3 -> header pos 2).
+    let grounded_facts: [|lc|::LifetimeFact; 5] = [
+        |lc|::LifetimeFact {
+            pos: 1u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: true
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 1u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 1u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        }
+    ];
+    let grounded_edges: [|lc|::TransportEdge; 3] = [
+        |lc|::TransportEdge {
+            from_pos: 1u32,
+            to_pos: 2u32,
+            edge_id: 1u32,
+            src_loc: 1u32,
+            dst_loc: 1u32
+        },
+        |lc|::TransportEdge {
+            from_pos: 2u32,
+            to_pos: 3u32,
+            edge_id: 2u32,
+            src_loc: 1u32,
+            dst_loc: 1u32
+        },
+        |lc|::TransportEdge {
+            from_pos: 3u32,
+            to_pos: 2u32,
+            edge_id: 3u32,
+            src_loc: 1u32,
+            dst_loc: 1u32
+        }
+    ];
+    let grounded_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 1u32, @grounded_facts[..], @grounded_edges[..]);
+    require_true(grounded_res.valid);
+    require_true(grounded_res.node_count == 3u64);
+    require_true(!grounded_res.includes_incoming);
+
+    // Case 3: Ungrounded self-supporting cycle (pos 2 <-> pos 3, no base case) -> refused.
+    let ungrounded_facts: [|lc|::LifetimeFact; 4] = [
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 1u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 3u32,
+            loc: 1u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        }
+    ];
+    let ungrounded_edges: [|lc|::TransportEdge; 2] = [
+        |lc|::TransportEdge {
+            from_pos: 2u32,
+            to_pos: 3u32,
+            edge_id: 2u32,
+            src_loc: 1u32,
+            dst_loc: 1u32
+        },
+        |lc|::TransportEdge {
+            from_pos: 3u32,
+            to_pos: 2u32,
+            edge_id: 3u32,
+            src_loc: 1u32,
+            dst_loc: 1u32
+        }
+    ];
+    let ungrounded_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 1u32, @ungrounded_facts[..], @ungrounded_edges[..]);
+    require_true(!ungrounded_res.valid);
+
+    // Case 4: Ambiguous predecessor edge (two distinct surviving src_locs map to dst_loc) -> refused.
+    let ambig_facts: [|lc|::LifetimeFact; 4] = [
+        |lc|::LifetimeFact {
+            pos: 1u32,
+            loc: 10u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: true
+        },
+        |lc|::LifetimeFact {
+            pos: 1u32,
+            loc: 11u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: true
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 20u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        },
+        |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 20u32,
+            source_id: 2u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: false
+        }
+    ];
+    let ambig_edges: [|lc|::TransportEdge; 2] = [
+        |lc|::TransportEdge {
+            from_pos: 1u32,
+            to_pos: 2u32,
+            edge_id: 9u32,
+            src_loc: 10u32,
+            dst_loc: 20u32
+        },
+        |lc|::TransportEdge {
+            from_pos: 1u32,
+            to_pos: 2u32,
+            edge_id: 9u32,
+            src_loc: 11u32,
+            dst_loc: 20u32
+        }
+    ];
+    let ambig_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 20u32, @ambig_facts[..], @ambig_edges[..]);
+    require_true(!ambig_res.valid);
+}

@@ -6,7 +6,7 @@ use super::{
     DescriptorPosition,
 };
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 
@@ -31,15 +31,24 @@ impl DescriptorLoanChoice {
         if parents.len() != family.alternatives {
             return None;
         }
-        let mut ordinals = BTreeSet::new();
+        let mut seen = vec![false; family.alternatives];
+        let mut overflow = Vec::new();
         let mut loans = Vec::with_capacity(parents.len());
         for &(id, life) in parents {
             let origin = life.returned_origin.as_ref()?;
-            if origin.leaf != family.leaf
-                || origin.alternatives != family.alternatives
-                || !ordinals.insert(origin.source)
-            {
+            if origin.leaf != family.leaf || origin.alternatives != family.alternatives {
                 return None;
+            }
+            if let Some(slot) = seen.get_mut(origin.source) {
+                if *slot {
+                    return None;
+                }
+                *slot = true;
+            } else {
+                if overflow.contains(&origin.source) {
+                    return None;
+                }
+                overflow.push(origin.source);
             }
             loans.push(id);
         }
@@ -127,8 +136,11 @@ pub(crate) fn joined_loan_authority(
             .map(|(id, life)| (LoanChoice::Loan(*id), *life))
             .chain(incoming.map(|(input, life)| (LoanChoice::Incoming(input.clone()), life)))
     };
-    let mut predecessors =
-        BTreeMap::<DescriptorPosition, Vec<(DescriptorPosition, &DescriptorFlowEdge)>>::new();
+    let mut predecessors = HashMap::<
+        DescriptorPosition,
+        Vec<(DescriptorPosition, &DescriptorFlowEdge)>,
+        arena::BuildIndexHasher,
+    >::with_capacity_and_hasher(steps.len(), arena::BuildIndexHasher);
     for (position, step) in steps {
         for edge in &step.successors {
             predecessors
@@ -140,6 +152,7 @@ pub(crate) fn joined_loan_authority(
 
     let mut pending = vec![location.clone()];
     let mut nodes = BTreeMap::new();
+    let mut names = Vec::new();
     while let Some(requested) = pending.pop() {
         if nodes.contains_key(&requested) {
             continue;
@@ -166,20 +179,29 @@ pub(crate) fn joined_loan_authority(
 
         let mut arrivals = Vec::new();
         for &(from, edge) in predecessors.get(at)? {
-            let names = sources()
-                .filter_map(|(_, lifetime)| lifetime.surviving.get(&from))
-                .flatten()
-                .collect::<BTreeSet<_>>();
-            let mut matching = names.into_iter().filter(|source| {
-                let before = BTreeSet::from([(*source).clone()]);
-                let after = steps[&from].transport_authority(&before, false);
-                edge.transport_locations(&after, false, false)
-                    .contains(descriptor)
-            });
-            let source = matching.next()?.clone();
-            if matching.next().is_some() {
-                return None;
+            names.clear();
+            for (_, lifetime) in sources() {
+                if let Some(surviving) = lifetime.surviving.get(&from) {
+                    names.extend(surviving.iter());
+                }
             }
+            names.sort_unstable();
+            names.dedup();
+            let mut matched: Option<&DescriptorLocation> = None;
+            for &source in &names {
+                let before = BTreeSet::from([source.clone()]);
+                let after = steps[&from].transport_authority(&before, false);
+                if edge
+                    .transport_locations(&after, false, false)
+                    .contains(descriptor)
+                {
+                    if matched.is_some() {
+                        return None;
+                    }
+                    matched = Some(source);
+                }
+            }
+            let source = matched?.clone();
             arrivals.push(LoanChoiceArrival {
                 edge: edge.edge,
                 source: (from, source),
@@ -193,32 +215,58 @@ pub(crate) fn joined_loan_authority(
     }
     // Every arrival node must be inductively grounded by a base-case `Loan` or
     // `Incoming` node; a self-supporting cycle without one proves no ownership.
-    let mut grounded: BTreeSet<LoanChoiceLocation> = nodes
-        .iter()
-        .filter(|(_, choice)| matches!(choice, LoanChoice::Loan(_) | LoanChoice::Incoming(_)))
-        .map(|(loc, _)| loc.clone())
-        .collect();
-    loop {
-        let mut progressed = false;
-        for (loc, choice) in &nodes {
-            if grounded.contains(loc) {
-                continue;
+    let node_count = nodes.len();
+    let keys: Vec<&LoanChoiceLocation> = nodes.keys().collect();
+    let mut rev_counts = vec![0usize; node_count];
+    let mut edges_buf = Vec::new();
+    let mut grounded = vec![false; node_count];
+    let mut worklist = Vec::with_capacity(node_count);
+    for (idx, (_, choice)) in nodes.iter().enumerate() {
+        match choice {
+            LoanChoice::Loan(_) | LoanChoice::Incoming(_) => {
+                grounded[idx] = true;
+                worklist.push(idx);
             }
-            if let LoanChoice::Arrivals(arrivals) = choice
-                && arrivals
-                    .iter()
-                    .any(|arrival| grounded.contains(&arrival.source))
-            {
-                grounded.insert(loc.clone());
-                progressed = true;
+            LoanChoice::Arrivals(arrivals) => {
+                for arrival in arrivals {
+                    if let Ok(source_idx) = keys.binary_search(&&arrival.source) {
+                        rev_counts[source_idx] += 1;
+                        edges_buf.push((source_idx, idx));
+                    }
+                }
             }
-        }
-        if !progressed {
-            break;
+            LoanChoice::CallResult { .. } | LoanChoice::Elements(_) => {}
         }
     }
-    if grounded.len() != nodes.len() {
-        return None;
+    let mut grounded_count = worklist.len();
+    if grounded_count < node_count {
+        let mut rev_offsets = Vec::with_capacity(node_count + 1);
+        let mut total = 0usize;
+        for &count in &rev_counts {
+            rev_offsets.push(total);
+            total += count;
+        }
+        rev_offsets.push(total);
+        let mut rev_dependents = vec![0usize; total];
+        let mut write_pos = rev_offsets[..node_count].to_vec();
+        for (source_idx, dependent_idx) in edges_buf {
+            rev_dependents[write_pos[source_idx]] = dependent_idx;
+            write_pos[source_idx] += 1;
+        }
+        while let Some(source_idx) = worklist.pop() {
+            let start = rev_offsets[source_idx];
+            let end = rev_offsets[source_idx + 1];
+            for &dependent_idx in &rev_dependents[start..end] {
+                if !grounded[dependent_idx] {
+                    grounded[dependent_idx] = true;
+                    grounded_count += 1;
+                    worklist.push(dependent_idx);
+                }
+            }
+        }
+        if grounded_count != node_count {
+            return None;
+        }
     }
     Some(DescriptorLoanChoice {
         root: location,
