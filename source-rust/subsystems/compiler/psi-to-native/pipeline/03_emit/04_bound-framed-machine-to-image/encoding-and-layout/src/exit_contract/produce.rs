@@ -88,54 +88,50 @@ pub(crate) fn check_exits(
 
     let encoded = &encoding.decoded;
     let layout_rows = unique_layout_rows(layout)?;
-    let machine_functions = program
-        .exit_requirements
-        .functions
-        .iter()
-        .map(|function| (function.machine, function))
-        .collect::<BTreeMap<_, _>>();
-    let layout_functions = layout
-        .functions()
-        .iter()
-        .map(|function| (function.machine, function))
-        .collect::<BTreeMap<_, _>>();
+    let machine_functions = sorted_dedup_index(
+        program
+            .exit_requirements
+            .functions
+            .iter()
+            .map(|function| (function.machine, function)),
+    );
+    let layout_functions = sorted_dedup_index(
+        layout
+            .functions()
+            .iter()
+            .map(|function| (function.machine, function)),
+    );
     if machine_functions.len() != selected_plan.functions.len()
         || layout_functions.len() != selected_plan.functions.len()
     {
         return Err(RootMismatch);
     }
 
-    let callee_saved = convention
-        .callee_saved
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
-    let stack_units = view(physical, stack_name)?
-        .units
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
+    let callee_saved = UnitSet::from_slice(&convention.callee_saved);
+    let stack_units = UnitSet::from_slice(&view(physical, stack_name)?.units);
     let link_units = link_name
-        .map(|name| view(physical, name).map(|view| view.units.iter().copied().collect()))
+        .map(|name| view(physical, name).map(|v| UnitSet::from_slice(&v.units)))
         .transpose()?
         .unwrap_or_default();
 
     let frame_functions = frame_inputs
         .map(|(frame, _)| {
-            frame
-                .functions
-                .iter()
-                .map(|function| (function.machine, function))
-                .collect::<BTreeMap<_, _>>()
+            sorted_dedup_index(
+                frame
+                    .functions
+                    .iter()
+                    .map(|function| (function.machine, function)),
+            )
         })
         .unwrap_or_default();
     let protocol_functions = frame_inputs
         .map(|(_, protocol)| {
-            protocol
-                .functions
-                .iter()
-                .map(|function| (function.machine, function))
-                .collect::<BTreeMap<_, _>>()
+            sorted_dedup_index(
+                protocol
+                    .functions
+                    .iter()
+                    .map(|function| (function.machine, function)),
+            )
         })
         .unwrap_or_default();
     if frame_inputs.is_some()
@@ -148,33 +144,35 @@ pub(crate) fn check_exits(
     for function in selected_plan.functions.iter() {
         let function_frame = frame_inputs
             .map(|_| {
-                frame_functions
-                    .get(&function.machine)
+                lookup_sorted(&frame_functions, function.machine)
                     .copied()
                     .ok_or(FunctionRosterMismatch(function.machine))
             })
             .transpose()?;
-        if frame_inputs.is_some() && !protocol_functions.contains_key(&function.machine) {
+        if frame_inputs.is_some() && lookup_sorted(&protocol_functions, function.machine).is_none()
+        {
             return Err(FunctionRosterMismatch(function.machine));
         }
         let (allowed_callee_saved, allow_link_write) = frame_permissions(physical, function_frame)?;
-        let mut modified_callee_saved = BTreeSet::new();
-        let machine_function = machine_functions
-            .get(&function.machine)
+        let mut modified_callee_saved = UnitSet::default();
+        let machine_function = lookup_sorted(&machine_functions, function.machine)
+            .copied()
             .ok_or(FunctionRosterMismatch(function.machine))?;
-        let layout_function = layout_functions
-            .get(&function.machine)
+        let layout_function = lookup_sorted(&layout_functions, function.machine)
+            .copied()
             .ok_or(FunctionRosterMismatch(function.machine))?;
-        let machine_blocks = machine_function
-            .blocks
-            .iter()
-            .map(|block| (block.block, block))
-            .collect::<BTreeMap<_, _>>();
-        let layout_blocks = layout_function
-            .blocks
-            .iter()
-            .map(|block| (block.block, block))
-            .collect::<BTreeMap<_, _>>();
+        let machine_blocks = sorted_dedup_index(
+            machine_function
+                .blocks
+                .iter()
+                .map(|block| (block.block, block)),
+        );
+        let layout_blocks = sorted_dedup_index(
+            layout_function
+                .blocks
+                .iter()
+                .map(|block| (block.block, block)),
+        );
         if machine_blocks.len() != function.blocks.len()
             || layout_blocks.len() != function.blocks.len()
         {
@@ -201,11 +199,11 @@ pub(crate) fn check_exits(
         let mut process_exits = Vec::new();
         let mut crashes = Vec::new();
         for block in &function.blocks {
-            let machine_block = machine_blocks
-                .get(&block.id)
+            let machine_block = lookup_sorted(&machine_blocks, block.id)
+                .copied()
                 .ok_or(BlockRosterMismatch(block.id))?;
-            let _layout_block = layout_blocks
-                .get(&block.id)
+            let _layout_block = lookup_sorted(&layout_blocks, block.id)
+                .copied()
                 .ok_or(BlockRosterMismatch(block.id))?;
             if machine_block.instructions.len() != block.instructions.len() {
                 return Err(BlockRosterMismatch(block.id));
@@ -227,8 +225,7 @@ pub(crate) fn check_exits(
                 }
                 let instruction_key = (function.machine, instruction.id);
                 let encoding_row = &machine_instruction.encoding;
-                let (resolved_block, resolved_row) = layout_rows
-                    .get(&instruction_key)
+                let &(resolved_block, resolved_row) = lookup_sorted(&layout_rows, instruction_key)
                     .ok_or(MissingInstruction(instruction.id))?;
                 let relaxed_less_than_alternative = layout_custody.relax_conditional_branches
                     && (instruction.comparison_branch()
@@ -400,7 +397,7 @@ pub(crate) fn check_exits(
             machine: function.machine,
             entry_block: function.entry_block,
             body_stack_delta: 0,
-            modified_callee_saved_units: modified_callee_saved.into_iter().collect(),
+            modified_callee_saved_units: modified_callee_saved.to_sorted_vec(),
             returns,
             process_exits,
             crashes,

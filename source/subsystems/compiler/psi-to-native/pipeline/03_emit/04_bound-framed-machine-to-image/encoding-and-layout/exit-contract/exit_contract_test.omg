@@ -1,0 +1,207 @@
+use exit_contract.omg as ec;
+
+public trait ExitContractTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_x86_and_aarch64_framed_exit_contracts()
+    satisfies ExitContractTests::run
+    crashes? Trap
+    terminates?
+{
+    // x86-64 framed function: callee-saved {3, 70}, allowed {3, 70}, stack unit {4}.
+    // Inst 1: ordinary modifying unit 3 & 70.
+    // Inst 2: direct internal call (CallReturnAddressLifecycleV1 + WriteReturnAddressBelowStackPointerV1).
+    // Inst 3: x86-64 `ret` (0xc3, len 1, ends at block_end 16).
+    let cs: |ec|::UnitMask = |ec|::unit_mask_union(|ec|::unit_mask_singleton(3u16), |ec|::unit_mask_singleton(70u16));
+    let sp: |ec|::UnitMask = |ec|::unit_mask_singleton(4u16);
+    let empty: |ec|::UnitMask = |ec|::unit_mask_empty();
+    let x86_rows: [|ec|::ExitInstRow; 3] = [
+        |ec|::ExitInstRow {
+            instruction_id: 1u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 0u64,
+            byte_len: 10u64,
+            block_end: 16u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: cs
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 2u32,
+            control_kind: |ec|::CTRL_INTERNAL_CALL,
+            eff_control: |ec|::EFF_CTRL_DIRECT_CALL,
+            eff_stack: |ec|::EFF_STACK_CALL_LIFECYCLE_8,
+            eff_memory: |ec|::EFF_MEM_WRITE_BELOW_SP_8,
+            eff_trap: |ec|::EFF_TRAP_MAY_FAULT,
+            offset: 10u64,
+            byte_len: 5u64,
+            block_end: 16u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 3u32,
+            control_kind: |ec|::CTRL_RETURN,
+            eff_control: |ec|::EFF_CTRL_RET_STACK,
+            eff_stack: |ec|::EFF_STACK_POP_8,
+            eff_memory: |ec|::EFF_MEM_READ_STACK_8,
+            eff_trap: |ec|::EFF_TRAP_MAY_FAULT,
+            offset: 15u64,
+            byte_len: 1u64,
+            block_end: 16u64,
+            opcode_tag: 195u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        }
+    ];
+    let x86_res: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_X86_64, true, false, cs, cs, empty, false, sp, @x86_rows[..], 3u64);
+
+    // AArch64 framed function with saved link register (unit 30) and `ret` (0xd65f03c0, len 4).
+    let lr: |ec|::UnitMask = |ec|::unit_mask_singleton(30u16);
+    let arm_rows: [|ec|::ExitInstRow; 2] = [
+        |ec|::ExitInstRow {
+            instruction_id: 10u32,
+            control_kind: |ec|::CTRL_FOREIGN_CALL,
+            eff_control: |ec|::EFF_CTRL_DIRECT_CALL,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_PRIVATE_CALLBACK,
+            eff_trap: |ec|::EFF_TRAP_MAY_FAULT,
+            offset: 0u64,
+            byte_len: 4u64,
+            block_end: 8u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: true,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: lr
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 11u32,
+            control_kind: |ec|::CTRL_RETURN,
+            eff_control: |ec|::EFF_CTRL_RET_LINK,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_MAY_FAULT,
+            offset: 4u64,
+            byte_len: 4u64,
+            block_end: 8u64,
+            opcode_tag: 3596551104u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        }
+    ];
+    let arm_res: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, true, false, cs, empty, lr, true, sp, @arm_rows[..], 2u64);
+
+    require_ok(x86_res.status == |ec|::EXIT_OK && x86_res.return_count == 1u64 && |ec|::unit_mask_eq(x86_res.modified_callee_saved, cs) && arm_res.status == |ec|::EXIT_OK
+        && arm_res.return_count == 1u64);
+}
+
+public machine test_illegal_callee_saved_and_link_writes_rejected()
+    satisfies ExitContractTests::run
+    crashes? Trap
+    terminates?
+{
+    let cs: |ec|::UnitMask = |ec|::unit_mask_singleton(70u16);
+    let lr: |ec|::UnitMask = |ec|::unit_mask_singleton(30u16);
+    let sp: |ec|::UnitMask = |ec|::unit_mask_singleton(31u16);
+    let empty: |ec|::UnitMask = |ec|::unit_mask_empty();
+
+    let cs_write_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 5u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: cs }];
+    let r1: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, false, cs, empty, lr, false, sp, @cs_write_rows[..], 1u64);
+
+    let lr_write_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 6u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: lr }];
+    let r2: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, false, cs, empty, lr, false, sp, @lr_write_rows[..], 1u64);
+
+    // Exact-control privileged-exit bypasses preservation checks.
+    let r3: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, true, cs, empty, lr, false, sp, @cs_write_rows[..], 1u64);
+
+    require_ok(r1.status == |ec|::EXIT_ERR_CALLEE_SAVED_WRITE && r1.bad_instruction == 5u32 && r1.bad_unit == 70u16 && r2.status == |ec|::EXIT_ERR_LINK_REGISTER_WRITE
+        && r2.bad_instruction == 6u32 && r3.status == |ec|::EXIT_OK);
+}
+
+public machine test_duplicate_instruction_and_stack_write_rejected()
+    satisfies ExitContractTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: |ec|::UnitMask = |ec|::unit_mask_empty();
+    let sp: |ec|::UnitMask = |ec|::unit_mask_singleton(4u16);
+    let dup_rows: [|ec|::ExitInstRow; 2] = [
+        |ec|::ExitInstRow {
+            instruction_id: 9u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 0u64,
+            byte_len: 2u64,
+            block_end: 4u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        },
+        |ec|::ExitInstRow {
+            instruction_id: 9u32,
+            control_kind: |ec|::CTRL_ORDINARY,
+            eff_control: |ec|::EFF_CTRL_NONE,
+            eff_stack: |ec|::EFF_STACK_UNCHANGED,
+            eff_memory: |ec|::EFF_MEM_NONE,
+            eff_trap: |ec|::EFF_TRAP_NONE,
+            offset: 2u64,
+            byte_len: 2u64,
+            block_end: 4u64,
+            opcode_tag: 0u32,
+            has_branch: false,
+            has_callback_mem: false,
+            is_syscall: false,
+            has_selector_read: false,
+            writes: empty
+        }
+    ];
+    let r_dup: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_X86_64, false, false, empty, empty, empty, false, sp, @dup_rows[..], 2u64);
+
+    let sp_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 12u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 2u64, block_end: 2u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: sp }];
+    let r_sp: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_X86_64, false, false, empty, empty, empty, false, sp, @sp_rows[..], 1u64);
+
+    require_ok(r_dup.status == |ec|::EXIT_ERR_DUPLICATE_INSTRUCTION && r_dup.bad_instruction == 9u32 && r_sp.status == |ec|::EXIT_ERR_NON_RETURN_STACK_EFFECT
+        && r_sp.bad_instruction == 12u32);
+}

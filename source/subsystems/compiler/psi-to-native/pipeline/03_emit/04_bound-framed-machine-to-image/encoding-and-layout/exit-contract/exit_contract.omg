@@ -1,0 +1,718 @@
+// Whole-function exit contract construction and validation: ABI preservation writes,
+// stack/link custody, return-mechanism encoding checks (x86-64 / AArch64), call stack/memory
+// effect verification, and exact-control privileged-exit handling.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/exit_contract/{exit_contract.rs,instructions.rs,produce.rs,validate.rs}`.
+
+public const EXIT_OK: u32 = 0u32;
+public const EXIT_ERR_CALLEE_SAVED_WRITE: u32 = 1u32;
+public const EXIT_ERR_LINK_REGISTER_WRITE: u32 = 2u32;
+public const EXIT_ERR_FRAME_PRESERVATION_MISMATCH: u32 = 3u32;
+public const EXIT_ERR_NON_RETURN_STACK_EFFECT: u32 = 4u32;
+public const EXIT_ERR_NON_RETURN_CONTROL_EFFECT: u32 = 5u32;
+public const EXIT_ERR_RETURN_ENCODING_MISMATCH: u32 = 6u32;
+public const EXIT_ERR_RETURN_PLACEMENT_MISMATCH: u32 = 7u32;
+public const EXIT_ERR_RETURN_EFFECTS_MISMATCH: u32 = 8u32;
+public const EXIT_ERR_DUPLICATE_INSTRUCTION: u32 = 9u32;
+public const EXIT_ERR_ROSTER_MISMATCH: u32 = 10u32;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM: u8 = 2u8;
+
+public const CTRL_ORDINARY: u8 = 0u8;
+public const CTRL_RETURN: u8 = 1u8;
+public const CTRL_TRAP: u8 = 2u8;
+public const CTRL_PROCESS_EXIT: u8 = 3u8;
+public const CTRL_INTERNAL_CALL: u8 = 4u8;
+public const CTRL_FOREIGN_CALL: u8 = 5u8;
+public const CTRL_PRIVILEGED_STOP: u8 = 6u8;
+
+public const EFF_CTRL_NONE: u8 = 0u8;
+public const EFF_CTRL_DIRECT_CALL: u8 = 1u8;
+public const EFF_CTRL_DIRECT_TAIL_CALL: u8 = 2u8;
+public const EFF_CTRL_INDIRECT_EXTERNAL: u8 = 3u8;
+public const EFF_CTRL_INDIRECT_TABLE: u8 = 4u8;
+public const EFF_CTRL_SUPERVISOR_CALL: u8 = 5u8;
+public const EFF_CTRL_RET_STACK: u8 = 6u8;
+public const EFF_CTRL_RET_LINK: u8 = 7u8;
+public const EFF_CTRL_HOSTED_EXIT: u8 = 8u8;
+public const EFF_CTRL_PRIV_STOP: u8 = 9u8;
+
+public const EFF_STACK_UNCHANGED: u8 = 0u8;
+public const EFF_STACK_CALL_LIFECYCLE_8: u8 = 1u8;
+public const EFF_STACK_POP_8: u8 = 2u8;
+
+public const EFF_MEM_NONE: u8 = 0u8;
+public const EFF_MEM_READ_STACK_8: u8 = 1u8;
+public const EFF_MEM_WRITE_BELOW_SP_8: u8 = 2u8;
+public const EFF_MEM_READ_TABLE_FIELD: u8 = 3u8;
+public const EFF_MEM_READ_PTR_8: u8 = 4u8;
+public const EFF_MEM_PRIVATE_CALLBACK: u8 = 5u8;
+
+public const EFF_TRAP_MAY_FAULT: u8 = 0u8;
+public const EFF_TRAP_HOSTED_EXIT_RETURNED: u8 = 1u8;
+public const EFF_TRAP_NONE: u8 = 2u8;
+
+public data UnitMask [copy] {
+    low: u64;
+    high: u64;
+}
+
+public data ExitInstRow [copy] {
+    instruction_id: u32;
+    control_kind: u8;
+    eff_control: u8;
+    eff_stack: u8;
+    eff_memory: u8;
+    eff_trap: u8;
+    offset: u64;
+    byte_len: u64;
+    block_end: u64;
+    opcode_tag: u32;
+    has_branch: bool;
+    has_callback_mem: bool;
+    is_syscall: bool;
+    has_selector_read: bool;
+    writes: UnitMask;
+}
+
+public data ExitCheckResult [copy] {
+    status: u32;
+    bad_instruction: u32;
+    bad_unit: u16;
+    modified_callee_saved: UnitMask;
+    return_count: u64;
+    process_exit_count: u64;
+    trap_count: u64;
+}
+
+public machine unit_mask_empty(
+) -> UnitMask {
+    UnitMask { low: 0u64, high: 0u64 }
+}
+
+public machine unit_mask_singleton(
+    unit: u16
+) -> UnitMask {
+    match unit < 64u16 {
+        true -> UnitMask { low: 1u64 << ((unit as u64) & 63u64), high: 0u64 },
+        false ->
+            match unit < 128u16 {
+                true -> UnitMask { low: 0u64, high: 1u64 << (((unit - 64u16) as u64) & 63u64) },
+                false -> UnitMask { low: 0u64, high: 0u64 }
+            }
+    }
+}
+
+public machine unit_mask_union(
+    a: UnitMask,
+    b: UnitMask
+) -> UnitMask {
+    UnitMask { low: a.low | b.low, high: a.high | b.high }
+}
+
+public machine unit_mask_intersect(
+    a: UnitMask,
+    b: UnitMask
+) -> UnitMask {
+    UnitMask { low: a.low & b.low, high: a.high & b.high }
+}
+
+public machine unit_mask_diff(
+    a: UnitMask,
+    b: UnitMask
+) -> UnitMask {
+    UnitMask { low: a.low & (~b.low), high: a.high & (~b.high) }
+}
+
+public machine unit_mask_is_empty(
+    a: UnitMask
+) -> bool {
+    a.low == 0u64 && a.high == 0u64
+}
+
+public machine unit_mask_eq(
+    a: UnitMask,
+    b: UnitMask
+) -> bool {
+    a.low == b.low && a.high == b.high
+}
+
+machine first_set_bit_loop(
+    bits: u64,
+    idx: u16
+) -> u16
+    requires idx <= 64u16
+    ensures result <= 64u16
+    terminates by 64u16 - idx
+{
+    transition (idx < 64u16) {
+        false -> 64u16,
+        true -> {
+            match (bits & (1u64 << ((idx as u64) & 63u64))) != 0u64 {
+                true -> idx,
+                false -> first_set_bit_loop(bits, idx + 1u16)
+            }
+        }
+    }
+}
+
+public machine unit_mask_first_unit(
+    m: UnitMask
+) -> u16 {
+    match m.low != 0u64 {
+        true -> first_set_bit_loop(m.low, 0u16),
+        false ->
+            match m.high != 0u64 {
+                true -> 64u16 + first_set_bit_loop(m.high, 0u16),
+                false -> 128u16
+            }
+    }
+}
+
+// Mirrors `instructions.rs::call_memory_stack_effects_match`.
+public machine call_memory_stack_effects_match(
+    arch: u8,
+    eff_control: u8,
+    eff_stack: u8,
+    eff_memory: u8,
+    has_callback_mem: bool,
+    has_selector_read: bool
+) -> bool {
+    let stack_ok: bool = match eff_control == EFF_CTRL_DIRECT_TAIL_CALL {
+        true -> eff_stack == EFF_STACK_UNCHANGED,
+        false ->
+            match arch == ARCH_X86_64 {
+                true -> eff_stack == EFF_STACK_CALL_LIFECYCLE_8,
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        true -> eff_stack == EFF_STACK_UNCHANGED,
+                        false -> false
+                    }
+            }
+    };
+    let mem_ok: bool = match eff_control == EFF_CTRL_INDIRECT_EXTERNAL {
+        true -> eff_memory == EFF_MEM_READ_TABLE_FIELD,
+        false ->
+            match eff_control == EFF_CTRL_INDIRECT_TABLE {
+                true -> eff_memory == EFF_MEM_READ_PTR_8 && has_selector_read,
+                false ->
+                    match eff_control == EFF_CTRL_DIRECT_TAIL_CALL {
+                        true -> eff_memory == EFF_MEM_NONE,
+                        false ->
+                            match eff_control == EFF_CTRL_DIRECT_CALL {
+                                true ->
+                                    match has_callback_mem {
+                                        true -> eff_memory == EFF_MEM_PRIVATE_CALLBACK,
+                                        false ->
+                                            match arch == ARCH_X86_64 {
+                                                true -> eff_memory == EFF_MEM_WRITE_BELOW_SP_8,
+                                                false ->
+                                                    match arch == ARCH_AARCH64 {
+                                                        true -> eff_memory == EFF_MEM_NONE,
+                                                        false -> false
+                                                    }
+                                            }
+                                    },
+                                false -> false
+                            }
+                    }
+            }
+    };
+    stack_ok && mem_ok
+}
+
+// Mirrors `instructions.rs::validate_return`.
+// `opcode_tag`: x86-64 `ret` = 0xc3u32 (byte_len=1), AArch64 `ret` = 0xd65f03c0u32 (byte_len=4).
+public machine validate_return_row(
+    arch: u8,
+    row: ExitInstRow
+) -> u32 {
+    match row.has_branch {
+        true -> EXIT_ERR_RETURN_ENCODING_MISMATCH,
+        false -> {
+            let placement_ok: bool = row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len;
+            match !placement_ok {
+                true -> EXIT_ERR_RETURN_PLACEMENT_MISMATCH,
+                false -> {
+                    match row.eff_trap != EFF_TRAP_MAY_FAULT {
+                        true -> EXIT_ERR_RETURN_EFFECTS_MISMATCH,
+                        false ->
+                            match arch == ARCH_X86_64 {
+                                true ->
+                                    match row.eff_memory == EFF_MEM_READ_STACK_8 && row.eff_stack == EFF_STACK_POP_8 && row.eff_control == EFF_CTRL_RET_STACK
+                                            && row.byte_len == 1u64 && row.opcode_tag == 195u32 {
+                                        true -> EXIT_OK,
+                                        false -> EXIT_ERR_RETURN_EFFECTS_MISMATCH
+                                    },
+                                false ->
+                                    match arch == ARCH_AARCH64 {
+                                        true ->
+                                            match row.eff_memory == EFF_MEM_NONE && row.eff_stack == EFF_STACK_UNCHANGED && row.eff_control == EFF_CTRL_RET_LINK
+                                                    && row.byte_len == 4u64 && row.opcode_tag == 3596551104u32 {
+                                                true -> EXIT_OK,
+                                                false -> EXIT_ERR_RETURN_EFFECTS_MISMATCH
+                                            },
+                                        false -> EXIT_ERR_RETURN_EFFECTS_MISMATCH
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_inst_inner_loop(
+    rows: @[ExitInstRow],
+    len: u64,
+    target_id: u32,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> false,
+        true -> {
+            match rows[idx].instruction_id == target_id {
+                true -> true,
+                false -> has_dup_inst_inner_loop(rows, len, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_dup_inst_loop(
+    rows: @[ExitInstRow],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> len,
+        true -> {
+            match has_dup_inst_inner_loop(rows, len, rows[idx].instruction_id, idx + 1u64) {
+                true -> idx,
+                false -> find_dup_inst_loop(rows, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_exit_rows_loop(
+    arch: u8,
+    has_frame: bool,
+    exact_control_privileged_exit: bool,
+    callee_saved: UnitMask,
+    allowed_callee_saved: UnitMask,
+    link_units: UnitMask,
+    allow_link_write: bool,
+    stack_units: UnitMask,
+    rows: @[ExitInstRow],
+    row_count: u64,
+    idx: u64,
+    modified: UnitMask,
+    ret_cnt: u64,
+    exit_cnt: u64,
+    trap_cnt: u64
+) -> ExitCheckResult
+    requires row_count <= rows.length && idx <= row_count && ret_cnt <= idx && exit_cnt <= idx && trap_cnt <= idx
+    terminates by row_count - idx
+{
+    transition (idx < row_count) {
+        false -> {
+            match has_frame && !unit_mask_eq(modified, allowed_callee_saved) {
+                true ->
+                    ExitCheckResult {
+                        status: EXIT_ERR_FRAME_PRESERVATION_MISMATCH,
+                        bad_instruction: 0u32,
+                        bad_unit: 0u16,
+                        modified_callee_saved: modified,
+                        return_count: ret_cnt,
+                        process_exit_count: exit_cnt,
+                        trap_count: trap_cnt
+                    },
+                false ->
+                    ExitCheckResult {
+                        status: EXIT_OK,
+                        bad_instruction: 0u32,
+                        bad_unit: 0u16,
+                        modified_callee_saved: modified,
+                        return_count: ret_cnt,
+                        process_exit_count: exit_cnt,
+                        trap_count: trap_cnt
+                    }
+            }
+        },
+        true -> {
+            let row: ExitInstRow = rows[idx];
+            // 1. Callee-saved and link-register preservation checks.
+            let cs_written: UnitMask = match exact_control_privileged_exit {
+                true -> unit_mask_empty(),
+                false -> unit_mask_intersect(row.writes, callee_saved)
+            };
+            let illegal_cs: UnitMask = unit_mask_diff(cs_written, allowed_callee_saved);
+            match !unit_mask_is_empty(illegal_cs) {
+                true ->
+                    ExitCheckResult {
+                        status: EXIT_ERR_CALLEE_SAVED_WRITE,
+                        bad_instruction: row.instruction_id,
+                        bad_unit: unit_mask_first_unit(illegal_cs),
+                        modified_callee_saved: modified,
+                        return_count: ret_cnt,
+                        process_exit_count: exit_cnt,
+                        trap_count: trap_cnt
+                    },
+                false -> {
+                    let illegal_link: bool = !exact_control_privileged_exit && !allow_link_write && !unit_mask_is_empty(unit_mask_intersect(
+                        row.writes,
+                        link_units
+                    ));
+                    match illegal_link {
+                        true ->
+                            ExitCheckResult {
+                                status: EXIT_ERR_LINK_REGISTER_WRITE,
+                                bad_instruction: row.instruction_id,
+                                bad_unit: unit_mask_first_unit(unit_mask_intersect(row.writes, link_units)),
+                                modified_callee_saved: modified,
+                                return_count: ret_cnt,
+                                process_exit_count: exit_cnt,
+                                trap_count: trap_cnt
+                            },
+                        false -> {
+                            let next_mod: UnitMask = unit_mask_union(modified, cs_written);
+                            let writes_stack: bool = !unit_mask_is_empty(unit_mask_intersect(row.writes, stack_units));
+                            match row.control_kind == CTRL_RETURN {
+                                true -> {
+                                    let rc: u32 = validate_return_row(arch, row);
+                                    match rc != EXIT_OK {
+                                        true ->
+                                            ExitCheckResult {
+                                                status: rc,
+                                                bad_instruction: row.instruction_id,
+                                                bad_unit: 0u16,
+                                                modified_callee_saved: next_mod,
+                                                return_count: ret_cnt,
+                                                process_exit_count: exit_cnt,
+                                                trap_count: trap_cnt
+                                            },
+                                        false ->
+                                            check_exit_rows_loop(
+                                                arch,
+                                                has_frame,
+                                                exact_control_privileged_exit,
+                                                callee_saved,
+                                                allowed_callee_saved,
+                                                link_units,
+                                                allow_link_write,
+                                                stack_units,
+                                                rows,
+                                                row_count,
+                                                idx + 1u64,
+                                                next_mod,
+                                                ret_cnt + 1u64,
+                                                exit_cnt,
+                                                trap_cnt
+                                            )
+                                    }
+                                },
+                                false ->
+                                    match row.control_kind == CTRL_TRAP {
+                                        true -> {
+                                            let trap_ok: bool = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len
+                                                && row.eff_stack == EFF_STACK_UNCHANGED && row.eff_memory == EFF_MEM_NONE;
+                                            match !trap_ok {
+                                                true ->
+                                                    ExitCheckResult {
+                                                        status: EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                                                        bad_instruction: row.instruction_id,
+                                                        bad_unit: 0u16,
+                                                        modified_callee_saved: next_mod,
+                                                        return_count: ret_cnt,
+                                                        process_exit_count: exit_cnt,
+                                                        trap_count: trap_cnt
+                                                    },
+                                                false ->
+                                                    check_exit_rows_loop(
+                                                        arch,
+                                                        has_frame,
+                                                        exact_control_privileged_exit,
+                                                        callee_saved,
+                                                        allowed_callee_saved,
+                                                        link_units,
+                                                        allow_link_write,
+                                                        stack_units,
+                                                        rows,
+                                                        row_count,
+                                                        idx + 1u64,
+                                                        next_mod,
+                                                        ret_cnt,
+                                                        exit_cnt,
+                                                        trap_cnt + 1u64
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            match row.control_kind == CTRL_PROCESS_EXIT {
+                                                true -> {
+                                                    match writes_stack {
+                                                        true ->
+                                                            ExitCheckResult {
+                                                                status: EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                                                                bad_instruction: row.instruction_id,
+                                                                bad_unit: 0u16,
+                                                                modified_callee_saved: next_mod,
+                                                                return_count: ret_cnt,
+                                                                process_exit_count: exit_cnt,
+                                                                trap_count: trap_cnt
+                                                            },
+                                                        false -> {
+                                                            let pe_ok: bool = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end
+                                                                && row.offset == row.block_end - row.byte_len && row.eff_control == EFF_CTRL_HOSTED_EXIT
+                                                                && row.eff_trap == EFF_TRAP_HOSTED_EXIT_RETURNED && row.eff_stack == EFF_STACK_UNCHANGED
+                                                                && row.eff_memory == EFF_MEM_NONE;
+                                                            match !pe_ok {
+                                                                true ->
+                                                                    ExitCheckResult {
+                                                                        status: EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                                                                        bad_instruction: row.instruction_id,
+                                                                        bad_unit: 0u16,
+                                                                        modified_callee_saved: next_mod,
+                                                                        return_count: ret_cnt,
+                                                                        process_exit_count: exit_cnt,
+                                                                        trap_count: trap_cnt
+                                                                    },
+                                                                false ->
+                                                                    check_exit_rows_loop(
+                                                                        arch,
+                                                                        has_frame,
+                                                                        exact_control_privileged_exit,
+                                                                        callee_saved,
+                                                                        allowed_callee_saved,
+                                                                        link_units,
+                                                                        allow_link_write,
+                                                                        stack_units,
+                                                                        rows,
+                                                                        row_count,
+                                                                        idx + 1u64,
+                                                                        next_mod,
+                                                                        ret_cnt,
+                                                                        exit_cnt + 1u64,
+                                                                        trap_cnt
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match row.control_kind == CTRL_INTERNAL_CALL {
+                                                        true -> {
+                                                            match !has_frame || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT {
+                                                                true ->
+                                                                    ExitCheckResult {
+                                                                        status: EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                                                                        bad_instruction: row.instruction_id,
+                                                                        bad_unit: 0u16,
+                                                                        modified_callee_saved: next_mod,
+                                                                        return_count: ret_cnt,
+                                                                        process_exit_count: exit_cnt,
+                                                                        trap_count: trap_cnt
+                                                                    },
+                                                                false -> {
+                                                                    match !call_memory_stack_effects_match(
+                                                                            arch,
+                                                                            row.eff_control,
+                                                                            row.eff_stack,
+                                                                            row.eff_memory,
+                                                                            false,
+                                                                            row.has_selector_read
+                                                                        ) {
+                                                                        true ->
+                                                                            ExitCheckResult {
+                                                                                status: EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                                                                                bad_instruction: row.instruction_id,
+                                                                                bad_unit: 0u16,
+                                                                                modified_callee_saved: next_mod,
+                                                                                return_count: ret_cnt,
+                                                                                process_exit_count: exit_cnt,
+                                                                                trap_count: trap_cnt
+                                                                            },
+                                                                        false ->
+                                                                            check_exit_rows_loop(
+                                                                                arch,
+                                                                                has_frame,
+                                                                                exact_control_privileged_exit,
+                                                                                callee_saved,
+                                                                                allowed_callee_saved,
+                                                                                link_units,
+                                                                                allow_link_write,
+                                                                                stack_units,
+                                                                                rows,
+                                                                                row_count,
+                                                                                idx + 1u64,
+                                                                                next_mod,
+                                                                                ret_cnt,
+                                                                                exit_cnt,
+                                                                                trap_cnt
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match row.control_kind == CTRL_FOREIGN_CALL {
+                                                                true -> {
+                                                                    match (!has_frame && !row.is_syscall) || row.has_branch || row.eff_trap != EFF_TRAP_MAY_FAULT {
+                                                                        true ->
+                                                                            ExitCheckResult {
+                                                                                status: EXIT_ERR_NON_RETURN_CONTROL_EFFECT,
+                                                                                bad_instruction: row.instruction_id,
+                                                                                bad_unit: 0u16,
+                                                                                modified_callee_saved: next_mod,
+                                                                                return_count: ret_cnt,
+                                                                                process_exit_count: exit_cnt,
+                                                                                trap_count: trap_cnt
+                                                                            },
+                                                                        false -> {
+                                                                            let fc_ok: bool = match row.is_syscall {
+                                                                                true ->
+                                                                                    row.eff_control == EFF_CTRL_SUPERVISOR_CALL && row.eff_stack == EFF_STACK_UNCHANGED
+                                                                                        && row.eff_memory == EFF_MEM_NONE,
+                                                                                false ->
+                                                                                    call_memory_stack_effects_match(
+                                                                                        arch,
+                                                                                        row.eff_control,
+                                                                                        row.eff_stack,
+                                                                                        row.eff_memory,
+                                                                                        row.has_callback_mem,
+                                                                                        false
+                                                                                    )
+                                                                            };
+                                                                            match !fc_ok {
+                                                                                true ->
+                                                                                    ExitCheckResult {
+                                                                                        status: EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                                                                                        bad_instruction: row.instruction_id,
+                                                                                        bad_unit: 0u16,
+                                                                                        modified_callee_saved: next_mod,
+                                                                                        return_count: ret_cnt,
+                                                                                        process_exit_count: exit_cnt,
+                                                                                        trap_count: trap_cnt
+                                                                                    },
+                                                                                false ->
+                                                                                    check_exit_rows_loop(
+                                                                                        arch,
+                                                                                        has_frame,
+                                                                                        exact_control_privileged_exit,
+                                                                                        callee_saved,
+                                                                                        allowed_callee_saved,
+                                                                                        link_units,
+                                                                                        allow_link_write,
+                                                                                        stack_units,
+                                                                                        rows,
+                                                                                        row_count,
+                                                                                        idx + 1u64,
+                                                                                        next_mod,
+                                                                                        ret_cnt,
+                                                                                        exit_cnt,
+                                                                                        trap_cnt
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let is_priv_stop: bool = row.control_kind == CTRL_PRIVILEGED_STOP || row.eff_control == EFF_CTRL_PRIV_STOP;
+                                                                    match !is_priv_stop && writes_stack {
+                                                                        true ->
+                                                                            ExitCheckResult {
+                                                                                status: EXIT_ERR_NON_RETURN_STACK_EFFECT,
+                                                                                bad_instruction: row.instruction_id,
+                                                                                bad_unit: 0u16,
+                                                                                modified_callee_saved: next_mod,
+                                                                                return_count: ret_cnt,
+                                                                                process_exit_count: exit_cnt,
+                                                                                trap_count: trap_cnt
+                                                                            },
+                                                                        false ->
+                                                                            check_exit_rows_loop(
+                                                                                arch,
+                                                                                has_frame,
+                                                                                exact_control_privileged_exit,
+                                                                                callee_saved,
+                                                                                allowed_callee_saved,
+                                                                                link_units,
+                                                                                allow_link_write,
+                                                                                stack_units,
+                                                                                rows,
+                                                                                row_count,
+                                                                                idx + 1u64,
+                                                                                next_mod,
+                                                                                ret_cnt,
+                                                                                exit_cnt,
+                                                                                trap_cnt
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_function_exit_contract(
+    arch: u8,
+    has_frame: bool,
+    exact_control_privileged_exit: bool,
+    callee_saved: UnitMask,
+    allowed_callee_saved: UnitMask,
+    link_units: UnitMask,
+    allow_link_write: bool,
+    stack_units: UnitMask,
+    rows: @[ExitInstRow],
+    row_count: u64
+) -> ExitCheckResult
+    requires row_count <= rows.length
+{
+    let dup_pos: u64 = find_dup_inst_loop(rows, row_count, 0u64);
+    match dup_pos < row_count {
+        true ->
+            ExitCheckResult {
+                status: EXIT_ERR_DUPLICATE_INSTRUCTION,
+                bad_instruction: rows[dup_pos].instruction_id,
+                bad_unit: 0u16,
+                modified_callee_saved: unit_mask_empty(),
+                return_count: 0u64,
+                process_exit_count: 0u64,
+                trap_count: 0u64
+            },
+        false ->
+            check_exit_rows_loop(
+                arch,
+                has_frame,
+                exact_control_privileged_exit,
+                callee_saved,
+                allowed_callee_saved,
+                link_units,
+                allow_link_write,
+                stack_units,
+                rows,
+                row_count,
+                0u64,
+                unit_mask_empty(),
+                0u64,
+                0u64,
+                0u64
+            )
+    }
+}
