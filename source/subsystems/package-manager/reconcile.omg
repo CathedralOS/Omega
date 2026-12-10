@@ -1,0 +1,566 @@
+// Bounded source-closure traversal, dense package indexing, acquired-source
+// caching, custody conflict detection, and compilation-scope reachability.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/{graph/reconcile/reconcile.rs,graph/reconcile/resolved_closure.rs,compiler_input.rs}` 1:1.
+
+public const MAX_RECONCILE_PACKAGES: u64 = 32u64;
+public const MAX_RECONCILE_ACQUIRED: u64 = 64u64;
+public const MAX_RECONCILE_OBSERVED: u64 = 64u64;
+
+public const RECONCILE_OK: u8 = 0u8;
+public const RECONCILE_ERR_LIMIT_PACKAGES: u8 = 1u8;
+public const RECONCILE_ERR_LIMIT_REQUESTS: u8 = 2u8;
+public const RECONCILE_ERR_LIMIT_DEPTH: u8 = 3u8;
+public const RECONCILE_ERR_INVALID_DEPENDENCY_ROLE: u8 = 4u8;
+public const RECONCILE_ERR_CONFLICTING_CUSTODY: u8 = 5u8;
+public const RECONCILE_ERR_CAPACITY: u8 = 6u8;
+public const RECONCILE_ERR_BAD_REQUESTER: u8 = 7u8;
+
+public const ROLE_PACKAGE: u8 = 0u8;
+public const ROLE_WORKSPACE: u8 = 1u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public data ReconcileLimits [copy] {
+    max_packages: u64;
+    max_dependency_requests: u64;
+    max_depth: u64;
+}
+
+public data PackageCustodyRow [copy] {
+    key_hash: u64;
+    lineage_hash: u64;
+    navigation_hash: u64;
+    semantic_custody_hash: u64;
+    role: u8;
+}
+
+public data ObservedCustodyRow [copy] {
+    pkg_index: u64;
+    semantic_custody_hash: u64;
+}
+
+public data ReconcileLookupOutcome [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data ScopeEdgeRow [copy] {
+    requester_index: u64;
+    target_index: u64;
+    purpose: u8;
+}
+
+public data ReconcileWorkspace {
+    pkg_keys: [u64; 32];
+    pkg_depths: [u64; 32];
+    pkg_custody: [u64; 32];
+    pkg_distinct_custodies: [u64; 32];
+    pkg_index_keys: [u64; 32];
+    pkg_index_ids: [u64; 32];
+    pkg_count: u64;
+    acq_lineage: [u64; 64];
+    acq_nav: [u64; 64];
+    acq_custody: [u64; 64];
+    acq_count: u64;
+    obs_rows: [ObservedCustodyRow; 64];
+    obs_count: u64;
+    request_count: u64;
+}
+
+machine acq_key_lt(
+    l1: u64,
+    n1: u64,
+    l2: u64,
+    n2: u64
+) -> bool {
+    match l1 < l2 {
+        true -> true,
+        false -> l1 == l2 && n1 < n2
+    }
+}
+
+machine find_pkg_key_loop(
+    keys: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires count <= keys.length && lo <= hi && hi <= count
+    ensures result <= count
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match keys[mid] < target {
+                        true -> find_pkg_key_loop(keys, count, target, mid + 1u64, hi, rem - 1u64),
+                        false -> find_pkg_key_loop(keys, count, target, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_package_index(
+    ws: @ReconcileWorkspace,
+    key_hash: u64
+) -> ReconcileLookupOutcome {
+    let count: u64 = ws.pkg_count;
+    match count <= MAX_RECONCILE_PACKAGES {
+        false -> ReconcileLookupOutcome { found: false, value: 0u64 },
+        true -> {
+            let pos: u64 = find_pkg_key_loop(@ws.pkg_index_keys[..], count, key_hash, 0u64, count, count);
+            match pos < count {
+                false -> ReconcileLookupOutcome { found: false, value: 0u64 },
+                true ->
+                    match ws.pkg_index_keys[pos] == key_hash {
+                        true -> ReconcileLookupOutcome { found: true, value: ws.pkg_index_ids[pos] },
+                        false -> ReconcileLookupOutcome { found: false, value: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine find_acq_pos_loop(
+    lineages: @[u64],
+    navs: @[u64],
+    count: u64,
+    lineage: u64,
+    nav: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    requires count <= lineages.length && count <= navs.length && lo <= hi && hi <= count
+    ensures result <= count
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match acq_key_lt(lineages[mid], navs[mid], lineage, nav) {
+                        true -> find_acq_pos_loop(lineages, navs, count, lineage, nav, mid + 1u64, hi, rem - 1u64),
+                        false -> find_acq_pos_loop(lineages, navs, count, lineage, nav, lo, mid, rem - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_acquired_source(
+    ws: @ReconcileWorkspace,
+    lineage_hash: u64,
+    navigation_hash: u64
+) -> ReconcileLookupOutcome {
+    let count: u64 = ws.acq_count;
+    match count <= MAX_RECONCILE_ACQUIRED {
+        false -> ReconcileLookupOutcome { found: false, value: 0u64 },
+        true -> {
+            let pos: u64 = find_acq_pos_loop(@ws.acq_lineage[..], @ws.acq_nav[..], count, lineage_hash, navigation_hash, 0u64, count, count);
+            match pos < count {
+                false -> ReconcileLookupOutcome { found: false, value: 0u64 },
+                true ->
+                    match ws.acq_lineage[pos] == lineage_hash && ws.acq_nav[pos] == navigation_hash {
+                        true -> ReconcileLookupOutcome { found: true, value: ws.acq_custody[pos] },
+                        false -> ReconcileLookupOutcome { found: false, value: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_pkg_index_loop(
+    keys: @mutable [u64],
+    ids: @mutable [u64],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < keys.length && cur < ids.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            keys[cur] = keys[cur - 1u64];
+            ids[cur] = ids[cur - 1u64];
+            shift_pkg_index_loop(keys, ids, pos, cur - 1u64)
+        }
+    }
+}
+
+machine shift_acq_loop(
+    lineages: @mutable [u64],
+    navs: @mutable [u64],
+    custodies: @mutable [u64],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < lineages.length && cur < navs.length && cur < custodies.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            lineages[cur] = lineages[cur - 1u64];
+            navs[cur] = navs[cur - 1u64];
+            custodies[cur] = custodies[cur - 1u64];
+            shift_acq_loop(lineages, navs, custodies, pos, cur - 1u64)
+        }
+    }
+}
+
+machine has_observed_custody_loop(
+    rows: @[ObservedCustodyRow],
+    count: u64,
+    pkg_index: u64,
+    custody_hash: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match rows[idx].pkg_index == pkg_index && rows[idx].semantic_custody_hash == custody_hash {
+                true -> true,
+                false -> has_observed_custody_loop(rows, count, pkg_index, custody_hash, idx + 1u64)
+            }
+    }
+}
+
+machine insert_acquired_if_absent(
+    ws: @mutable ReconcileWorkspace,
+    lineage_hash: u64,
+    navigation_hash: u64,
+    custody_hash: u64
+) -> u8 {
+    let count: u64 = ws.acq_count;
+    match count <= MAX_RECONCILE_ACQUIRED {
+        false -> RECONCILE_ERR_CAPACITY,
+        true -> {
+            let pos: u64 = find_acq_pos_loop(@ws.acq_lineage[..], @ws.acq_nav[..], count, lineage_hash, navigation_hash, 0u64, count, count);
+            match pos < count {
+                true ->
+                    match ws.acq_lineage[pos] == lineage_hash && ws.acq_nav[pos] == navigation_hash {
+                        true -> RECONCILE_OK,
+                        false ->
+                            match count < MAX_RECONCILE_ACQUIRED {
+                                false -> RECONCILE_ERR_CAPACITY,
+                                true -> {
+                                    _ = shift_acq_loop(@mutable ws.acq_lineage[..], @mutable ws.acq_nav[..], @mutable ws.acq_custody[..], pos, count);
+                                    ws.acq_lineage[pos] = lineage_hash;
+                                    ws.acq_nav[pos] = navigation_hash;
+                                    ws.acq_custody[pos] = custody_hash;
+                                    ws.acq_count = count + 1u64;
+                                    RECONCILE_OK
+                                }
+                            }
+                    },
+                false ->
+                    match count < MAX_RECONCILE_ACQUIRED {
+                        false -> RECONCILE_ERR_CAPACITY,
+                        true -> {
+                            ws.acq_lineage[count] = lineage_hash;
+                            ws.acq_nav[count] = navigation_hash;
+                            ws.acq_custody[count] = custody_hash;
+                            ws.acq_count = count + 1u64;
+                            RECONCILE_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine begin_reconcile(
+    root: PackageCustodyRow,
+    limits: ReconcileLimits,
+    ws: @mutable ReconcileWorkspace
+) -> u8 {
+    match limits.max_packages == 0u64 {
+        true -> RECONCILE_ERR_LIMIT_PACKAGES,
+        false -> {
+            ws.pkg_keys[0u64] = root.key_hash;
+            ws.pkg_depths[0u64] = 0u64;
+            ws.pkg_custody[0u64] = root.semantic_custody_hash;
+            ws.pkg_distinct_custodies[0u64] = 1u64;
+            ws.pkg_index_keys[0u64] = root.key_hash;
+            ws.pkg_index_ids[0u64] = 0u64;
+            ws.pkg_count = 1u64;
+            ws.acq_lineage[0u64] = root.lineage_hash;
+            ws.acq_nav[0u64] = root.navigation_hash;
+            ws.acq_custody[0u64] = root.semantic_custody_hash;
+            ws.acq_count = 1u64;
+            ws.obs_rows[0u64] = ObservedCustodyRow {
+                pkg_index: 0u64,
+                semantic_custody_hash: root.semantic_custody_hash
+            };
+            ws.obs_count = 1u64;
+            ws.request_count = 0u64;
+            RECONCILE_OK
+        }
+    }
+}
+
+public machine record_dependency_step(
+    ws: @mutable ReconcileWorkspace,
+    limits: ReconcileLimits,
+    requester_index: u64,
+    dep: PackageCustodyRow
+) -> u8 {
+    let pkg_count: u64 = ws.pkg_count;
+    match pkg_count <= MAX_RECONCILE_PACKAGES && requester_index < pkg_count {
+        false -> RECONCILE_ERR_BAD_REQUESTER,
+        true ->
+            match ws.request_count < 1000000u64 && ws.request_count < limits.max_dependency_requests {
+                false -> RECONCILE_ERR_LIMIT_REQUESTS,
+                true -> {
+                    ws.request_count = ws.request_count + 1u64;
+                    let req_depth: u64 = ws.pkg_depths[requester_index];
+                    match req_depth < 1000000u64 && req_depth + 1u64 <= limits.max_depth {
+                        false -> RECONCILE_ERR_LIMIT_DEPTH,
+                        true ->
+                            match dep.role == ROLE_PACKAGE {
+                                false -> RECONCILE_ERR_INVALID_DEPENDENCY_ROLE,
+                                true -> {
+                                    let acq_st: u8 = insert_acquired_if_absent(ws, dep.lineage_hash, dep.navigation_hash, dep.semantic_custody_hash);
+                                    match acq_st == RECONCILE_OK {
+                                        false -> acq_st,
+                                        true -> {
+                                            let dep_depth: u64 = req_depth + 1u64;
+                                            let cur_count: u64 = ws.pkg_count;
+                                            match cur_count <= MAX_RECONCILE_PACKAGES {
+                                                false -> RECONCILE_ERR_CAPACITY,
+                                                true -> {
+                                                    let pos: u64 = find_pkg_key_loop(
+                                                        @ws.pkg_index_keys[..],
+                                                        cur_count,
+                                                        dep.key_hash,
+                                                        0u64,
+                                                        cur_count,
+                                                        cur_count
+                                                    );
+                                                    let found_existing: bool = match pos < cur_count {
+                                                        true -> ws.pkg_index_keys[pos] == dep.key_hash,
+                                                        false -> false
+                                                    };
+                                                    match found_existing {
+                                                        true -> {
+                                                            let target_idx: u64 = ws.pkg_index_ids[pos];
+                                                            let obs_count: u64 = ws.obs_count;
+                                                            match target_idx < MAX_RECONCILE_PACKAGES && obs_count <= MAX_RECONCILE_OBSERVED {
+                                                                false -> RECONCILE_ERR_CAPACITY,
+                                                                true ->
+                                                                    match has_observed_custody_loop(
+                                                                            @ws.obs_rows[..],
+                                                                            obs_count,
+                                                                            target_idx,
+                                                                            dep.semantic_custody_hash,
+                                                                            0u64
+                                                                        ) {
+                                                                        true -> RECONCILE_OK,
+                                                                        false ->
+                                                                            match obs_count < MAX_RECONCILE_OBSERVED && ws.pkg_distinct_custodies[target_idx] < 1000000u64 {
+                                                                                false -> RECONCILE_ERR_CAPACITY,
+                                                                                true -> {
+                                                                                    ws.obs_rows[obs_count] = ObservedCustodyRow {
+                                                                                        pkg_index: target_idx,
+                                                                                        semantic_custody_hash: dep.semantic_custody_hash
+                                                                                    };
+                                                                                    ws.obs_count = obs_count + 1u64;
+                                                                                    ws.pkg_distinct_custodies[target_idx] = ws.pkg_distinct_custodies[target_idx] + 1u64;
+                                                                                    RECONCILE_OK
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match cur_count < limits.max_packages {
+                                                                false -> RECONCILE_ERR_LIMIT_PACKAGES,
+                                                                true -> {
+                                                                    let obs_count: u64 = ws.obs_count;
+                                                                    match cur_count < MAX_RECONCILE_PACKAGES && obs_count < MAX_RECONCILE_OBSERVED {
+                                                                        false -> RECONCILE_ERR_CAPACITY,
+                                                                        true -> {
+                                                                            ws.pkg_keys[cur_count] = dep.key_hash;
+                                                                            ws.pkg_depths[cur_count] = dep_depth;
+                                                                            ws.pkg_custody[cur_count] = dep.semantic_custody_hash;
+                                                                            ws.pkg_distinct_custodies[cur_count] = 1u64;
+                                                                            _ = shift_pkg_index_loop(
+                                                                                @mutable ws.pkg_index_keys[..],
+                                                                                @mutable ws.pkg_index_ids[..],
+                                                                                pos,
+                                                                                cur_count
+                                                                            );
+                                                                            ws.pkg_index_keys[pos] = dep.key_hash;
+                                                                            ws.pkg_index_ids[pos] = cur_count;
+                                                                            ws.pkg_count = cur_count + 1u64;
+                                                                            ws.obs_rows[obs_count] = ObservedCustodyRow {
+                                                                                pkg_index: cur_count,
+                                                                                semantic_custody_hash: dep.semantic_custody_hash
+                                                                            };
+                                                                            ws.obs_count = obs_count + 1u64;
+                                                                            RECONCILE_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine count_conflicts_loop(
+    distinct_counts: @[u64],
+    pkg_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires pkg_count <= distinct_counts.length && idx <= pkg_count && acc <= idx
+    terminates by pkg_count - idx
+{
+    match idx < pkg_count {
+        false -> acc,
+        true ->
+            match distinct_counts[idx] > 1u64 {
+                true -> count_conflicts_loop(distinct_counts, pkg_count, idx + 1u64, acc + 1u64),
+                false -> count_conflicts_loop(distinct_counts, pkg_count, idx + 1u64, acc)
+            }
+    }
+}
+
+public machine count_conflicting_packages(
+    ws: @ReconcileWorkspace
+) -> u64 {
+    let count: u64 = ws.pkg_count;
+    match count <= MAX_RECONCILE_PACKAGES {
+        false -> 0u64,
+        true -> count_conflicts_loop(@ws.pkg_distinct_custodies[..], count, 0u64, 0u64)
+    }
+}
+
+machine clear_visited_loop(
+    visited: @mutable [bool],
+    pkg_count: u64,
+    idx: u64
+) -> bool
+    requires pkg_count <= visited.length && idx <= pkg_count
+    terminates by pkg_count - idx
+{
+    match idx < pkg_count {
+        false -> true,
+        true -> {
+            visited[idx] = false;
+            clear_visited_loop(visited, pkg_count, idx + 1u64)
+        }
+    }
+}
+
+machine relax_scope_edges_loop(
+    root_index: u64,
+    pkg_count: u64,
+    edges: @[ScopeEdgeRow],
+    idx: u64,
+    visited: @mutable [bool],
+    changed: bool
+) -> bool
+    requires pkg_count <= visited.length && idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> changed,
+        true -> {
+            let e: ScopeEdgeRow = edges[idx];
+            let admissible: bool = e.purpose == PURPOSE_PRODUCT || e.requester_index == root_index;
+            match admissible && e.requester_index < pkg_count && e.target_index < pkg_count {
+                false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, changed),
+                true ->
+                    match visited[e.requester_index] && !visited[e.target_index] {
+                        true -> {
+                            visited[e.target_index] = true;
+                            relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, true)
+                        },
+                        false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, changed)
+                    }
+            }
+        }
+    }
+}
+
+machine scope_fixpoint_loop(
+    root_index: u64,
+    pkg_count: u64,
+    edges: @[ScopeEdgeRow],
+    visited: @mutable [bool],
+    rem: u64
+) -> bool
+    requires pkg_count <= visited.length
+    terminates by rem
+{
+    match rem > 0u64 {
+        false -> true,
+        true ->
+            match relax_scope_edges_loop(root_index, pkg_count, edges, 0u64, visited, false) {
+                false -> true,
+                true -> scope_fixpoint_loop(root_index, pkg_count, edges, visited, rem - 1u64)
+            }
+    }
+}
+
+machine count_visited_loop(
+    visited: @[bool],
+    pkg_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires pkg_count <= visited.length && idx <= pkg_count && acc <= idx
+    terminates by pkg_count - idx
+{
+    match idx < pkg_count {
+        false -> acc,
+        true ->
+            match visited[idx] {
+                true -> count_visited_loop(visited, pkg_count, idx + 1u64, acc + 1u64),
+                false -> count_visited_loop(visited, pkg_count, idx + 1u64, acc)
+            }
+    }
+}
+
+public machine compute_compilation_scope_reachable(
+    root_index: u64,
+    pkg_count: u64,
+    edges: @[ScopeEdgeRow],
+    visited: @mutable [bool]
+) -> u64 {
+    match pkg_count <= visited.length && root_index < pkg_count {
+        false -> 0u64,
+        true -> {
+            _ = clear_visited_loop(visited, pkg_count, 0u64);
+            visited[root_index] = true;
+            _ = scope_fixpoint_loop(root_index, pkg_count, edges, visited, pkg_count);
+            count_visited_loop(visited, pkg_count, 0u64, 0u64)
+        }
+    }
+}

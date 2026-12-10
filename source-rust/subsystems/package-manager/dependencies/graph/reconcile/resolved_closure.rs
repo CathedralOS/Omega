@@ -17,7 +17,6 @@ use crate::resolution::graph::PackageRootSourceRequest;
 use crate::resolution::source::PackageSourceCustody;
 use target::TargetProfile;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +24,6 @@ pub(crate) struct ResolvedPackageSourceClosure {
     pub(super) root_request: PackageRootSourceRequest,
     pub(super) graph: ResolvedPackageClosure,
     pub(super) custodies: Vec<PackageSourceCustody>,
-    pub(super) custody_indices: BTreeMap<PackageKey, usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,9 +174,10 @@ impl ResolvedPackageSourceClosure {
     }
 
     pub fn custody(&self, key: &PackageKey) -> Option<&PackageSourceCustody> {
-        self.custody_indices
-            .get(key)
-            .map(|index| &self.custodies[*index])
+        self.custodies
+            .binary_search_by(|custody| custody.key().cmp(key))
+            .ok()
+            .map(|index| &self.custodies[index])
     }
 
     pub fn source_root(&self, key: &PackageKey) -> Option<&Path> {
