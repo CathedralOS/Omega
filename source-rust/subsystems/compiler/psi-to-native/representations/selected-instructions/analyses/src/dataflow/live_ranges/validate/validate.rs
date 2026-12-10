@@ -8,7 +8,9 @@ pub(super) fn require_liveness_of(
     selected: &impl crate::SelectedProgramView,
     liveness: &ValidatedLiveness,
 ) -> Result<(), LiveRangeError> {
-    if *liveness.plan().selected != *selected.selected_plan() {
+    if !std::sync::Arc::ptr_eq(&liveness.plan().selected, &selected.shared_selected_plan())
+        && *liveness.plan().selected != *selected.selected_plan()
+    {
         return Err(LiveRangeError::RootMismatch);
     }
     Ok(())

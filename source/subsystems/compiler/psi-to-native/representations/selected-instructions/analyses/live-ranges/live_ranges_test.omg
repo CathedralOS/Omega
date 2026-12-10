@@ -1,0 +1,159 @@
+use fragments.omg as fr;
+use interference.omg as intf;
+use constraints_and_affinities.omg as ca;
+
+public data LiveRangesTestBufs {
+    frags: [|fr|::LiveRangeFragment; 16];
+    headers: [|intf|::VregRangeHeader; 8];
+    pairs: [|intf|::InterferencePair; 16];
+    op_vregs: [u32; 8];
+    fresh_counts: [|ca|::LiveRangeFunctionCounts; 4];
+    prev_counts: [|ca|::LiveRangeFunctionCounts; 4];
+    carried: [bool; 4];
+}
+
+public trait LiveRangesTests {
+    machine run(
+        bufs: @mutable LiveRangesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data LiveRangesTestFn = machine(bufs: @mutable LiveRangesTestBufs) crashes? Trap terminates?;
+
+public machine with_live_ranges_bufs<const Test: LiveRangesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: LiveRangesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fragments_points_domains_and_coalescing(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    let b0: |fr|::PointResult = |fr|::before_point(3u32);
+    let a0: |fr|::PointResult = |fr|::after_point(3u32);
+    require_true(b0.status == |fr|::LR_OK && b0.point == 6u32);
+    require_true(a0.status == |fr|::LR_OK && a0.point == 7u32);
+
+    let ud: |fr|::PointResult = |fr|::operand_point(3u32, |fr|::ACCESS_USE_DEF);
+    require_true(ud.status == |fr|::LR_ERR_UNSUPPORTED_USE_DEF);
+
+    let dom: |fr|::BlockPointDomain = |fr|::compute_block_domain(0u32, 3u64, 1u32, 3u32);
+    require_true(dom.status == |fr|::LR_OK);
+    require_true(dom.start == 2u32);
+    require_true(dom.end == 8u32);
+
+    // Coalesce contiguous points 4, 5 into [4, 6), then separate point 9 into [9, 10)
+    let r1: |fr|::AppendResult = |fr|::append_point(@mutable bufs.frags[..], 0u64, 0u32, 4u32);
+    require_true(r1.status == |fr|::LR_OK && r1.len == 1u64);
+    let r2: |fr|::AppendResult = |fr|::append_point(@mutable bufs.frags[..], 1u64, 0u32, 5u32);
+    require_true(r2.status == |fr|::LR_OK && r2.len == 1u64);
+    let r3: |fr|::AppendResult = |fr|::append_point(@mutable bufs.frags[..], 1u64, 0u32, 9u32);
+    require_true(r3.status == |fr|::LR_OK && r3.len == 2u64);
+    require_true(bufs.frags[0u64].start == 4u32 && bufs.frags[0u64].end == 6u32);
+    require_true(bufs.frags[1u64].start == 9u32 && bufs.frags[1u64].end == 10u32);
+
+    |fr|::reverse_fragments_range(@mutable bufs.frags[..], 0u64, 2u64);
+    require_true(bufs.frags[0u64].start == 9u32);
+    require_true(bufs.frags[1u64].start == 4u32);
+}
+
+public machine test_interference_pairwise_overlap_and_ordering(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    // vreg 3: [0, 5)
+    // vreg 1: [3, 8) (overlaps vreg 3!)
+    // vreg 2: [5, 10) (touches vreg 3 at 5 -> no overlap; overlaps vreg 1 on [5, 8)!)
+    bufs.frags[0u64] = |fr|::LiveRangeFragment { block: 0u32, start: 0u32, end: 5u32 };
+    bufs.frags[1u64] = |fr|::LiveRangeFragment { block: 0u32, start: 3u32, end: 8u32 };
+    bufs.frags[2u64] = |fr|::LiveRangeFragment { block: 0u32, start: 5u32, end: 10u32 };
+
+    bufs.headers[0u64] = |intf|::VregRangeHeader { virtual_register: 3u32, frags_start: 0u64, frags_len: 1u64 };
+    bufs.headers[1u64] = |intf|::VregRangeHeader { virtual_register: 1u32, frags_start: 1u64, frags_len: 1u64 };
+    bufs.headers[2u64] = |intf|::VregRangeHeader { virtual_register: 2u32, frags_start: 2u64, frags_len: 1u64 };
+
+    let pcount: u64 = |intf|::compute_interference(@bufs.headers[..], 3u64, @bufs.frags[..], @mutable bufs.pairs[..]);
+    // Expect sorted pairs: (1, 2) and (1, 3)
+    require_true(pcount == 2u64);
+    require_true(bufs.pairs[0u64].lower == 1u32 && bufs.pairs[0u64].higher == 2u32);
+    require_true(bufs.pairs[1u64].lower == 1u32 && bufs.pairs[1u64].higher == 3u32);
+}
+
+public machine test_affinities_tuples_ties_and_receipt_counts(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.op_vregs[0u64] = 10u32;
+    bufs.op_vregs[1u64] = 20u32;
+    let cp: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_COPY_PAIR, 0u32, 1u32, @bufs.op_vregs[..], 2u64);
+    require_true(cp.has_affinity && cp.source == 10u32 && cp.destination == 20u32);
+
+    // Self-copy produces no affinity
+    bufs.op_vregs[1u64] = 10u32;
+    let self_cp: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_COPY_PAIR, 0u32, 1u32, @bufs.op_vregs[..], 2u64);
+    require_true(!self_cp.has_affinity);
+
+    // Consecutive tuple distinctness
+    let t_ok: |ca|::ConsecutiveTuple = |ca|::build_consecutive_tuple(3u8, 1u32, 2u32, 3u32, 0u32);
+    require_true(t_ok.valid && t_ok.count == 3u8);
+    let t_dup: |ca|::ConsecutiveTuple = |ca|::build_consecutive_tuple(3u8, 1u32, 2u32, 1u32, 0u32);
+    require_true(!t_dup.valid);
+
+    // Tied pair validation
+    let use_op: |ca|::TiedOperandSpec = |ca|::TiedOperandSpec {
+        operand: 0u16,
+        virtual_register: 1u32,
+        access: |fr|::ACCESS_USE,
+        class_id: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16
+    };
+    let def_op: |ca|::TiedOperandSpec = |ca|::TiedOperandSpec {
+        operand: 1u16,
+        virtual_register: 2u32,
+        access: |fr|::ACCESS_DEF,
+        class_id: 0u16,
+        has_tied_to: true,
+        tied_to: 0u16
+    };
+    require_true(|ca|::validate_tied_pair(def_op, use_op) == |ca|::TIE_OK);
+
+    // Single-pass receipt accumulation with partial carry
+    bufs.fresh_counts[0u64] = |ca|::LiveRangeFunctionCounts { virtual_register_count: 5u64, virtual_fragment_count: 8u64 };
+    bufs.fresh_counts[1u64] = |ca|::LiveRangeFunctionCounts { virtual_register_count: 3u64, virtual_fragment_count: 4u64 };
+    bufs.prev_counts[0u64] = |ca|::LiveRangeFunctionCounts { virtual_register_count: 10u64, virtual_fragment_count: 15u64 };
+    bufs.prev_counts[1u64] = |ca|::LiveRangeFunctionCounts { virtual_register_count: 99u64, virtual_fragment_count: 99u64 };
+    bufs.carried[0u64] = true;
+    bufs.carried[1u64] = false;
+    let total: |ca|::LiveRangeFunctionCounts = |ca|::accumulate_live_range_receipt(@bufs.fresh_counts[..], @bufs.carried[..], @bufs.prev_counts[..], 2u64);
+    require_true(total.virtual_register_count == 13u64);
+    require_true(total.virtual_fragment_count == 19u64);
+}

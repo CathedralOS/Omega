@@ -1,0 +1,8 @@
+use live_ranges_test.omg as lrt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_analyses_live_ranges" };
+    _ = builder.tests.group::<|lrt|::LiveRangesTests::run, |lrt|::with_live_ranges_bufs>();
+}

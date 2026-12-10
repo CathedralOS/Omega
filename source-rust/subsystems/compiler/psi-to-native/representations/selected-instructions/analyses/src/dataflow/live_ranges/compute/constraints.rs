@@ -221,7 +221,9 @@ pub(crate) fn derive_tied_pairs(
             }
         }
     }
-    pairs.sort_unstable();
+    if pairs.len() > 1 {
+        pairs.sort_unstable();
+    }
     Ok(pairs)
 }
 

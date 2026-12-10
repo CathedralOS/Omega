@@ -18,8 +18,11 @@ pub fn admit_optimized_live_ranges(
     liveness: StagedOptimizedLiveness,
     ranges: ValidatedLiveRanges,
 ) -> Result<StagedOptimizedLiveRanges, OptimizedLiveRangeCustodyError> {
-    if *ranges.plan().selected != *liveness.selected().plan
-        || *liveness.liveness().plan().selected != *liveness.selected().plan
+    let selected_plan = &liveness.selected().plan;
+    if (!std::sync::Arc::ptr_eq(&ranges.plan().selected, selected_plan)
+        && *ranges.plan().selected != **selected_plan)
+        || (!std::sync::Arc::ptr_eq(&liveness.liveness().plan().selected, selected_plan)
+            && *liveness.liveness().plan().selected != **selected_plan)
     {
         return Err(OptimizedLiveRangeCustodyError::AnalysisMismatch);
     }

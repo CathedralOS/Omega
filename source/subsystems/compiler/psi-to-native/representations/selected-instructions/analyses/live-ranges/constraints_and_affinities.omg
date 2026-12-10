@@ -1,0 +1,250 @@
+// Copy affinities, consecutive register tuples, tied-pair validation, and single-pass receipt counts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/live_ranges/{compute/{copy_affinities.rs,constraints.rs},validate/{counts.rs,receipt.rs}}` 1:1.
+
+use fragments.omg as fr;
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_COPY_PAIR: u8 = 1u8;
+public const INST_FMA_FOUR_OP_SRC2: u8 = 2u8;
+public const INST_FMA_FOUR_OP_SRC0: u8 = 3u8;
+
+public const TIE_OK: u8 = 0u8;
+public const TIE_ERR_UNSUPPORTED: u8 = 1u8;
+
+public data CopyAffinity [copy] {
+    has_affinity: bool;
+    block: u32;
+    instruction: u32;
+    source: u32;
+    destination: u32;
+}
+
+public data ConsecutiveTuple [copy] {
+    valid: bool;
+    count: u8;
+    r0: u32;
+    r1: u32;
+    r2: u32;
+    r3: u32;
+}
+
+public data TiedOperandSpec [copy] {
+    operand: u16;
+    virtual_register: u32;
+    access: u8;
+    class_id: u16;
+    has_tied_to: bool;
+    tied_to: u16;
+}
+
+public data LiveRangeFunctionCounts [copy] {
+    virtual_register_count: u64;
+    virtual_fragment_count: u64;
+}
+
+public machine derive_copy_affinity(
+    kind: u8,
+    block: u32,
+    instruction: u32,
+    op_vregs: @[u32],
+    op_len: u64
+) -> CopyAffinity {
+    transition (kind == INST_COPY_PAIR) {
+        true -> {
+            transition (op_len == 2u64 && op_vregs.length >= 2u64 && op_vregs[0u64] != op_vregs[1u64]) {
+                true -> CopyAffinity {
+                        has_affinity: true,
+                        block: block,
+                        instruction: instruction,
+                        source: op_vregs[0u64],
+                        destination: op_vregs[1u64]
+                    },
+                false -> CopyAffinity {
+                        has_affinity: false,
+                        block: 0u32,
+                        instruction: 0u32,
+                        source: 0u32,
+                        destination: 0u32
+                    }
+            }
+        },
+        false -> {
+            transition (kind == INST_FMA_FOUR_OP_SRC2) {
+                true -> {
+                    transition (op_len == 4u64 && op_vregs.length >= 4u64 && op_vregs[2u64] != op_vregs[3u64]) {
+                        true -> CopyAffinity {
+                                has_affinity: true,
+                                block: block,
+                                instruction: instruction,
+                                source: op_vregs[2u64],
+                                destination: op_vregs[3u64]
+                            },
+                        false -> CopyAffinity {
+                                has_affinity: false,
+                                block: 0u32,
+                                instruction: 0u32,
+                                source: 0u32,
+                                destination: 0u32
+                            }
+                    }
+                },
+                false -> {
+                    transition (kind == INST_FMA_FOUR_OP_SRC0) {
+                        true -> {
+                            transition (op_len == 4u64 && op_vregs.length >= 4u64 && op_vregs[0u64] != op_vregs[3u64]) {
+                                true ->
+                                    CopyAffinity {
+                                        has_affinity: true,
+                                        block: block,
+                                        instruction: instruction,
+                                        source: op_vregs[0u64],
+                                        destination: op_vregs[3u64]
+                                    },
+                                false -> CopyAffinity {
+                                        has_affinity: false,
+                                        block: 0u32,
+                                        instruction: 0u32,
+                                        source: 0u32,
+                                        destination: 0u32
+                                    }
+                            }
+                        },
+                        false -> CopyAffinity {
+                                has_affinity: false,
+                                block: 0u32,
+                                instruction: 0u32,
+                                source: 0u32,
+                                destination: 0u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_consecutive_tuple(
+    count: u8,
+    r0: u32,
+    r1: u32,
+    r2: u32,
+    r3: u32
+) -> ConsecutiveTuple {
+    transition (count == 2u8) {
+        true -> ConsecutiveTuple {
+                valid: r0 != r1,
+                count: 2u8,
+                r0: r0,
+                r1: r1,
+                r2: 0u32,
+                r3: 0u32
+            },
+        false -> {
+            transition (count == 3u8) {
+                true -> ConsecutiveTuple {
+                        valid: r0 != r1 && r0 != r2 && r1 != r2,
+                        count: 3u8,
+                        r0: r0,
+                        r1: r1,
+                        r2: r2,
+                        r3: 0u32
+                    },
+                false -> {
+                    transition (count == 4u8) {
+                        true ->
+                            ConsecutiveTuple {
+                                valid: r0 != r1 && r0 != r2 && r0 != r3 && r1 != r2 && r1 != r3 && r2 != r3,
+                                count: 4u8,
+                                r0: r0,
+                                r1: r1,
+                                r2: r2,
+                                r3: r3
+                            },
+                        false -> ConsecutiveTuple {
+                                valid: false,
+                                count: 0u8,
+                                r0: 0u32,
+                                r1: 0u32,
+                                r2: 0u32,
+                                r3: 0u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_tied_pair(
+    def_op: TiedOperandSpec,
+    use_op: TiedOperandSpec
+) -> u8 {
+    let invalid: bool = !def_op.has_tied_to || def_op.tied_to != use_op.operand || def_op.access != |fr|::ACCESS_DEF || use_op.access != |fr|::ACCESS_USE
+        || def_op.operand <= use_op.operand || def_op.virtual_register == use_op.virtual_register || def_op.class_id != use_op.class_id || use_op.has_tied_to;
+    transition (invalid) {
+        true -> TIE_ERR_UNSUPPORTED,
+        false -> TIE_OK
+    }
+}
+
+machine accumulate_receipt_loop(
+    fresh: @[LiveRangeFunctionCounts],
+    carried: @[bool],
+    previous: @[LiveRangeFunctionCounts],
+    fn_len: u64,
+    idx: u64,
+    acc_regs: u64,
+    acc_frags: u64
+) -> LiveRangeFunctionCounts
+    terminates?
+{
+    transition (idx >= fn_len || idx >= fresh.length) {
+        true -> LiveRangeFunctionCounts {
+                virtual_register_count: acc_regs,
+                virtual_fragment_count: acc_frags
+            },
+        false -> {
+            let row: LiveRangeFunctionCounts = pick_function_counts(fresh, carried, previous, idx);
+            let next_regs: u64 = sat_add_u64(acc_regs, row.virtual_register_count);
+            let next_frags: u64 = sat_add_u64(acc_frags, row.virtual_fragment_count);
+            accumulate_receipt_loop(fresh, carried, previous, fn_len, idx + 1u64, next_regs, next_frags)
+        }
+    }
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (b > 18446744073709551615u64 - a) {
+        true -> 18446744073709551615u64,
+        false -> {
+            a + b
+        }
+    }
+}
+
+machine pick_function_counts(
+    fresh: @[LiveRangeFunctionCounts],
+    carried: @[bool],
+    previous: @[LiveRangeFunctionCounts],
+    idx: u64
+) -> LiveRangeFunctionCounts
+    requires idx < fresh.length
+{
+    transition (idx < carried.length && idx < previous.length && carried[idx]) {
+        true -> previous[idx],
+        false -> fresh[idx]
+    }
+}
+
+public machine accumulate_live_range_receipt(
+    fresh: @[LiveRangeFunctionCounts],
+    carried: @[bool],
+    previous: @[LiveRangeFunctionCounts],
+    fn_len: u64
+) -> LiveRangeFunctionCounts
+    terminates?
+{
+    accumulate_receipt_loop(fresh, carried, previous, fn_len, 0u64, 0u64, 0u64)
+}
