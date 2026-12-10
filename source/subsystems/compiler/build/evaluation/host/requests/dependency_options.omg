@@ -1,0 +1,1196 @@
+use workspace_catalogs.omg as wc;
+
+public const SERVICE_BASE: u64 = 1152921504606846976u64;
+public const DEFERRED_SERVICE_BASE: u64 = 1152922604118474752u64;
+public const SET_BASE: u64 = 2305843009213693952u64;
+public const NO_PRIOR_SET: u64 = 18446744073709551615u64;
+
+public const OPTION_SERVICE: u8 = 0u8;
+public const OPTION_DEFERRED_SERVICE: u8 = 1u8;
+public const OPTION_PROGRAM: u8 = 2u8;
+public const OPTION_DIRECTORY_REMAP: u8 = 3u8;
+public const OPTION_NETWORK: u8 = 4u8;
+
+public const OPT_OK: u8 = 0u8;
+public const OPT_ERR_UNISSUED_SERVICE: u8 = 1u8;
+public const OPT_ERR_UNKNOWN_SERVICE: u8 = 2u8;
+public const OPT_ERR_DUPLICATE_PROGRAM: u8 = 3u8;
+public const OPT_ERR_DUPLICATE_REMAP: u8 = 4u8;
+public const OPT_ERR_CAPACITY: u8 = 5u8;
+
+public data IssuedServiceRow [copy] {
+    identity_index: u32;
+    opaque_identity: u64;
+    structural_type: u64;
+}
+
+public data DeferredServiceRow [copy] {
+    path: |wc|::PathSpan;
+    opaque_identity: u64;
+    structural_type: u64;
+}
+
+public data ServiceNode [copy] {
+    identity_index: u32;
+    parent_start: u64;
+    parent_count: u64;
+}
+
+public data IssuedOptionRow [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    prior: u64;
+    kind: u8;
+    service_slot: u64;
+    span_a: |wc|::PathSpan;
+    span_b: |wc|::PathSpan;
+}
+
+public data DirectoryRemapSpan [copy] {
+    from_span: |wc|::PathSpan;
+    to_span: |wc|::PathSpan;
+}
+
+public data OptionIssueResult [copy] {
+    status: u8;
+    opaque_identity: u64;
+    structural_type: u64;
+}
+
+public data ResolvedOptionsSummary [copy] {
+    status: u8;
+    service_count: u64;
+    deferred_count: u64;
+    program_count: u64;
+    remap_count: u64;
+    inherit_network: bool;
+}
+
+machine slices_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    terminates?
+{
+    match idx < a.length {
+        true ->
+            match a[idx] == b[idx] {
+                true -> slices_eq_loop(a, b, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine span_eq(
+    pool: @[u8],
+    a: |wc|::PathSpan,
+    b: |wc|::PathSpan
+) -> bool
+    terminates?
+{
+    match a.len == b.len {
+        true -> {
+            let a_off: u64 = a.offset;
+            let a_len: u64 = a.len;
+            let b_off: u64 = b.offset;
+            let b_len: u64 = b.len;
+            match a_off <= pool.length {
+                true ->
+                    match a_len <= pool.length - a_off {
+                        true ->
+                            match b_off <= pool.length {
+                                true ->
+                                    match b_len <= pool.length - b_off {
+                                        true -> slices_eq_loop(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64),
+                                        false -> false
+                                    },
+                                false -> false
+                            },
+                        false -> false
+                    },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine find_service_slot_bsearch(
+    services: @[ServiceNode],
+    lo: u64,
+    hi: u64,
+    identity_index: u32
+) -> u64
+    requires hi <= services.length
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: ServiceNode = services[mid];
+            match row.identity_index == identity_index {
+                true -> mid,
+                false ->
+                    match row.identity_index < identity_index {
+                        true -> find_service_slot_bsearch(services, mid + 1u64, hi, identity_index),
+                        false -> find_service_slot_bsearch(services, lo, mid, identity_index)
+                    }
+            }
+        },
+        false -> NO_PRIOR_SET
+    }
+}
+
+public machine lookup_service_slot(
+    services: @[ServiceNode],
+    service_count: u64,
+    identity_index: u32
+) -> u64
+    terminates?
+{
+    match service_count <= services.length {
+        true -> find_service_slot_bsearch(services, 0u64, service_count, identity_index),
+        false -> NO_PRIOR_SET
+    }
+}
+
+machine find_issued_service_bsearch(
+    issued: @[IssuedServiceRow],
+    lo: u64,
+    hi: u64,
+    identity_index: u32
+) -> u64
+    requires hi <= issued.length
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: IssuedServiceRow = issued[mid];
+            match row.identity_index == identity_index {
+                true -> mid,
+                false ->
+                    match row.identity_index < identity_index {
+                        true -> find_issued_service_bsearch(issued, mid + 1u64, hi, identity_index),
+                        false -> find_issued_service_bsearch(issued, lo, mid, identity_index)
+                    }
+            }
+        },
+        false -> lo
+    }
+}
+
+machine shift_issued_right(
+    issued: @mutable [IssuedServiceRow],
+    insert_at: u64,
+    cur: u64
+)
+    requires cur < issued.length
+    terminates?
+{
+    match cur > insert_at {
+        true -> {
+            issued[cur] = issued[cur - 1u64];
+            shift_issued_right(issued, insert_at, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine issue_reflected_service(
+    issued: @mutable [IssuedServiceRow],
+    issued_count: @mutable u64,
+    identity_index: u32,
+    structural_type: u64
+) -> OptionIssueResult
+    terminates?
+{
+    let count: u64 = $issued_count;
+    let marker_id: u64 = SERVICE_BASE + identity_index as u64;
+    match count > issued.length {
+        true -> OptionIssueResult {
+                status: OPT_ERR_CAPACITY,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false -> {
+            let pos: u64 = find_issued_service_bsearch(@issued[..], 0u64, count, identity_index);
+            let already_present: bool = match pos < count {
+                true -> {
+                    issued[pos].identity_index == identity_index
+                },
+                false -> false
+            };
+            match already_present {
+                true -> OptionIssueResult {
+                        status: OPT_OK,
+                        opaque_identity: marker_id,
+                        structural_type: structural_type
+                    },
+                false ->
+                    match count < issued.length {
+                        true ->
+                            match pos <= count {
+                                true -> {
+                                    shift_issued_right(issued, pos, count);
+                                    issued[pos] = IssuedServiceRow {
+                                        identity_index: identity_index,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    };
+                                    $issued_count = count + 1u64;
+                                    OptionIssueResult {
+                                        status: OPT_OK,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    }
+                                },
+                                false -> OptionIssueResult {
+                                        status: OPT_ERR_CAPACITY,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
+                            },
+                        false -> OptionIssueResult {
+                                status: OPT_ERR_CAPACITY,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_deferred_by_path_loop(
+    pool: @[u8],
+    deferred: @[DeferredServiceRow],
+    count: u64,
+    path: |wc|::PathSpan,
+    idx: u64
+) -> u64
+    requires count <= deferred.length
+    terminates?
+{
+    match idx < count {
+        true ->
+            match span_eq(pool, deferred[idx].path, path) {
+                true -> idx,
+                false -> find_deferred_by_path_loop(pool, deferred, count, path, idx + 1u64)
+            },
+        false -> NO_PRIOR_SET
+    }
+}
+
+public machine issue_deferred_service(
+    pool: @[u8],
+    deferred: @mutable [DeferredServiceRow],
+    deferred_count: @mutable u64,
+    path: |wc|::PathSpan,
+    structural_type: u64
+) -> OptionIssueResult
+    terminates?
+{
+    let count: u64 = $deferred_count;
+    match count > deferred.length {
+        true -> OptionIssueResult {
+                status: OPT_ERR_CAPACITY,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false -> {
+            let existing: u64 = find_deferred_by_path_loop(pool, @deferred[..], count, path, 0u64);
+            match existing != NO_PRIOR_SET {
+                true ->
+                    match existing < deferred.length {
+                        true -> {
+                            let row: DeferredServiceRow = deferred[existing];
+                            OptionIssueResult {
+                                status: OPT_OK,
+                                opaque_identity: row.opaque_identity,
+                                structural_type: row.structural_type
+                            }
+                        },
+                        false -> OptionIssueResult {
+                                status: OPT_ERR_CAPACITY,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            }
+                    },
+                false ->
+                    match count < deferred.length {
+                        true ->
+                            match count < 1099511627776u64 {
+                                true -> {
+                                    let marker_id: u64 = DEFERRED_SERVICE_BASE + count;
+                                    deferred[count] = DeferredServiceRow {
+                                        path: path,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    };
+                                    $deferred_count = count + 1u64;
+                                    OptionIssueResult {
+                                        status: OPT_OK,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    }
+                                },
+                                false -> OptionIssueResult {
+                                        status: OPT_ERR_CAPACITY,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
+                            },
+                        false -> OptionIssueResult {
+                                status: OPT_ERR_CAPACITY,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_deferred_index(
+    deferred: @[DeferredServiceRow],
+    deferred_count: u64,
+    opaque_identity: u64,
+    structural_type: u64
+) -> u64 {
+    match opaque_identity >= DEFERRED_SERVICE_BASE {
+        true ->
+            match opaque_identity < SET_BASE {
+                true -> {
+                    let idx: u64 = opaque_identity - DEFERRED_SERVICE_BASE;
+                    match idx < deferred_count {
+                        true ->
+                            match idx < deferred.length {
+                                true -> {
+                                    let row: DeferredServiceRow = deferred[idx];
+                                    match row.opaque_identity == opaque_identity {
+                                        true ->
+                                            match row.structural_type == structural_type {
+                                                true -> idx,
+                                                false -> NO_PRIOR_SET
+                                            },
+                                        false -> NO_PRIOR_SET
+                                    }
+                                },
+                                false -> NO_PRIOR_SET
+                            },
+                        false -> NO_PRIOR_SET
+                    }
+                },
+                false -> NO_PRIOR_SET
+            },
+        false -> NO_PRIOR_SET
+    }
+}
+
+public machine lookup_set_index(
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    opaque_identity: u64,
+    structural_type: u64
+) -> u64 {
+    match opaque_identity < SET_BASE {
+        true -> NO_PRIOR_SET,
+        false -> {
+            let idx: u64 = opaque_identity - SET_BASE;
+            match idx < set_count {
+                true ->
+                    match idx < sets.length {
+                        true -> {
+                            let row: IssuedOptionRow = sets[idx];
+                            match row.opaque_identity == opaque_identity {
+                                true ->
+                                    match row.structural_type == structural_type {
+                                        true -> idx,
+                                        false -> NO_PRIOR_SET
+                                    },
+                                false -> NO_PRIOR_SET
+                            }
+                        },
+                        false -> NO_PRIOR_SET
+                    },
+                false -> NO_PRIOR_SET
+            }
+        }
+    }
+}
+
+machine append_option_node(
+    sets: @mutable [IssuedOptionRow],
+    set_count: @mutable u64,
+    prior: u64,
+    kind: u8,
+    service_slot: u64,
+    span_a: |wc|::PathSpan,
+    span_b: |wc|::PathSpan,
+    structural_type: u64
+) -> OptionIssueResult {
+    let count: u64 = $set_count;
+    match count >= SET_BASE {
+        true -> OptionIssueResult {
+                status: OPT_ERR_CAPACITY,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        false ->
+            match count < sets.length {
+                true -> {
+                    let marker_id: u64 = SET_BASE + count;
+                    sets[count] = IssuedOptionRow {
+                        opaque_identity: marker_id,
+                        structural_type: structural_type,
+                        prior: prior,
+                        kind: kind,
+                        service_slot: service_slot,
+                        span_a: span_a,
+                        span_b: span_b
+                    };
+                    $set_count = count + 1u64;
+                    OptionIssueResult {
+                        status: OPT_OK,
+                        opaque_identity: marker_id,
+                        structural_type: structural_type
+                    }
+                },
+                false -> OptionIssueResult {
+                        status: OPT_ERR_CAPACITY,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    }
+            }
+    }
+}
+
+public machine inherit_network_option(
+    sets: @mutable [IssuedOptionRow],
+    set_count: @mutable u64,
+    structural_type: u64
+) -> OptionIssueResult {
+    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+    append_option_node(sets, set_count, NO_PRIOR_SET, OPTION_NETWORK, 0u64, empty, empty, structural_type)
+}
+
+public machine delegate_program_option(
+    sets: @mutable [IssuedOptionRow],
+    set_count: @mutable u64,
+    prior_identity: u64,
+    prior_type: u64,
+    program_path: |wc|::PathSpan,
+    structural_type: u64
+) -> OptionIssueResult {
+    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
+    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+    append_option_node(sets, set_count, prior, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
+}
+
+public machine remap_directory_option(
+    sets: @mutable [IssuedOptionRow],
+    set_count: @mutable u64,
+    prior_identity: u64,
+    prior_type: u64,
+    from_span: |wc|::PathSpan,
+    to_span: |wc|::PathSpan,
+    structural_type: u64
+) -> OptionIssueResult {
+    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
+    append_option_node(sets, set_count, prior, OPTION_DIRECTORY_REMAP, 0u64, from_span, to_span, structural_type)
+}
+
+public machine extend_service_option(
+    services: @[ServiceNode],
+    service_count: u64,
+    issued_services: @[IssuedServiceRow],
+    issued_service_count: u64,
+    deferred: @[DeferredServiceRow],
+    deferred_count: u64,
+    sets: @mutable [IssuedOptionRow],
+    set_count: @mutable u64,
+    prior_identity: u64,
+    prior_type: u64,
+    marker_identity: u64,
+    marker_type: u64,
+    structural_type: u64
+) -> OptionIssueResult
+    terminates?
+{
+    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
+    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+    let def_idx: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
+    match def_idx != NO_PRIOR_SET {
+        true ->
+            match def_idx < deferred.length {
+                true -> append_option_node(sets, set_count, prior, OPTION_DEFERRED_SERVICE, 0u64, deferred[def_idx].path, empty, structural_type),
+                false -> OptionIssueResult {
+                        status: OPT_ERR_UNISSUED_SERVICE,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    }
+            },
+        false ->
+            match marker_identity >= SERVICE_BASE {
+                true -> {
+                    let offset: u64 = marker_identity - SERVICE_BASE;
+                    match offset <= 4294967295u64 {
+                        true -> {
+                            let id_idx: u32 = offset as u32;
+                            let is_issued: bool = match issued_service_count <= issued_services.length {
+                                true -> {
+                                    let pos: u64 = find_issued_service_bsearch(issued_services, 0u64, issued_service_count, id_idx);
+                                    match pos < issued_service_count {
+                                        true -> {
+                                            let row: IssuedServiceRow = issued_services[pos];
+                                            match row.identity_index == id_idx {
+                                                true ->
+                                                    match row.opaque_identity == marker_identity {
+                                                        true -> {
+                                                            row.structural_type == marker_type
+                                                        },
+                                                        false -> false
+                                                    },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            };
+                            match is_issued {
+                                true -> {
+                                    let slot: u64 = lookup_service_slot(services, service_count, id_idx);
+                                    match slot != NO_PRIOR_SET {
+                                        true -> append_option_node(sets, set_count, prior, OPTION_SERVICE, slot, empty, empty, structural_type),
+                                        false -> OptionIssueResult {
+                                                status: OPT_ERR_UNKNOWN_SERVICE,
+                                                opaque_identity: 0u64,
+                                                structural_type: 0u64
+                                            }
+                                    }
+                                },
+                                false -> OptionIssueResult {
+                                        status: OPT_ERR_UNISSUED_SERVICE,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
+                            }
+                        },
+                        false -> OptionIssueResult {
+                                status: OPT_ERR_UNISSUED_SERVICE,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            }
+                    }
+                },
+                false -> OptionIssueResult {
+                        status: OPT_ERR_UNISSUED_SERVICE,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
+                    }
+            }
+    }
+}
+
+machine program_in_list_loop(
+    pool: @[u8],
+    programs: @[|wc|::PathSpan],
+    count: u64,
+    needle: |wc|::PathSpan,
+    idx: u64
+) -> bool
+    requires count <= programs.length
+    terminates?
+{
+    match idx < count {
+        true ->
+            match span_eq(pool, programs[idx], needle) {
+                true -> true,
+                false -> program_in_list_loop(pool, programs, count, needle, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine remap_from_in_list_loop(
+    pool: @[u8],
+    remaps: @[DirectoryRemapSpan],
+    count: u64,
+    needle: |wc|::PathSpan,
+    idx: u64
+) -> bool
+    requires count <= remaps.length
+    terminates?
+{
+    match idx < count {
+        true ->
+            match span_eq(pool, remaps[idx].from_span, needle) {
+                true -> true,
+                false -> remap_from_in_list_loop(pool, remaps, count, needle, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine reverse_programs_loop(
+    programs: @mutable [|wc|::PathSpan],
+    left: u64,
+    right: u64
+)
+    requires right < programs.length
+    terminates?
+{
+    match left < right {
+        true -> {
+            let tmp: |wc|::PathSpan = programs[left];
+            programs[left] = programs[right];
+            programs[right] = tmp;
+            reverse_programs_loop(programs, left + 1u64, right - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine reverse_remaps_loop(
+    remaps: @mutable [DirectoryRemapSpan],
+    left: u64,
+    right: u64
+)
+    requires right < remaps.length
+    terminates?
+{
+    match left < right {
+        true -> {
+            let tmp: DirectoryRemapSpan = remaps[left];
+            remaps[left] = remaps[right];
+            remaps[right] = tmp;
+            reverse_remaps_loop(remaps, left + 1u64, right - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine clear_visited_loop(
+    visited: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= visited.length
+    terminates?
+{
+    match idx < count {
+        true -> {
+            visited[idx] = 0u8;
+            clear_visited_loop(visited, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_parents_loop(
+    parent_slots: @[u64],
+    service_count: u64,
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    work_len: @mutable u64,
+    start: u64,
+    remaining: u64
+)
+    terminates?
+{
+    match remaining > 0u64 {
+        true ->
+            match start < parent_slots.length {
+                true -> {
+                    let p_slot: u64 = parent_slots[start];
+                    let wlen: u64 = $work_len;
+                    match p_slot < service_count {
+                        true ->
+                            match p_slot < visited.length {
+                                true ->
+                                    match visited[p_slot] == 0u8 {
+                                        true ->
+                                            match wlen < work.length {
+                                                true -> {
+                                                    visited[p_slot] = 1u8;
+                                                    work[wlen] = p_slot;
+                                                    $work_len = wlen + 1u64;
+                                                    push_parents_loop(parent_slots, service_count, visited, work, work_len, start + 1u64, remaining - 1u64)
+                                                },
+                                                false -> {
+                                                }
+                                            },
+                                        false -> push_parents_loop(parent_slots, service_count, visited, work, work_len, start + 1u64, remaining - 1u64)
+                                    },
+                                false -> {
+                                }
+                            },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            },
+        false -> {
+        }
+    }
+}
+
+machine service_closure_dfs_loop(
+    services: @[ServiceNode],
+    service_count: u64,
+    parent_slots: @[u64],
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    work_len: @mutable u64,
+    out_services: @mutable [u32],
+    out_count: u64,
+    fuel: u64
+) -> u64
+    terminates?
+{
+    let wlen: u64 = $work_len;
+    match wlen == 0u64 {
+        true -> out_count,
+        false ->
+            match fuel == 0u64 {
+                true -> out_count,
+                false -> {
+                    let top_idx: u64 = wlen - 1u64;
+                    $work_len = top_idx;
+                    match top_idx < work.length {
+                        true -> {
+                            let slot: u64 = work[top_idx];
+                            match slot < service_count {
+                                true ->
+                                    match slot < services.length {
+                                        true -> {
+                                            let node: ServiceNode = services[slot];
+                                            let next_out: u64 = match out_count < out_services.length {
+                                                true -> {
+                                                    out_services[out_count] = node.identity_index;
+                                                    out_count + 1u64
+                                                },
+                                                false -> out_count
+                                            };
+                                            push_parents_loop(parent_slots, service_count, visited, work, work_len, node.parent_start, node.parent_count);
+                                            service_closure_dfs_loop(
+                                                services,
+                                                service_count,
+                                                parent_slots,
+                                                visited,
+                                                work,
+                                                work_len,
+                                                out_services,
+                                                next_out,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> out_count
+                                    },
+                                false -> out_count
+                            }
+                        },
+                        false -> out_count
+                    }
+                }
+            }
+    }
+}
+
+machine walk_options_chain_loop(
+    pool: @[u8],
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    service_count: u64,
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    work_len: @mutable u64,
+    out_deferred: @mutable [|wc|::PathSpan],
+    out_programs: @mutable [|wc|::PathSpan],
+    out_remaps: @mutable [DirectoryRemapSpan],
+    cur_idx: u64,
+    def_count: u64,
+    prog_count: u64,
+    remap_count: u64,
+    inherit_net: bool,
+    fuel: u64
+) -> ResolvedOptionsSummary
+    requires prog_count <= out_programs.length
+    requires remap_count <= out_remaps.length
+    terminates?
+{
+    match cur_idx == NO_PRIOR_SET {
+        true ->
+            ResolvedOptionsSummary {
+                status: OPT_OK,
+                service_count: 0u64,
+                deferred_count: def_count,
+                program_count: prog_count,
+                remap_count: remap_count,
+                inherit_network: inherit_net
+            },
+        false ->
+            match fuel == 0u64 {
+                true ->
+                    ResolvedOptionsSummary {
+                        status: OPT_ERR_CAPACITY,
+                        service_count: 0u64,
+                        deferred_count: 0u64,
+                        program_count: 0u64,
+                        remap_count: 0u64,
+                        inherit_network: false
+                    },
+                false ->
+                    match cur_idx < set_count {
+                        true ->
+                            match cur_idx < sets.length {
+                                true -> {
+                                    let row: IssuedOptionRow = sets[cur_idx];
+                                    match row.kind == OPTION_SERVICE {
+                                        true -> {
+                                            let slot: u64 = row.service_slot;
+                                            let wlen: u64 = $work_len;
+                                            match slot < service_count {
+                                                true ->
+                                                    match slot < visited.length {
+                                                        true ->
+                                                            match visited[slot] == 0u8 {
+                                                                true ->
+                                                                    match wlen < work.length {
+                                                                        true -> {
+                                                                            visited[slot] = 1u8;
+                                                                            work[wlen] = slot;
+                                                                            $work_len = wlen + 1u64;
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    },
+                                                                false -> {
+                                                                }
+                                                            },
+                                                        false -> {
+                                                        }
+                                                    },
+                                                false -> {
+                                                }
+                                            };
+                                            walk_options_chain_loop(
+                                                pool,
+                                                sets,
+                                                set_count,
+                                                service_count,
+                                                visited,
+                                                work,
+                                                work_len,
+                                                out_deferred,
+                                                out_programs,
+                                                out_remaps,
+                                                row.prior,
+                                                def_count,
+                                                prog_count,
+                                                remap_count,
+                                                inherit_net,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match row.kind == OPTION_DEFERRED_SERVICE {
+                                                true ->
+                                                    match def_count < out_deferred.length {
+                                                        true -> {
+                                                            out_deferred[def_count] = row.span_a;
+                                                            walk_options_chain_loop(
+                                                                pool,
+                                                                sets,
+                                                                set_count,
+                                                                service_count,
+                                                                visited,
+                                                                work,
+                                                                work_len,
+                                                                out_deferred,
+                                                                out_programs,
+                                                                out_remaps,
+                                                                row.prior,
+                                                                def_count + 1u64,
+                                                                prog_count,
+                                                                remap_count,
+                                                                inherit_net,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            ResolvedOptionsSummary {
+                                                                status: OPT_ERR_CAPACITY,
+                                                                service_count: 0u64,
+                                                                deferred_count: 0u64,
+                                                                program_count: 0u64,
+                                                                remap_count: 0u64,
+                                                                inherit_network: false
+                                                            }
+                                                    },
+                                                false ->
+                                                    match row.kind == OPTION_PROGRAM {
+                                                        true ->
+                                                            match program_in_list_loop(pool, @out_programs[..], prog_count, row.span_a, 0u64) {
+                                                                true ->
+                                                                    ResolvedOptionsSummary {
+                                                                        status: OPT_ERR_DUPLICATE_PROGRAM,
+                                                                        service_count: 0u64,
+                                                                        deferred_count: 0u64,
+                                                                        program_count: 0u64,
+                                                                        remap_count: 0u64,
+                                                                        inherit_network: false
+                                                                    },
+                                                                false ->
+                                                                    match prog_count < out_programs.length {
+                                                                        true -> {
+                                                                            out_programs[prog_count] = row.span_a;
+                                                                            walk_options_chain_loop(
+                                                                                pool,
+                                                                                sets,
+                                                                                set_count,
+                                                                                service_count,
+                                                                                visited,
+                                                                                work,
+                                                                                work_len,
+                                                                                out_deferred,
+                                                                                out_programs,
+                                                                                out_remaps,
+                                                                                row.prior,
+                                                                                def_count,
+                                                                                prog_count + 1u64,
+                                                                                remap_count,
+                                                                                inherit_net,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            ResolvedOptionsSummary {
+                                                                                status: OPT_ERR_CAPACITY,
+                                                                                service_count: 0u64,
+                                                                                deferred_count: 0u64,
+                                                                                program_count: 0u64,
+                                                                                remap_count: 0u64,
+                                                                                inherit_network: false
+                                                                            }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match row.kind == OPTION_DIRECTORY_REMAP {
+                                                                true ->
+                                                                    match remap_from_in_list_loop(pool, @out_remaps[..], remap_count, row.span_a, 0u64) {
+                                                                        true ->
+                                                                            ResolvedOptionsSummary {
+                                                                                status: OPT_ERR_DUPLICATE_REMAP,
+                                                                                service_count: 0u64,
+                                                                                deferred_count: 0u64,
+                                                                                program_count: 0u64,
+                                                                                remap_count: 0u64,
+                                                                                inherit_network: false
+                                                                            },
+                                                                        false ->
+                                                                            match remap_count < out_remaps.length {
+                                                                                true -> {
+                                                                                    out_remaps[remap_count] = DirectoryRemapSpan {
+                                                                                        from_span: row.span_a,
+                                                                                        to_span: row.span_b
+                                                                                    };
+                                                                                    walk_options_chain_loop(
+                                                                                        pool,
+                                                                                        sets,
+                                                                                        set_count,
+                                                                                        service_count,
+                                                                                        visited,
+                                                                                        work,
+                                                                                        work_len,
+                                                                                        out_deferred,
+                                                                                        out_programs,
+                                                                                        out_remaps,
+                                                                                        row.prior,
+                                                                                        def_count,
+                                                                                        prog_count,
+                                                                                        remap_count + 1u64,
+                                                                                        inherit_net,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false ->
+                                                                                    ResolvedOptionsSummary {
+                                                                                        status: OPT_ERR_CAPACITY,
+                                                                                        service_count: 0u64,
+                                                                                        deferred_count: 0u64,
+                                                                                        program_count: 0u64,
+                                                                                        remap_count: 0u64,
+                                                                                        inherit_network: false
+                                                                                    }
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    walk_options_chain_loop(
+                                                                        pool,
+                                                                        sets,
+                                                                        set_count,
+                                                                        service_count,
+                                                                        visited,
+                                                                        work,
+                                                                        work_len,
+                                                                        out_deferred,
+                                                                        out_programs,
+                                                                        out_remaps,
+                                                                        row.prior,
+                                                                        def_count,
+                                                                        prog_count,
+                                                                        remap_count,
+                                                                        true,
+                                                                        fuel - 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    ResolvedOptionsSummary {
+                                        status: OPT_ERR_CAPACITY,
+                                        service_count: 0u64,
+                                        deferred_count: 0u64,
+                                        program_count: 0u64,
+                                        remap_count: 0u64,
+                                        inherit_network: false
+                                    }
+                            },
+                        false ->
+                            ResolvedOptionsSummary {
+                                status: OPT_ERR_CAPACITY,
+                                service_count: 0u64,
+                                deferred_count: 0u64,
+                                program_count: 0u64,
+                                remap_count: 0u64,
+                                inherit_network: false
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolve_registration_options(
+    pool: @[u8],
+    services: @[ServiceNode],
+    service_count: u64,
+    parent_slots: @[u64],
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    marker_identity: u64,
+    marker_type: u64,
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    out_services: @mutable [u32],
+    out_deferred: @mutable [|wc|::PathSpan],
+    out_programs: @mutable [|wc|::PathSpan],
+    out_remaps: @mutable [DirectoryRemapSpan]
+) -> ResolvedOptionsSummary
+    terminates?
+{
+    let head: u64 = lookup_set_index(sets, set_count, marker_identity, marker_type);
+    match head == NO_PRIOR_SET {
+        true ->
+            ResolvedOptionsSummary {
+                status: OPT_OK,
+                service_count: 0u64,
+                deferred_count: 0u64,
+                program_count: 0u64,
+                remap_count: 0u64,
+                inherit_network: false
+            },
+        false ->
+            match service_count > visited.length {
+                true ->
+                    ResolvedOptionsSummary {
+                        status: OPT_ERR_CAPACITY,
+                        service_count: 0u64,
+                        deferred_count: 0u64,
+                        program_count: 0u64,
+                        remap_count: 0u64,
+                        inherit_network: false
+                    },
+                false -> {
+                    clear_visited_loop(visited, service_count, 0u64);
+                    mutable work_len: u64 = 0u64;
+                    let walked: ResolvedOptionsSummary = walk_options_chain_loop(
+                        pool,
+                        sets,
+                        set_count,
+                        service_count,
+                        visited,
+                        work,
+                        @mutable work_len,
+                        out_deferred,
+                        out_programs,
+                        out_remaps,
+                        head,
+                        0u64,
+                        0u64,
+                        0u64,
+                        false,
+                        set_count
+                    );
+                    match walked.status == OPT_OK {
+                        true -> {
+                            match walked.program_count > 1u64 {
+                                true ->
+                                    match walked.program_count <= out_programs.length {
+                                        true -> reverse_programs_loop(out_programs, 0u64, walked.program_count - 1u64),
+                                        false -> {
+                                        }
+                                    },
+                                false -> {
+                                }
+                            };
+                            match walked.remap_count > 1u64 {
+                                true ->
+                                    match walked.remap_count <= out_remaps.length {
+                                        true -> reverse_remaps_loop(out_remaps, 0u64, walked.remap_count - 1u64),
+                                        false -> {
+                                        }
+                                    },
+                                false -> {
+                                }
+                            };
+                            let reached: u64 = service_closure_dfs_loop(
+                                services,
+                                service_count,
+                                parent_slots,
+                                visited,
+                                work,
+                                @mutable work_len,
+                                out_services,
+                                0u64,
+                                service_count
+                            );
+                            ResolvedOptionsSummary {
+                                status: OPT_OK,
+                                service_count: reached,
+                                deferred_count: walked.deferred_count,
+                                program_count: walked.program_count,
+                                remap_count: walked.remap_count,
+                                inherit_network: walked.inherit_network
+                            }
+                        },
+                        false -> walked
+                    }
+                }
+            }
+    }
+}
