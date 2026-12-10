@@ -1,0 +1,10 @@
+use private_storage_locations_and_lock_checks_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "psi_semantics_private_storage_locations_and_lock_checks"
+    };
+    _ = builder.tests.group::<|tests|::PrivateStorageLocationsAndLockChecksTests::run>();
+}

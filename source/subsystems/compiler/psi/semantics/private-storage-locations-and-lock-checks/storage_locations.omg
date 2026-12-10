@@ -1,0 +1,270 @@
+// 1:1 port of private-cell storage `Location` predicates, selection tracking,
+// overlap checking, suffix matching, and `Arrivals` selection filtering
+// (source-rust/.../storage/synchronization/private_cells/storage/{location,join}.rs).
+
+public const ALLOC_PRIVATE: u64 = 0u64;
+public const ALLOC_EXCLUSIVE_INPUT: u64 = 1u64;
+public const ALLOC_SHARED_INPUT: u64 = 2u64;
+
+public data HomeSpec [copy] {
+    alloc_kind: u64;
+    alloc_id: u64;
+    range_count: u64;
+    path_len: u64;
+    seg0: u64;
+    seg1: u64;
+}
+
+public data LocationSpec [copy] {
+    is_choice: bool;
+    choice_count: u64;
+    root_id: u64;
+    h0: HomeSpec;
+    h1: HomeSpec;
+    h2: HomeSpec;
+    tail_range_count: u64;
+    tail_len: u64;
+    tail_seg0: u64;
+    tail_seg1: u64;
+    index_count: u64;
+}
+
+public machine empty_home(
+) -> HomeSpec {
+    HomeSpec {
+        alloc_kind: ALLOC_PRIVATE,
+        alloc_id: 0u64,
+        range_count: 0u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    }
+}
+
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine home_is_async_shared(
+    h: HomeSpec,
+    shared_alloc_mask: u64
+) -> bool {
+    transition (h.alloc_kind == ALLOC_SHARED_INPUT) {
+        true -> false,
+        false -> {
+            transition (h.alloc_id < 32u64) {
+                true -> bit_get(shared_alloc_mask, h.alloc_id),
+                false -> false
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Location::includes_shared` (direct root check, zero path combine).
+public machine includes_shared(
+    loc: LocationSpec
+) -> bool {
+    transition (!loc.is_choice) {
+        true -> {
+            loc.h0.alloc_kind == ALLOC_SHARED_INPUT
+        },
+        false -> {
+            let s0: bool = loc.choice_count > 0u64 && loc.h0.alloc_kind == ALLOC_SHARED_INPUT;
+            let s1: bool = loc.choice_count > 1u64 && loc.h1.alloc_kind == ALLOC_SHARED_INPUT;
+            let s2: bool = loc.choice_count > 2u64 && loc.h2.alloc_kind == ALLOC_SHARED_INPUT;
+            s0 || s1 || s2
+        }
+    }
+}
+
+/// 1:1 port of `Location::is_async_shared` (direct root check, short-circuiting).
+public machine is_async_shared(
+    loc: LocationSpec,
+    shared_alloc_mask: u64
+) -> bool {
+    transition (shared_alloc_mask == 0u64) {
+        true -> false,
+        false -> {
+            transition (!loc.is_choice) {
+                true -> home_is_async_shared(loc.h0, shared_alloc_mask),
+                false -> {
+                    transition (loc.choice_count == 0u64) {
+                        true -> false,
+                        false -> {
+                            let ok0: bool = home_is_async_shared(loc.h0, shared_alloc_mask);
+                            let ok1: bool = loc.choice_count <= 1u64 || home_is_async_shared(loc.h1, shared_alloc_mask);
+                            let ok2: bool = loc.choice_count <= 2u64 || home_is_async_shared(loc.h2, shared_alloc_mask);
+                            ok0 && ok1 && ok2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Location::stable` (counts tail ranges once, zero path clones).
+public machine location_stable(
+    loc: LocationSpec
+) -> bool {
+    transition (!loc.is_choice) {
+        true -> {
+            loc.tail_range_count == loc.index_count
+        },
+        false -> {
+            transition (loc.tail_range_count <= loc.index_count) {
+                false -> false,
+                true -> {
+                    let needed: u64 = loc.index_count - loc.tail_range_count;
+                    let ok0: bool = loc.choice_count == 0u64 || loc.h0.range_count == needed;
+                    let ok1: bool = loc.choice_count <= 1u64 || loc.h1.range_count == needed;
+                    let ok2: bool = loc.choice_count <= 2u64 || loc.h2.range_count == needed;
+                    ok0 && ok1 && ok2
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Location::tracks_selection`.
+public machine tracks_selection(
+    loc: LocationSpec
+) -> bool {
+    (loc.is_choice || loc.index_count > 0u64) && location_stable(loc)
+}
+
+machine paths_may_overlap(
+    a_len: u64,
+    a0: u64,
+    a1: u64,
+    b_len: u64,
+    b0: u64,
+    b1: u64
+) -> bool {
+    transition (a_len == 0u64 || b_len == 0u64) {
+        true -> true,
+        false -> {
+            transition (a0 != b0) {
+                true -> false,
+                false -> {
+                    transition (a_len == 1u64 || b_len == 1u64) {
+                        true -> true,
+                        false -> {
+                            a1 == b1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine home_pair_overlaps(
+    a: HomeSpec,
+    b: HomeSpec
+) -> bool {
+    a.alloc_kind == b.alloc_kind && a.alloc_id == b.alloc_id && paths_may_overlap(a.path_len, a.seg0, a.seg1, b.path_len, b.seg0, b.seg1)
+}
+
+machine home_matches_loc(
+    h: HomeSpec,
+    other: LocationSpec
+) -> bool {
+    transition (!other.is_choice) {
+        true -> {
+            h.alloc_kind == other.h0.alloc_kind && h.alloc_id == other.h0.alloc_id && paths_may_overlap(
+                h.path_len,
+                h.seg0,
+                h.seg1,
+                other.tail_len,
+                other.tail_seg0,
+                other.tail_seg1
+            )
+        },
+        false -> {
+            let m0: bool = other.choice_count > 0u64 && home_pair_overlaps(h, other.h0);
+            let m1: bool = other.choice_count > 1u64 && home_pair_overlaps(h, other.h1);
+            let m2: bool = other.choice_count > 2u64 && home_pair_overlaps(h, other.h2);
+            m0 || m1 || m2
+        }
+    }
+}
+
+/// 1:1 port of `Location::may_be_written_by` with single-allocation fast path.
+public machine location_may_be_written_by(
+    a: LocationSpec,
+    b: LocationSpec
+) -> bool {
+    transition (!a.is_choice && !b.is_choice) {
+        true -> {
+            a.h0.alloc_kind == b.h0.alloc_kind && a.h0.alloc_id == b.h0.alloc_id && paths_may_overlap(
+                a.tail_len,
+                a.tail_seg0,
+                a.tail_seg1,
+                b.tail_len,
+                b.tail_seg0,
+                b.tail_seg1
+            )
+        },
+        false -> {
+            transition (!a.is_choice) {
+                true -> {
+                    let ah: HomeSpec = HomeSpec {
+                        alloc_kind: a.h0.alloc_kind,
+                        alloc_id: a.h0.alloc_id,
+                        range_count: a.tail_range_count,
+                        path_len: a.tail_len,
+                        seg0: a.tail_seg0,
+                        seg1: a.tail_seg1
+                    };
+                    home_matches_loc(ah, b)
+                },
+                false -> {
+                    let o0: bool = a.choice_count > 0u64 && home_matches_loc(a.h0, b);
+                    let o1: bool = a.choice_count > 1u64 && home_matches_loc(a.h1, b);
+                    let o2: bool = a.choice_count > 2u64 && home_matches_loc(a.h2, b);
+                    o0 || o1 || o2
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Location::suffix` check (`parent` is a prefix of `child` with identical selection).
+public machine location_has_suffix(
+    parent: LocationSpec,
+    child: LocationSpec
+) -> bool {
+    transition (parent.is_choice == child.is_choice && parent.root_id == child.root_id && parent.index_count == child.index_count && location_stable(parent)
+            && location_stable(child) && parent.tail_len <= child.tail_len) {
+        false -> false,
+        true -> {
+            transition (parent.tail_len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (parent.tail_len == 1u64) {
+                        true -> {
+                            parent.tail_seg0 == child.tail_seg0
+                        },
+                        false -> {
+                            parent.tail_seg0 == child.tail_seg0 && parent.tail_seg1 == child.tail_seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Arrivals::record` filter in `storage/join.rs`.
+public machine arrivals_should_record(
+    loc: LocationSpec,
+    contents_known: bool
+) -> bool {
+    tracks_selection(loc) && !includes_shared(loc) && contents_known
+}

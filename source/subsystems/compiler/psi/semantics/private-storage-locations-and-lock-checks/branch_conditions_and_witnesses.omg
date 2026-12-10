@@ -1,0 +1,394 @@
+// 1:1 port of `Witness::include`, `compatible`, and `ActiveConditions`
+// (`common`, `permits`, `select`, `join`) in
+// `source-rust/.../storage/synchronization/private_cells/storage/conditions.rs`.
+
+public data GuardConj [copy] {
+    pos_mask: u64;
+    neg_mask: u64;
+}
+
+public data ActiveCondSet [copy] {
+    pos: [u64; 16];
+    neg: [u64; 16];
+    len: u64;
+}
+
+machine zero_u64s16(
+) -> [u64; 16] {
+    [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ]
+}
+
+public machine unrestricted_conds(
+) -> ActiveCondSet
+    ensures result.len <= 16u64
+{
+    ActiveCondSet { pos: zero_u64s16(), neg: zero_u64s16(), len: 0u64 }
+}
+
+public machine is_empty_conj(
+    c: GuardConj
+) -> bool {
+    c.pos_mask == 0u64 && c.neg_mask == 0u64
+}
+
+/// 1:1 port of `conditions::compatible`.
+public machine compatible(
+    a: GuardConj,
+    b: GuardConj
+) -> bool {
+    ((a.pos_mask & b.neg_mask) == 0u64) && ((a.neg_mask & b.pos_mask) == 0u64)
+}
+
+/// True iff every guard in `a` is contained in `b` (`a` subsumes `b`).
+public machine subsumes(
+    a: GuardConj,
+    b: GuardConj
+) -> bool {
+    ((a.pos_mask & b.pos_mask) == a.pos_mask) && ((a.neg_mask & b.neg_mask) == a.neg_mask)
+}
+
+machine is_power_of_two(
+    x: u64
+) -> bool {
+    x != 0u64 && ((x & (x - 1u64)) == 0u64)
+}
+
+/// True iff `a` and `b` have identical guard sets except for a single guard `g`
+/// that appears positively in one and negatively in the other.
+public machine complementary_single_diff(
+    a: GuardConj,
+    b: GuardConj
+) -> u64 {
+    let pos_diff: u64 = a.pos_mask ^ b.pos_mask;
+    let neg_diff: u64 = a.neg_mask ^ b.neg_mask;
+    transition (pos_diff == neg_diff && is_power_of_two(pos_diff)) {
+        true -> {
+            // Confirm that the single differing bit is strictly opposite between a and b.
+            let a_has_pos: bool = (a.pos_mask & pos_diff) != 0u64;
+            let b_has_neg: bool = (b.neg_mask & pos_diff) != 0u64;
+            let a_has_neg: bool = (a.neg_mask & pos_diff) != 0u64;
+            let b_has_pos: bool = (b.pos_mask & pos_diff) != 0u64;
+            transition ((a_has_pos && b_has_neg) || (a_has_neg && b_has_pos)) {
+                true -> pos_diff,
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine swap_remove_at(
+    s: ActiveCondSet,
+    idx: u64
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    requires idx < s.len
+    ensures result.len <= 16u64
+{
+    let last: u64 = s.len - 1u64;
+    mutable np: [u64; 16] = s.pos;
+    mutable nn: [u64; 16] = s.neg;
+    np[idx] = s.pos[last];
+    nn[idx] = s.neg[last];
+    ActiveCondSet { pos: np, neg: nn, len: last }
+}
+
+machine push_conj(
+    s: ActiveCondSet,
+    c: GuardConj
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (s.len < 16u64) {
+        false -> s,
+        true -> {
+            mutable np: [u64; 16] = s.pos;
+            mutable nn: [u64; 16] = s.neg;
+            np[s.len] = c.pos_mask;
+            nn[s.len] = c.neg_mask;
+            ActiveCondSet { pos: np, neg: nn, len: s.len + 1u64 }
+        }
+    }
+}
+
+/// 1:1 port of `Witness::include` with subsumption, swap-remove, and complementary resolution.
+public machine witness_include(
+    s: ActiveCondSet,
+    when: GuardConj
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (is_empty_conj(when)) {
+        true -> push_conj(unrestricted_conds(), when),
+        false -> witness_include_loop(s, when, 0u64, 128u64)
+    }
+}
+
+machine witness_include_loop(
+    s: ActiveCondSet,
+    when: GuardConj,
+    idx: u64,
+    fuel: u64
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    requires idx <= s.len
+    ensures result.len <= 16u64
+    terminates by fuel
+{
+    transition (fuel == 0u64 || idx == s.len) {
+        true -> push_conj(s, when),
+        false -> {
+            let row: GuardConj = GuardConj { pos_mask: s.pos[idx], neg_mask: s.neg[idx] };
+            transition (subsumes(row, when)) {
+                true -> s,
+                false -> {
+                    transition (subsumes(when, row)) {
+                        true -> {
+                            let shrunk: ActiveCondSet = swap_remove_at(s, idx);
+                            transition (idx <= shrunk.len) {
+                                true -> witness_include_loop(shrunk, when, idx, fuel - 1u64),
+                                false -> witness_include_loop(shrunk, when, shrunk.len, fuel - 1u64)
+                            }
+                        },
+                        false -> {
+                            let diff_bit: u64 = complementary_single_diff(row, when);
+                            transition (diff_bit != 0u64) {
+                                true -> {
+                                    let resolved: GuardConj = GuardConj {
+                                        pos_mask: when.pos_mask & (when.pos_mask ^ diff_bit),
+                                        neg_mask: when.neg_mask & (when.neg_mask ^ diff_bit)
+                                    };
+                                    let shrunk: ActiveCondSet = swap_remove_at(s, idx);
+                                    witness_include_loop(shrunk, resolved, 0u64, fuel - 1u64)
+                                },
+                                false -> witness_include_loop(s, when, idx + 1u64, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `ActiveConditions::permits`.
+public machine active_permits(
+    s: ActiveCondSet,
+    guards: GuardConj
+) -> bool
+    requires s.len <= 16u64
+{
+    transition (s.len == 0u64) {
+        true -> true,
+        false -> active_permits_loop(s, guards, 0u64)
+    }
+}
+
+machine active_permits_loop(
+    s: ActiveCondSet,
+    guards: GuardConj,
+    idx: u64
+) -> bool
+    requires s.len <= 16u64
+    requires idx <= s.len
+    terminates by s.len - idx
+{
+    transition (idx < s.len) {
+        false -> false,
+        true -> {
+            let row: GuardConj = GuardConj { pos_mask: s.pos[idx], neg_mask: s.neg[idx] };
+            transition (compatible(row, guards)) {
+                true -> true,
+                false -> active_permits_loop(s, guards, idx + 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `ActiveConditions::common`.
+public machine active_common(
+    s: ActiveCondSet
+) -> GuardConj
+    requires s.len <= 16u64
+{
+    transition (s.len == 0u64) {
+        true -> GuardConj { pos_mask: 0u64, neg_mask: 0u64 },
+        false -> active_common_loop(s, 1u64, s.pos[0u64], s.neg[0u64])
+    }
+}
+
+machine active_common_loop(
+    s: ActiveCondSet,
+    idx: u64,
+    acc_pos: u64,
+    acc_neg: u64
+) -> GuardConj
+    requires s.len <= 16u64
+    requires idx <= s.len
+    terminates by s.len - idx
+{
+    transition (idx < s.len) {
+        false -> GuardConj { pos_mask: acc_pos, neg_mask: acc_neg },
+        true -> active_common_loop(s, idx + 1u64, acc_pos & s.pos[idx], acc_neg & s.neg[idx])
+    }
+}
+
+machine collapse_if_tautology(
+    s: ActiveCondSet
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (has_empty_row(s, 0u64)) {
+        true -> unrestricted_conds(),
+        false -> s
+    }
+}
+
+machine has_empty_row(
+    s: ActiveCondSet,
+    idx: u64
+) -> bool
+    requires s.len <= 16u64
+    requires idx <= s.len
+    terminates by s.len - idx
+{
+    transition (idx < s.len) {
+        false -> false,
+        true -> {
+            transition (s.pos[idx] == 0u64 && s.neg[idx] == 0u64) {
+                true -> true,
+                false -> has_empty_row(s, idx + 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `ActiveConditions::join`.
+public machine active_join(
+    left: ActiveCondSet,
+    right: ActiveCondSet
+) -> ActiveCondSet
+    requires left.len <= 16u64
+    requires right.len <= 16u64
+    ensures result.len <= 16u64
+{
+    transition (left.len == 0u64 || right.len == 0u64) {
+        true -> unrestricted_conds(),
+        false -> {
+            let combined: ActiveCondSet = active_join_loop(left, right, 0u64);
+            collapse_if_tautology(combined)
+        }
+    }
+}
+
+machine active_join_loop(
+    acc: ActiveCondSet,
+    right: ActiveCondSet,
+    idx: u64
+) -> ActiveCondSet
+    requires acc.len <= 16u64
+    requires right.len <= 16u64
+    requires idx <= right.len
+    ensures result.len <= 16u64
+    terminates by right.len - idx
+{
+    transition (idx < right.len) {
+        false -> acc,
+        true -> {
+            let row: GuardConj = GuardConj { pos_mask: right.pos[idx], neg_mask: right.neg[idx] };
+            active_join_loop(witness_include(acc, row), right, idx + 1u64)
+        }
+    }
+}
+
+/// 1:1 port of `ActiveConditions::select` over a slice of explanations.
+public machine active_select(
+    s: ActiveCondSet,
+    explanations: @[GuardConj]
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    ensures result.len <= 16u64
+{
+    let allowed: ActiveCondSet = select_outer_loop(s, explanations, 0u64, unrestricted_conds());
+    transition (allowed.len == 0u64) {
+        true -> s,
+        false -> collapse_if_tautology(allowed)
+    }
+}
+
+machine select_outer_loop(
+    s: ActiveCondSet,
+    explanations: @[GuardConj],
+    eidx: u64,
+    allowed: ActiveCondSet
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    requires allowed.len <= 16u64
+    requires eidx <= explanations.length
+    ensures result.len <= 16u64
+    terminates by explanations.length - eidx
+{
+    transition (eidx < explanations.length) {
+        false -> allowed,
+        true -> {
+            let g: GuardConj = explanations[eidx];
+            transition (s.len == 0u64) {
+                true -> select_outer_loop(s, explanations, eidx + 1u64, witness_include(allowed, g)),
+                false -> {
+                    let next_allowed: ActiveCondSet = select_inner_loop(s, g, 0u64, allowed);
+                    select_outer_loop(s, explanations, eidx + 1u64, next_allowed)
+                }
+            }
+        }
+    }
+}
+
+machine select_inner_loop(
+    s: ActiveCondSet,
+    guards: GuardConj,
+    pidx: u64,
+    allowed: ActiveCondSet
+) -> ActiveCondSet
+    requires s.len <= 16u64
+    requires allowed.len <= 16u64
+    requires pidx <= s.len
+    ensures result.len <= 16u64
+    terminates by s.len - pidx
+{
+    transition (pidx < s.len) {
+        false -> allowed,
+        true -> {
+            let prior: GuardConj = GuardConj { pos_mask: s.pos[pidx], neg_mask: s.neg[pidx] };
+            transition (compatible(prior, guards)) {
+                true -> {
+                    let merged: GuardConj = GuardConj {
+                        pos_mask: prior.pos_mask | guards.pos_mask,
+                        neg_mask: prior.neg_mask | guards.neg_mask
+                    };
+                    select_inner_loop(s, guards, pidx + 1u64, witness_include(allowed, merged))
+                },
+                false -> select_inner_loop(s, guards, pidx + 1u64, allowed)
+            }
+        }
+    }
+}
