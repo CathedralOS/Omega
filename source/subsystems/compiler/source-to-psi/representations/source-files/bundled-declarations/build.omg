@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use bundled_declarations_test.omg as bdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bundled_declarations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|bdtest|::BundledDeclarationsTests::run, |bdtest|::with_bundled_bufs>();
+}

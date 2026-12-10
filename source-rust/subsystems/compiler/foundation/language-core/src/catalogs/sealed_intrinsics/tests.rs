@@ -35,3 +35,18 @@ fn bundled_classification_matches_row_paths() {
         assert_eq!(decl.source, BundledFile::CoreAssemblyPackedInteger);
     }
 }
+
+#[test]
+fn match_declaration_skips_source_byte_check_for_ordinary_declarations() {
+    let source_checks = std::cell::Cell::new(0usize);
+    let found = SealedIntrinsicCatalog::match_declaration(
+        Path::new("memory/run.omg"),
+        "ordinary_helper",
+        |_| {
+            source_checks.set(source_checks.get() + 1);
+            true
+        },
+    );
+    assert_eq!(found, None);
+    assert_eq!(source_checks.get(), 0);
+}

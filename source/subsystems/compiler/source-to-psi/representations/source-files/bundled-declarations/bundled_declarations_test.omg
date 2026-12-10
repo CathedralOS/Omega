@@ -1,0 +1,319 @@
+// Unit tests mirroring all 10 tests in
+// `source-rust/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/src/{core_vocabulary,sealed_intrinsics}.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/bundled_files.omg as bf;
+use {compiler_foundation}/language-core/byte_predicates.omg as bp;
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_foundation}/language-core/sealed_intrinsics.omg as si;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use bundled_declarations.omg as bd;
+
+public data BundledTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+}
+
+public trait BundledDeclarationsTests {
+    machine run(
+        bufs: @mutable BundledTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BundledTestFn = machine(bufs: @mutable BundledTestBufs) crashes? Trap terminates?;
+
+public machine with_bundled_bufs<const Test: BundledTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BundledTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_service_vocab(
+    v: |cv|::CoreVocabulary
+)
+    crashes? Trap
+    terminates?
+{
+    let coord: |cv|::BundledDeclarationCoord = |cv|::core_vocabulary_bundled_file(v);
+    assert_true(coord.found);
+    let file: @[u8] = |bf|::bundled_file_core_relative_path(coord.bundled_file);
+    let decl: @[u8] = |cv|::core_vocabulary_declaration_name(v);
+    let src: [u8; 24] = "// bundled core fixture\n";
+    let edited: [u8; 6] = "edited";
+
+    let ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary(file, decl, @src[..], @src[..]);
+    assert_true(ok.found && |cv|::core_vocabulary_eq(ok.vocab, v));
+
+    let wrong_file: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("other.omg", decl, @src[..], @src[..]);
+    assert_true(!wrong_file.found);
+
+    let wrong_decl: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary(file, "Lookalike", @src[..], @src[..]);
+    assert_true(!wrong_decl.found);
+
+    let wrong_src: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary(file, decl, @edited[..], @src[..]);
+    assert_true(!wrong_src.found);
+}
+
+// Mirrors `core_vocabulary::tests::core_services_require_the_exact_bundled_declaration`
+// and `physical_stream_class_names_do_not_designate_core_services`.
+public machine test_core_services_require_exact_bundled_declaration(
+    bufs: @mutable BundledTestBufs
+)
+    satisfies BundledDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    verify_fs_loop(0u8);
+    verify_net_loop(0u8);
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_RAW_MEMORY_READ));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_RAW_MEMORY_WRITE));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_BORROW_MUTABILITY_UPGRADE));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_INPUT_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_OUTPUT_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_ERROR_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_PROCESS_ARGUMENTS_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_PROCESS_EXIT_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_WAIT_WAKE_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_MACHINE_CONTROL_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_PORT_IO_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_INTERRUPT_CONTROL_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_INTERRUPT_ENTRY_SERVICE, 0u8));
+    verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8));
+
+    // Physical stream class names do not designate core services.
+    let src: [u8; 24] = "// bundled core fixture\n";
+    let pi: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("authority/process_authority.omg", "ProcessInput", @src[..], @src[..]);
+    let po: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("authority/process_authority.omg", "ProcessOutput", @src[..], @src[..]);
+    assert_true(!pi.found && !po.found);
+
+    // Digest-based recognition matches exact content digest and rejects edits.
+    let d: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src[..]);
+    let d_ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary_by_digest(@mutable bufs.enc, "types/never.omg", "Never", @src[..], 24u64, d);
+    assert_true(d_ok.found && d_ok.vocab.tag == |cv|::CV_NEVER);
+    let edited: [u8; 20] = "public data Never {}";
+    let d_bad: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary_by_digest(@mutable bufs.enc, "types/never.omg", "Never", @edited[..], 24u64, d);
+    assert_true(!d_bad.found);
+
+    machine verify_fs_loop(
+        i: u8
+    )
+        requires i <= 6u8
+        crashes? Trap
+        terminates?
+    {
+        transition i < 6u8 {
+            true -> {
+                verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, i));
+                verify_fs_loop(i + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_net_loop(
+        i: u8
+    )
+        requires i <= 6u8
+        crashes? Trap
+        terminates?
+    {
+        transition i < 6u8 {
+            true -> {
+                verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, i));
+                verify_net_loop(i + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `core_vocabulary::tests::rows_match_only_their_exact_file_declaration_and_source`
+// and `never_identifies_only_the_exact_bundled_ordinary_declaration`.
+public machine test_core_vocabulary_rows_and_sources(
+    bufs: @mutable BundledTestBufs
+)
+    satisfies BundledDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: [u8; 16] = "// core source\n\0";
+    let edited: [u8; 6] = "edited";
+
+    let mc: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("hardware/assembly.omg", "MachineControl", @src[..], @src[..]);
+    assert_true(mc.found && mc.vocab.tag == |cv|::CV_MACHINE_CONTROL_SERVICE);
+
+    let gs: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("hardware/data_segment.omg", "read_gs_selector", @src[..], @src[..]);
+    assert_true(gs.found && gs.vocab.tag == |cv|::CV_SEGMENT_SELECTOR && gs.vocab.sub == |cv|::SEG_SEL_READ_GS);
+
+    // A selector name in the other segment file is not that primitive.
+    let wrong_seg: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("hardware/code_segment.omg", "read_gs_selector", @src[..], @src[..]);
+    assert_true(!wrong_seg.found);
+
+    // CoreSource recognition.
+    let at_ok: |cv|::CoreSourceResult = |bd|::classify_core_source("concurrency/atomic.omg", @src[..], @src[..]);
+    assert_true(at_ok.found && at_ok.source == |cv|::CS_ATOMIC);
+    let at_bad: |cv|::CoreSourceResult = |bd|::classify_core_source("concurrency/atomic.omg", @edited[..], @src[..]);
+    assert_true(!at_bad.found);
+    let lay: |cv|::CoreSourceResult = |cv|::core_source_from_file(|cv|::core_source_file(|cv|::CS_LAYOUT));
+    assert_true(lay.found && lay.source == |cv|::CS_LAYOUT);
+
+    // Extent::Resident matches; bare Resident does not.
+    let res_ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("memory/extent.omg", "Extent::Resident", @src[..], @src[..]);
+    assert_true(res_ok.found && |cv|::core_vocabulary_is_extent_domain_named(res_ok.vocab, "Resident"));
+    let res_bare: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("memory/extent.omg", "Resident", @src[..], @src[..]);
+    assert_true(!res_bare.found);
+
+    // Reflect folder-independent names.
+    let ref_ok: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("types/reflect.omg", "inspect_record_fields", @src[..], @src[..]);
+    assert_true(ref_ok.found && ref_ok.vocab.tag == |cv|::CV_REFLECTION && ref_ok.vocab.sub == |cv|::REFL_INSPECT_RECORD_FIELDS);
+    let ref_pref: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("types/reflect.omg", "types::inspect_record_fields", @src[..], @src[..]);
+    assert_true(!ref_pref.found);
+    assert_true(|cv|::reflection_is_declaration_query(|cv|::REFL_SCHEMA));
+    assert_true(!|cv|::reflection_is_declaration_query(|cv|::REFL_INSPECT_RECORD_FIELDS));
+
+    // Integer carrier & math declarations.
+    let ic: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", "carrier", @src[..], @src[..]);
+    assert_true(ic.found && ic.vocab.tag == |cv|::CV_INTEGER_CARRIER && ic.vocab.sub == |cv|::INT_CARRIER_QUERY);
+    let ib: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", "bounds", @src[..], @src[..]);
+    assert_true(ib.found && ib.vocab.tag == |cv|::CV_INTEGER_CARRIER && ib.vocab.sub == |cv|::INT_CARRIER_BOUNDS_QUERY);
+    let iq: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", "quotient", @src[..], @src[..]);
+    assert_true(iq.found && iq.vocab.tag == |cv|::CV_INTEGER_MATH && iq.vocab.sub == |cv|::INT_MATH_QUOTIENT);
+    let ir: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", "remainder", @src[..], @src[..]);
+    assert_true(ir.found && ir.vocab.tag == |cv|::CV_INTEGER_MATH && ir.vocab.sub == |cv|::INT_MATH_REMAINDER);
+    assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", "is_integer", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", "width_bits", @src[..], @src[..]).found);
+
+    // Natural fuel lemma helper.
+    assert_true(|cv|::core_vocabulary_is_natural_fuel_lemma(|cv|::core_vocabulary_new(|cv|::CV_NATURAL_FUEL_BOUND, 0u8)));
+    assert_true(!|cv|::core_vocabulary_is_natural_fuel_lemma(|cv|::core_vocabulary_new(|cv|::CV_PROOF_NATURAL, 0u8)));
+
+    // recognize_core_file_by_digest parity.
+    let d: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src[..]);
+    let rcf: |bf|::BundledFileResult = |bd|::recognize_core_file_by_digest(@mutable bufs.enc, "types/never.omg", @src[..], 16u64, d);
+    assert_true(rcf.found && rcf.file == |bf|::BF_CORE_NEVER);
+}
+
+// Mirrors all 5 tests in `sealed_intrinsics.rs`:
+// hosted_exit_owners, byte_observations, console_declarations, rows_match, and uefi_handoff_termination.
+public machine test_sealed_intrinsics_recognition_and_rejection(
+    bufs: @mutable BundledTestBufs
+)
+    satisfies BundledDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: [u8; 16] = "// sealed src!\n\0";
+    let edited: [u8; 17] = "// sealed src!\n\0 ";
+
+    // Hosted process exit owners.
+    let hp_prim: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(
+        |bd|::hosted_process_exit_file(0u64),
+        |bd|::hosted_process_exit_declaration(0u64),
+        @src[..],
+        @src[..]
+    );
+    assert_true(hp_prim.found && hp_prim.intrinsic.tag == |si|::SI_HOSTED_PRIMITIVE && hp_prim.intrinsic.sub == |si|::HOSTED_OP_PROCESS_EXIT);
+    let hp_req: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(
+        |bd|::hosted_process_exit_file(1u64),
+        "ProcessExit::exit_process",
+        @src[..],
+        @src[..]
+    );
+    assert_true(hp_req.found && hp_req.intrinsic.tag == |si|::SI_HOSTED_REQUIREMENT && hp_req.intrinsic.sub == |si|::HOSTED_OP_PROCESS_EXIT);
+
+    // Byte observations match only exact bundled declaration sites.
+    let bo_utf8: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "valid_utf8", @src[..], @src[..]);
+    assert_true(bo_utf8.found && bo_utf8.intrinsic.tag == |si|::SI_COMPILER_PRIMITIVE && bo_utf8.intrinsic.sub == |si|::CP_BYTE_OBSERVATION && bo_utf8.intrinsic.aux == |bp|::PRED_VALID_UTF8);
+    let bo_nul: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "no_nul", @src[..], @src[..]);
+    assert_true(bo_nul.found && bo_nul.intrinsic.aux == |bp|::PRED_NO_NUL);
+    let bo_ascii: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "ascii_only", @src[..], @src[..]);
+    assert_true(bo_ascii.found && bo_ascii.intrinsic.aux == |bp|::PRED_ASCII_ONLY);
+    let bo_ne: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "non_empty", @src[..], @src[..]);
+    assert_true(bo_ne.found && bo_ne.intrinsic.aux == |bp|::PRED_NON_EMPTY);
+
+    assert_true(!|bd|::classify_sealed_intrinsic("copied/byte_observation.omg", "valid_utf8", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "valid_utf8", @edited[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "Lookalike::valid_utf8", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "unknown_predicate", @src[..], @src[..]).found);
+
+    // Console declarations have no sealed identity even at their original site.
+    assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "Console::read_byte", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "ConsoleHost::write_byte", @src[..], @src[..]).found);
+
+    // Run, layout, task, float member-of, and retired target paths.
+    let re_ok: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/run.omg", "retire_empty", @src[..], @src[..]);
+    assert_true(re_ok.found && re_ok.intrinsic.tag == |si|::SI_EMPTY_RUN_RELEASE);
+    assert_true(|si|::sealed_intrinsic_specializes_bodyless_header(re_ok.intrinsic));
+    assert_true(!|bd|::classify_sealed_intrinsic("memory/run.omg", "release_empty", @src[..], @src[..]).found);
+
+    let pl1: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/layout.omg", "layout_plan_place_private", @src[..], @src[..]);
+    let pl2: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("memory/layout.omg", "layout_plan_place_private_field", @src[..], @src[..]);
+    assert_true(pl1.found && pl1.intrinsic.tag == |si|::SI_PRIVATE_LAYOUT_PLACEMENT);
+    assert_true(pl2.found && pl2.intrinsic.tag == |si|::SI_PRIVATE_LAYOUT_PLACEMENT);
+    assert_true(!|bd|::classify_sealed_intrinsic("memory/layout.omg", "layout_plan_place_private", @edited[..], @src[..]).found);
+
+    let ts: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic("concurrency/task.omg", "TaskRuntime::start", @src[..], @src[..]);
+    assert_true(ts.found && ts.intrinsic.tag == |si|::SI_TASK_RUNTIME_START);
+    assert_true(!|bd|::classify_sealed_intrinsic("tasks.omg", "TaskRuntime::start", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("targets/linux_x86_64/process_exit_impl.omg", "ProcessExitPrimitive", @src[..], @src[..]).found);
+
+    // Bare owner name `Float` is not a member; `Float::add` is; nested `Float::a::b` is not.
+    assert_true(!|bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float", @src[..], @src[..]).found);
+    let fl_add: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float::add", @src[..], @src[..]);
+    assert_true(fl_add.found && fl_add.intrinsic.tag == |si|::SI_FLOAT_OPERATION_REQUIREMENT);
+    assert_true(!|bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float::a::b", @src[..], @src[..]).found);
+
+    // UEFI handoff termination.
+    let uefi_t: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(
+        "process/uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::transfer",
+        @src[..],
+        @src[..]
+    );
+    assert_true(uefi_t.found && uefi_t.intrinsic.tag == |si|::SI_UEFI_HANDOFF_TERMINATION && uefi_t.intrinsic.sub == |si|::UEFI_HANDOFF_TRANSFER);
+    let uefi_f: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(
+        "process/uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::firmware_return",
+        @src[..],
+        @src[..]
+    );
+    assert_true(uefi_f.found && uefi_f.intrinsic.tag == |si|::SI_UEFI_HANDOFF_TERMINATION && uefi_f.intrinsic.sub == |si|::UEFI_HANDOFF_FIRMWARE_RETURN);
+    assert_true(!|bd|::classify_sealed_intrinsic("uefi_x86_64_handoff.omg", "UefiOsHandoffTermination::transfer", @src[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("process/uefi_handoff_termination.omg", "Lookalike::transfer", @src[..], @src[..]).found);
+
+    // Digest-based sealed intrinsic verification.
+    let d: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src[..]);
+    let sd_ok: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic_by_digest(
+        @mutable bufs.enc,
+        "process/uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::transfer",
+        @src[..],
+        16u64,
+        d
+    );
+    assert_true(sd_ok.found && sd_ok.intrinsic.tag == |si|::SI_UEFI_HANDOFF_TERMINATION);
+    assert_true(|si|::wasm_is_target("wasm32_wasi") && !|si|::wasm_is_target("linux_x86_64"));
+}

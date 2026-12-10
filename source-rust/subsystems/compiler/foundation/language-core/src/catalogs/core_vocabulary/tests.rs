@@ -63,3 +63,39 @@ fn bundled_classification_matches_row_paths() {
         None
     );
 }
+
+#[test]
+fn match_declaration_skips_source_byte_check_for_ordinary_declarations() {
+    let source_checks = std::cell::Cell::new(0usize);
+    let found = CoreVocabularyCatalog::match_declaration(
+        Path::new("types/never.omg"),
+        "OrdinaryHelper",
+        |_| {
+            source_checks.set(source_checks.get() + 1);
+            true
+        },
+    );
+    assert_eq!(found, None);
+    assert_eq!(source_checks.get(), 0);
+
+    for companion in crate::bundled_files::BuildCompanionFile::ALL {
+        let dir = std::ffi::OsStr::new(companion.package_directory());
+        let rel = companion.package_relative_path();
+        assert_eq!(
+            crate::bundled_files::BuildCompanionFile::from_package_path(dir, Path::new(rel)),
+            Some(companion)
+        );
+        let trailing = format!("{rel}/");
+        assert_eq!(
+            crate::bundled_files::BuildCompanionFile::from_package_path(dir, Path::new(&trailing)),
+            Some(companion)
+        );
+    }
+    assert_eq!(
+        crate::bundled_files::BuildCompanionFile::from_package_path(
+            std::ffi::OsStr::new("core"),
+            Path::new("other.omg"),
+        ),
+        None
+    );
+}

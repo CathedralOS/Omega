@@ -1,0 +1,542 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs`.
+// Compiler-supplied sealed intrinsic catalog with O(1) file-indexed dispatch.
+
+use language-core/byte_predicates.omg as bp;
+use language-core/native_arch.omg as na;
+
+// --- SealedIntrinsic primary tags -------------------------------------------
+
+public const SI_EQUALITY_PROTOCOL: u8 = 0u8;
+public const SI_EQUALITY_EVIDENCE: u8 = 1u8;
+public const SI_COMPILER_PRIMITIVE: u8 = 2u8;
+public const SI_FLOAT_OPERATION_REQUIREMENT: u8 = 3u8;
+public const SI_LAYOUT_TARGET_DATA: u8 = 4u8;
+public const SI_LAYOUT_STORAGE_DATA: u8 = 5u8;
+public const SI_LAYOUT_TARGET_FACTS: u8 = 6u8;
+public const SI_OWNED_ACTIVATION: u8 = 7u8;
+public const SI_ACTIVATION_CLAIM: u8 = 8u8;
+public const SI_ACTIVATION_CLAIM_DATA: u8 = 9u8;
+public const SI_EMPTY_RUN_RELEASE: u8 = 10u8;
+public const SI_PRIVATE_LAYOUT_PLACEMENT: u8 = 11u8;
+public const SI_PLACED_PRIMITIVE: u8 = 12u8;
+public const SI_PLACEMENT_LIFECYCLE: u8 = 13u8;
+public const SI_STATIC_INTERRUPT: u8 = 14u8;
+public const SI_OWNED_PROVIDER_DATA: u8 = 15u8;
+public const SI_TASK_RUNTIME_START: u8 = 16u8;
+public const SI_TASK_RUNTIME_TRY_START: u8 = 17u8;
+public const SI_PLACED_ACCESSOR_TEMPLATE: u8 = 18u8;
+public const SI_HOSTED_REQUIREMENT: u8 = 19u8;
+public const SI_HOSTED_PRIMITIVE: u8 = 20u8;
+public const SI_FIXED_IMAGE_REQUIREMENT: u8 = 21u8;
+public const SI_FIXED_IMAGE_REALIZATION: u8 = 22u8;
+public const SI_WASM_REQUIREMENT: u8 = 23u8;
+public const SI_WASM_REALIZATION: u8 = 24u8;
+public const SI_UEFI_HANDOFF_TERMINATION: u8 = 25u8;
+
+// --- CompilerPrimitive sub-kinds (stored in `sub`, detail in `aux`) ---------
+
+public const CP_PACKED_INTEGER: u8 = 0u8;
+public const CP_ATOMIC_FENCE: u8 = 1u8;
+public const CP_BYTE_OBSERVATION: u8 = 2u8;
+public const CP_FLOAT_PROJECTION: u8 = 3u8;
+public const CP_FLOAT_SEMANTICS: u8 = 4u8;
+public const CP_NATURAL_RANKING: u8 = 5u8;
+public const CP_COLLECTION: u8 = 6u8;
+public const CP_RUN_PARTITION: u8 = 7u8;
+public const CP_RUN_SLICE: u8 = 8u8;
+public const CP_BYTE_RUN: u8 = 9u8;
+public const CP_ZEROED_RUN: u8 = 10u8;
+public const CP_NATIVE_BORROW: u8 = 11u8;
+public const CP_SCALAR_BIT: u8 = 12u8;
+public const CP_BYTE_WORD_ACCESS: u8 = 13u8;
+
+// --- Detail codes (`aux` for CompilerPrimitive, `sub` for others) -----------
+
+public const BYTE_WORD_LOAD_U32_LE: u8 = 0u8;
+public const BYTE_WORD_LOAD_U64_LE: u8 = 1u8;
+public const BYTE_WORD_STORE_U32_LE: u8 = 2u8;
+public const BYTE_WORD_STORE_U64_LE: u8 = 3u8;
+
+public const SCALAR_BIT_TRAILING_ZEROS_U64: u8 = 0u8;
+public const SCALAR_BIT_TRAILING_ZEROS_U32: u8 = 1u8;
+public const SCALAR_BIT_LEADING_ZEROS_U64: u8 = 2u8;
+public const SCALAR_BIT_LEADING_ZEROS_U32: u8 = 3u8;
+public const SCALAR_BIT_SWAP_BYTES_U64: u8 = 4u8;
+public const SCALAR_BIT_SWAP_BYTES_U32: u8 = 5u8;
+
+public const NATIVE_BORROW_SHARED_AT: u8 = 0u8;
+public const NATIVE_BORROW_MUTABLE_AT: u8 = 1u8;
+public const NATIVE_BORROW_UPGRADE: u8 = 2u8;
+
+public const ACT_PARK: u8 = 0u8;
+public const ACT_PREPARE: u8 = 1u8;
+public const ACT_STEP_FIXED: u8 = 2u8;
+public const ACT_STEP_FIXED_PROGRESS: u8 = 3u8;
+public const ACT_STEP_SPLIT: u8 = 4u8;
+public const ACT_STEP_SPLIT_PROGRESS: u8 = 5u8;
+public const ACT_RESUME: u8 = 6u8;
+public const ACT_PARK_SHARED: u8 = 7u8;
+public const ACT_PARK_MUTABLE: u8 = 8u8;
+public const ACT_OPEN_LEASE: u8 = 9u8;
+public const ACT_LEASE_GET: u8 = 10u8;
+public const ACT_LEASE_GET_MUTABLE: u8 = 11u8;
+public const ACT_RESUME_LEASE: u8 = 12u8;
+
+public const ACT_CLAIM_TRY_CLAIM: u8 = 0u8;
+public const ACT_CLAIM_BYTES: u8 = 1u8;
+public const ACT_CLAIM_RELEASE: u8 = 2u8;
+
+public const COLL_READ: u8 = 0u8;
+public const COLL_BORROW: u8 = 1u8;
+public const COLL_BORROW_MUT: u8 = 2u8;
+public const COLL_WRITE: u8 = 3u8;
+public const COLL_RANGE: u8 = 4u8;
+public const COLL_RANGE_MUT: u8 = 5u8;
+public const COLL_ARRAY_VIEW: u8 = 6u8;
+public const COLL_ARRAY_VIEW_MUT: u8 = 7u8;
+public const COLL_READ_ARRAY: u8 = 8u8;
+public const COLL_BORROW_ARRAY: u8 = 9u8;
+public const COLL_BORROW_ARRAY_MUT: u8 = 10u8;
+public const COLL_WRITE_ARRAY: u8 = 11u8;
+
+public const RUN_PART_SPLIT: u8 = 0u8;
+public const RUN_PART_MERGE: u8 = 1u8;
+
+public const RUN_SLICE_SHARED: u8 = 0u8;
+public const RUN_SLICE_MUTABLE: u8 = 1u8;
+
+public const BYTE_RUN_INIT_ZEROED: u8 = 0u8;
+public const BYTE_RUN_RETIRE_BYTE: u8 = 1u8;
+public const BYTE_RUN_RETIRE_PLAIN: u8 = 2u8;
+
+public const PLACED_PRIM_READ: u8 = 0u8;
+public const PLACED_PRIM_WRITE: u8 = 1u8;
+public const PLACED_PRIM_TAKE: u8 = 2u8;
+public const PLACED_PRIM_SWAP: u8 = 3u8;
+
+public const PLACEMENT_OP_INITIALIZE: u8 = 0u8;
+public const PLACEMENT_OP_MOVE_OUT: u8 = 1u8;
+public const PLACEMENT_OP_VIEW: u8 = 2u8;
+public const PLACEMENT_OP_RELOCATE: u8 = 3u8;
+
+public const PLACEMENT_CONTENT_RESIDENT: u8 = 0u8;
+public const PLACEMENT_CONTENT_RUN: u8 = 1u8;
+
+public const HOSTED_OP_CONSOLE_WRITE_BYTE: u8 = 0u8;
+public const HOSTED_OP_CONSOLE_READ_BYTE: u8 = 1u8;
+public const HOSTED_OP_PROCESS_EXIT: u8 = 2u8;
+
+public const FIXED_IMG_PROGRAM_STORAGE_ENTRY: u8 = 0u8;
+public const FIXED_IMG_RETAINED_SUFFIX_START: u8 = 1u8;
+
+public const WASM_OP_MEMORY_GROW: u8 = 0u8;
+public const WASM_OP_ATOMIC_WAIT32: u8 = 1u8;
+public const WASM_OP_ATOMIC_WAIT64: u8 = 2u8;
+public const WASM_OP_ATOMIC_NOTIFY: u8 = 3u8;
+public const WASM_OP_ATOMIC_CELL_WAIT64: u8 = 4u8;
+public const WASM_OP_ATOMIC_CELL_NOTIFY: u8 = 5u8;
+
+public const UEFI_HANDOFF_TRANSFER: u8 = 0u8;
+public const UEFI_HANDOFF_FIRMWARE_RETURN: u8 = 1u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data SealedIntrinsic [copy] {
+    tag: u8;
+    sub: u8;
+    aux: u8;
+}
+
+public data SealedIntrinsicResult [copy] {
+    found: bool;
+    intrinsic: SealedIntrinsic;
+}
+
+// --- Helpers ----------------------------------------------------------------
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine sealed_intrinsic_new(
+    tag: u8,
+    sub: u8,
+    aux: u8
+) -> SealedIntrinsic
+    reaches none
+{
+    SealedIntrinsic { tag: tag, sub: sub, aux: aux }
+}
+
+public machine sealed_intrinsic_eq(
+    a: SealedIntrinsic,
+    b: SealedIntrinsic
+) -> bool
+    reaches none
+{
+    a.tag == b.tag && a.sub == b.sub && a.aux == b.aux
+}
+
+public machine sealed_intrinsic_specializes_bodyless_header(
+    si: SealedIntrinsic
+) -> bool
+    reaches none
+{
+    si.tag == SI_OWNED_ACTIVATION || si.tag == SI_EMPTY_RUN_RELEASE || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_RUN_PARTITION
+        || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_COLLECTION))
+}
+
+public machine wasm_is_target(
+    target: @[u8]
+) -> bool
+    reaches none
+{
+    bytes_eq(target, "wasm32_wasi") || bytes_eq(target, "wasm32_freestanding") || bytes_eq(target, "wasm32_wasi_p2") || bytes_eq(target, "wasm64_wasi")
+        || bytes_eq(target, "wasm64_freestanding")
+}
+
+// Mirrors `SealedDeclaration::MemberOf(owner).matches(declaration)`:
+// true iff `declaration` is `<owner>::<member>` with non-empty `<member>` containing no `::`.
+public machine sealed_declaration_member_of(
+    owner: @[u8],
+    declaration: @[u8]
+) -> bool
+    reaches none
+{
+    match declaration.length >= 3u64 && declaration.length - 3u64 >= owner.length {
+        true ->
+            match bytes_eq(@declaration[0u64..owner.length], owner) && declaration[owner.length] == 0x3au8 && declaration[owner.length + 1u64] == 0x3au8 {
+                true -> no_double_colon(declaration, owner.length + 2u64),
+                _ -> false
+            },
+        _ -> false
+    }
+
+    machine no_double_colon(
+        s: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= s.length
+        reaches none
+        terminates by s.length - idx
+    {
+        transition {
+            idx >= s.length -> true,
+            idx + 1u64 < s.length && s[idx] == 0x3au8 && s[idx + 1u64] == 0x3au8 -> false,
+            _ -> no_double_colon(s, idx + 1u64)
+        }
+    }
+}
+
+machine found_si(
+    tag: u8,
+    sub: u8,
+    aux: u8
+) -> SealedIntrinsicResult
+    reaches none
+{
+    SealedIntrinsicResult {
+        found: true,
+        intrinsic: SealedIntrinsic { tag: tag, sub: sub, aux: aux }
+    }
+}
+
+machine none_si(
+) -> SealedIntrinsicResult
+    reaches none
+{
+    SealedIntrinsicResult {
+        found: false,
+        intrinsic: SealedIntrinsic { tag: 0u8, sub: 0u8, aux: 0u8 }
+    }
+}
+
+// --- SealedIntrinsicCatalog::classify_bundled (O(1) file-indexed dispatch) ---
+
+public machine sealed_intrinsic_classify_bundled(
+    bundled_file: u8,
+    declaration: @[u8]
+) -> SealedIntrinsicResult
+    reaches none
+{
+    transition bundled_file {
+        // BF_CORE_ACCESS (0)
+        0u8 -> {
+            transition {
+                bytes_eq(declaration, "view") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_resident_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "initialize_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_INITIALIZE, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "extract_resident") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_MOVE_OUT, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_mut_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_ACTIVATION (1)
+        1u8 -> {
+            transition {
+                bytes_eq(declaration, "Activation::try_claim") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_TRY_CLAIM, 0u8),
+                bytes_eq(declaration, "ActivationClaim::bytes") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_BYTES, 0u8),
+                bytes_eq(declaration, "ActivationClaim::release") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_RELEASE, 0u8),
+                bytes_eq(declaration, "ActivationClaim") -> found_si(SI_ACTIVATION_CLAIM_DATA, 0u8, 0u8),
+                bytes_eq(declaration, "park") -> found_si(SI_OWNED_ACTIVATION, ACT_PARK, 0u8),
+                bytes_eq(declaration, "prepare") -> found_si(SI_OWNED_ACTIVATION, ACT_PREPARE, 0u8),
+                bytes_eq(declaration, "step_fixed") -> found_si(SI_OWNED_ACTIVATION, ACT_STEP_FIXED, 0u8),
+                bytes_eq(declaration, "step_fixed_progress") -> found_si(SI_OWNED_ACTIVATION, ACT_STEP_FIXED_PROGRESS, 0u8),
+                bytes_eq(declaration, "step_split") -> found_si(SI_OWNED_ACTIVATION, ACT_STEP_SPLIT, 0u8),
+                bytes_eq(declaration, "step_split_progress") -> found_si(SI_OWNED_ACTIVATION, ACT_STEP_SPLIT_PROGRESS, 0u8),
+                bytes_eq(declaration, "resume") -> found_si(SI_OWNED_ACTIVATION, ACT_RESUME, 0u8),
+                bytes_eq(declaration, "park_shared") -> found_si(SI_OWNED_ACTIVATION, ACT_PARK_SHARED, 0u8),
+                bytes_eq(declaration, "park_mutable") -> found_si(SI_OWNED_ACTIVATION, ACT_PARK_MUTABLE, 0u8),
+                bytes_eq(declaration, "open_lease") -> found_si(SI_OWNED_ACTIVATION, ACT_OPEN_LEASE, 0u8),
+                bytes_eq(declaration, "lease_get") -> found_si(SI_OWNED_ACTIVATION, ACT_LEASE_GET, 0u8),
+                bytes_eq(declaration, "lease_get_mutable") -> found_si(SI_OWNED_ACTIVATION, ACT_LEASE_GET_MUTABLE, 0u8),
+                bytes_eq(declaration, "resume_lease") -> found_si(SI_OWNED_ACTIVATION, ACT_RESUME_LEASE, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_ATOMIC (5)
+        5u8 -> {
+            transition {
+                bytes_eq(declaration, "fence") -> found_si(SI_COMPILER_PRIMITIVE, CP_ATOMIC_FENCE, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_BYTE_OBSERVATION (6)
+        6u8 -> {
+            transition {
+                bytes_eq(declaration, "valid_utf8") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_VALID_UTF8),
+                bytes_eq(declaration, "no_nul") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NO_NUL),
+                bytes_eq(declaration, "ascii_only") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_ASCII_ONLY),
+                bytes_eq(declaration, "non_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NON_EMPTY),
+                bytes_eq(declaration, "load_u32_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_LOAD_U32_LE),
+                bytes_eq(declaration, "load_u64_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_LOAD_U64_LE),
+                bytes_eq(declaration, "store_u32_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_STORE_U32_LE),
+                bytes_eq(declaration, "store_u64_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_STORE_U64_LE),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_EQUALITY (11)
+        11u8 -> {
+            transition {
+                bytes_eq(declaration, "Equatable") -> found_si(SI_EQUALITY_PROTOCOL, 0u8, 0u8),
+                bytes_eq(declaration, "EqualImpliesIdentity") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
+                bytes_eq(declaration, "IdentityImpliesEqual") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_EXTENT (12)
+        12u8 -> {
+            transition {
+                bytes_eq(declaration, "ProgramStorageEntry::enter") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_PROGRAM_STORAGE_ENTRY, 0u8),
+                bytes_eq(declaration, "ProgramStorageEntryNativeProvider::ProgramStorageEntry::enter") ->
+                    found_si(SI_FIXED_IMAGE_REALIZATION, FIXED_IMG_PROGRAM_STORAGE_ENTRY, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_FLOAT_OPERATIONS (18)
+        18u8 -> {
+            transition {
+                bytes_eq(declaration, "Float::meaning32") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
+                bytes_eq(declaration, "Float::meaning64") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
+                sealed_declaration_member_of("FloatSemantics", declaration) -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_SEMANTICS, 0u8),
+                sealed_declaration_member_of("Float", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("F32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("F64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("I8", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("I16", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("I32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("I64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("U8", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("U16", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("U32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                sealed_declaration_member_of("U64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_INDEXING (20)
+        20u8 -> {
+            transition {
+                bytes_eq(declaration, "read") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_READ),
+                bytes_eq(declaration, "borrow") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW),
+                bytes_eq(declaration, "borrow_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW_MUT),
+                bytes_eq(declaration, "write") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_WRITE),
+                bytes_eq(declaration, "range") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_RANGE),
+                bytes_eq(declaration, "range_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_RANGE_MUT),
+                bytes_eq(declaration, "view") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_ARRAY_VIEW),
+                bytes_eq(declaration, "view_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_ARRAY_VIEW_MUT),
+                bytes_eq(declaration, "read_array") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_READ_ARRAY),
+                bytes_eq(declaration, "borrow_array") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW_ARRAY),
+                bytes_eq(declaration, "borrow_array_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW_ARRAY_MUT),
+                bytes_eq(declaration, "write_array") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_WRITE_ARRAY),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_INTEGER (21)
+        21u8 -> {
+            transition {
+                bytes_eq(declaration, "trailing_zeros_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U64),
+                bytes_eq(declaration, "trailing_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U32),
+                bytes_eq(declaration, "leading_zeros_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_LEADING_ZEROS_U64),
+                bytes_eq(declaration, "leading_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_LEADING_ZEROS_U32),
+                bytes_eq(declaration, "swap_bytes_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U64),
+                bytes_eq(declaration, "swap_bytes_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U32),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_LAYOUT (23)
+        23u8 -> {
+            transition {
+                bytes_eq(declaration, "LayoutTarget") -> found_si(SI_LAYOUT_TARGET_DATA, 0u8, 0u8),
+                bytes_eq(declaration, "LayoutStorage") -> found_si(SI_LAYOUT_STORAGE_DATA, 0u8, 0u8),
+                bytes_eq(declaration, "layout_target_facts") -> found_si(SI_LAYOUT_TARGET_FACTS, 0u8, 0u8),
+                bytes_eq(declaration, "layout_plan_place_private") -> found_si(SI_PRIVATE_LAYOUT_PLACEMENT, 0u8, 0u8),
+                bytes_eq(declaration, "layout_plan_place_private_field") -> found_si(SI_PRIVATE_LAYOUT_PLACEMENT, 0u8, 0u8),
+                bytes_eq(declaration, "read") -> found_si(SI_PLACED_PRIMITIVE, PLACED_PRIM_READ, 0u8),
+                bytes_eq(declaration, "write") -> found_si(SI_PLACED_PRIMITIVE, PLACED_PRIM_WRITE, 0u8),
+                bytes_eq(declaration, "take") -> found_si(SI_PLACED_PRIMITIVE, PLACED_PRIM_TAKE, 0u8),
+                bytes_eq(declaration, "swap") -> found_si(SI_PLACED_PRIMITIVE, PLACED_PRIM_SWAP, 0u8),
+                bytes_eq(declaration, "Accessor") -> found_si(SI_PLACED_ACCESSOR_TEMPLATE, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_NAT (24)
+        24u8 -> {
+            transition {
+                bytes_eq(declaration, "Nat::Descending") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
+                bytes_eq(declaration, "Nat::BoundedDistance") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
+                bytes_eq(declaration, "Nat::IncreasingTo") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_PROCESS_EXIT (30)
+        30u8 -> {
+            transition {
+                bytes_eq(declaration, "ProcessExit::exit_process") -> found_si(SI_HOSTED_REQUIREMENT, HOSTED_OP_PROCESS_EXIT, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_PROCESS_EXIT_NATIVE (31)
+        31u8 -> {
+            transition {
+                bytes_eq(declaration, "ProcessExitPrimitive") -> found_si(SI_HOSTED_PRIMITIVE, HOSTED_OP_PROCESS_EXIT, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_PROGRAM_IMAGE (32)
+        32u8 -> {
+            transition {
+                bytes_eq(declaration, "ProgramImage::retained_suffix_start") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_RETAINED_SUFFIX_START, 0u8),
+                bytes_eq(declaration, "ProgramImageNativeProvider::ProgramImage::retained_suffix_start") ->
+                    found_si(SI_FIXED_IMAGE_REALIZATION, FIXED_IMG_RETAINED_SUFFIX_START, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_PROVIDER (34)
+        34u8 -> {
+            transition {
+                bytes_eq(declaration, "Provider") -> found_si(SI_OWNED_PROVIDER_DATA, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_RUN (39)
+        39u8 -> {
+            transition {
+                bytes_eq(declaration, "retire_empty") -> found_si(SI_EMPTY_RUN_RELEASE, 0u8, 0u8),
+                bytes_eq(declaration, "split") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_PARTITION, RUN_PART_SPLIT),
+                bytes_eq(declaration, "merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_PARTITION, RUN_PART_MERGE),
+                bytes_eq(declaration, "Run::as_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_SLICE, RUN_SLICE_SHARED),
+                bytes_eq(declaration, "Run::as_mut_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_SLICE, RUN_SLICE_MUTABLE),
+                bytes_eq(declaration, "Run::initialize_zeroed_bytes") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_INIT_ZEROED),
+                bytes_eq(declaration, "Run::initialize_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_ZEROED_RUN, 0u8),
+                bytes_eq(declaration, "Run::retire_byte_run") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_RETIRE_BYTE),
+                bytes_eq(declaration, "Run::retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_RUN, BYTE_RUN_RETIRE_PLAIN),
+                bytes_eq(declaration, "Run::initialize_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_INITIALIZE, PLACEMENT_CONTENT_RUN),
+                bytes_eq(declaration, "Run::extract_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_MOVE_OUT, PLACEMENT_CONTENT_RUN),
+                bytes_eq(declaration, "Run::relocate_from_profiles") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_RELOCATE, PLACEMENT_CONTENT_RUN),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_STATIC_INTERRUPT (40)
+        40u8 -> {
+            transition {
+                bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
+                bytes_eq(declaration, "X86StaticInterruptScope::run_with_state") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
+                bytes_eq(declaration, "view_static_interrupt_context") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_CONTEXT, 0u8),
+                bytes_eq(declaration, "begin_static_interrupt_completion") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_BEGIN_COMPLETION, 0u8),
+                bytes_eq(declaration, "finish_static_interrupt_completion") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_FINISH_COMPLETION, 0u8),
+                bytes_eq(declaration, "view_static_interrupt_arrival_frame") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_ARRIVAL_FRAME, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_TASK (41)
+        41u8 -> {
+            transition {
+                bytes_eq(declaration, "TaskRuntime::start") -> found_si(SI_TASK_RUNTIME_START, 0u8, 0u8),
+                bytes_eq(declaration, "TaskRuntime::try_start") -> found_si(SI_TASK_RUNTIME_TRY_START, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_UEFI_HANDOFF_TERMINATION (43)
+        43u8 -> {
+            transition {
+                bytes_eq(declaration, "UefiOsHandoffTermination::transfer") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_TRANSFER, 0u8),
+                bytes_eq(declaration, "UefiOsHandoffTermination::firmware_return") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_FIRMWARE_RETURN, 0u8),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_UNSAFE (44)
+        44u8 -> {
+            transition {
+                bytes_eq(declaration, "borrow_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_AT),
+                bytes_eq(declaration, "borrow_mutable_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_AT),
+                bytes_eq(declaration, "upgrade_mutability") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_UPGRADE),
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_WASM_PRIMITIVES (46)
+        46u8 -> {
+            transition {
+                bytes_eq(declaration, "WasmMemory::grow_pages") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_MEMORY_GROW, 0u8),
+                bytes_eq(declaration, "WasmMemoryNativeProvider::WasmMemory::grow_pages") -> found_si(SI_WASM_REALIZATION, WASM_OP_MEMORY_GROW, 0u8),
+                bytes_eq(declaration, "WasmThreads::wait32") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_WAIT32, 0u8),
+                bytes_eq(declaration, "WasmThreadsNativeProvider::WasmThreads::wait32") -> found_si(SI_WASM_REALIZATION, WASM_OP_ATOMIC_WAIT32, 0u8),
+                bytes_eq(declaration, "WasmThreads::wait64") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_WAIT64, 0u8),
+                bytes_eq(declaration, "WasmThreadsNativeProvider::WasmThreads::wait64") -> found_si(SI_WASM_REALIZATION, WASM_OP_ATOMIC_WAIT64, 0u8),
+                bytes_eq(declaration, "WasmThreads::notify") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_NOTIFY, 0u8),
+                bytes_eq(declaration, "WasmThreadsNativeProvider::WasmThreads::notify") -> found_si(SI_WASM_REALIZATION, WASM_OP_ATOMIC_NOTIFY, 0u8),
+                bytes_eq(declaration, "WasmThreads::atomic_wait64") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_CELL_WAIT64, 0u8),
+                bytes_eq(declaration, "WasmThreadsNativeProvider::WasmThreads::atomic_wait64") -> found_si(SI_WASM_REALIZATION, WASM_OP_ATOMIC_CELL_WAIT64, 0u8),
+                bytes_eq(declaration, "WasmThreads::atomic_notify") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_CELL_NOTIFY, 0u8),
+                bytes_eq(declaration, "WasmThreadsNativeProvider::WasmThreads::atomic_notify") -> found_si(SI_WASM_REALIZATION, WASM_OP_ATOMIC_CELL_NOTIFY, 0u8),
+                _ -> none_si()
+            }
+        },
+        _ -> none_si()
+    }
+}
