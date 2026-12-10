@@ -12,7 +12,125 @@ the signature a `HarnessFailure` instead of a guess, so a newer clang shows up
 as an explained harness failure, never as a false mismatch.
 */
 
-use std::collections::BTreeMap;
+use std::borrow::Borrow;
+
+#[derive(Debug, Clone)]
+pub(super) struct SortedMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for SortedMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> SortedMap<K, V> {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(super) fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.entries
+            .binary_search_by(|(entry_key, _)| entry_key.borrow().cmp(key))
+            .ok()
+            .map(|slot| &self.entries[slot].1)
+    }
+
+    pub(super) fn contains_key<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.entries
+            .binary_search_by(|(entry_key, _)| entry_key.borrow().cmp(key))
+            .is_ok()
+    }
+
+    pub(super) fn insert(&mut self, key: K, value: V) {
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(slot) => self.entries[slot].1 = value,
+            Err(slot) => self.entries.insert(slot, (key, value)),
+        }
+    }
+
+    pub(super) fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(slot) => &mut self.entries[slot].1,
+            Err(slot) => {
+                self.entries.insert(slot, (key, make()));
+                &mut self.entries[slot].1
+            }
+        }
+    }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain_mut(|(k, v)| keep(k, v));
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+}
+
+impl<K: Ord, V> IntoIterator for SortedMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = std::vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a, K: Ord, V> IntoIterator for &'a SortedMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        fn pair<K, V>(entry: &(K, V)) -> (&K, &V) {
+            (&entry.0, &entry.1)
+        }
+        self.entries.iter().map(pair)
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        let mut map = Self::new();
+        for (key, value) in iter {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+impl<K: Ord, V> Extend<(K, V)> for SortedMap<K, V> {
+    fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct HarnessFailure(pub(super) String);
@@ -48,7 +166,7 @@ enum Source {
     Pointer(Base),
 }
 
-type Bytes = BTreeMap<i64, Option<Source>>;
+type Bytes = SortedMap<i64, Option<Source>>;
 
 #[derive(Debug, Clone, Default)]
 struct Value {
@@ -81,8 +199,8 @@ impl Value {
 }
 
 /// The caller functions `c<k>` in a MIR file, by `k`.
-pub(super) fn caller_bodies(mir: &str) -> BTreeMap<usize, Vec<&str>> {
-    let mut bodies = BTreeMap::new();
+pub(super) fn caller_bodies(mir: &str) -> SortedMap<usize, Vec<&str>> {
+    let mut bodies = SortedMap::new();
     let mut lines = mir.lines();
     while let Some(line) = lines.next() {
         let Some(name) = line.strip_prefix("name:") else {
@@ -246,18 +364,18 @@ fn without_flags(line: &str) -> String {
 /// What clang's caller left at the call: the argument registers, the
 /// outgoing stack area, the caller's stack objects and the globals it wrote.
 struct CallState {
-    argument_registers: BTreeMap<String, Value>,
-    outgoing_area: BTreeMap<i64, Option<Source>>,
-    stack_objects: BTreeMap<u32, BTreeMap<i64, Option<Source>>>,
-    globals_written: BTreeMap<(String, i64), Option<Source>>,
+    argument_registers: SortedMap<String, Value>,
+    outgoing_area: SortedMap<i64, Option<Source>>,
+    stack_objects: SortedMap<u32, SortedMap<i64, Option<Source>>>,
+    globals_written: SortedMap<(String, i64), Option<Source>>,
 }
 
 struct Tracer {
-    values: BTreeMap<String, Value>,
-    stack_objects: BTreeMap<u32, BTreeMap<i64, Option<Source>>>,
-    outgoing_area: BTreeMap<i64, Option<Source>>,
-    argument_registers: BTreeMap<String, Value>,
-    globals_written: BTreeMap<(String, i64), Option<Source>>,
+    values: SortedMap<String, Value>,
+    stack_objects: SortedMap<u32, SortedMap<i64, Option<Source>>>,
+    outgoing_area: SortedMap<i64, Option<Source>>,
+    argument_registers: SortedMap<String, Value>,
+    globals_written: SortedMap<(String, i64), Option<Source>>,
 }
 
 impl Tracer {
@@ -301,8 +419,7 @@ impl Tracer {
             match base.plus(offset + j) {
                 Base::StackObject(object, at) => {
                     self.stack_objects
-                        .entry(object)
-                        .or_default()
+                        .get_or_insert_with(object, SortedMap::new)
                         .insert(at, source);
                 }
                 Base::OutgoingArea(at) => {
@@ -666,11 +783,11 @@ fn instruction(line: &str) -> Option<(Option<String>, String, Vec<String>)> {
 
 fn trace_caller(body: &[&str]) -> Result<CallState, HarnessFailure> {
     let mut tracer = Tracer {
-        values: BTreeMap::new(),
-        stack_objects: BTreeMap::new(),
-        outgoing_area: BTreeMap::new(),
-        argument_registers: BTreeMap::new(),
-        globals_written: BTreeMap::new(),
+        values: SortedMap::new(),
+        stack_objects: SortedMap::new(),
+        outgoing_area: SortedMap::new(),
+        argument_registers: SortedMap::new(),
+        globals_written: SortedMap::new(),
     };
     let mut at_call = None;
     for raw in body {
@@ -728,8 +845,8 @@ fn trace_caller(body: &[&str]) -> Result<CallState, HarnessFailure> {
 /// Byte placements, in the location spelling `reg:x1@0`, `sp+8` or
 /// `ind(reg:x8)@4`, of each parameter and of the result of caller `c<k>`.
 pub(super) struct Placements {
-    pub(super) parameters: Vec<BTreeMap<u32, String>>,
-    pub(super) result: BTreeMap<u32, String>,
+    pub(super) parameters: Vec<SortedMap<u32, String>>,
+    pub(super) result: SortedMap<u32, String>,
 }
 
 fn parameter_byte(source: &Option<Source>, k: usize) -> Option<(usize, u32)> {
@@ -746,10 +863,10 @@ pub(super) fn clang_placements(
     parameter_count: usize,
 ) -> Result<Placements, HarnessFailure> {
     let state = trace_caller(body)?;
-    let mut parameters = vec![BTreeMap::new(); parameter_count];
+    let mut parameters = vec![SortedMap::new(); parameter_count];
     // Stack objects whose address clang passes, by where the address goes.
-    let mut pointers: BTreeMap<u32, String> = BTreeMap::new();
-    let place = |parameters: &mut Vec<BTreeMap<u32, String>>, (i, byte): (usize, u32), at| {
+    let mut pointers: SortedMap<u32, String> = SortedMap::new();
+    let place = |parameters: &mut Vec<SortedMap<u32, String>>, (i, byte): (usize, u32), at| {
         if let Some(parameter) = parameters.get_mut(i) {
             parameter.insert(byte, at);
         }
@@ -769,9 +886,7 @@ pub(super) fn clang_placements(
     }
     for (offset, source) in &state.outgoing_area {
         if let Some(Source::Pointer(Base::StackObject(object, _))) = source {
-            pointers
-                .entry(*object)
-                .or_insert_with(|| format!("sp+{offset}"));
+            pointers.get_or_insert_with(*object, || format!("sp+{offset}"));
             continue;
         }
         if let Some(byte) = parameter_byte(source, k) {
@@ -783,13 +898,11 @@ pub(super) fn clang_placements(
             if let Some((i, byte)) = parameter_byte(source, k)
                 && let Some(parameter) = parameters.get_mut(i)
             {
-                parameter
-                    .entry(byte)
-                    .or_insert_with(|| format!("ind({at})@{offset}"));
+                parameter.get_or_insert_with(byte, || format!("ind({at})@{offset}"));
             }
         }
     }
-    let mut result = BTreeMap::new();
+    let mut result = SortedMap::new();
     let result_global = format!("r{k}");
     for ((global, offset), source) in &state.globals_written {
         let (true, Some(source), Ok(offset)) =
@@ -802,11 +915,52 @@ pub(super) fn clang_placements(
                 format!("reg:{}@{j}", register.as_deref().unwrap_or("?"))
             }
             Source::StackMemory(object, j) if pointers.contains_key(object) => {
-                format!("ind({})@{j}", pointers[object])
+                format!(
+                    "ind({})@{j}",
+                    pointers
+                        .get(object)
+                        .expect("contains_key verified pointer entry")
+                )
             }
             other => format!("?{other:?}"),
         };
         result.insert(offset, at);
     }
     Ok(Placements { parameters, result })
+}
+
+#[test]
+fn mir_tracer_tracks_register_stack_and_result_placements() {
+    let mir = "\
+---
+name: c0
+body: |
+  bb.0.entry:
+    %0:gr64 = MOV64rm $rip, 1, $noreg, @g0_0, $noreg
+    $rdi = COPY %0
+    CALL64pcrel32 @f0, implicit $rdi, implicit-def $rax
+    %1:gr64 = COPY $rax
+    MOV64mr $rip, 1, $noreg, @r0, $noreg, %1
+    RET64
+...
+";
+    let bodies = caller_bodies(mir);
+    let body = bodies.get(&0).expect("parsed caller c0");
+    let placements = clang_placements(0, body, 1).expect("traced caller c0");
+    assert_eq!(
+        placements.parameters[0].get(&0).map(String::as_str),
+        Some("reg:rdi@0")
+    );
+    assert_eq!(
+        placements.parameters[0].get(&7).map(String::as_str),
+        Some("reg:rdi@7")
+    );
+    assert_eq!(
+        placements.result.get(&0).map(String::as_str),
+        Some("reg:rax@0")
+    );
+    assert_eq!(
+        placements.result.get(&7).map(String::as_str),
+        Some("reg:rax@7")
+    );
 }

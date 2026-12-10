@@ -23,9 +23,8 @@ use crate::{
     CallPlan, CallSignature, CallingPolicy, IndirectPointerLocation, MachineRegister, ValueClass,
     ValueLocation, ValueShape, evaluate_call_plan,
 };
-use clang_mir::{Placements, caller_bodies, clang_placements};
+use clang_mir::{Placements, SortedMap, caller_bodies, clang_placements};
 use signatures::{GeneratedSignature, GeneratedValue, c_source, generated_signatures};
-use std::collections::BTreeMap;
 use std::process::Command;
 
 /// Fixed so every run compares the same signatures.
@@ -86,7 +85,12 @@ fn clang_crosscheck() {
 
     let mut failures = Vec::new();
     for target in &TARGETS {
-        let report = compare_target(target, &signatures, &mir[target.name]);
+        let report = compare_target(
+            target,
+            &signatures,
+            mir.get(&target.name)
+                .expect("every hosted target produced MIR"),
+        );
         println!(
             "{}: {} signatures, {} agree, {} unexplained, {} refused by Omega, {} unreadable clang output",
             target.name,
@@ -116,7 +120,7 @@ fn clang_crosscheck() {
 fn clang_mir_by_target(
     clang: &str,
     signatures: &[GeneratedSignature],
-) -> BTreeMap<&'static str, String> {
+) -> SortedMap<&'static str, String> {
     let dir = std::env::temp_dir().join(format!("omega-clang-crosscheck-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("signatures.c");
@@ -239,7 +243,7 @@ fn register_name(register: MachineRegister) -> String {
 /// Byte placements in the same spelling `clang_mir` uses.
 fn omega_placements(plan: &CallPlan) -> Placements {
     let bytes = |locations: &[ValueLocation]| {
-        let mut map = BTreeMap::new();
+        let mut map = SortedMap::new();
         for location in locations {
             match *location {
                 ValueLocation::Register {
@@ -330,8 +334,8 @@ fn compared_rows<'a>(
     let row = |name: String,
                value: &'a GeneratedValue,
                class,
-               clang: &BTreeMap<u32, String>,
-               omega: &BTreeMap<u32, String>| {
+               clang: &SortedMap<u32, String>,
+               omega: &SortedMap<u32, String>| {
         let first_difference = value.value_bytes().find_map(|b| {
             let (c, w) = (
                 clang.get(&b).unwrap_or(&none),
