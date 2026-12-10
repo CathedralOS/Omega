@@ -2,6 +2,7 @@ use integer_families.omg as ifam;
 use domain_applications.omg as dom;
 use quotients_and_propositions.omg as qp;
 use conformances_and_binders.omg as cb;
+use headers_sites_and_reflected_fields.omg as hsrf;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -723,4 +724,408 @@ public machine test_callback_binder_conformance_closure_requirements_and_provide
     require_true(hit.start == 1u64 && hit.count == 2u64);
     let miss: |cb|::ProviderMatchRange = |cb|::find_provider_method_range(@p_rows[..], 20u32);
     require_true(miss.count == 0u64);
+}
+
+public machine test_headers_call_sites_application_classification_and_reflected_fields()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Conformance header & refined-root planning (fused single-pass order preservation).
+    let conf_rows: [|hsrf|::ConformanceRowDecl; 3] = [
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 10u32,
+            realization_machine: 20u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 11u32,
+            realization_machine: 21u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 12u32,
+            realization_machine: 22u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        }
+    ];
+    let confs: [|hsrf|::ConformanceDecl; 2] = [
+        // Original conformance 0 (sym 2): demanded via realization_machine 20, concrete, refined bound 40.
+        |hsrf|::ConformanceDecl {
+            symbol: 2u32,
+            type_param_len: 0u32,
+            lifetime_param_len: 0u32,
+            row_start: 0u32,
+            row_len: 2u32,
+            refined_bound_symbol: 40u32,
+            has_refined_bound: true
+        },
+        // Original conformance 1 (sym 3): NOT demanded, should be skipped.
+        |hsrf|::ConformanceDecl {
+            symbol: 3u32,
+            type_param_len: 0u32,
+            lifetime_param_len: 0u32,
+            row_start: 2u32,
+            row_len: 1u32,
+            refined_bound_symbol: 41u32,
+            has_refined_bound: true
+        }
+    ];
+    let m_edges: [|hsrf|::MachineEdgeDecl; 2] = [
+        |hsrf|::MachineEdgeDecl {
+            trait_symbol: 1u32,
+            requirement_symbol: 15u32,
+            has_args: true,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::MachineEdgeDecl {
+            trait_symbol: 1u32,
+            requirement_symbol: 16u32,
+            has_args: false,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        }
+    ];
+    let machines: [|hsrf|::MachineHeaderDecl; 2] = [
+        // Original machine 0 (sym 5): demanded, refined const root 30, applied edge req 15.
+        |hsrf|::MachineHeaderDecl {
+            symbol: 5u32,
+            edge_start: 0u32,
+            edge_len: 2u32,
+            const_refined_bound_symbol: 30u32,
+            has_const_refined_bound: true
+        },
+        // Synthesized machine 1 (>= original_machines): kept even without demanded bit, root 31.
+        |hsrf|::MachineHeaderDecl {
+            symbol: 6u32,
+            edge_start: 0u32,
+            edge_len: 0u32,
+            const_refined_bound_symbol: 31u32,
+            has_const_refined_bound: true
+        }
+    ];
+    let zero_req: |hsrf|::HeaderRequest = |hsrf|::HeaderRequest { supplying_owner: 0u32, requirement: 0u32 };
+    mutable req_out: [|hsrf|::HeaderRequest; 8] = [
+        zero_req,
+        zero_req,
+        zero_req,
+        zero_req,
+        zero_req,
+        zero_req,
+        zero_req,
+        zero_req
+    ];
+    mutable root_out: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    // demanded: sym 20 (realization of conf 0) and sym 5 (machine 0). closed: req 11 already closed.
+    let demanded_mask: u64 = (1u64 << 20u64) | (1u64 << 5u64);
+    let closed_mask: u64 = 1u64 << 11u64;
+    let hplan: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
+        @confs[..],
+        @conf_rows[..],
+        @machines[..],
+        @m_edges[..],
+        2u64,
+        1u64,
+        true,
+        demanded_mask,
+        closed_mask,
+        @mutable req_out[..],
+        @mutable root_out[..]
+    );
+    // Requests: conf 0 req 10 (req 11 closed), machine 0 edge req 15 (req 16 has_args=false).
+    require_true(hplan.request_count == 2u64);
+    require_true(req_out[0].supplying_owner == 2u32 && req_out[0].requirement == 10u32);
+    require_true(req_out[1].supplying_owner == 5u32 && req_out[1].requirement == 15u32);
+    // Roots: machine roots [30, 31] followed by conformance root [40].
+    require_true(hplan.root_count == 3u64);
+    require_true(root_out[0] == 30u32 && root_out[1] == 31u32 && root_out[2] == 40u32);
+
+    // 2. Call-site discovery, stack-checked finite-family peel, and runtime-arg prefix fast path.
+    let type_refs: [|ifam|::TypeRefNode; 4] = [
+        // 0: Callable contract 7 (finite)
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CALLABLE,
+            symbol: 7u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        // 1: Constrained -> 0 (finite)
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONSTRAINED,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        // 2: Constrained cycle -> 2 (must terminate and return false)
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONSTRAINED,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 2u32
+        },
+        |ifam|::type_ref_unit()
+    ];
+    let finite_mask: u64 = 1u64 << 7u64;
+    require_true(|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 0u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 1u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 2u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 3u32));
+
+    let syms: [|hsrf|::SymbolEntry; 4] = [
+        |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_OTHER, parent: 0u32 },
+        |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_MACHINE, parent: 0u32 },
+        |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_STATE, parent: 1u32 },
+        |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_MACHINE, parent: 0u32 }
+    ];
+    let ent_state: |hsrf|::EnteredMachine = |hsrf|::entered_machine(@syms[..], 2u32);
+    require_true(ent_state.valid && ent_state.machine_symbol == 1u32 && ent_state.names_state);
+
+    let exprs: [|hsrf|::ExprNodeRow; 4] = [
+        // 0: ordinary call to state 2 (machine 1)
+        |hsrf|::ExprNodeRow {
+            kind: |hsrf|::EXPR_KIND_CALL,
+            target_symbol: 2u32,
+            application: 10u32,
+            has_application: true,
+            has_app_args: true,
+            type_reference: 3u32,
+            dispatch_elsewhere: false
+        },
+        // 1: finite-family MachineValue (type_ref 1 -> Constrained(Callable 7))
+        |hsrf|::ExprNodeRow {
+            kind: |hsrf|::EXPR_KIND_MACHINE_VALUE,
+            target_symbol: 1u32,
+            application: 0u32,
+            has_application: false,
+            has_app_args: false,
+            type_reference: 1u32,
+            dispatch_elsewhere: false
+        },
+        // 2: clause call to machine 1 (eligible: Type/scalar const params)
+        |hsrf|::ExprNodeRow {
+            kind: |hsrf|::EXPR_KIND_CALL,
+            target_symbol: 1u32,
+            application: 11u32,
+            has_application: true,
+            has_app_args: true,
+            type_reference: 3u32,
+            dispatch_elsewhere: false
+        },
+        // 3: clause call to machine 3 (skipped: has machine/proof param)
+        |hsrf|::ExprNodeRow {
+            kind: |hsrf|::EXPR_KIND_CALL,
+            target_symbol: 3u32,
+            application: 12u32,
+            has_application: true,
+            has_app_args: true,
+            type_reference: 3u32,
+            dispatch_elsewhere: false
+        }
+    ];
+    let stmts: [|hsrf|::StmtNodeRow; 2] = [
+        |hsrf|::StmtNodeRow {
+            kind: |hsrf|::STMT_KIND_CALL,
+            root_expr: 1u32,
+            has_root_expr: true,
+            pattern_cond_expr: 0u32,
+            has_pattern_cond: false,
+            target_symbol: 2u32,
+            application: 9u32,
+            has_application: true,
+            dispatch_elsewhere: false
+        },
+        |hsrf|::StmtNodeRow {
+            kind: |hsrf|::STMT_KIND_TRANSITION,
+            root_expr: 0u32,
+            has_root_expr: false,
+            pattern_cond_expr: 0u32,
+            has_pattern_cond: true,
+            target_symbol: 0u32,
+            application: 0u32,
+            has_application: false,
+            dispatch_elsewhere: false
+        }
+    ];
+    let m_summaries: [|hsrf|::MachineParamSummary; 4] = [
+        |hsrf|::MachineParamSummary { param_len: 0u32, all_type_or_scalar_const: true },
+        |hsrf|::MachineParamSummary { param_len: 2u32, all_type_or_scalar_const: true },
+        |hsrf|::MachineParamSummary { param_len: 0u32, all_type_or_scalar_const: true },
+        |hsrf|::MachineParamSummary { param_len: 1u32, all_type_or_scalar_const: false }
+    ];
+    let clauses: [|hsrf|::ClauseExprRow; 2] = [
+        |hsrf|::ClauseExprRow { expr_handle: 2u32, is_machine_level: true },
+        |hsrf|::ClauseExprRow { expr_handle: 3u32, is_machine_level: false }
+    ];
+    let zero_site: |hsrf|::DiscoveredSite = |hsrf|::DiscoveredSite {
+        kind: 0u8,
+        handle: 0u32,
+        target_symbol: 0u32,
+        application: 0u32,
+        has_application: false,
+        selected_otherwise: false
+    };
+    mutable found_sites: [|hsrf|::DiscoveredSite; 8] = [
+        zero_site,
+        zero_site,
+        zero_site,
+        zero_site,
+        zero_site,
+        zero_site,
+        zero_site,
+        zero_site
+    ];
+    let site_count: u64 = |hsrf|::collect_machine_call_sites(
+        @stmts[..],
+        @exprs[..],
+        @type_refs[..],
+        @syms[..],
+        @m_summaries[..],
+        @clauses[..],
+        finite_mask,
+        @mutable found_sites[..]
+    );
+    // Expect: stmt 0 call, expr 1 finite machine value, expr 0 transition pattern cond, expr 2 clause call.
+    require_true(site_count == 4u64);
+    require_true(found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT && found_sites[0].handle == 0u32);
+    require_true(found_sites[1].kind == |hsrf|::SITE_KIND_MACHINE_VALUE && found_sites[1].handle == 1u32);
+    require_true(found_sites[2].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[2].handle == 0u32);
+    require_true(found_sites[3].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[3].handle == 2u32);
+
+    // Runtime-arg prefix fast path vs promoted args.
+    let bk_static: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
+    let be_static: [u32; 2] = [10u32, 20u32];
+    mutable prefix_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let rplan0: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@bk_static[..], @be_static[..], @mutable prefix_out[..]);
+    require_true(!rplan0.has_runtime_args && rplan0.promoted_count == 0u64);
+
+    let bk_mix: [u8; 3] = [
+        |hsrf|::BINDING_STATIC,
+        |hsrf|::BINDING_RUNTIME_VALUE,
+        |hsrf|::BINDING_RUNTIME_VALUE
+    ];
+    let be_mix: [u32; 3] = [10u32, 42u32, 99u32];
+    let rplan1: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@bk_mix[..], @be_mix[..], @mutable prefix_out[..]);
+    require_true(rplan1.has_runtime_args && rplan1.promoted_count == 2u64 && prefix_out[0] == 42u32 && prefix_out[1] == 99u32);
+
+    // 3. Single-pass application site classification (`application.rs`).
+    let pk_gen: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_CONST_SCALAR];
+    let bk_gen: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
+    let info_gen: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo {
+        selected_otherwise: false,
+        has_valid_application: true,
+        is_static_machine_contract: false,
+        contract_param_len: 0u32,
+        is_closed_requirement: false,
+        is_bodyless_machine: false,
+        specializes_sealed_header: false,
+        is_trait_requirement: false,
+        is_erased_proof_machine: false,
+        allow_runtime_values: true,
+        open_map: false,
+        open_callback: false,
+        arg_len: 2u32
+    };
+    require_true(|hsrf|::classify_application_site(info_gen, @pk_gen[..], @bk_gen[..]) == |hsrf|::APP_ACTION_GENERATE_OR_REUSE);
+
+    let pk_proof: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_PROOF];
+    let info_proof: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo {
+        selected_otherwise: false,
+        has_valid_application: true,
+        is_static_machine_contract: false,
+        contract_param_len: 0u32,
+        is_closed_requirement: false,
+        is_bodyless_machine: false,
+        specializes_sealed_header: false,
+        is_trait_requirement: false,
+        is_erased_proof_machine: false,
+        allow_runtime_values: false,
+        open_map: false,
+        open_callback: false,
+        arg_len: 2u32
+    };
+    require_true(|hsrf|::classify_application_site(info_proof, @pk_proof[..], @bk_gen[..]) == |hsrf|::APP_ACTION_BIND_PROOF_ONLY);
+
+    let bk_rt: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_RUNTIME_VALUE];
+    require_true(|hsrf|::classify_application_site(info_proof, @pk_gen[..], @bk_rt[..]) == |hsrf|::APP_ACTION_REJECT_RUNTIME_IN_STATIC);
+
+    // 4. Reflected field target lookup and expansion planning (`reflected_fields.rs`).
+    let rtargets: [|hsrf|::ReflectionTargetEntry; 2] = [
+        |hsrf|::ReflectionTargetEntry { symbol: 2u32, operation: |hsrf|::REFLECT_VISIT_MUT },
+        |hsrf|::ReflectionTargetEntry { symbol: 8u32, operation: |hsrf|::REFLECT_INSPECT }
+    ];
+    let rmatch: |hsrf|::ReflectionSiteMatch = |hsrf|::find_reflection_site(@stmts[..], @rtargets[..]);
+    require_true(rmatch.found && rmatch.stmt_index == 0u64 && rmatch.operation == |hsrf|::REFLECT_VISIT_MUT);
+
+    let rfields: [|hsrf|::ReflectedFieldSpec; 3] = [
+        |hsrf|::ReflectedFieldSpec { field_symbol: 100u32, is_variant: false, is_erased: false },
+        |hsrf|::ReflectedFieldSpec { field_symbol: 101u32, is_variant: false, is_erased: true },
+        |hsrf|::ReflectedFieldSpec { field_symbol: 102u32, is_variant: false, is_erased: false }
+    ];
+    mutable inc_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    // Runtime visit skips erased field 101 -> keeps [100, 102].
+    let p_visit: |hsrf|::RecordExpansionPlan = |hsrf|::plan_record_field_expansion(
+        |hsrf|::REFLECT_VISIT_MUT,
+        true,
+        false,
+        true,
+        77u32,
+        true,
+        77u32,
+        @rfields[..],
+        @mutable inc_out[..]
+    );
+    require_true(p_visit.err_kind == |hsrf|::REFLECT_ERR_NONE && p_visit.resolved_context_identity == 77u32);
+    require_true(p_visit.included_field_count == 2u64 && inc_out[0] == 100u32 && inc_out[1] == 102u32);
+
+    // Inspect includes erased field 101 -> keeps all 3.
+    let p_insp: |hsrf|::RecordExpansionPlan = |hsrf|::plan_record_field_expansion(
+        |hsrf|::REFLECT_INSPECT,
+        true,
+        false,
+        false,
+        0u32,
+        true,
+        88u32,
+        @rfields[..],
+        @mutable inc_out[..]
+    );
+    require_true(p_insp.err_kind == |hsrf|::REFLECT_ERR_NONE && p_insp.resolved_context_identity == 88u32 && p_insp.included_field_count == 3u64);
+
+    // Mismatched written vs borrowed context rejected.
+    let p_bad_ctx: |hsrf|::RecordExpansionPlan = |hsrf|::plan_record_field_expansion(
+        |hsrf|::REFLECT_INSPECT,
+        true,
+        false,
+        true,
+        77u32,
+        true,
+        88u32,
+        @rfields[..],
+        @mutable inc_out[..]
+    );
+    require_true(p_bad_ctx.err_kind == |hsrf|::REFLECT_ERR_CONTEXT_MISMATCH);
 }
