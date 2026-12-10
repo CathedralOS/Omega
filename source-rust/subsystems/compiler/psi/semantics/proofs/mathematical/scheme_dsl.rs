@@ -25,20 +25,8 @@ pub enum Syntax {
     CaseTwo(Box<Syntax>, Box<Syntax>, Box<Syntax>, Box<Syntax>),
 }
 
-pub(crate) fn define(
-    arena: &mut TermArena,
-    level_arity: u32,
-    statement: &Syntax,
-    body: &Syntax,
-) -> Declaration {
-    Declaration::definition(
-        level_arity,
-        build(arena, &mut Vec::new(), statement),
-        build(arena, &mut Vec::new(), body),
-    )
-}
-
-/// Binds the same `binders` around a statement and its proof.
+/// Binds the same `binders` around a statement and its proof without cloning
+/// the binder syntax trees.
 pub(crate) fn theorem(
     arena: &mut TermArena,
     level_arity: u32,
@@ -46,8 +34,25 @@ pub(crate) fn theorem(
     statement: Syntax,
     body: Syntax,
 ) -> Declaration {
-    let statement = pis(binders.clone(), statement);
-    define(arena, level_arity, &statement, &lams(binders, body))
+    let mut scope = Vec::with_capacity(binders.len());
+    let mut domains = Vec::with_capacity(binders.len());
+    for (name, domain) in &binders {
+        domains.push(build(arena, &mut scope, domain));
+        scope.push(name);
+    }
+    let mut ty = build(arena, &mut scope, &statement);
+    let mut proof = build(arena, &mut scope, &body);
+    for &domain in domains.iter().rev() {
+        ty = arena.insert(Term::Pi {
+            domain,
+            codomain: ty,
+        });
+        proof = arena.insert(Term::Lambda {
+            domain,
+            body: proof,
+        });
+    }
+    Declaration::definition(level_arity, ty, proof)
 }
 
 pub(crate) fn assume(arena: &mut TermArena, level_arity: u32, statement: &Syntax) -> Declaration {
@@ -199,22 +204,23 @@ pub fn pi(name: &'static str, domain: Syntax, codomain: Syntax) -> Syntax {
     Syntax::Pi(name, Box::new(domain), Box::new(codomain))
 }
 
-pub fn pis(binders: impl IntoIterator<Item = (&'static str, Syntax)>, body: Syntax) -> Syntax {
+pub fn pis<I>(binders: I, body: Syntax) -> Syntax
+where
+    I: IntoIterator<Item = (&'static str, Syntax)>,
+    I::IntoIter: DoubleEndedIterator,
+{
     binders
-        .into_iter()
-        .collect::<Vec<_>>()
         .into_iter()
         .rev()
         .fold(body, |inner, (name, domain)| pi(name, domain, inner))
 }
 
-pub(crate) fn lams(
-    binders: impl IntoIterator<Item = (&'static str, Syntax)>,
-    body: Syntax,
-) -> Syntax {
+pub(crate) fn lams<I>(binders: I, body: Syntax) -> Syntax
+where
+    I: IntoIterator<Item = (&'static str, Syntax)>,
+    I::IntoIter: DoubleEndedIterator,
+{
     binders
-        .into_iter()
-        .collect::<Vec<_>>()
         .into_iter()
         .rev()
         .fold(body, |inner, (name, domain)| lam(name, domain, inner))

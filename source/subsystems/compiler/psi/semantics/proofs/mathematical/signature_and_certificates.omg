@@ -1,0 +1,721 @@
+// Mathematical-kernel signature checking (`check_signature`), certificate
+// verification (`verify_mathematical_certificate`), minimal type-signature
+// prefix trimming (`certificate_type_signature_prefix`), and set-quotient
+// scheme indices & family term builders (`QuotientFamily`, `EquivalenceProofs`).
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// {signature.rs, certificate/certificate.rs, quotient/quotient.rs}` 1:1.
+
+use levels.omg as lv;
+use terms_and_whnf.omg as tw;
+use typing_and_conversion.omg as tc;
+
+public const CERT_OK: u8 = 0u8;
+public const CERT_ERR_INVALID_INDUCTIVE: u8 = 20u8;
+
+// Canonical set-quotient scheme declaration indices (mirrors `quotient/quotient.rs`).
+public const QUOTIENT_IS_SET: u32 = 0u32;
+public const QUOTIENT: u32 = 1u32;
+public const QUOTIENT_PROJECT: u32 = 2u32;
+public const QUOTIENT_SET: u32 = 3u32;
+public const QUOTIENT_SOUND: u32 = 4u32;
+public const QUOTIENT_EFFECTIVE: u32 = 5u32;
+public const QUOTIENT_TRANSPORT: u32 = 6u32;
+public const QUOTIENT_ELIM: u32 = 7u32;
+public const QUOTIENT_BETA: u32 = 8u32;
+public const QUOTIENT_ID_TRANS: u32 = 9u32;
+public const QUOTIENT_TRANSPORT_CONST: u32 = 10u32;
+public const QUOTIENT_LIFT: u32 = 11u32;
+public const QUOTIENT_ID_SYM: u32 = 12u32;
+public const QUOTIENT_ID_CANCEL: u32 = 13u32;
+public const QUOTIENT_PROP_IS_SET: u32 = 14u32;
+public const QUOTIENT_BOX_PROP: u32 = 15u32;
+public const QUOTIENT_IND_PROP: u32 = 16u32;
+public const QUOTIENT_COVERAGE: u32 = 17u32;
+public const QUOTIENT_UNIQUE: u32 = 18u32;
+public const QUOTIENT_LIFT_BETA: u32 = 19u32;
+
+public data SignatureCheckResult [copy] {
+    status: u8;
+    failed_decl: u64;
+    next_term_len: u32;
+    next_level_len: u32;
+    budget: |tw|::Budget;
+}
+
+public data CertVerifyResult [copy] {
+    status: u8;
+    failed_stage: u8;
+    failed_index: u64;
+    next_term_len: u32;
+    next_level_len: u32;
+    budget: |tw|::Budget;
+}
+
+public data PrefixTrimResult [copy] {
+    status: u8;
+    required_prefix: u64;
+}
+
+public data InductiveBlockMeta [copy] {
+    num_mutual: u32;
+    mutual_index: u32;
+    num_constructors: u32;
+}
+
+public data QuotientFamily [copy] {
+    carrier: u32;
+    relation: u32;
+}
+
+public data EquivalenceProofs [copy] {
+    propositional: u32;
+    reflexive: u32;
+    symmetric: u32;
+    transitive: u32;
+}
+
+public const STAGE_NONE: u8 = 0u8;
+public const STAGE_SIGNATURE: u8 = 1u8;
+public const STAGE_CONTEXT: u8 = 2u8;
+public const STAGE_TERM: u8 = 3u8;
+
+// Sequentially checks every declaration in `decls[0..decl_count]` against its
+// preceding checked prefix `decls[0..pos]`. Ordinary declarations verify that
+// `ty` forms a valid universe sort and (if present) `body : ty`. Stray
+// constructor/recursor entries outside an inductive block are refused with
+// `CERT_ERR_INVALID_INDUCTIVE`. Mirrors `signature.rs::check_from` 1:1.
+public machine check_signature(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    budget: |tw|::Budget
+) -> SignatureCheckResult
+    terminates?
+{
+    walk(terms, term_len, levels, level_len, decls, 0u64, budget)
+
+    machine walk(
+        terms: @mutable [|tw|::TermNode],
+        term_len: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: u32,
+        decls: @[|tw|::Declaration],
+        pos: u64,
+        budget: |tw|::Budget
+    ) -> SignatureCheckResult
+        requires pos <= decls.length
+        terminates?
+    {
+        transition pos < decls.length {
+            true -> {
+                let d: |tw|::Declaration = decls[pos];
+                match d.kind == |tw|::DECL_ORDINARY {
+                    false ->
+                        SignatureCheckResult {
+                            status: CERT_ERR_INVALID_INDUCTIVE,
+                            failed_decl: pos,
+                            next_term_len: term_len,
+                            next_level_len: level_len,
+                            budget: budget
+                        },
+                    _ -> {
+                        let empty_ctx: [u32; 0] = [];
+                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                            terms,
+                            term_len,
+                            levels,
+                            level_len,
+                            @decls[0..pos],
+                            @empty_ctx[..],
+                            d.level_arity,
+                            |tc|::OP_INFER,
+                            d.ty,
+                            0u32,
+                            0u32,
+                            budget
+                        );
+                        match inf.status != |tc|::TYPE_OK {
+                            true ->
+                                SignatureCheckResult {
+                                    status: inf.status,
+                                    failed_decl: pos,
+                                    next_term_len: inf.next_term_len,
+                                    next_level_len: inf.next_level_len,
+                                    budget: inf.budget
+                                },
+                            _ -> {
+                                let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, inf.next_term_len, @decls[0..pos], inf.term, inf.budget);
+                                match sr.status != |tc|::TYPE_OK {
+                                    true ->
+                                        SignatureCheckResult {
+                                            status: sr.status,
+                                            failed_decl: pos,
+                                            next_term_len: sr.next_term_len,
+                                            next_level_len: inf.next_level_len,
+                                            budget: sr.budget
+                                        },
+                                    _ ->
+                                        match d.has_body {
+                                            false -> walk(terms, sr.next_term_len, levels, inf.next_level_len, decls, pos + 1u64, sr.budget),
+                                            _ -> {
+                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                                    terms,
+                                                    sr.next_term_len,
+                                                    levels,
+                                                    inf.next_level_len,
+                                                    @decls[0..pos],
+                                                    @empty_ctx[..],
+                                                    d.level_arity,
+                                                    |tc|::OP_CHECK,
+                                                    d.body,
+                                                    d.ty,
+                                                    0u32,
+                                                    sr.budget
+                                                );
+                                                match chk.status != |tc|::TYPE_OK {
+                                                    true ->
+                                                        SignatureCheckResult {
+                                                            status: chk.status,
+                                                            failed_decl: pos,
+                                                            next_term_len: chk.next_term_len,
+                                                            next_level_len: chk.next_level_len,
+                                                            budget: chk.budget
+                                                        },
+                                                    _ -> walk(terms, chk.next_term_len, levels, chk.next_level_len, decls, pos + 1u64, chk.budget)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> SignatureCheckResult {
+                    status: CERT_OK,
+                    failed_decl: 0u64,
+                    next_term_len: term_len,
+                    next_level_len: level_len,
+                    budget: budget
+                }
+        }
+    }
+}
+
+// Verifies a complete mathematical certificate: checks the signature prefix,
+// checks every context binding `ctx[i]` forms a sort under `ctx[0..i]`,
+// checks `expected` forms a sort, and checks `term : expected`.
+// Mirrors `certificate/certificate.rs::verify_mathematical_certificate` 1:1.
+public machine verify_mathematical_certificate(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget
+) -> CertVerifyResult
+    requires ctx.length <= 32u64
+    terminates?
+{
+    let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, budget);
+    match sig.status != CERT_OK {
+        true ->
+            CertVerifyResult {
+                status: sig.status,
+                failed_stage: STAGE_SIGNATURE,
+                failed_index: sig.failed_decl,
+                next_term_len: sig.next_term_len,
+                next_level_len: sig.next_level_len,
+                budget: sig.budget
+            },
+        _ -> check_ctx(terms, sig.next_term_len, levels, sig.next_level_len, decls, level_arity, ctx, 0u64, term, expected, sig.budget)
+    }
+
+    machine check_ctx(
+        terms: @mutable [|tw|::TermNode],
+        term_len: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: u32,
+        decls: @[|tw|::Declaration],
+        level_arity: u32,
+        ctx: @[u32],
+        i: u64,
+        term: u32,
+        expected: u32,
+        budget: |tw|::Budget
+    ) -> CertVerifyResult
+        requires ctx.length <= 32u64 && i <= ctx.length
+        terminates?
+    {
+        transition i < ctx.length {
+            true -> {
+                let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                    terms,
+                    term_len,
+                    levels,
+                    level_len,
+                    decls,
+                    @ctx[0..i],
+                    level_arity,
+                    |tc|::OP_INFER,
+                    ctx[i],
+                    0u32,
+                    0u32,
+                    budget
+                );
+                match inf.status != |tc|::TYPE_OK {
+                    true ->
+                        CertVerifyResult {
+                            status: inf.status,
+                            failed_stage: STAGE_CONTEXT,
+                            failed_index: i,
+                            next_term_len: inf.next_term_len,
+                            next_level_len: inf.next_level_len,
+                            budget: inf.budget
+                        },
+                    _ -> {
+                        let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, inf.next_term_len, decls, inf.term, inf.budget);
+                        match sr.status != |tc|::TYPE_OK {
+                            true ->
+                                CertVerifyResult {
+                                    status: sr.status,
+                                    failed_stage: STAGE_CONTEXT,
+                                    failed_index: i,
+                                    next_term_len: sr.next_term_len,
+                                    next_level_len: inf.next_level_len,
+                                    budget: sr.budget
+                                },
+                            _ -> check_ctx(terms, sr.next_term_len, levels, inf.next_level_len, decls, level_arity, ctx, i + 1u64, term, expected, sr.budget)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                // Verify `expected` forms a sort, then check `term : expected`.
+                let einf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                    terms,
+                    term_len,
+                    levels,
+                    level_len,
+                    decls,
+                    ctx,
+                    level_arity,
+                    |tc|::OP_INFER,
+                    expected,
+                    0u32,
+                    0u32,
+                    budget
+                );
+                match einf.status != |tc|::TYPE_OK {
+                    true ->
+                        CertVerifyResult {
+                            status: einf.status,
+                            failed_stage: STAGE_TERM,
+                            failed_index: 0u64,
+                            next_term_len: einf.next_term_len,
+                            next_level_len: einf.next_level_len,
+                            budget: einf.budget
+                        },
+                    _ -> {
+                        let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(terms, einf.next_term_len, decls, einf.term, einf.budget);
+                        match esr.status != |tc|::TYPE_OK {
+                            true ->
+                                CertVerifyResult {
+                                    status: esr.status,
+                                    failed_stage: STAGE_TERM,
+                                    failed_index: 0u64,
+                                    next_term_len: esr.next_term_len,
+                                    next_level_len: einf.next_level_len,
+                                    budget: esr.budget
+                                },
+                            _ -> {
+                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                    terms,
+                                    esr.next_term_len,
+                                    levels,
+                                    einf.next_level_len,
+                                    decls,
+                                    ctx,
+                                    level_arity,
+                                    |tc|::OP_CHECK,
+                                    term,
+                                    expected,
+                                    0u32,
+                                    esr.budget
+                                );
+                                CertVerifyResult {
+                                    status: chk.status,
+                                    failed_stage: match chk.status == |tc|::TYPE_OK {
+                                        true -> STAGE_NONE,
+                                        _ -> STAGE_TERM
+                                    },
+                                    failed_index: 0u64,
+                                    next_term_len: chk.next_term_len,
+                                    next_level_len: chk.next_level_len,
+                                    budget: chk.budget
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes the minimal signature prefix length required by a certificate's
+// `ctx` and `expected` type (excluding private declarations only referenced by
+// `term`), expanding mutual inductive blocks intact.
+// Mirrors `certificate/certificate.rs::certificate_type_signature_prefix` 1:1.
+public machine certificate_type_signature_prefix(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    decls: @[|tw|::Declaration],
+    ind_meta: @[InductiveBlockMeta],
+    ctx: @[u32],
+    expected: u32
+) -> PrefixTrimResult
+    requires ind_meta.length == decls.length && ctx.length <= 63u64
+    terminates?
+{
+    let eff: u64 = match (term_len as u64) <= terms.length {
+        true -> term_len as u64,
+        _ -> terms.length
+    };
+    mutable pending: [u32; 128];
+    zero_u32_128(@mutable pending[..], 0u64);
+    let top0: u64 = copy_roots(ctx, @mutable pending[..], 0u64);
+    pending[top0] = expected;
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    walk(terms, eff, decls, ind_meta, @mutable pending[..], top0 + 1u64, @mutable visited[..], 0u64, 512u32)
+
+    machine zero_u32_128(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32_128(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_roots(
+        src: @[u32],
+        dst: @mutable [u32],
+        i: u64
+    ) -> u64
+        requires src.length <= 63u64 && dst.length == 128u64 && i <= src.length
+        ensures result <= 63u64
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_roots(src, dst, i + 1u64)
+            },
+            _ -> i
+        }
+    }
+
+    machine max_u64(
+        a: u64,
+        b: u64
+    ) -> u64 {
+        match a >= b {
+            true -> a,
+            _ -> b
+        }
+    }
+
+    machine push_children(
+        n: |tw|::TermNode,
+        idx: u64,
+        cc: u64,
+        pending: @mutable [u32],
+        top: u64
+    ) -> u64
+        requires idx <= cc && cc <= 4u64 && pending.length == 128u64 && top <= 128u64 && top + (cc - idx) <= 128u64
+        ensures result <= 128u64
+        terminates?
+    {
+        transition idx < cc {
+            true -> {
+                pending[top] = |tw|::term_child_at(n, idx);
+                push_children(n, idx + 1u64, cc, pending, top + 1u64)
+            },
+            _ -> top
+        }
+    }
+
+    machine walk(
+        terms: @[|tw|::TermNode],
+        eff: u64,
+        decls: @[|tw|::Declaration],
+        ind_meta: @[InductiveBlockMeta],
+        pending: @mutable [u32],
+        top: u64,
+        visited: @mutable [u64],
+        required: u64,
+        fuel: u32
+    ) -> PrefixTrimResult
+        requires eff <= terms.length && ind_meta.length == decls.length && pending.length == 128u64 && top <= 128u64 && visited.length == 4u64
+        terminates?
+    {
+        transition fuel == 0u32 {
+            true -> PrefixTrimResult {
+                    status: |tc|::TYPE_ERR_STEP_CEILING,
+                    required_prefix: required
+                },
+            _ ->
+                match top == 0u64 {
+                    true -> PrefixTrimResult { status: CERT_OK, required_prefix: required },
+                    _ -> {
+                        let nt: u64 = top - 1u64;
+                        let h: u32 = pending[nt];
+                        let hi: u64 = h as u64;
+                        match hi >= eff || hi >= 256u64 {
+                            true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                            _ -> {
+                                let word: u64 = hi / 64u64;
+                                let bit: u64 = 1u64 << (hi % 64u64);
+                                match word >= 4u64 {
+                                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                                    _ ->
+                                        match (visited[word] & bit) != 0u64 {
+                                            true -> walk(terms, eff, decls, ind_meta, pending, nt, visited, required, fuel - 1u32),
+                                            _ -> {
+                                                visited[word] = visited[word] | bit;
+                                                let node: |tw|::TermNode = terms[hi];
+                                                match node.tag == |tw|::TERM_DUMMY {
+                                                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                                                    _ ->
+                                                        match node.tag == |tw|::TERM_CONSTANT {
+                                                            true -> {
+                                                                let di: u64 = node.payload as u64;
+                                                                match di >= decls.length {
+                                                                    true -> PrefixTrimResult {
+                                                                            status: |tc|::TYPE_ERR_UNKNOWN_DECL,
+                                                                            required_prefix: required
+                                                                        },
+                                                                    _ -> {
+                                                                        let row: |tw|::Declaration = decls[di];
+                                                                        let req1: u64 = max_u64(required, di + 1u64);
+                                                                        let req2: u64 = match row.kind == |tw|::DECL_INDUCTIVE {
+                                                                            true -> {
+                                                                                let m: InductiveBlockMeta = ind_meta[di];
+                                                                                let mi: u64 = m.mutual_index as u64;
+                                                                                let base: u64 = match di >= mi {
+                                                                                    true -> di - mi,
+                                                                                    _ -> 0u64
+                                                                                };
+                                                                                let span: u64 = (m.num_mutual as u64) * 2u64 + (m.num_constructors as u64);
+                                                                                max_u64(req1, base + span)
+                                                                            },
+                                                                            _ -> req1
+                                                                        };
+                                                                        match row.has_body {
+                                                                            true ->
+                                                                                match nt + 2u64 > 128u64 {
+                                                                                    true ->
+                                                                                        PrefixTrimResult {
+                                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                                                                            required_prefix: req2
+                                                                                        },
+                                                                                    _ -> {
+                                                                                        pending[nt] = row.ty;
+                                                                                        pending[nt + 1u64] = row.body;
+                                                                                        walk(
+                                                                                            terms,
+                                                                                            eff,
+                                                                                            decls,
+                                                                                            ind_meta,
+                                                                                            pending,
+                                                                                            nt + 2u64,
+                                                                                            visited,
+                                                                                            req2,
+                                                                                            fuel - 1u32
+                                                                                        )
+                                                                                    }
+                                                                                },
+                                                                            _ -> {
+                                                                                pending[nt] = row.ty;
+                                                                                walk(
+                                                                                    terms,
+                                                                                    eff,
+                                                                                    decls,
+                                                                                    ind_meta,
+                                                                                    pending,
+                                                                                    nt + 1u64,
+                                                                                    visited,
+                                                                                    req2,
+                                                                                    fuel - 1u32
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> {
+                                                                let cc: u64 = |tw|::term_child_count(node.tag);
+                                                                match nt + cc > 128u64 {
+                                                                    true ->
+                                                                        PrefixTrimResult {
+                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                                                            required_prefix: required
+                                                                        },
+                                                                    _ -> {
+                                                                        let new_top: u64 = push_children(node, 0u64, cc, pending, nt);
+                                                                        walk(terms, eff, decls, ind_meta, pending, new_top, visited, required, fuel - 1u32)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Applies a quotient law `declaration` to `family.carrier`, `family.relation`,
+// and `args[0..args.length]` in left-associated `Apply` spine order.
+// Mirrors `quotient/quotient.rs::QuotientFamily::law` 1:1.
+public machine quotient_family_law(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    family: QuotientFamily,
+    declaration: u32,
+    args: @[u32]
+) -> |tw|::TermOpResult
+    terminates?
+{
+    let c: |tw|::TermOpResult = |tw|::term_push(
+        terms,
+        term_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: declaration,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    match c.status != |tw|::KERNEL_OK {
+        true -> c,
+        _ -> {
+            let a1: |tw|::TermOpResult = |tw|::term_push(
+                terms,
+                c.next_len,
+                |tw|::TermNode {
+                    tag: |tw|::TERM_APPLY,
+                    payload: 0u32,
+                    c0: c.handle,
+                    c1: family.carrier,
+                    c2: 0u32,
+                    c3: 0u32
+                }
+            );
+            match a1.status != |tw|::KERNEL_OK {
+                true -> a1,
+                _ -> {
+                    let a2: |tw|::TermOpResult = |tw|::term_push(
+                        terms,
+                        a1.next_len,
+                        |tw|::TermNode {
+                            tag: |tw|::TERM_APPLY,
+                            payload: 0u32,
+                            c0: a1.handle,
+                            c1: family.relation,
+                            c2: 0u32,
+                            c3: 0u32
+                        }
+                    );
+                    match a2.status != |tw|::KERNEL_OK {
+                        true -> a2,
+                        _ -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_rest(
+        terms: @mutable [|tw|::TermNode],
+        term_len: u32,
+        head: u32,
+        args: @[u32],
+        i: u64
+    ) -> |tw|::TermOpResult
+        requires i <= args.length
+        terminates?
+    {
+        transition i < args.length {
+            true -> {
+                let nxt: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    term_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_APPLY,
+                        payload: 0u32,
+                        c0: head,
+                        c1: args[i],
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match nxt.status != |tw|::KERNEL_OK {
+                    true -> nxt,
+                    _ -> apply_rest(terms, nxt.next_len, nxt.handle, args, i + 1u64)
+                }
+            },
+            _ -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: head,
+                    next_len: term_len,
+                    budget: |tw|::budget_default()
+                }
+        }
+    }
+}
+
+public machine quotient_effective(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    family: QuotientFamily,
+    laws: EquivalenceProofs,
+    left: u32,
+    right: u32,
+    proof: u32
+) -> |tw|::TermOpResult
+    terminates?
+{
+    let args: [u32; 7] = [
+        laws.propositional,
+        laws.reflexive,
+        laws.symmetric,
+        laws.transitive,
+        left,
+        right,
+        proof
+    ];
+    quotient_family_law(terms, term_len, family, QUOTIENT_EFFECTIVE, @args[..])
+}

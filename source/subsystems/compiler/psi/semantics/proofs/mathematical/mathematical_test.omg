@@ -4,6 +4,7 @@ use inductive.omg as ind;
 use strict_and_conversion.omg as sc;
 use batch_and_abstraction.omg as ba;
 use typing_and_conversion.omg as tc;
+use signature_and_certificates.omg as cert;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -1969,4 +1970,311 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tw|::budget_default()
     );
     require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
+}
+
+public machine test_signature_certificate_prefix_and_quotient_family()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable terms: [|tw|::TermNode; 256];
+    zero_terms(@mutable terms[..], 0u64);
+    mutable tlen: u32 = 0u32;
+
+    mutable levels: [|lv|::LevelNode; 64];
+    zero_nodes(@mutable levels[..], 0u64);
+    mutable llen: u32 = 0u32;
+
+    let lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], llen, 0u32);
+    llen = lv0.next_len;
+
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_two.next_len;
+    let r_z0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_z0.next_len;
+    let r_z1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_z1.next_len;
+    let r_v0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_v0.next_len;
+    let r_pi_tt: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_two.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_pi_tt.next_len;
+    let r_id_lam: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_id_lam.next_len;
+    let r_c0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c0.next_len;
+    let r_c1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c1.next_len;
+    let r_app_id_c0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_c1.handle,
+            c1: r_c0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_app_id_c0.next_len;
+
+    // 1. Valid signature: decl 0 (a : Two), decl 1 (id : Two -> Two := lam x. x), decl 2 (val : Two := id a).
+    let good_decls: [|tw|::Declaration; 3] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_two.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_pi_tt.handle,
+            has_body: true,
+            body: r_id_lam.handle,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_two.handle,
+            has_body: true,
+            body: r_app_id_c0.handle,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+    let sig_ok: |cert|::SignatureCheckResult = |cert|::check_signature(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @good_decls[..],
+        |tw|::budget_default()
+    );
+    require_true(sig_ok.status == |cert|::CERT_OK);
+    tlen = sig_ok.next_term_len;
+    llen = sig_ok.next_level_len;
+
+    // Invalid signature: decl 1 has body `z0` (Two) when ty is `Pi(Two, Two)` -> attributes failed_decl == 1.
+    let bad_decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_two.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: r_pi_tt.handle,
+            has_body: true,
+            body: r_z0.handle,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+    let sig_bad: |cert|::SignatureCheckResult = |cert|::check_signature(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @bad_decls[..],
+        |tw|::budget_default()
+    );
+    require_true(sig_bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && sig_bad.failed_decl == 1u64);
+    tlen = sig_bad.next_term_len;
+    llen = sig_bad.next_level_len;
+
+    // Stray constructor outside an inductive block fails with CERT_ERR_INVALID_INDUCTIVE.
+    let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_CONSTRUCTOR }];
+    let sig_stray: |cert|::SignatureCheckResult = |cert|::check_signature(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @stray_decls[..],
+        |tw|::budget_default()
+    );
+    require_true(sig_stray.status == |cert|::CERT_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
+
+    // 2. Full mathematical certificate verification with context `[Two]`: `Var(0) : Two` passes; `z0 : Pi(Two, Two)` fails at STAGE_TERM; non-sort context `[z0]` fails at STAGE_CONTEXT.
+    let good_ctx: [u32; 1] = [r_two.handle];
+    let cv_ok: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @good_decls[..],
+        0u32,
+        @good_ctx[..],
+        r_v0.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(cv_ok.status == |cert|::CERT_OK && cv_ok.failed_stage == |cert|::STAGE_NONE);
+    tlen = cv_ok.next_term_len;
+    llen = cv_ok.next_level_len;
+
+    let cv_bad_term: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @good_decls[..],
+        0u32,
+        @good_ctx[..],
+        r_z0.handle,
+        r_pi_tt.handle,
+        |tw|::budget_default()
+    );
+    require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |cert|::STAGE_TERM);
+    tlen = cv_bad_term.next_term_len;
+    llen = cv_bad_term.next_level_len;
+
+    let bad_ctx: [u32; 1] = [r_z0.handle];
+    let cv_bad_ctx: |cert|::CertVerifyResult = |cert|::verify_mathematical_certificate(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @good_decls[..],
+        0u32,
+        @bad_ctx[..],
+        r_v0.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |cert|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
+    tlen = cv_bad_ctx.next_term_len;
+    llen = cv_bad_ctx.next_level_len;
+
+    // 3. Certificate type-signature prefix trimming: `expected = Id(Two, Const(0), z0)` only needs prefix 1 (dropping private decls 1 and 2).
+    let r_id_c0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_ID,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_c0.handle,
+            c2: r_z0.handle,
+            c3: 0u32
+        }
+    );
+    tlen = r_id_c0.next_len;
+    let empty_ctx: [u32; 0] = [];
+    let ind_meta: [|cert|::InductiveBlockMeta; 3] = [
+        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |cert|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
+    ];
+    let trim_res: |cert|::PrefixTrimResult = |cert|::certificate_type_signature_prefix(
+        @terms[..],
+        tlen,
+        @good_decls[..],
+        @ind_meta[..],
+        @empty_ctx[..],
+        r_id_c0.handle
+    );
+    require_true(trim_res.status == |cert|::CERT_OK && trim_res.required_prefix == 1u64);
+
+    // 4. QuotientFamily & EquivalenceProofs spine construction (`effective` applies 9 args: A, R, prop, refl, sym, trans, l, r, p).
+    let qfam: |cert|::QuotientFamily = |cert|::QuotientFamily { carrier: r_two.handle, relation: r_pi_tt.handle };
+    let qlaws: |cert|::EquivalenceProofs = |cert|::EquivalenceProofs {
+        propositional: r_c0.handle,
+        reflexive: r_c1.handle,
+        symmetric: r_z0.handle,
+        transitive: r_z1.handle
+    };
+    let eff_app: |tw|::TermOpResult = |cert|::quotient_effective(@mutable terms[..], tlen, qfam, qlaws, r_z0.handle, r_z1.handle, r_v0.handle);
+    require_true(eff_app.status == |tw|::KERNEL_OK);
+    tlen = eff_app.next_len;
+    let eh: u64 = eff_app.handle as u64;
+    require_true(eh < 256u64 && terms[eh].tag == |tw|::TERM_APPLY && terms[eh].c1 == r_v0.handle);
 }
