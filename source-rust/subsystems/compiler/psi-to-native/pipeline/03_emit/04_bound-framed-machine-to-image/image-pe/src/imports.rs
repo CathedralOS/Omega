@@ -103,7 +103,7 @@ pub(crate) fn install_import_thunks(
         }
         imports.push((import.symbol_handle, import.import.clone()));
     }
-    let mut thunks = Vec::new();
+    let mut thunks = Vec::with_capacity(imports.len());
 
     for (symbol_handle, import) in imports {
         let symbol = image.symbol_table.symbols.get(symbol_handle).name.clone();
@@ -230,18 +230,15 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     // PE32+ lookup and address tables hold 8-byte entries. Twenty-byte
     // descriptors leave an odd library count 4 bytes short, and an AArch64
     // thunk can only load an 8-byte-aligned IAT slot.
-    let mut cursor = align_to(descriptor_table_size, 8);
+    let ilt_region_offset = align_to(descriptor_table_size, 8);
+    let mut cursor = ilt_region_offset;
     for (_, members) in &libraries {
         ilt_offsets.push(cursor);
         cursor += (members.len() + 1) * 8;
     }
     let iat_region_offset = cursor;
-    let mut iat_offsets = Vec::with_capacity(libraries.len());
-    for (_, members) in &libraries {
-        iat_offsets.push(cursor);
-        cursor += (members.len() + 1) * 8;
-    }
-    let iat_region_size = cursor - iat_region_offset;
+    let iat_region_size = iat_region_offset - ilt_region_offset;
+    cursor += iat_region_size;
     let mut dll_name_offsets = Vec::with_capacity(libraries.len());
     for (library, _) in &libraries {
         dll_name_offsets.push(cursor);
@@ -261,8 +258,10 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     let mut iat_table_offsets = vec![0usize; imports.len()];
     for (library_index, (library, members)) in libraries.iter().enumerate() {
         let descriptor_offset = library_index * 20;
-        let ilt_rva = rdata_rva + ilt_offsets[library_index] as u32;
-        let iat_rva = rdata_rva + iat_offsets[library_index] as u32;
+        let ilt_base = ilt_offsets[library_index];
+        let iat_base = ilt_base + iat_region_size;
+        let ilt_rva = rdata_rva + ilt_base as u32;
+        let iat_rva = rdata_rva + iat_base as u32;
         let dll_name_rva = rdata_rva + dll_name_offsets[library_index] as u32;
         write_u32_at(&mut bytes, descriptor_offset, ilt_rva);
         write_u32_at(&mut bytes, descriptor_offset + 12, dll_name_rva);
@@ -282,9 +281,9 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
                 }
                 _ => unreachable!("PE import lookup layout must match its retained case"),
             };
-            let slot_offset = iat_offsets[library_index] + slot * 8;
+            let slot_offset = iat_base + slot * 8;
             iat_table_offsets[*import_index] = slot_offset;
-            write_u64_at(&mut bytes, ilt_offsets[library_index] + slot * 8, lookup);
+            write_u64_at(&mut bytes, ilt_base + slot * 8, lookup);
             write_u64_at(&mut bytes, slot_offset, lookup);
         }
     }

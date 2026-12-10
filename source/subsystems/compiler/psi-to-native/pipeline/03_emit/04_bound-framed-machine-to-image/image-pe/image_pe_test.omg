@@ -1,6 +1,8 @@
 use {wire}/codec_bytes.omg as cb;
 use headers.omg as hdr;
 use sections.omg as sec;
+use unwind.omg as unw;
+use imports.omg as imp;
 
 public trait ImagePeTests {
     machine run()
@@ -164,4 +166,127 @@ public machine test_pe_section_layout_and_base_relocations()
     require_true(read_u32_le(@reloc_buf[..], 16u64) == 12u32);
     require_true(read_u16_le(@reloc_buf[..], 20u64) == 40968u16); // (10 << 12) | 0x08
     require_true(read_u16_le(@reloc_buf[..], 22u64) == 40992u16); // (10 << 12) | 0x20
+}
+
+public machine test_pe_unwind_and_imports()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted non-overlapping function range check.
+    let good_ranges: [|unw|::FunctionRangeSpan; 2] = [
+        |unw|::FunctionRangeSpan { begin: 4096u32, end: 4160u32 },
+        |unw|::FunctionRangeSpan { begin: 4160u32, end: 4200u32 }
+    ];
+    let bad_ranges: [|unw|::FunctionRangeSpan; 2] = [
+        |unw|::FunctionRangeSpan { begin: 4096u32, end: 4170u32 },
+        |unw|::FunctionRangeSpan { begin: 4160u32, end: 4200u32 }
+    ];
+    require_true(|unw|::ranges_sorted_non_overlapping(@good_ranges[..]));
+    require_true(!|unw|::ranges_sorted_non_overlapping(@bad_ranges[..]));
+
+    // x64 UNWIND_INFO encoding: ALLOC_SMALL (40 bytes) + SAVE_NONVOL (rbx at [rsp+32]) with chain info.
+    let x64_steps: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 40u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 9u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 32u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 3u8, // rbx
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    mutable xdata: [u8; 128];
+    let xr: |unw|::UnwindEmitResult = |unw|::x64_append_unwind_info(@x64_steps[..], 0u32, 9u32, true, 4096u32, 4300u32, 8192u32, @mutable xdata[..], 0u64);
+    // 4B hdr + 3 slots (6B) + 2B odd pad + 12B chain info = 24B.
+    require_true(xr.ok && xr.written == 24u64);
+    require_true(xdata[0u64] == 33u8); // version 1 | (UNW_FLAG_CHAININFO=4 << 3)
+    require_true(xdata[1u64] == 9u8);
+    require_true(xdata[2u64] == 3u8);
+    // Reverse order: SAVE_NONVOL(rbx=3) at off 9, scaled off 32/8=4, then ALLOC_SMALL(40/8-1=4) at off 4.
+    require_true(read_u16_le(@xdata[..], 4u64) == |unw|::x64_unwind_code(9u8, |unw|::UWOP_SAVE_NONVOL, 3u8));
+    require_true(read_u16_le(@xdata[..], 6u64) == 4u16);
+    require_true(read_u16_le(@xdata[..], 8u64) == |unw|::x64_unwind_code(4u8, |unw|::UWOP_ALLOC_SMALL, 4u8));
+    require_true(read_u16_le(@xdata[..], 10u64) == 0u16); // odd pad
+    require_true(read_u32_le(@xdata[..], 12u64) == 4096u32);
+    require_true(read_u32_le(@xdata[..], 16u64) == 4300u32);
+    require_true(read_u32_le(@xdata[..], 20u64) == 8192u32);
+
+    // ARM64 .xdata encoding: AdjustStack(32) + RegisterPair(x29, x30 at 16) + 1 epilogue scope.
+    let arm_pro: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 32u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 8u32,
+            effect_kind: |unw|::EFFECT_REGISTER_PAIR,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_ARM64_X,
+            reg_num: 29u8,
+            reg2_class: |unw|::REG_ARM64_X,
+            reg2_num: 30u8
+        }
+    ];
+    let arm_epi: [|unw|::FrameProtocolStep; 2] = [arm_pro[1u64], arm_pro[0u64]];
+    let epi_offs: [u32; 1] = [16u32];
+    mutable arm_buf: [u8; 64];
+    let ar: |unw|::UnwindEmitResult = |unw|::arm64_append_xdata(4096u32, 4128u32, @arm_pro[..], @arm_epi[..], @epi_offs[..], @mutable arm_buf[..], 0u64);
+    // Prologue codes: [0x42 (save_fplr 16/8=2), 0x02 (alloc 32/16=2), 0xe4 (END)] -> epilogue_index=3.
+    // Epilogue codes: [0x42, 0x02, 0xe4] -> total 6B -> padded to 8B (2 code words) with 0xe3, 0xe3.
+    // Record: 4B header + 4B scope + 8B codes = 16B.
+    require_true(ar.ok && ar.written == 16u64);
+    let expected_hdr: u32 = 8u32 | (1u32 << 22u32) | (2u32 << 27u32);
+    require_true(read_u32_le(@arm_buf[..], 0u64) == expected_hdr);
+    require_true(read_u32_le(@arm_buf[..], 4u64) == (4u32 | (3u32 << 22u32)));
+    require_true(arm_buf[8u64] == 66u8 && arm_buf[9u64] == 2u8 && arm_buf[10u64] == 228u8);
+    require_true(arm_buf[11u64] == 66u8 && arm_buf[12u64] == 2u8 && arm_buf[13u64] == 228u8);
+    require_true(arm_buf[14u64] == 227u8 && arm_buf[15u64] == 227u8);
+
+    // PE imports: name validation, ordinal/name lookup words, and 8-byte aligned ILT/IAT layout.
+    let k32: [u8; 12] = [
+        107u8,
+        101u8,
+        114u8,
+        110u8,
+        101u8,
+        108u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let bad_name: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(|imp|::pe_import_name_valid(@k32[..]));
+    require_true(!|imp|::pe_import_name_valid(@bad_name[..]));
+    require_true(|imp|::pe_import_lookup_word(true, 42u16, 8192u32, 0u32) == (|imp|::IMAGE_ORDINAL_FLAG64 | 42u64));
+    require_true(|imp|::pe_import_lookup_word(false, 0u16, 8192u32, 128u32) == 8320u64);
+
+    // 1 library with 2 imports: 2*20=40B descriptors (already 8-aligned), ILT=24B, IAT at +64 (size 24B).
+    let libs1: [u64; 1] = [2u64];
+    let imp1: |imp|::PeImportLayoutSummary = |imp|::plan_pe_import_regions(@libs1[..], 8192u32);
+    require_true(imp1.ok && imp1.import_directory_size == 40u64 && imp1.ilt_region_offset == 40u64 && imp1.iat_region_offset == 64u64 && imp1.iat_rva == 8256u32
+        && imp1.iat_size == 24u64);
+
+    // 2 libraries (1, 2): 3*20=60B descriptors -> 8-byte aligned to 64B! ILT=(2+3)*8=40B, IAT at +104.
+    let libs2: [u64; 2] = [1u64, 2u64];
+    let imp2: |imp|::PeImportLayoutSummary = |imp|::plan_pe_import_regions(@libs2[..], 8192u32);
+    require_true(imp2.ok && imp2.import_directory_size == 60u64 && imp2.ilt_region_offset == 64u64 && imp2.iat_region_offset == 104u64 && imp2.iat_size == 40u64);
 }

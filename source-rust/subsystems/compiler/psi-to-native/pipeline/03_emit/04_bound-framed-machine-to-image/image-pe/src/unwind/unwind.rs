@@ -48,7 +48,7 @@ pub(crate) struct PeUnwindTables {
 }
 
 impl PeUnwindTables {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.directory_size == 0
     }
 }
@@ -120,6 +120,8 @@ pub(crate) fn build_unwind_tables(
     }
     let directory_offset = align_to(xdata.len(), 4);
     let mut bytes = xdata;
+    let pdata_row_bytes = if isa == PeIsa::X86_64 { 12 } else { 8 };
+    bytes.reserve((directory_offset - bytes.len()) + rows.len() * pdata_row_bytes);
     bytes.resize(directory_offset, 0);
     for row in &rows {
         write_u32(&mut bytes, row.begin);

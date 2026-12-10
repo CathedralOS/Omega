@@ -70,7 +70,7 @@ fn append_unwind_info(
 ) -> Result<(), Diagnostic> {
     // Codes run in reverse prologue order: the unwinder undoes the last
     // instruction first and skips codes whose offset it has not reached.
-    let mut slots: Vec<u16> = Vec::new();
+    let mut slots: Vec<u16> = Vec::with_capacity(steps.len() * 2);
     for step in steps.iter().rev() {
         let offset = u16::from((step.end_offset - region_start) as u8);
         match step.effect {
@@ -131,6 +131,9 @@ fn append_unwind_info(
     } else {
         0
     };
+    let odd_pad = (slots.len() & 1) * 2;
+    let chain_bytes = if parent.is_some() { 12 } else { 0 };
+    xdata.reserve(4 + slots.len() * 2 + odd_pad + chain_bytes);
     xdata.push(1 | (flags << 3));
     xdata.push((region_end - region_start) as u8);
     xdata.push(count);
@@ -149,8 +152,8 @@ fn append_unwind_info(
     Ok(())
 }
 
-fn code(offset: u16, operation: u8, info: u8) -> u16 {
-    offset | (u16::from(operation | (info << 4)) << 8)
+const fn code(offset: u16, operation: u8, info: u8) -> u16 {
+    offset | ((operation | (info << 4)) as u16) << 8
 }
 
 /// x64 unwind codes number registers by their instruction encoding.
