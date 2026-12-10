@@ -3195,21 +3195,30 @@ machine lower_acyclic_call_body(
     terminates?
 {
     let d: |ptab|::Decl = prog.decls[cid];
-    let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
+    let subst: |mcor|::TypeSubst = match d.mono_id > 0 {
+        true -> |mono|::load_subst(mono, d.mono_id),
+        _ -> |mono|::empty_subst()
+    };
     let saved_fid: u64 = prog.mods.active_fid;
-    prog.mods.active_fid = d.file_id;
-    let rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-        true -> (d.byte_size as u16),
-        _ ->
-            match d.ret_type_len > 0 {
-                true -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @empty_s, 0).type_id,
-                _ -> |fir|::TY_UNIT
+    let depth: u64 = mono.cur_depth;
+    prog.mods.active_fid = |lali|::effective_decl_fid(prog, cid, saved_fid);
+    let ret: |lcor|::ParamTypeInfo = match {
+        d.ret_type_len > 0 -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @subst, depth),
+        d.body_len == 0 && d.byte_size > 0 && d.byte_size < 65536 -> |lcor|::ParamTypeInfo {
+                type_id: d.byte_size as u16,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
+            },
+        _ -> |lcor|::ParamTypeInfo {
+                type_id: |fir|::TY_UNIT,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
             }
     };
     prog.mods.active_fid = saved_fid;
     mutable vals: [u64; 32];
-    transition |lcor|::ret_ty_compat(prog, rty, expected_ty) && d.param_count <= 32 {
-        true -> walk_a(src, prog, mono, ts, cur, cid, contract_id, d.first_param, d.param_count, 0, @mutable vals, rty, pos, base, ir),
+    transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+        true -> walk_a(src, prog, mono, ts, cur, cid, contract_id, d.first_param, d.param_count, 0, @mutable vals, @subst, ret, pos, base, ir),
         _ -> |lcor|::err_expr_d(ir, 132, pos)
     }
     machine walk_a(
@@ -3224,7 +3233,8 @@ machine lower_acyclic_call_body(
         pc: u64,
         k: u64,
         vals: @mutable [u64; 32],
-        rty: u16,
+        subst: @|mcor|::TypeSubst,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -3234,11 +3244,11 @@ machine lower_acyclic_call_body(
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, contract_id, vals, pc, rty, |fir|::TY_NONE, pos, ir);
+                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, contract_id, vals, pc, ret.type_id, ret.elem_type, pos, ir);
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
-            k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, contract_id, fp, pc, k, vals, rty, pos, base, ir),
+            k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, contract_id, fp, pc, k, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
     }
@@ -3254,7 +3264,8 @@ machine lower_acyclic_call_body(
         pc: u64,
         k: u64,
         vals: @mutable [u64; 32],
-        rty: u16,
+        subst: @|mcor|::TypeSubst,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -3262,29 +3273,57 @@ machine lower_acyclic_call_body(
         requires pc <= 32, k < 32, cur < 4094
         terminates?
     {
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
         let saved_fid: u64 = prog.mods.active_fid;
-        let cfid: u64 = match cid > 0 && cid < |arena|::MAX_DECLS {
-            true -> prog.decls[cid].file_id,
-            _ -> saved_fid
-        };
-        prog.mods.active_fid = cfid;
-        let pti: |lcor|::ParamTypeInfo = |llfp|::resolve_param_type_info(src, prog, mono, fp, k, @empty_s);
+        let callee_fid: u64 = |lali|::effective_decl_fid(prog, cid, saved_fid);
+        prog.mods.active_fid = callee_fid;
+        let pti: |lcor|::ParamTypeInfo = |llfp|::resolve_param_type_info(src, prog, mono, fp, k, subst);
         prog.mods.active_fid = saved_fid;
         let is_ref_p: bool = |fir|::is_borrow_type(|fir|::strip_domains(prog, pti.type_id));
         let is_sl_p: bool = |fir|::strip_domains(prog, pti.type_id) == |fir|::TY_SLICE;
+        let erased: bool = fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && (prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0;
+        let saved_mode: u8 = ir.erased_mode;
+        match erased {
+            true -> {
+                ir.erased_mode = |fir|::INST_ERASED;
+            },
+            _ -> {
+            }
+        };
         let a: |lcor|::ExprResult = match {
             is_sl_p -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir),
             is_ref_p -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
             _ -> lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
         };
+        ir.erased_mode = saved_mode;
         let next_i: u64 = match |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < |lex|::TOK_LAST {
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
+        let length_ok: bool = a.val_id > 0 && (|fir|::strip_domains(prog, pti.type_id) != |fir|::TY_ARRAY || |llfp|::check_array_arg_len(
+            src,
+            prog,
+            mono,
+            callee_fid,
+            fp,
+            k,
+            subst,
+            a.val_id,
+            ir
+        ));
+        let domains_ok: bool = length_ok && |lcor|::arg_domain_matches(prog, a, pti.type_id, pti.elem_type, ir) && |lcor|::arr_elem_domain_matches(
+            src,
+            prog,
+            a,
+            callee_fid,
+            fp,
+            k,
+            pti.type_id,
+            pti.elem_type,
+            ir
+        );
         vals[k] = a.val_id;
-        transition a.val_id > 0 && next_i > cur {
-            true -> walk_a(src, prog, mono, ts, next_i, cid, contract_id, fp, pc, k + 1, vals, rty, pos, base, ir),
+        transition domains_ok && next_i > cur {
+            true -> walk_a(src, prog, mono, ts, next_i, cid, contract_id, fp, pc, k + 1, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
     }
