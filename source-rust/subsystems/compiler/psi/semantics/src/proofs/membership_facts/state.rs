@@ -158,36 +158,54 @@ impl Facts {
         &self,
         transfers: &[(DescriptorLocation, DescriptorLocation)],
     ) -> Vec<(Fact, Dependencies)> {
-        transfers
-            .iter()
-            .flat_map(|(source, destination)| {
-                self.0.iter().filter_map(move |(fact, dependencies)| {
-                    let Subject::Storage {
+        let min_domain = Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one"));
+        let mut results = Vec::new();
+        for (source, destination) in transfers {
+            let first = Fact {
+                subject: Subject::Storage {
+                    version: ContentPlaceVersion::Current,
+                    location: source.clone(),
+                },
+                domain: min_domain,
+            };
+            for (fact, dependencies) in self.0.range(first..).take_while(|(fact, _)| {
+                matches!(
+                    &fact.subject,
+                    Subject::Storage {
                         version: ContentPlaceVersion::Current,
                         location,
-                    } = &fact.subject
-                    else {
-                        return None;
-                    };
-                    let dependencies = dependencies.as_ref().map(|dependencies| {
-                        dependencies
-                            .iter()
-                            .map(|dependency| dependency.transported(source, destination))
-                            .collect()
-                    });
-                    Some((
-                        Fact {
-                            subject: Subject::Storage {
-                                version: ContentPlaceVersion::Current,
-                                location: location.transported(source, destination)?,
-                            },
-                            domain: fact.domain,
+                    } if source.contains(location)
+                )
+            }) {
+                let Subject::Storage {
+                    version: ContentPlaceVersion::Current,
+                    location,
+                } = &fact.subject
+                else {
+                    unreachable!("range filter matched Current storage");
+                };
+                let Some(transported_location) = location.transported(source, destination) else {
+                    continue;
+                };
+                let dependencies = dependencies.as_ref().map(|dependencies| {
+                    dependencies
+                        .iter()
+                        .map(|dependency| dependency.transported(source, destination))
+                        .collect()
+                });
+                results.push((
+                    Fact {
+                        subject: Subject::Storage {
+                            version: ContentPlaceVersion::Current,
+                            location: transported_location,
                         },
-                        dependencies,
-                    ))
-                })
-            })
-            .collect()
+                        domain: fact.domain,
+                    },
+                    dependencies,
+                ));
+            }
+        }
+        results
     }
 
     /// The copy creates its destination image, but simultaneous writes still
@@ -227,26 +245,38 @@ impl Facts {
         source: &DescriptorLocation,
         destination: ValueId,
     ) -> Vec<(Fact, Dependencies)> {
+        let first = Fact {
+            subject: Subject::Storage {
+                version: ContentPlaceVersion::Current,
+                location: source.clone(),
+            },
+            domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
+        };
         self.0
-            .keys()
-            .filter_map(|fact| {
-                let (
-                    Subject::Storage {
-                        version: ContentPlaceVersion::Current,
-                        location,
-                    },
-                    Domain::Scalar(domain),
-                ) = (&fact.subject, fact.domain)
-                else {
-                    return None;
+            .range(first..)
+            .take_while(|(fact, _)| {
+                matches!(
+                    (&fact.subject, fact.domain),
+                    (
+                        Subject::Storage {
+                            version: ContentPlaceVersion::Current,
+                            location,
+                        },
+                        Domain::Scalar(_)
+                    ) if location == source
+                )
+            })
+            .map(|(fact, _)| {
+                let Domain::Scalar(domain) = fact.domain else {
+                    unreachable!("range filter matched Scalar domain");
                 };
-                (location == source).then_some((
+                (
                     Fact {
                         subject: Subject::Value(destination),
                         domain: Domain::Scalar(domain),
                     },
                     Some(BTreeSet::new()),
-                ))
+                )
             })
             .collect()
     }
@@ -256,14 +286,23 @@ impl Facts {
         source: ValueId,
         destination: &DescriptorLocation,
     ) -> Vec<(Fact, Dependencies)> {
+        let first = Fact {
+            subject: Subject::Value(source),
+            domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
+        };
         self.0
-            .keys()
-            .filter_map(|fact| {
-                let (Subject::Value(value), Domain::Scalar(domain)) = (&fact.subject, fact.domain)
-                else {
-                    return None;
+            .range(first..)
+            .take_while(|(fact, _)| {
+                matches!(
+                    (&fact.subject, fact.domain),
+                    (Subject::Value(value), Domain::Scalar(_)) if *value == source
+                )
+            })
+            .map(|(fact, _)| {
+                let Domain::Scalar(domain) = fact.domain else {
+                    unreachable!("range filter matched Scalar domain");
                 };
-                (*value == source).then_some((
+                (
                     Fact {
                         subject: Subject::Storage {
                             version: ContentPlaceVersion::Current,
@@ -274,7 +313,7 @@ impl Facts {
                     Some(BTreeSet::from([Dependency::ValueImage(
                         destination.clone(),
                     )])),
-                ))
+                )
             })
             .collect()
     }
@@ -283,6 +322,7 @@ impl Facts {
         if self.0.contains_key(query) {
             return true;
         }
+        let is_scalar = matches!(query.domain, Domain::Scalar(_));
         let first = match query.domain {
             Domain::Scalar(_) => {
                 Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one"))
@@ -297,7 +337,10 @@ impl Facts {
         };
         self.0
             .range(first..)
-            .take_while(|(fact, _)| fact.subject == query.subject)
+            .take_while(|(fact, _)| {
+                fact.subject == query.subject
+                    && matches!(fact.domain, Domain::Scalar(_)) == is_scalar
+            })
             .any(|(fact, _)| domain_supplies(module, fact.domain, query.domain))
     }
 

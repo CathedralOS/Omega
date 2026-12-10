@@ -1,0 +1,209 @@
+use membership_state.omg as ms;
+
+public trait MembershipStateTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine empty_seg(
+) -> |ms|::PathSeg {
+    |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 0u32 }
+}
+
+machine loc0(
+    root: u32
+) -> |ms|::LocPath {
+    let z: |ms|::PathSeg = empty_seg();
+    |ms|::LocPath { root: root, len: 0u64, s0: z, s1: z, s2: z, s3: z }
+}
+
+machine loc1(
+    root: u32,
+    a: |ms|::PathSeg
+) -> |ms|::LocPath {
+    let z: |ms|::PathSeg = empty_seg();
+    |ms|::LocPath { root: root, len: 1u64, s0: a, s1: z, s2: z, s3: z }
+}
+
+machine loc2(
+    root: u32,
+    a: |ms|::PathSeg,
+    b: |ms|::PathSeg
+) -> |ms|::LocPath {
+    let z: |ms|::PathSeg = empty_seg();
+    |ms|::LocPath { root: root, len: 2u64, s0: a, s1: b, s2: z, s3: z }
+}
+
+machine loc3(
+    root: u32,
+    a: |ms|::PathSeg,
+    b: |ms|::PathSeg,
+    c: |ms|::PathSeg
+) -> |ms|::LocPath {
+    let z: |ms|::PathSeg = empty_seg();
+    |ms|::LocPath { root: root, len: 3u64, s0: a, s1: b, s2: c, s3: z }
+}
+
+public machine test_carrier_rewrites_and_dependency_transport()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    let f1: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 1u32 };
+    let f2: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 2u32 };
+    let deref: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_REFERENT, id: 0u32 };
+
+    // dst = p2.f1; referent = p2.f1.deref.f2; write = p2.f1 (rewrites only carrier!).
+    let dst: |ms|::LocPath = loc1(2u32, f1);
+    let referent: |ms|::LocPath = loc3(2u32, f1, deref, f2);
+    let carrier_write: |ms|::LocPath = loc1(2u32, f1);
+    let pointee_write: |ms|::LocPath = loc3(2u32, f1, deref, f2);
+    require_true(|ms|::rewrites_only_own_carrier(dst, referent, carrier_write));
+    require_true(!|ms|::rewrites_only_own_carrier(dst, referent, pointee_write));
+
+    // Dependency transport:
+    // - ValueImage at p1.f1 copied from p1 -> p2 moves to p2.f1.
+    // - Referent through_reference at p1.f1.deref copied from p1 -> p2 moves to p2.f1.deref.
+    // - Direct backing Referent at p1.f1 (no SEG_REFERENT) stays pinned at p1.f1!
+    let src: |ms|::LocPath = loc0(1u32);
+    let dst_root: |ms|::LocPath = loc0(2u32);
+    let img: |ms|::DepItem = |ms|::DepItem {
+        kind: |ms|::DEP_VALUE_IMAGE,
+        loc: loc1(1u32, f1),
+        is_private: true
+    };
+    let img_tr: |ms|::DepItem = |ms|::dep_transported(img, src, dst_root);
+    require_true(img_tr.loc.root == 2u32 && img_tr.loc.len == 1u64);
+
+    let through_ref: |ms|::DepItem = |ms|::DepItem {
+        kind: |ms|::DEP_REFERENT,
+        loc: loc2(1u32, f1, deref),
+        is_private: false
+    };
+    let through_tr: |ms|::DepItem = |ms|::dep_transported(through_ref, src, dst_root);
+    require_true(through_tr.loc.root == 2u32 && through_tr.loc.len == 2u64);
+
+    let direct_ref: |ms|::DepItem = |ms|::DepItem {
+        kind: |ms|::DEP_REFERENT,
+        loc: loc1(1u32, f1),
+        is_private: false
+    };
+    let direct_tr: |ms|::DepItem = |ms|::dep_transported(direct_ref, src, dst_root);
+    require_true(direct_tr.loc.root == 1u32);
+
+    // accept_transfer_survives: carrier rewrite survives, pointee write invalidates!
+    let dep_pool: [|ms|::DepItem; 1] = [|ms|::DepItem { kind: |ms|::DEP_REFERENT, loc: referent, is_private: false }];
+    let w_carrier: [|ms|::LocPath; 1] = [carrier_write];
+    let w_pointee: [|ms|::LocPath; 1] = [pointee_write];
+    require_true(|ms|::accept_transfer_survives(dst, true, 1u64, @dep_pool[..], true, @w_carrier[..]));
+    require_true(!|ms|::accept_transfer_survives(dst, true, 1u64, @dep_pool[..], true, @w_pointee[..]));
+}
+
+public machine test_fact_meet_invalidation_and_domain_supply()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    // combine_dependencies: known union + unknown absorption.
+    let c1: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 1u64, true, 2u64);
+    require_true(c1.known && c1.mask == 3u64 && c1.changed);
+    let c2: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 3u64, true, 1u64);
+    require_true(c2.known && c2.mask == 3u64 && !c2.changed);
+    let c3: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 3u64, false, 0u64);
+    require_true(!c3.known && c3.changed);
+    let c4: |ms|::CombinedDeps = |ms|::combine_dependencies(false, 0u64, true, 1u64);
+    require_true(!c4.known && !c4.changed);
+
+    // intersect_fact_sets: drops fact 2 (only in left), widens deps on fact 1.
+    let left_facts: [|ms|::FactEntry; 2] = [
+        |ms|::FactEntry {
+            subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+            subj_id: 1u32,
+            domain_kind: |ms|::DOM_SCALAR,
+            domain_id: 1u32,
+            deps_known: true,
+            deps_mask: 1u64
+        },
+        |ms|::FactEntry {
+            subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+            subj_id: 2u32,
+            domain_kind: |ms|::DOM_SCALAR,
+            domain_id: 1u32,
+            deps_known: true,
+            deps_mask: 1u64
+        }
+    ];
+    let right_facts: [|ms|::FactEntry; 1] = [|ms|::FactEntry { subj_kind: |ms|::SUBJ_STORAGE_CURRENT, subj_id: 1u32, domain_kind: |ms|::DOM_SCALAR, domain_id: 1u32, deps_known: true, deps_mask: 2u64 }];
+    let inter: |ms|::IntersectSummary = |ms|::intersect_fact_sets(@left_facts[..], @right_facts[..]);
+    require_true(inter.kept_count == 1u64 && inter.changed);
+
+    // Invalidation: Entry & Value facts always survive; Current private ValueImage survives unknown writes;
+    // Current referent-dependent fact is killed by unknown writes.
+    let f1: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 1u32 };
+    let dep_pool: [|ms|::DepItem; 2] = [
+        |ms|::DepItem {
+            kind: |ms|::DEP_VALUE_IMAGE,
+            loc: loc1(1u32, f1),
+            is_private: true
+        },
+        |ms|::DepItem { kind: |ms|::DEP_REFERENT, loc: loc0(2u32), is_private: false }
+    ];
+    let empty_writes: [|ms|::LocPath; 0] = [];
+    let w_p1: [|ms|::LocPath; 1] = [loc0(1u32)];
+    let cur_priv: |ms|::FactEntry = |ms|::FactEntry {
+        subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+        subj_id: 1u32,
+        domain_kind: |ms|::DOM_SCALAR,
+        domain_id: 1u32,
+        deps_known: true,
+        deps_mask: 1u64
+    };
+    let cur_ref: |ms|::FactEntry = |ms|::FactEntry {
+        subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+        subj_id: 1u32,
+        domain_kind: |ms|::DOM_SCALAR,
+        domain_id: 2u32,
+        deps_known: true,
+        deps_mask: 3u64
+    };
+    let entry_fact: |ms|::FactEntry = |ms|::FactEntry {
+        subj_kind: |ms|::SUBJ_STORAGE_ENTRY,
+        subj_id: 1u32,
+        domain_kind: |ms|::DOM_SCALAR,
+        domain_id: 1u32,
+        deps_known: false,
+        deps_mask: 0u64
+    };
+    require_true(|ms|::fact_survives_invalidation(cur_priv, @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|ms|::fact_survives_invalidation(cur_ref, @dep_pool[..], true, @empty_writes[..]));
+    require_true(|ms|::fact_survives_invalidation(entry_fact, @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|ms|::fact_survives_invalidation(cur_priv, @dep_pool[..], false, @w_p1[..]));
+
+    // domain_supplies: transitive Scalar 1 -> 2 -> 3 succeeds; cross-kind Scalar 1 -> Structural 2 fails.
+    let edges: [|ms|::DomainEdge; 2] = [
+        |ms|::DomainEdge { domain_kind: |ms|::DOM_SCALAR, from_id: 1u32, req_id: 2u32 },
+        |ms|::DomainEdge { domain_kind: |ms|::DOM_SCALAR, from_id: 2u32, req_id: 3u32 }
+    ];
+    require_true(|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 1u32, |ms|::DOM_SCALAR, 3u32));
+    require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 3u32, |ms|::DOM_SCALAR, 1u32));
+    require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 1u32, |ms|::DOM_STRUCTURAL, 2u32));
+}

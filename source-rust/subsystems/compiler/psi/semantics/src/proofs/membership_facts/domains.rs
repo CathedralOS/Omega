@@ -19,10 +19,7 @@ pub(super) fn required_domains(module: &TerminalModule, domain: Domain) -> Optio
                     .collect()
             }),
         Domain::Structural(id) => module
-            .types
-            .structural_domains
-            .iter()
-            .find(|domain| domain.id == id)
+            .structural_domain(id)
             .and_then(|domain| domain.required_domain_closure(&module.types.structural_domains))
             .map(|closure| {
                 closure
@@ -34,8 +31,13 @@ pub(super) fn required_domains(module: &TerminalModule, domain: Domain) -> Optio
 }
 
 pub(super) fn domain_supplies(module: &TerminalModule, actual: Domain, required: Domain) -> bool {
-    actual == required
-        || required_domains(module, actual).is_some_and(|closure| closure.contains(&required))
+    if actual == required {
+        return true;
+    }
+    if matches!(actual, Domain::Scalar(_)) != matches!(required, Domain::Scalar(_)) {
+        return false;
+    }
+    required_domains(module, actual).is_some_and(|closure| closure.contains(&required))
 }
 
 /// A declared scalar field or primitive contributes its existing type facts.
@@ -95,25 +97,26 @@ pub(super) fn observe(
     else {
         return Some((fact, None));
     };
-    let mut dependencies = BTreeSet::from([Dependency::ValueImage(location.clone())]);
-    let mut complete = inventory
+    if inventory
         .unknown_contents
         .iter()
-        .all(|opaque| !location.contains(&opaque.location));
+        .any(|opaque| location.contains(&opaque.location))
+    {
+        return Some((fact, None));
+    }
+    let mut dependencies = BTreeSet::from([Dependency::ValueImage(location.clone())]);
     for mut slot in inventory
         .slots
         .into_iter()
         .filter(|slot| location.contains(slot))
     {
         slot.path.push(DescriptorPathSegment::Referent);
-        match storage.location(machine.id, position, &slot) {
-            Some(backing) => {
-                dependencies.insert(Dependency::Referent(backing));
-            }
-            None => complete = false,
-        }
+        let Some(backing) = storage.location(machine.id, position, &slot) else {
+            return Some((fact, None));
+        };
+        dependencies.insert(Dependency::Referent(backing));
     }
-    Some((fact, complete.then_some(dependencies)))
+    Some((fact, Some(dependencies)))
 }
 
 pub(super) fn introduce(
