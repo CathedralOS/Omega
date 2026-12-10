@@ -1772,3 +1772,27 @@ machine lower_mutable_sum_argument_case_contract(
         @mutable cs
     ));
 }
+machine lower_slice_length_after_argument_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 201] = "machine consume(items: @[u8], dummy: u8) requires items.length == 1 {} machine later() -> u8 { 0u8 } machine caller() { let data: [u8; 1] = [7]; let items: @[u8] = @data[..]; consume(items, later()); }";
+    let invalid: [u8; 201] = "machine consume(items: @[u8], dummy: u8) requires items.length == 2 {} machine later() -> u8 { 0u8 } machine caller() { let data: [u8; 1] = [7]; let items: @[u8] = @data[..]; consume(items, later()); }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}

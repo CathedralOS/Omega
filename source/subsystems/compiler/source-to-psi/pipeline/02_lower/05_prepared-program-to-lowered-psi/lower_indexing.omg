@@ -444,7 +444,7 @@ machine lower_contract_plain_leaf(
                     unwrap_sl_len(prog, next_i, ins.arg0, exp_ty, pos, depth + 1, ir),
                 ins.op == |fir|::OP_MAKE_SLICE -> emit_const_len(prog, next_i, ins.imm, exp_ty, pos, ir),
                 ins.op == |fir|::OP_MAKE_SUBSLICE && ins.arg1 > 0 && ins.arg1 < 128 -> emit_sl_len(prog, next_i, ins.arg1, exp_ty, pos, ir),
-                (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 -> emit_sl_len(prog, next_i, ins.arg0, exp_ty, pos, ir),
+                ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && slice_source_current(ir, ins, di) -> emit_sl_len(prog, next_i, ins.arg0, exp_ty, pos, ir),
                 is_sl_v -> {
                     let spid: u64 = spill_erased_slice(v, |fir|::TY_U8, pos, ir);
                     match spid > 0 && spid < |fir|::MAX_PLACES {
@@ -674,6 +674,17 @@ machine lower_contract_plain_leaf(
             true -> ret_res(prog, nxt, vid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
+    }
+    // A copied slice retains its descriptor when a later argument replaces the source.
+    machine slice_source_current(
+        ir: @|fir|::FlatIR,
+        ins: |fir|::Inst,
+        di: u64
+    ) -> bool
+        terminates?
+    {
+        (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)) && di > 0 && di <= ir.inst_count && ir.inst_count < |fir|::MAX_INSTS
+            && |fir|::observed_place_unchanged(ir, di + 1, ir.inst_count + 1)
     }
     machine emit_sl_len(
         prog: @|pops|::ProgramArena,
@@ -1859,8 +1870,7 @@ machine lower_contract_plain_leaf(
                     }
                 },
                 ins.op == |fir|::OP_MAKE_SUBSLICE && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_PLACES -> emit_sl_len(prog, next_i, ins.arg1, exp_ty, pos, ir),
-                (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES ->
-                    emit_sl_len(prog, next_i, ins.arg0, exp_ty, pos, ir),
+                ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && slice_source_current(ir, ins, di) -> emit_sl_len(prog, next_i, ins.arg0, exp_ty, pos, ir),
                 _ -> {
                     let prev_pid: u64 = match ir.erased_mode != 0 {
                         true -> find_existing_spill(ir, rv, |fir|::TY_SLICE, 2, ir.inst_count),
