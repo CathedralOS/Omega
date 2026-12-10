@@ -4,7 +4,7 @@
 // request copy-on-write explicitly via `make_mut`.
 
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use psi_declaration_encoding::CodecError;
 use semantic_vocabulary::StructuralTypeId;
@@ -13,7 +13,7 @@ use terminal_psi::{
     TerminalAccessViewPlan, TerminalQuotientCatalog,
 };
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct StructuralTypeCatalog(
     Arc<Vec<StructuralTypeDeclaration>>,
     Arc<Vec<StructuralReferentIdentity>>,
@@ -23,6 +23,65 @@ pub struct StructuralTypeCatalog(
     Option<Arc<RetainedAccessLifecycles>>,
     Arc<LayoutFacts>,
 );
+
+fn empty_declarations() -> Arc<Vec<StructuralTypeDeclaration>> {
+    static EMPTY: OnceLock<Arc<Vec<StructuralTypeDeclaration>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
+
+fn empty_referents() -> Arc<Vec<StructuralReferentIdentity>> {
+    static EMPTY: OnceLock<Arc<Vec<StructuralReferentIdentity>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
+
+fn empty_access_views() -> Arc<Vec<TerminalAccessViewPlan>> {
+    static EMPTY: OnceLock<Arc<Vec<TerminalAccessViewPlan>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
+
+fn empty_access_view_inputs() -> Arc<Vec<TerminalAccessViewInput>> {
+    static EMPTY: OnceLock<Arc<Vec<TerminalAccessViewInput>>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+}
+
+fn empty_layout_facts() -> Arc<LayoutFacts> {
+    static EMPTY: OnceLock<Arc<LayoutFacts>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(LayoutFacts::default())))
+}
+
+impl Default for StructuralTypeCatalog {
+    fn default() -> Self {
+        Self(
+            empty_declarations(),
+            empty_referents(),
+            empty_access_views(),
+            empty_access_view_inputs(),
+            None,
+            None,
+            empty_layout_facts(),
+        )
+    }
+}
+
+impl PartialEq for StructuralTypeCatalog {
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0)
+            && (Arc::ptr_eq(&self.1, &other.1) || self.1 == other.1)
+            && (Arc::ptr_eq(&self.2, &other.2) || self.2 == other.2)
+            && (Arc::ptr_eq(&self.3, &other.3) || self.3 == other.3)
+            && (Arc::ptr_eq(&self.6, &other.6) || self.6 == other.6)
+            && match (&self.4, &other.4) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+                _ => false,
+            }
+            && match (&self.5, &other.5) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+                _ => false,
+            }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LayoutFacts {
@@ -141,13 +200,21 @@ impl StructuralTypeCatalog {
         referents: Vec<StructuralReferentIdentity>,
     ) -> Self {
         Self(
-            Arc::new(declarations),
-            Arc::new(referents),
-            Arc::default(),
-            Arc::default(),
+            if declarations.is_empty() {
+                empty_declarations()
+            } else {
+                Arc::new(declarations)
+            },
+            if referents.is_empty() {
+                empty_referents()
+            } else {
+                Arc::new(referents)
+            },
+            empty_access_views(),
+            empty_access_view_inputs(),
             None,
             None,
-            Arc::default(),
+            empty_layout_facts(),
         )
     }
 
@@ -157,6 +224,9 @@ impl StructuralTypeCatalog {
     /// every value still carries its own live length. No constructor means no
     /// bound, rather than permission to invent one for an external input.
     pub fn with_owned_sequence_bounds(mut self, bounds: Vec<(StructuralTypeId, u64)>) -> Self {
+        if bounds.is_empty() && self.6.owned_sequences.is_empty() {
+            return self;
+        }
         Arc::make_mut(&mut self.6).owned_sequences = bounds;
         self
     }
@@ -169,11 +239,18 @@ impl StructuralTypeCatalog {
         mut self,
         packages: &terminal_psi::TerminalPackageCatalog,
     ) -> Self {
-        Arc::make_mut(&mut self.6).package_witnesses = packages.abstract_witnesses();
+        let witnesses = packages.abstract_witnesses();
+        if witnesses.is_empty() && self.6.package_witnesses.is_empty() {
+            return self;
+        }
+        Arc::make_mut(&mut self.6).package_witnesses = witnesses;
         self
     }
 
     pub fn with_execution_owners(mut self, owners: Vec<runtime_abi::ExecutionOwnerHome>) -> Self {
+        if owners.is_empty() && self.6.execution_owners.is_empty() {
+            return self;
+        }
         Arc::make_mut(&mut self.6).execution_owners = owners;
         self
     }
@@ -193,7 +270,11 @@ impl StructuralTypeCatalog {
     }
 
     pub fn with_access_views(mut self, plans: Vec<TerminalAccessViewPlan>) -> Self {
-        self.2 = Arc::new(plans);
+        self.2 = if plans.is_empty() {
+            empty_access_views()
+        } else {
+            Arc::new(plans)
+        };
         self
     }
 
@@ -202,7 +283,11 @@ impl StructuralTypeCatalog {
     }
 
     pub fn with_access_view_inputs(mut self, inputs: Vec<TerminalAccessViewInput>) -> Self {
-        self.3 = Arc::new(inputs);
+        self.3 = if inputs.is_empty() {
+            empty_access_view_inputs()
+        } else {
+            Arc::new(inputs)
+        };
         self
     }
 
@@ -216,6 +301,12 @@ impl StructuralTypeCatalog {
         runtime_position: usize,
         parameter: &terminal_psi::StructuralParameterDeclaration,
     ) -> Option<(&TerminalAccessViewInput, &TerminalAccessViewPlan)> {
+        if parameter.access == terminal_psi::StructuralAccess::Owned
+            || self.access_view_inputs().is_empty()
+            || self.access_views().is_empty()
+        {
+            return None;
+        }
         let mut inputs = self.access_view_inputs().iter().filter(|input| {
             input.machine == machine
                 && usize::try_from(input.runtime_position).ok() == Some(runtime_position)
@@ -229,10 +320,7 @@ impl StructuralTypeCatalog {
         let (Some(carrier), None) = (carriers.next(), carriers.next()) else {
             return None;
         };
-        if carrier.identity != input.carrier_identity
-            || parameter.access != input.access
-            || parameter.access == terminal_psi::StructuralAccess::Owned
-        {
+        if carrier.identity != input.carrier_identity || parameter.access != input.access {
             return None;
         }
         let mut plans = self
@@ -327,5 +415,44 @@ pub fn unique_structural_type<'a>(
     match (declarations.next(), declarations.next()) {
         (Some(declaration), None) => Some(declaration),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_catalogs_share_empty_backing_arcs_and_skip_noop_clones() {
+        let a = StructuralTypeCatalog::default();
+        let b = StructuralTypeCatalog::new(Vec::new(), Vec::new());
+        assert!(a.ptr_eq(&b));
+        assert_eq!(a, b);
+        let c = b
+            .clone()
+            .with_owned_sequence_bounds(Vec::new())
+            .with_execution_owners(Vec::new())
+            .with_access_views(Vec::new())
+            .with_access_view_inputs(Vec::new());
+        assert!(a.ptr_eq(&c));
+        assert_eq!(c, Vec::new());
+    }
+
+    #[test]
+    fn storage_layout_inputs_checks_sorted_package_witnesses() {
+        let w1 = StructuralTypeId::new(10).unwrap();
+        let w2 = StructuralTypeId::new(20).unwrap();
+        let w3 = StructuralTypeId::new(30).unwrap();
+        let miss = StructuralTypeId::new(15).unwrap();
+        let witnesses = [w1, w2, w3];
+        let inputs = StorageLayoutInputs {
+            owned_sequences: &[],
+            package_witnesses: &witnesses,
+            execution_owners: &[],
+        };
+        assert!(inputs.is_package_witness(w1));
+        assert!(inputs.is_package_witness(w2));
+        assert!(inputs.is_package_witness(w3));
+        assert!(!inputs.is_package_witness(miss));
     }
 }

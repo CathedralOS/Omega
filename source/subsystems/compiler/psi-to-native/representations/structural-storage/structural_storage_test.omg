@@ -1,0 +1,182 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-native/representations/structural-storage/`.
+
+use structural_type_catalog.omg as stc;
+
+public data StructuralStorageTestBufs {
+    catalog: |stc|::StructuralTypeCatalog;
+}
+
+public trait StructuralStorageTests {
+    machine run(
+        bufs: @mutable StructuralStorageTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data StructuralStorageTestFn = machine(bufs: @mutable StructuralStorageTestBufs) crashes? Trap terminates?;
+
+public machine with_structural_storage_bufs<const Test: StructuralStorageTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: StructuralStorageTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill32(
+    v: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable d: [u8; 32];
+    go(@mutable d, v, 0u64);
+    d
+
+    machine go(
+        d: @mutable [u8; 32],
+        v: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                d[i] = v;
+                go(d, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_unique_lookup_and_layout_facts(
+    bufs: @mutable StructuralStorageTestBufs
+)
+    satisfies StructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    |stc|::catalog_init(@mutable bufs.catalog);
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 10u64, identity: 1u32 }));
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 20u64, identity: 2u32 }));
+
+    let u10: |stc|::UniqueIndexResult = |stc|::unique_structural_type(@bufs.catalog.declarations[0u64..2u64], 10u64);
+    require_true(u10.found && u10.index == 0u64);
+    let u20: |stc|::UniqueIndexResult = |stc|::unique_structural_type(@bufs.catalog.declarations[0u64..2u64], 20u64);
+    require_true(u20.found && u20.index == 1u64);
+    let u99: |stc|::UniqueIndexResult = |stc|::unique_structural_type(@bufs.catalog.declarations[0u64..2u64], 99u64);
+    require_true(!u99.found);
+
+    // Duplicate structural type id fails closed.
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 10u64, identity: 3u32 }));
+    let u10_dup: |stc|::UniqueIndexResult = |stc|::unique_structural_type(@bufs.catalog.declarations[0u64..3u64], 10u64);
+    require_true(!u10_dup.found);
+
+    // Declarations-only equality checks metadata emptiness.
+    |stc|::catalog_init(@mutable bufs.catalog);
+    let d0: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: 1u64, identity: 11u32 };
+    let d1: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: 2u64, identity: 22u32 };
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, d0));
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, d1));
+    let expected: [|stc|::StructuralTypeDeclaration; 2] = [d0, d1];
+    require_true(|stc|::catalog_eq_declarations_only(@bufs.catalog, @expected[..]));
+
+    // Adding a sorted package witness keeps binary search exact and breaks declarations-only equality.
+    require_true(|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 30u64));
+    require_true(|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 10u64));
+    require_true(|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 20u64));
+    require_true(|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 20u64));
+    require_true(bufs.catalog.layout_facts.package_witness_count == 3u64);
+    require_true(|stc|::is_package_witness(@bufs.catalog.layout_facts, 10u64));
+    require_true(|stc|::is_package_witness(@bufs.catalog.layout_facts, 20u64));
+    require_true(|stc|::is_package_witness(@bufs.catalog.layout_facts, 30u64));
+    require_true(!|stc|::is_package_witness(@bufs.catalog.layout_facts, 15u64));
+    require_true(!|stc|::catalog_eq_declarations_only(@bufs.catalog, @expected[..]));
+
+    require_true(|stc|::catalog_push_owned_sequence_bound(@mutable bufs.catalog, |stc|::OwnedSequenceBound { structural_type: 1u64, bound: 64u64 }));
+    let b1: |stc|::OwnedSequenceBoundResult = |stc|::owned_sequence_bound(@bufs.catalog.layout_facts, 1u64);
+    require_true(b1.found && b1.bound == 64u64);
+    let b2: |stc|::OwnedSequenceBoundResult = |stc|::owned_sequence_bound(@bufs.catalog.layout_facts, 2u64);
+    require_true(!b2.found);
+}
+
+public machine test_access_parameter_demand_fail_closed(
+    bufs: @mutable StructuralStorageTestBufs
+)
+    satisfies StructuralStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    |stc|::catalog_init(@mutable bufs.catalog);
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 7u64, identity: 100u32 }));
+    require_true(|stc|::catalog_push_access_view(
+        @mutable bufs.catalog,
+        |stc|::TerminalAccessViewPlan {
+            carrier: 7u64,
+            view_identity: 11u32,
+            policy_identity: 12u32,
+            policy_plan_machine_identity: 13u32,
+            schema_identity: 14u32,
+            placement_commitment: fill32(5u8)
+        }
+    ));
+    require_true(|stc|::catalog_push_access_view_input(
+        @mutable bufs.catalog,
+        |stc|::TerminalAccessViewInput {
+            machine_id: 42u64,
+            runtime_position: 1u32,
+            carrier_identity: 100u32,
+            access: |stc|::ACCESS_SHARED_BORROW,
+            view_identity: 11u32,
+            policy_identity: 12u32,
+            policy_plan_machine_identity: 13u32,
+            schema_identity: 14u32,
+            placement_commitment: fill32(5u8)
+        }
+    ));
+
+    // Exact borrowed match succeeds.
+    let p_ok: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: |stc|::ACCESS_SHARED_BORROW };
+    let hit: |stc|::AccessParameterDemandResult = |stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_ok);
+    require_true(hit.found && hit.input_index == 0u64 && hit.plan_index == 0u64);
+
+    // Owned access fails closed immediately.
+    let p_owned: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: |stc|::ACCESS_OWNED };
+    require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_owned).found);
+
+    // Mismatched access mode fails closed.
+    let p_mut: |stc|::StructuralParameterDeclaration = |stc|::StructuralParameterDeclaration { structural_type: 7u64, access: |stc|::ACCESS_MUTABLE_BORROW };
+    require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_mut).found);
+
+    // Mismatched placement commitment fails closed.
+    bufs.catalog.access_views[0u64].placement_commitment[0u64] = 9u8;
+    require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_ok).found);
+    bufs.catalog.access_views[0u64].placement_commitment[0u64] = 5u8;
+    require_true(|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_ok).found);
+
+    // Duplicate input at `(machine_id, runtime_position)` fails closed.
+    let dup_inp: |stc|::TerminalAccessViewInput = bufs.catalog.access_view_inputs[0u64];
+    require_true(|stc|::catalog_push_access_view_input(@mutable bufs.catalog, dup_inp));
+    require_true(!|stc|::access_parameter_demand(@bufs.catalog, 42u64, 1u32, p_ok).found);
+}
