@@ -873,9 +873,19 @@ fn address_use_overrides_a_direct_call_even_after_visiting_the_callee() {
     let mut module = graph();
     module.machines[0].blocks[0].operations[0].kind = call(2);
     module.machines[1].blocks[0].operations[0].kind = call(3);
-    module.machines[2].blocks[0].operations[0].kind = OperationKind::MachineAddress {
-        machine: machine_id(2),
-    };
+    module.machines[2].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: ScalarType::Integer(IntegerType::address(64).unwrap()),
+                qualifications: Default::default(),
+            }),
+            OperationKind::MachineAddress {
+                machine: machine_id(2),
+            },
+        ));
     let reached = scope(module, "linux_arm64").unwrap();
     assert_eq!(reached.direct_only, [machine_id(3)]);
 }
