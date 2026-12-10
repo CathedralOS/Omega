@@ -14,6 +14,8 @@ establish the correctness of every rewrite.
 #[macro_use]
 extern crate selected_instruction_analyses;
 
+#[path = "src/aegraph/mod.rs"]
+pub(crate) mod aegraph;
 mod optimization_output;
 #[path = "src/selected_rewrites/mod.rs"]
 mod selected_rewrites;

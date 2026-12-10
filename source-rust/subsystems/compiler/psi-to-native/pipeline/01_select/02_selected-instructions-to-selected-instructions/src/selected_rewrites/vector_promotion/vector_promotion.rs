@@ -2357,14 +2357,10 @@ fn promote_function(
         &post_mem_multi_def,
         &mut post_addr_mem_remap,
     );
-    let strength_reduced =
-        strength_reduce::strength_reduce_constant_multiplies(
-            function,
-            environment,
-            keys,
-            gpr64_class,
-        ) | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
-            | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+    let strength_reduced = crate::aegraph::optimize_function_aegraph(function, environment, keys, gpr64_class, proved_value_ranges)
+        | strength_reduce::strength_reduce_constant_multiplies(function, environment, keys, gpr64_class)
+        | strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class)
+        | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates(function);
     let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;
     if cse_addr || strength_reduced {
@@ -2592,18 +2588,10 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            let strength_reduced =
-                strength_reduce::strength_reduce_constant_multiplies(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                ) | strength_reduce::fuse_shifted_alu_and_adds(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
+            let strength_reduced = crate::aegraph::optimize_function_aegraph(function, environment, &keys, gpr64_class, proved_value_ranges.machine(function.machine))
+                | strength_reduce::strength_reduce_constant_multiplies(function, environment, &keys, gpr64_class)
+                | strength_reduce::fuse_shifted_alu_and_adds(function, environment, &keys, gpr64_class)
+                | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
             if strength_reduced {
                 run_baseline_dce(function);
                 reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
