@@ -1015,7 +1015,7 @@ public machine empty_eff_data(
 ) -> EffectClauseData
     terminates?
 {
-    let absent: |ptab|::CrashGuardSpan = |ptab|::CrashGuardSpan { start: 0, len: 0 };
+    let absent: |ptab|::CrashGuardSpan = empty_crash_guard();
     EffectClauseData {
         op_flags: 0,
         must_flags: 0,
@@ -1286,6 +1286,21 @@ public data OneClauseRes [copy] {
 public data ParsedCrashClause [copy] {
     mask: u8;
     guard: |ptab|::CrashGuardSpan;
+    guard_token: u64;
+}
+
+public machine empty_crash_guard(
+) -> |ptab|::CrashGuardSpan
+    terminates?
+{
+    |ptab|::CrashGuardSpan {
+        start: 0,
+        len: 0,
+        literal: 0,
+        parameter: 0,
+        operation: 0,
+        carrier: 0
+    }
 }
 
 // Parse closed `crashes` / `crashes?` cause tokens (`Trap` | `Abort` separated by `+`/`,`);
@@ -1310,10 +1325,7 @@ public machine parse_crashes_tokens(
     ) -> ParsedCrashClause
         terminates?
     {
-        ParsedCrashClause {
-            mask: mask,
-            guard: |ptab|::CrashGuardSpan { start: 0, len: 0 }
-        }
+        ParsedCrashClause { mask: mask, guard: empty_crash_guard(), guard_token: 0 }
     }
     machine walk(
         src: @[u8],
@@ -1359,9 +1371,18 @@ public machine parse_crashes_tokens(
             allow_guard && mask != 0 -> {
                 let e: u64 = tok_end(ts, end_i - 1);
                 match e > s {
-                    true -> ParsedCrashClause {
+                    true ->
+                        ParsedCrashClause {
                             mask: mask,
-                            guard: |ptab|::CrashGuardSpan { start: s, len: e - s }
+                            guard: |ptab|::CrashGuardSpan {
+                                start: s,
+                                len: e - s,
+                                literal: 0,
+                                parameter: 0,
+                                operation: 0,
+                                carrier: 0
+                            },
+                            guard_token: cur
                         },
                     _ -> unguarded(255)
                 }

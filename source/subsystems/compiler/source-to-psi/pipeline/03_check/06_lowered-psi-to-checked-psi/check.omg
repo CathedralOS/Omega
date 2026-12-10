@@ -16,6 +16,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_memory_ops.omg as cmem
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_domains_proofs.omg as cdom;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_runtime_ops.omg as crt;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_cfg.omg as ccfg;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_crash_guards.omg as cguard;
 
 public machine lifecycle_example(
     prog: @mutable |pops|::ProgramArena,
@@ -310,7 +311,7 @@ machine check_and_prop_inst(
 {
     let op: u8 = ins.op;
     let need_er_chk: bool = cs.any_erased != 0 || op == 3 || op == 64 || op == 70;
-    let ok: bool = (!need_er_chk || |cdom|::check_runtime_erased_flow(prog, ir, ins, idx, cs)) && dispatch_check_inst(prog, ir, ins, idx, cs)
+    let ok: bool = (!need_er_chk || |cdom|::check_runtime_erased_flow(prog, ir, ins, idx, cs)) && check_inst_crash_coverage(prog, ir, ins, idx, cs)
         && (cs.has_nonparam_loan == 0 || |cown|::expire_nll_loans(prog, ir, idx, cs));
     match ok {
         true -> {
@@ -343,6 +344,44 @@ machine check_and_prop_inst(
         }
     };
     ok
+}
+
+machine check_inst_crash_coverage(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    ins: |fir|::Inst,
+    idx: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires idx < |fir|::MAX_INSTS
+    terminates?
+{
+    let guarded: u8 = |cguard|::guarded_causes(prog, ir.decl_id);
+    transition guarded == 0 {
+        true -> dispatch_check_inst(prog, ir, ins, idx, cs),
+        _ -> check_guarded_inst(prog, ir, ins, idx, guarded, cs)
+    }
+}
+
+machine check_guarded_inst(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    ins: |fir|::Inst,
+    idx: u64,
+    guarded: u8,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires idx < |fir|::MAX_INSTS
+    terminates?
+{
+    // The guard describes entry values. Take the snapshot before this instruction can write.
+    let covered: u8 = |cguard|::covered_causes(prog, ir, guarded, cs);
+    let previous: u8 = cs.derived_crashes;
+    cs.derived_crashes = 0;
+    let ok: bool = dispatch_check_inst(prog, ir, ins, idx, cs);
+    let site: u8 = cs.derived_crashes;
+    cs.derived_crashes = previous | site;
+    ok && ((site & guarded & (~covered)) == 0 || |cint|::reject(cs, |cst|::CHK_EFFECT_CRASHES, idx, ins.src_tok))
 }
 
 data ContractGroupRound [copy] {

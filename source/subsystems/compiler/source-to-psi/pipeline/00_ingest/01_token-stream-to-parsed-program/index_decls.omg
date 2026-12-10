@@ -2498,7 +2498,7 @@ machine step_contract_token(
                 se_l: se_l
             },
         k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
-        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, eff, term, se_s, se_l),
+        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, first_p, p_cnt, eff, term, se_s, se_l, prog),
         k == |lex|::TOK_SUSPENDS ->
             do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, |arena|::EFF_MUST_SUSPENDS, eff, term, se_s, se_l),
         k == |lex|::TOK_BLOCKS -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, |arena|::EFF_MUST_BLOCKS, eff, term, se_s, se_l),
@@ -2661,10 +2661,13 @@ machine step_contract_token(
         ts: @|lex|::TokenStream,
         start_i: u64,
         allow_semi: bool,
+        first_p: u64,
+        p_cnt: u64,
         eff: |icor|::EffectClauseData,
         term: |icor|::TermClauseData,
         se_s: u64,
-        se_l: u64
+        se_l: u64,
+        prog: @|pops|::ProgramArena
     ) -> |icor|::ContractStepRes
         terminates?
     {
@@ -2675,6 +2678,7 @@ machine step_contract_token(
         };
         let end_i: u64 = |ityp|::skip_effect_clause_ex(src, ts, cs_i, allow_semi, false);
         let clause: |icor|::ParsedCrashClause = |icor|::parse_crashes_tokens(src, ts, cs_i, end_i, is_q);
+        let guard: |ptab|::CrashGuardSpan = index_scalar_crash_guard(src, ts, first_p, p_cnt, clause, end_i, prog);
         let cm: u8 = clause.mask;
         let nt: u64 = match end_i > cs_i && cm != 255 {
             true -> end_i,
@@ -2692,8 +2696,8 @@ machine step_contract_token(
                 _ -> eff.crashes_mask
             },
             crash_guards: |ptab|::CrashGuardSpans {
-                trap: merge_guard(eff.crash_guards.trap, clause, eff.crashes_mask, |arena|::CRASH_TRAP),
-                abort: merge_guard(eff.crash_guards.abort, clause, eff.crashes_mask, |arena|::CRASH_ABORT)
+                trap: merge_guard(eff.crash_guards.trap, guard, cm, eff.crashes_mask, |arena|::CRASH_TRAP),
+                abort: merge_guard(eff.crash_guards.abort, guard, cm, eff.crashes_mask, |arena|::CRASH_ABORT)
             },
             reaches_s: eff.reaches_s,
             reaches_l: eff.reaches_l,
@@ -2713,18 +2717,107 @@ machine step_contract_token(
         }
     }
 
+    machine index_scalar_crash_guard(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first_p: u64,
+        p_cnt: u64,
+        clause: |icor|::ParsedCrashClause,
+        end_i: u64,
+        prog: @|pops|::ProgramArena
+    ) -> |ptab|::CrashGuardSpan
+        terminates?
+    {
+        let i: u64 = clause.guard_token;
+        transition i > 0 && i < 4092 && end_i == i + 3 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT {
+            true -> index_comparison(src, ts, first_p, p_cnt, clause.guard, i, prog),
+            _ -> clause.guard
+        }
+    }
+
+    machine index_comparison(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first_p: u64,
+        p_cnt: u64,
+        guard: |ptab|::CrashGuardSpan,
+        i: u64,
+        prog: @|pops|::ProgramArena
+    ) -> |ptab|::CrashGuardSpan
+        requires i < 4092
+        terminates?
+    {
+        let operation: u8 = match |icor|::tok_kind(ts, i + 1) {
+            |lex|::TOK_EQ2 -> |ptab|::CRASH_GUARD_EQ,
+            |lex|::TOK_NEQ -> |ptab|::CRASH_GUARD_NE,
+            _ -> 0
+        };
+        let param: u64 = |icor|::find_param_index(src, prog, first_p, p_cnt, |icor|::tok_start(ts, i), ts.tokens[i].len);
+        transition operation != 0 && param > 0 && param <= 255 && first_p < |arena|::MAX_PARAMS && first_p + (param - 1) < |arena|::MAX_PARAMS {
+            true -> index_guard_literal(src, ts, guard, i + 2, prog.params[first_p + (param - 1)], param as u8, operation),
+            _ -> guard
+        }
+    }
+
+    machine index_guard_literal(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        guard: |ptab|::CrashGuardSpan,
+        i: u64,
+        p: |ptab|::Param,
+        param: u8,
+        operation: u8
+    ) -> |ptab|::CrashGuardSpan
+        requires i < 4094
+        terminates?
+    {
+        let kind: u16 = |icor|::tok_kind(ts, i);
+        let carrier: u16 = match {
+            (kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE) && |icor|::span_eq_lit(src, p.type_start, p.type_len, "bool") -> |fir|::TY_BOOL,
+            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "u64") -> |fir|::TY_U64,
+            kind == |lex|::TOK_INT && |icor|::span_eq_lit(src, p.type_start, p.type_len, "i64") -> |fir|::TY_I64,
+            _ -> 0
+        };
+        let n: |lex|::ParsedInt = match carrier {
+            |fir|::TY_BOOL ->
+                |lex|::ParsedInt {
+                    val: match kind == |lex|::TOK_TRUE {
+                        true -> 1,
+                        _ -> 0
+                    },
+                    suf_kind: 0,
+                    ok: true
+                },
+            0 -> |lex|::ParsedInt { val: 0, suf_kind: 0, ok: false },
+            _ -> |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len)
+        };
+        transition n.ok && (n.suf_kind == |lex|::INT_SUF_NONE || (carrier == |fir|::TY_U64 && n.suf_kind == |lex|::INT_SUF_U64) || (carrier == |fir|::TY_I64
+                && n.suf_kind == |lex|::INT_SUF_I64)) && (carrier != |fir|::TY_I64 || n.val <= 9223372036854775807u64) {
+            true -> |ptab|::CrashGuardSpan {
+                    start: guard.start,
+                    len: guard.len,
+                    literal: n.val,
+                    parameter: param,
+                    operation: operation,
+                    carrier: carrier
+                },
+            _ -> guard
+        }
+    }
+
     machine merge_guard(
         prior: |ptab|::CrashGuardSpan,
-        clause: |icor|::ParsedCrashClause,
+        guard: |ptab|::CrashGuardSpan,
+        mask: u8,
         prior_mask: u8,
         cause: u8
     ) -> |ptab|::CrashGuardSpan
         terminates?
     {
         transition {
-            clause.mask == 255 || (clause.mask & cause) == 0 -> prior,
-            (prior_mask & cause) == 0 -> clause.guard,
-            _ -> |ptab|::CrashGuardSpan { start: 0, len: 0 }
+            mask == 255 || (mask & cause) == 0 -> prior,
+            (prior_mask & cause) == 0 -> guard,
+            _ -> |icor|::empty_crash_guard()
         }
     }
 

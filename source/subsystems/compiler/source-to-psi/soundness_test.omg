@@ -964,3 +964,77 @@ machine soundness_indexed_crash_guards(
         }
     );
 }
+
+public machine crash_guard_twin_status(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u64
+    terminates?
+{
+    let safe_integer: bool = |drv|::check_source(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 0u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(7u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_integer: bool = !|drv|::check_source(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 0u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
+    let uncovered_call: bool = !|drv|::check_source(
+        "machine guarded(n: u64) -> u64 crashes? Trap n == 1u64 { transition n == 0u64 { true -> bad(), false -> n } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
+    let uncovered_crash: bool = !|drv|::check_source(
+        "machine guarded(n: u64) -> u64 crashes? Trap n != 0u64 { crash Trap; } machine main() -> u64 { guarded(0u64) }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
+    let safe_bool: bool = |drv|::check_source(
+        "machine guarded(n: bool) -> bool crashes? Trap n == false { transition n == false { true -> bad(), false -> n } machine bad() -> bool crashes Trap { crash Trap; } } machine main() -> bool { guarded(true) }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_bool: bool = !|drv|::check_source(
+        "machine guarded(n: bool) -> bool crashes? Trap n == false { transition n == false { true -> bad(), false -> n } machine bad() -> bool crashes Trap { crash Trap; } } machine main() -> bool { guarded(false) }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && cs.err_kind == |cst|::CHK_EFFECT_CRASHES;
+    transition {
+        !safe_integer -> 1u64,
+        !forbidden_integer -> 2u64,
+        !uncovered_call -> 3u64,
+        !uncovered_crash -> 4u64,
+        !safe_bool -> 5u64,
+        !forbidden_bool -> 6u64,
+        _ -> 0u64
+    }
+}
+
+public machine soundness_crash_guard_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    require_zero(crash_guard_twin_status(ts, prog, ir, cs));
+}
