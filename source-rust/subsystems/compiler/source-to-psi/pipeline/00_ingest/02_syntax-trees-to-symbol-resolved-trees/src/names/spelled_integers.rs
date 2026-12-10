@@ -38,8 +38,16 @@ impl SpelledIntegers {
         }
     }
 
+    #[inline]
     fn record_name(&mut self, name: &str) {
-        if matches!(name, "u" | "i") {
+        let bytes = name.as_bytes();
+        let Some(&first) = bytes.first() else {
+            return;
+        };
+        if !matches!(first, b'u' | b'i') {
+            return;
+        }
+        if bytes.len() == 1 {
             self.family_heads = true;
         } else if let Some(carrier) =
             numerics::integer_carrier::FixedInteger::from_decimal_spelling(name)
@@ -132,7 +140,9 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
             _ => {}
         }
     }
-    integers.carriers.sort_unstable();
-    integers.carriers.dedup();
+    if integers.carriers.len() > 1 {
+        integers.carriers.sort_unstable();
+        integers.carriers.dedup();
+    }
     integers
 }

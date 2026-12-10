@@ -1,0 +1,147 @@
+// Unit & parity tests for `handle_map.omg` and `spelled_integers.omg`.
+
+use handle_map.omg as hm;
+use spelled_integers.omg as si;
+
+public data Stage02TablesBufs {
+    map: |hm|::HandleMap;
+    spelled: |si|::SpelledIntegers;
+    name_buf: [u8; 64];
+}
+
+public trait Stage02TablesTests {
+    machine run(
+        bufs: @mutable Stage02TablesBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data Stage02TablesTestFn = machine(bufs: @mutable Stage02TablesBufs) crashes? Trap terminates?;
+
+public machine with_stage02_tables_bufs<const Test: Stage02TablesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: Stage02TablesBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_handle_map_tail_fast_path_and_compaction(
+    bufs: @mutable Stage02TablesBufs
+)
+    satisfies Stage02TablesTests::run
+    crashes? Trap
+    terminates?
+{
+    |hm|::hm_init(@mutable bufs.map);
+    let k1: |hm|::HandleKey = |hm|::HandleKey { arena_index: 1u32, generation: 1u32 };
+    let k2: |hm|::HandleKey = |hm|::HandleKey { arena_index: 2u32, generation: 1u32 };
+    let k3: |hm|::HandleKey = |hm|::HandleKey { arena_index: 3u32, generation: 1u32 };
+    let k3_g2: |hm|::HandleKey = |hm|::HandleKey { arena_index: 3u32, generation: 2u32 };
+
+    // Monotonic tail appends + tail replace + middle insert.
+    let r1: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, k1, 10u64);
+    let r3: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, k3, 30u64);
+    let r3_rep: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, k3, 31u64);
+    let r2: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, k2, 20u64);
+    require_true(r1.ok && !r1.replaced);
+    require_true(r3.ok && !r3.replaced);
+    require_true(r3_rep.ok && r3_rep.replaced && r3_rep.previous == 30u64);
+    require_true(r2.ok && !r2.replaced);
+    require_true(bufs.map.len == 3u64);
+
+    let l1: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k1);
+    let l2: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k2);
+    let l3: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k3);
+    let miss: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k3_g2);
+    require_true(l1.found && l1.value == 10u64);
+    require_true(l2.found && l2.value == 20u64);
+    require_true(l3.found && l3.value == 31u64);
+    require_true(!miss.found);
+
+    // Unsorted batch with duplicate keys compacts in-place keeping last value per key.
+    |hm|::hm_init(@mutable bufs.map);
+    bufs.map.rows[0u64] = |hm|::HandleMapEntry { key: k3, value: 100u64 };
+    bufs.map.rows[1u64] = |hm|::HandleMapEntry { key: k1, value: 10u64 };
+    bufs.map.rows[2u64] = |hm|::HandleMapEntry { key: k3, value: 200u64 };
+    bufs.map.rows[3u64] = |hm|::HandleMapEntry { key: k1, value: 11u64 };
+    bufs.map.len = 4u64;
+    |hm|::hm_finalize_in_place(@mutable bufs.map);
+    require_true(bufs.map.len == 2u64);
+    let c1: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k1);
+    let c3: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, k3);
+    require_true(c1.found && c1.value == 11u64);
+    require_true(c3.found && c3.value == 200u64);
+}
+
+public machine test_spelled_integers_parsing_and_dedup(
+    bufs: @mutable Stage02TablesBufs
+)
+    satisfies Stage02TablesTests::run
+    crashes? Trap
+    terminates?
+{
+    |si|::si_init(@mutable bufs.spelled);
+
+    // Non-u/i identifier ("foo") -> ignored.
+    bufs.name_buf[0u64] = 102u8;
+    bufs.name_buf[1u64] = 111u8;
+    bufs.name_buf[2u64] = 111u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    require_true(!bufs.spelled.family_heads && bufs.spelled.carrier_len == 0u64);
+
+    // Fixed-slot width "u64" -> ignored (already in fixed roster).
+    bufs.name_buf[0u64] = 117u8;
+    bufs.name_buf[1u64] = 54u8;
+    bufs.name_buf[2u64] = 52u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    require_true(bufs.spelled.carrier_len == 0u64);
+
+    // Leading-zero invalid spelling "u08" -> rejected.
+    bufs.name_buf[0u64] = 117u8;
+    bufs.name_buf[1u64] = 48u8;
+    bufs.name_buf[2u64] = 56u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    require_true(bufs.spelled.carrier_len == 0u64);
+
+    // Bare family head "i" -> sets family_heads.
+    bufs.name_buf[0u64] = 105u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 1u64);
+    require_true(bufs.spelled.family_heads);
+
+    // Non-standard carriers "i257", "u13", and duplicate "u13" -> sorted unique [u13, i257].
+    bufs.name_buf[0u64] = 105u8;
+    bufs.name_buf[1u64] = 50u8;
+    bufs.name_buf[2u64] = 53u8;
+    bufs.name_buf[3u64] = 55u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 4u64);
+
+    bufs.name_buf[0u64] = 117u8;
+    bufs.name_buf[1u64] = 49u8;
+    bufs.name_buf[2u64] = 51u8;
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+
+    require_true(bufs.spelled.carrier_len == 2u64);
+    require_true(bufs.spelled.carriers[0u64].sign == |si|::SIGN_UNSIGNED && bufs.spelled.carriers[0u64].bits == 13u64);
+    require_true(bufs.spelled.carriers[1u64].sign == |si|::SIGN_SIGNED && bufs.spelled.carriers[1u64].bits == 257u64);
+}
