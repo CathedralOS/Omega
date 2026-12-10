@@ -1,0 +1,195 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/structural/byte_record.rs.
+// Decodes a fixed-layout scalar record from a byte array slice only after
+// checking footprint bounds, field-domain eligibility, and value bounds.
+
+public const MAX_RECORD_BYTES: u64 = 16u64;
+public const MAX_RECORD_FIELDS: u64 = 4u64;
+
+public const DECODE_OK: u64 = 0u64;
+public const DECODE_MALFORMED: u64 = 1u64;
+public const DECODE_OUT_OF_BOUNDS: u64 = 2u64;
+public const DECODE_UNSUPPORTED_DOMAIN: u64 = 3u64;
+public const DECODE_VALUE_INVALID: u64 = 4u64;
+public const DECODE_REQUIREMENT_VIOLATED: u64 = 5u64;
+
+public data ByteRecordLeaf [copy] {
+    field_id: u64;
+    offset: u64;
+    byte_width: u64;
+    max_value: u64;
+    has_field_qualifications: bool;
+}
+
+public data ByteRecordLayout [copy] {
+    total_size: u64;
+    field_count: u64;
+    fields: [ByteRecordLeaf; 4];
+    require_ordered_pair: bool;
+}
+
+public data DecodedByteRecord [copy] {
+    status: u64;
+    field_count: u64;
+    values: [u64; 4];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_4(
+    arr: [u64; 4],
+    idx: u64,
+    val: u64
+) -> [u64; 4] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64])
+    ]
+}
+
+public machine layout_fits_at(
+    layout_size: u64,
+    start_index: u64,
+    byte_len: u64
+) -> bool {
+    transition (start_index > byte_len) {
+        true -> false,
+        false -> {
+            layout_size <= byte_len - start_index
+        }
+    }
+}
+
+machine read_le_bytes_loop(
+    buf: [u64; 16],
+    base: u64,
+    pos: u64,
+    width: u64,
+    acc: u64
+) -> u64
+    requires pos <= 8u64
+    requires width <= 8u64
+    requires base <= MAX_RECORD_BYTES
+    terminates by 8u64 - pos
+{
+    transition (pos >= width || pos >= 8u64) {
+        true -> acc,
+        false -> {
+            let byte_idx: u64 = base + pos;
+            transition (byte_idx >= MAX_RECORD_BYTES) {
+                true -> acc,
+                false -> {
+                    let b: u64 = buf[byte_idx] & 255u64;
+                    let shift: u64 = pos + pos + pos + pos + pos + pos + pos + pos;
+                    let next_acc: u64 = acc | (b << shift);
+                    read_le_bytes_loop(buf, base, pos + 1u64, width, next_acc)
+                }
+            }
+        }
+    }
+}
+
+public machine decode_byte_carrier_record(
+    buf: [u64; 16],
+    buf_len: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    layout: ByteRecordLayout
+) -> DecodedByteRecord {
+    let zeros: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    transition (!is_plain_unrestricted || buf_len > MAX_RECORD_BYTES || layout.field_count > MAX_RECORD_FIELDS) {
+        true -> DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0u64, values: zeros },
+        false -> {
+            transition (start_index > buf_len || !layout_fits_at(layout.total_size, start_index, buf_len)) {
+                true -> DecodedByteRecord {
+                        status: DECODE_OUT_OF_BOUNDS,
+                        field_count: 0u64,
+                        values: zeros
+                    },
+                false -> decode_fields_loop(buf, buf_len, start_index, layout, 0u64, zeros)
+            }
+        }
+    }
+}
+
+machine decode_fields_loop(
+    buf: [u64; 16],
+    buf_len: u64,
+    start_index: u64,
+    layout: ByteRecordLayout,
+    idx: u64,
+    vals: [u64; 4]
+) -> DecodedByteRecord
+    requires buf_len <= MAX_RECORD_BYTES
+    requires start_index <= buf_len
+    requires idx <= MAX_RECORD_FIELDS
+    terminates by MAX_RECORD_FIELDS - idx
+{
+    transition (idx >= layout.field_count || idx >= MAX_RECORD_FIELDS) {
+        true -> {
+            let req_ok: bool = !layout.require_ordered_pair || layout.field_count < 2u64 || vals[0u64] <= vals[1u64];
+            transition (req_ok) {
+                true -> DecodedByteRecord {
+                        status: DECODE_OK,
+                        field_count: layout.field_count,
+                        values: vals
+                    },
+                false -> DecodedByteRecord {
+                        status: DECODE_REQUIREMENT_VIOLATED,
+                        field_count: 0u64,
+                        values: vals
+                    }
+            }
+        },
+        false -> {
+            let leaf: ByteRecordLeaf = layout.fields[idx];
+            transition (leaf.has_field_qualifications) {
+                true -> DecodedByteRecord {
+                        status: DECODE_UNSUPPORTED_DOMAIN,
+                        field_count: 0u64,
+                        values: vals
+                    },
+                false -> {
+                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > MAX_RECORD_BYTES) {
+                        true -> DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0u64, values: vals },
+                        false -> {
+                            let base: u64 = start_index + leaf.offset;
+                            transition (base > buf_len || leaf.byte_width > buf_len - base) {
+                                true -> DecodedByteRecord {
+                                        status: DECODE_OUT_OF_BOUNDS,
+                                        field_count: 0u64,
+                                        values: vals
+                                    },
+                                false -> {
+                                    let decoded: u64 = read_le_bytes_loop(buf, base, 0u64, leaf.byte_width, 0u64);
+                                    transition (decoded > leaf.max_value) {
+                                        true -> DecodedByteRecord {
+                                                status: DECODE_VALUE_INVALID,
+                                                field_count: 0u64,
+                                                values: vals
+                                            },
+                                        false -> {
+                                            let next_vals: [u64; 4] = set_u64_4(vals, idx, decoded);
+                                            decode_fields_loop(buf, buf_len, start_index, layout, idx + 1u64, next_vals)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -237,35 +237,46 @@ impl TerminalExecution<'_> {
             );
         }
         let source_place = StructuralRuntimePlace::from(&leaf);
-        if self
+        let result_kind = self
             .structural_types()
             .get(&result.structural_type)
-            .is_some_and(|declaration| {
-                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+            .map(|declaration| match &declaration.shape {
+                StructuralTypeShape::Reference { .. } => 1u8,
+                StructuralTypeShape::ByteSequence(_) => 2u8,
+                StructuralTypeShape::ElementView { .. } => 3u8,
+                _ => 0u8,
             })
-            && !self.reference_referents.contains_key(&source_place)
-        {
+            .unwrap_or(0u8);
+        if result_kind == 1 && !self.reference_referents.contains_key(&source_place) {
             return Err(malformed());
         }
-        for carrier in self.reference_referents.keys().filter(|carrier| {
-            carrier.opaque_identity == source_place.opaque_identity
-                && carrier.path.starts_with(&source_place.path)
-        }) {
-            let reference_type = self.actual_storage_type(&leaf, carrier)?;
-            if !self
-                .structural_types()
-                .get(&reference_type)
-                .is_some_and(|declaration| {
-                    matches!(
-                        declaration.shape,
-                        StructuralTypeShape::Reference {
-                            access: StructuralAccess::SharedBorrow,
-                            ..
-                        }
-                    )
-                })
+        if !self.reference_referents.is_empty() {
+            for (carrier, _) in self
+                .reference_referents
+                .as_map()
+                .range(source_place.clone()..)
             {
-                return Err(malformed());
+                if carrier.opaque_identity != source_place.opaque_identity
+                    || !carrier.path.starts_with(&source_place.path)
+                {
+                    break;
+                }
+                let reference_type = self.actual_storage_type(&leaf, carrier)?;
+                if !self
+                    .structural_types()
+                    .get(&reference_type)
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            StructuralTypeShape::Reference {
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            }
+                        )
+                    })
+                {
+                    return Err(malformed());
+                }
             }
         }
         let copied = TerminalStructuralValue {
@@ -275,16 +286,10 @@ impl TerminalExecution<'_> {
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
-        if self
-            .structural_types()
-            .get(&result.structural_type)
-            .is_some_and(|declaration| {
-                matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
-            })
-        {
+        if result_kind == 2 {
             let argument = StructuralArgument {
                 place: source,
-                path: copy_path.clone(),
+                path: copy_path,
                 access: StructuralAccess::SharedBorrow,
             };
             self.validate_descriptor_borrow(&argument, StructuralAccess::SharedBorrow)?;
@@ -300,14 +305,7 @@ impl TerminalExecution<'_> {
             }
             self.byte_sequence_values
                 .insert(result.place, bytes.with_descriptor_home(copied.clone()))?;
-        }
-        if self
-            .structural_types()
-            .get(&result.structural_type)
-            .is_some_and(|declaration| {
-                matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
-            })
-        {
+        } else if result_kind == 3 {
             // Host-backed roots and projected fields keep their descriptor at
             // the same authenticated runtime home. Use the shared resolver
             // rather than assuming a whole source must have a frame binding.
@@ -326,11 +324,7 @@ impl TerminalExecution<'_> {
             }
             self.element_view_values.insert(result.place, descriptor)?;
         }
-        self.transplant_subtree(
-            &StructuralRuntimePlace::from(&leaf),
-            &StructuralRuntimePlace::from(&copied),
-            false,
-        )?;
+        self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
         self.structural_values.insert(result.place, copied)?;
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)

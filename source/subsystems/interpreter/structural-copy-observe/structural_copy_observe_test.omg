@@ -1,0 +1,240 @@
+// Unit tests for interpreter/structural-copy-observe: byte-carrier record
+// decoding, range-scoped leaf-copy referent checks, and structural observations.
+
+use byte_record.omg as br;
+use leaf_copy.omg as lc;
+use structural_observations.omg as obs;
+
+public trait StructuralCopyObserveTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_byte_carrier_record_decode()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two u16 fields at offsets 0 and 2 (total 4 bytes) starting at index 2:
+    // bytes[2..4] = 0x0102 = 258, bytes[4..6] = 0x0203 = 515.
+    let buf: [u64; 16] = [
+        0u64,
+        0u64,
+        2u64,
+        1u64,
+        3u64,
+        2u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 1u64,
+        offset: 0u64,
+        byte_width: 2u64,
+        max_value: 65535u64,
+        has_field_qualifications: false
+    };
+    let f1: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 2u64,
+        offset: 2u64,
+        byte_width: 2u64,
+        max_value: 65535u64,
+        has_field_qualifications: false
+    };
+    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
+        total_size: 4u64,
+        field_count: 2u64,
+        fields: [f0, f1, f0, f0],
+        require_ordered_pair: true
+    };
+    let ok: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 2u64, true, layout);
+    assert_true(ok.status == |br|::DECODE_OK);
+    assert_true(ok.values[0u64] == 258u64 && ok.values[1u64] == 515u64);
+
+    // Out of bounds start index 6 (6 + 4 > 8) fails cleanly.
+    let oob: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 6u64, true, layout);
+    assert_true(oob.status == |br|::DECODE_OUT_OF_BOUNDS);
+
+    // Requirement violation when first field > second field.
+    let bad_buf: [u64; 16] = [
+        9u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let viol: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(bad_buf, 8u64, 0u64, true, layout);
+    assert_true(viol.status == |br|::DECODE_REQUIREMENT_VIOLATED);
+
+    // Field with declared scalar domain qualifications is refused.
+    let fq: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 1u64,
+        offset: 0u64,
+        byte_width: 2u64,
+        max_value: 65535u64,
+        has_field_qualifications: true
+    };
+    let q_layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
+        total_size: 4u64,
+        field_count: 2u64,
+        fields: [fq, f1, f0, f0],
+        require_ordered_pair: false
+    };
+    let unsup: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(buf, 8u64, 2u64, true, q_layout);
+    assert_true(unsup.status == |br|::DECODE_UNSUPPORTED_DOMAIN);
+}
+
+machine test_leaf_copy_and_range_referents()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
+    assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
+    assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, true, false, false) == |lc|::COPY_OK);
+    assert_true(|lc|::classify_leaf_copy_carrier(false, false, false, false, |lc|::CARRIER_OTHER) == |lc|::COPY_DELEGATE_BYTE_RECORD);
+
+    // Sorted referent table across identities 10, 20, 30.
+    // Query for identity 20 jumps via binary search and stops at identity 30.
+    let r0: |lc|::ReferentRow = |lc|::ReferentRow {
+        opaque_identity: 10u64,
+        root_segment: 1u64,
+        has_root_segment: true,
+        is_shared_borrow: false
+    };
+    let r1: |lc|::ReferentRow = |lc|::ReferentRow {
+        opaque_identity: 20u64,
+        root_segment: 1u64,
+        has_root_segment: true,
+        is_shared_borrow: true
+    };
+    let r2: |lc|::ReferentRow = |lc|::ReferentRow {
+        opaque_identity: 20u64,
+        root_segment: 2u64,
+        has_root_segment: true,
+        is_shared_borrow: false
+    };
+    let r3: |lc|::ReferentRow = |lc|::ReferentRow {
+        opaque_identity: 30u64,
+        root_segment: 1u64,
+        has_root_segment: true,
+        is_shared_borrow: false
+    };
+    let z: |lc|::ReferentRow = |lc|::ReferentRow {
+        opaque_identity: 0u64,
+        root_segment: 0u64,
+        has_root_segment: false,
+        is_shared_borrow: false
+    };
+    let table: |lc|::ReferentTable = |lc|::ReferentTable { rows: [r0, r1, r2, r3, z, z, z, z], len: 4u64 };
+
+    // Copying subtree (identity=20, segment=1) sees r1 (shared ok), skips r2 (segment 2), breaks at r3.
+    let ok_sub: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 20u64, true, 1u64, true);
+    assert_true(ok_sub.status == |lc|::COPY_OK && ok_sub.rows_scanned == 3u64);
+
+    // Copying whole identity=20 fails immediately on r2 (non-shared).
+    let bad_whole: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 20u64, false, 0u64, false);
+    assert_true(bad_whole.status == |lc|::COPY_REFERENT_NOT_SHARED);
+
+    // Missing referent when Reference carrier requires exact referent fails malformed.
+    let missing: |lc|::LeafCopyCheckResult = |lc|::verify_copied_referents_shared(table, 25u64, false, 0u64, true);
+    assert_true(missing.status == |lc|::COPY_MALFORMED);
+}
+
+machine test_structural_observations_and_byte_seq_read()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
+        present: false,
+        opaque_identity: 0u64,
+        depth: 0u64,
+        stored_type: 0u64,
+        remapped_field: 0u64,
+        ambiguous: false
+    };
+    let owner_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
+        present: true,
+        opaque_identity: 7u64,
+        depth: 1u64,
+        stored_type: 99u64,
+        remapped_field: 42u64,
+        ambiguous: false
+    };
+    let owners: [|obs|::OwnerStorageRow; 4] = [owner_row, empty_row, empty_row, empty_row];
+
+    // Fast path when owner_count == 0 returns public_field directly.
+    let fast: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 0u64, 7u64, 2u64, 10u64, 5u64);
+    assert_true(fast.status == |obs|::OBS_OK && fast.field_id == 5u64);
+
+    // Walking up from depth 2 hits ancestor at depth 1 and remaps field 5 -> 42.
+    let remapped: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 1u64, 7u64, 2u64, 10u64, 5u64);
+    assert_true(remapped.status == |obs|::OBS_OK && remapped.field_id == 42u64);
+
+    // Empty referent/backing tables route directly to scalar field storage.
+    assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
+    assert_true(|obs|::select_observation_route(false, false, true, false) == |obs|::ROUTE_BYTE_REGION);
+    assert_true(|obs|::select_observation_route(true, false, false, false) == |obs|::ROUTE_REFERENT_PATH);
+
+    // Little-endian u32 read at index 1 from [0x00, 0x78, 0x56, 0x34, 0x12, ...].
+    let seq: [u64; 16] = [
+        0u64,
+        120u64,
+        86u64,
+        52u64,
+        18u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let r32: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 1u64, 8u64, 32u64);
+    assert_true(r32.status == |obs|::OBS_OK && r32.value == 305419896u64);
+    let r16_bad: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 1u64, 8u64, 16u64);
+    assert_true(r16_bad.status == |obs|::OBS_MALFORMED);
+    let r_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 6u64, 8u64, 32u64);
+    assert_true(r_oob.status == |obs|::OBS_MALFORMED);
+}

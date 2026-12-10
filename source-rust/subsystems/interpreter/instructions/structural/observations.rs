@@ -10,16 +10,6 @@ impl TerminalExecution<'_> {
         self.store_scalar(operation, TerminalScalarValue::Boolean(active_case == case))
     }
 
-    pub(crate) fn observed_field_cell(
-        &self,
-        source: semantic_vocabulary::PlaceId,
-        path: &[CanonicalStructuralPathSegment],
-        field: semantic_vocabulary::StructuralFieldId,
-    ) -> Result<StructuralScalarRuntimeField, TerminalInterpretError> {
-        let (structural_value, view) = self.observation_view_root(source)?;
-        self.observed_field_cell_in(&structural_value, view, path, field)
-    }
-
     pub(crate) fn observed_field_cell_in(
         &self,
         structural_value: &crate::boundary::values::TerminalStructuralValue,
@@ -168,7 +158,8 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if path.contains(&CanonicalStructuralPathSegment::Referent) {
-            let mut selected = path.to_vec();
+            let mut selected = Vec::with_capacity(path.len() + 1);
+            selected.extend_from_slice(path);
             selected.push(CanonicalStructuralPathSegment::Field(field));
             let physical = terminal_semantics::canonical_structural_storage_path(
                 self.structural_types().values(),
@@ -202,12 +193,18 @@ impl TerminalExecution<'_> {
                 shared_view,
             );
         }
-        let cell = self.observed_field_cell(source, path, field)?;
-        if view.is_none() {
-            let mut leaf = structural_value.clone();
-            leaf.path = cell.parent.path.clone();
-            leaf.path
-                .push(StructuralPathSegment::Field(declaration.identity));
+        let cell = self.observed_field_cell_in(&structural_value, None, path, field)?;
+        if !self.reference_referents.is_empty() || !self.aggregate_argument_backings.is_empty() {
+            let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
+            leaf_path.extend_from_slice(&cell.parent.path);
+            leaf_path.push(StructuralPathSegment::Field(declaration.identity));
+            let leaf = crate::boundary::values::TerminalStructuralValue {
+                opaque_identity: structural_value.opaque_identity,
+                structural_type: structural_value.structural_type,
+                qualifications: structural_value.qualifications.clone(),
+                projected_qualifications: structural_value.projected_qualifications.clone(),
+                path: leaf_path,
+            };
             if let Some((storage, logical_scalar)) =
                 self.reference_byte_region_access(&structural_value, &leaf)?
             {
@@ -253,11 +250,11 @@ impl TerminalExecution<'_> {
         };
         let count_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
         let count = |operand| -> Result<u64, TerminalInterpretError> {
-            let value = self.scalar_value(operand)?;
+            let value = self.values.get(&operand).ok_or_else(malformed)?;
             let TerminalScalarValue::Integer {
                 scalar_type,
                 value: IntegerValue::Unsigned(value),
-            } = value
+            } = *value
             else {
                 return Err(malformed());
             };
