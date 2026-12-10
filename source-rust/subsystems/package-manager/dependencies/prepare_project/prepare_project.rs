@@ -565,9 +565,107 @@ impl LocalProjectPreparation {
     }
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PrepareLocalProjectError> {
-        self.acquire_selected_root(
-            &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
-        )
+        let request = self.discover_local_source_request();
+        self.acquire_selected_root(&request)
+    }
+
+    fn discover_local_source_request(
+        &self,
+    ) -> build_consent::source_acquisition::SourceCaptureRequest {
+        use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
+        use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
+        use std::collections::{BTreeMap, VecDeque};
+        use syntax_trees::item::{Item, UseItem};
+
+        let entry_rel = self.entry_relative.to_string_lossy().replace('\\', "/");
+        if !source_snapshot_path_is_canonical(entry_rel.as_bytes(), false) {
+            return SourceCaptureRequest::entire_tree();
+        }
+
+        let mut selected: BTreeMap<Vec<u8>, SourceCaptureObligation> = BTreeMap::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
+
+        selected.insert(
+            entry_rel.as_bytes().to_vec(),
+            SourceCaptureObligation::Required,
+        );
+        queue.push_back(entry_rel.clone());
+
+        if entry_rel != "build.omg" && self.canonical_root.join("build.omg").is_file() {
+            selected.insert(b"build.omg".to_vec(), SourceCaptureObligation::Optional);
+            queue.push_back("build.omg".to_owned());
+        }
+
+        if entry_rel != "main.omg" && self.canonical_root.join("main.omg").is_file() {
+            selected.insert(b"main.omg".to_vec(), SourceCaptureObligation::Optional);
+            queue.push_back("main.omg".to_owned());
+        }
+
+        let mut is_workspace = false;
+        while let Some(rel) = queue.pop_front() {
+            let full = self.canonical_root.join(&rel);
+            let Ok(text) = std::fs::read_to_string(&full) else {
+                continue;
+            };
+            if rel == entry_rel && text.contains("BuildProduct::Workspace") {
+                is_workspace = true;
+                break;
+            }
+            if let Ok(parsed) = source_syntax::parse_text(&text) {
+                for item in parsed.syntax.root_items() {
+                    let Item::Use(UseItem {
+                        root: None,
+                        components,
+                        ..
+                    }) = item
+                    else {
+                        continue;
+                    };
+                    let mut path = String::new();
+                    for (idx, part) in parsed
+                        .syntax
+                        .items
+                        .identifier_path_members(*components)
+                        .iter()
+                        .enumerate()
+                    {
+                        if idx > 0 {
+                            path.push('/');
+                        }
+                        path.push_str(part.as_str(&parsed.syntax));
+                    }
+                    path.push_str(".omg");
+                    if source_snapshot_path_is_canonical(path.as_bytes(), false)
+                        && !selected.contains_key(path.as_bytes())
+                    {
+                        selected
+                            .insert(path.as_bytes().to_vec(), SourceCaptureObligation::Optional);
+                        queue.push_back(path);
+                    }
+                }
+            }
+            // Also pick up quoted relative `.omg` paths referenced in build entries
+            // (e.g. `BuildProduct::InterpretedBuild { entry: "configure.omg" }`).
+            for segment in text.split('"').skip(1).step_by(2) {
+                if segment.ends_with(".omg")
+                    && source_snapshot_path_is_canonical(segment.as_bytes(), false)
+                    && !selected.contains_key(segment.as_bytes())
+                    && self.canonical_root.join(segment).is_file()
+                {
+                    selected.insert(
+                        segment.as_bytes().to_vec(),
+                        SourceCaptureObligation::Optional,
+                    );
+                    queue.push_back(segment.to_owned());
+                }
+            }
+        }
+
+        if is_workspace {
+            return SourceCaptureRequest::entire_tree();
+        }
+
+        SourceCaptureRequest::new(selected).unwrap_or_else(|_| SourceCaptureRequest::entire_tree())
     }
 
     pub fn acquire_selected_root(

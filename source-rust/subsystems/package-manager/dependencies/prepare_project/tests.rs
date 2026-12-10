@@ -354,7 +354,9 @@ fn invalid_lock_refuses_before_storage_or_source_acquisition() {
 
 #[test]
 fn build_reuse_refuses_both_widening_and_narrowing_the_captured_authority() {
-    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{
+        SourceCaptureObligation as Obligation, SourceCaptureRequest,
+    };
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     std::fs::write(temporary.path().join("other.omg"), "const OTHER: u32 = 1;").unwrap();
     let pending = begin(temporary.path());
@@ -363,8 +365,14 @@ fn build_reuse_refuses_both_widening_and_narrowing_the_captured_authority() {
         (b"build.omg".to_vec(), Obligation::Required),
     ])
     .unwrap();
+    let wide_selected = SourceCaptureRequest::new([
+        (b"main.omg".to_vec(), Obligation::Required),
+        (b"build.omg".to_vec(), Obligation::Required),
+        (b"other.omg".to_vec(), Obligation::Required),
+    ])
+    .unwrap();
     let narrow = pending.acquire_selected_root(&selected).unwrap();
-    let wide = pending.acquire_root().unwrap();
+    let wide = pending.acquire_selected_root(&wide_selected).unwrap();
     assert!(narrow.same_source(&wide));
     assert!(
         !narrow
@@ -385,8 +393,47 @@ fn build_reuse_refuses_both_widening_and_narrowing_the_captured_authority() {
 }
 
 #[test]
+fn acquire_root_captures_only_entry_and_transitive_imports_without_scanning_unrelated_siblings() {
+    let temporary = TemporaryDirectory::create("import-driven-capture", false).unwrap();
+    std::fs::create_dir_all(temporary.path().join("src")).unwrap();
+    std::fs::write(
+        temporary.path().join("build.omg"),
+        "use src/helper.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"scoped\" };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        temporary.path().join("src/helper.omg"),
+        "public const X: u32 = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        temporary.path().join("unreferenced.omg"),
+        "const IGNORED: u32 = 2;\n",
+    )
+    .unwrap();
+    let unrelated = temporary.path().join("vendor_noise");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("secret.txt"), "must never be scanned").unwrap();
+
+    let pending = begin_local_project_preparation(
+        &temporary.path().join("build.omg"),
+        &[TargetProfile::host_if_supported().unwrap()],
+        true,
+    )
+    .unwrap();
+    let acquired = pending.acquire_root().unwrap();
+    let tree = acquired.source_capture().tree();
+    assert!(tree.exists(Path::new("build.omg")));
+    assert!(tree.exists(Path::new("src/helper.omg")));
+    assert!(!tree.exists(Path::new("unreferenced.omg")));
+    assert!(!tree.exists(Path::new("vendor_noise/secret.txt")));
+}
+
+#[test]
 fn build_reuse_preserves_optional_request_authority_even_with_equal_captured_bytes() {
-    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{
+        SourceCaptureObligation as Obligation, SourceCaptureRequest,
+    };
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());
     let required = [
@@ -414,7 +461,9 @@ fn build_reuse_preserves_optional_request_authority_even_with_equal_captured_byt
 
 #[test]
 fn selected_project_preparation_requires_its_actual_compilation_entry() {
-    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{
+        SourceCaptureObligation as Obligation, SourceCaptureRequest,
+    };
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());
     let only_build =
@@ -426,7 +475,9 @@ fn selected_project_preparation_requires_its_actual_compilation_entry() {
 #[test]
 fn package_candidate_reacquisition_keeps_the_staged_selection_and_live_lineage() {
     use crate::declarations::dependencies::edit::BuildFileReplacement;
-    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{
+        SourceCaptureObligation as Obligation, SourceCaptureRequest,
+    };
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     std::fs::write(
         temporary.path().join("unselected.omg"),
@@ -485,7 +536,9 @@ fn package_candidate_reacquisition_keeps_the_staged_selection_and_live_lineage()
 #[test]
 fn named_file_capture_needs_only_the_entry_and_inspection_needs_the_package_build() {
     use crate::review::{PackageInspectionOptions, PackageInspectionTransaction};
-    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{
+        SourceCaptureObligation as Obligation, SourceCaptureRequest,
+    };
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let only_main =
         SourceCaptureRequest::new([(b"main.omg".to_vec(), Obligation::Required)]).unwrap();
