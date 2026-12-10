@@ -1,0 +1,306 @@
+// Post-allocation machine program identity computation and integrity/replay validation.
+// Mirrors `program.rs` and `program_validation.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use instructions.omg as inst;
+
+// PhysicalProgramValidationError codes matching `program_validation.rs`.
+public const VAL_OK: u8 = 0u8;
+public const VAL_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const VAL_ERR_MACHINE_MISMATCH: u8 = 2u8;
+public const VAL_ERR_REGISTER_MISMATCH: u8 = 3u8;
+public const VAL_ERR_PRESERVATION_MISMATCH: u8 = 4u8;
+public const VAL_ERR_PUBLICATION_MISMATCH: u8 = 5u8;
+public const VAL_ERR_PHASE_MISMATCH: u8 = 6u8;
+public const VAL_ERR_FUNCTION_ROSTER_MISMATCH: u8 = 7u8;
+public const VAL_ERR_BLOCK_ROSTER_MISMATCH: u8 = 8u8;
+public const VAL_ERR_INSTRUCTION_ROSTER_MISMATCH: u8 = 9u8;
+public const VAL_ERR_IDENTITY_MISMATCH: u8 = 10u8;
+
+public data SelectedFunctionSummary [copy] {
+    machine_id: u64;
+    entry_block_id: u32;
+    local_storage_slot_count: u32;
+    outgoing_argument_count: u32;
+    contracts_digest: [u8; 32];
+    blocks_range: |rv|::SliceRange;
+}
+
+public data SelectedBlockSummary [copy] {
+    block_id: u32;
+    ordinary_inst_range: |rv|::SliceRange;
+    terminator_inst_id: u32;
+}
+
+public data ProgramRoots [copy] {
+    contracts_identity: [u8; 32];
+    psi_fingerprint: [u8; 32];
+    psi_vocabulary_marker: u32;
+    work_schedule_marker: u64;
+    entry_machine_id: u64;
+    target: |tp|::NativeTarget;
+    env_target: |tp|::NativeTarget;
+    env_identity: [u8; 32];
+    physical_model_identity: [u8; 32];
+    machine_target: |tp|::NativeTarget;
+    machine_env_identity: [u8; 32];
+    machine_physical_model_identity: [u8; 32];
+    machine_homes_identity: [u8; 32];
+    machine_manifest_identity: [u8; 32];
+    machine_selected_identity: [u8; 32];
+    pres_target: |tp|::NativeTarget;
+    pres_env_identity: [u8; 32];
+    pres_physical_model_identity: [u8; 32];
+    pres_homes_identity: [u8; 32];
+    pres_manifest_identity: [u8; 32];
+    pres_selected_identity: [u8; 32];
+    pres_budget: u64;
+    pub_target: |tp|::NativeTarget;
+    pub_env_identity: [u8; 32];
+    pub_homes_identity: [u8; 32];
+    pub_manifest_identity: [u8; 32];
+    pub_selected_identity: [u8; 32];
+    pub_budget: u64;
+    pub_complete_selection: [u8; 32];
+    pub_phase_selection: [u8; 32];
+    phase: |inst|::PostAllocationMachinePhaseReceipt;
+    function_count: u64;
+    identity: [u8; 32];
+}
+
+public machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            false -> true,
+            _ ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+public machine target_eq(
+    a: |tp|::NativeTarget,
+    b: |tp|::NativeTarget
+) -> bool {
+    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+}
+
+// Computes exact byte-for-byte BLAKE3 digest matching `PostAllocationMachineProgram::recomputed_identity`
+// over domain `b"omega.physical-machine-program.v5\0"`.
+public machine recompute_program_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    roots: @ProgramRoots
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, "omega.physical-machine-program.v5");
+    |dde|::dde_byte(enc, 0u8);
+    |dde|::dde_raw(enc, @roots.psi_fingerprint[..]);
+    |dde|::dde_u32(enc, roots.psi_vocabulary_marker);
+    |dde|::dde_u64(enc, roots.work_schedule_marker);
+    |dde|::dde_u64(enc, roots.entry_machine_id);
+    |dde|::dde_raw(enc, @roots.contracts_identity[..]);
+    |dde|::dde_raw(enc, @roots.env_identity[..]);
+    |dde|::dde_raw(enc, @roots.physical_model_identity[..]);
+    |dde|::dde_raw(enc, @roots.phase.complete_selection[..]);
+    |dde|::dde_raw(enc, @roots.phase.phase_selections[..]);
+    |dde|::dde_u64(enc, roots.function_count);
+    |dde|::dde_finish(enc)
+}
+
+// Mirrors `validate_current_program_integrity`.
+public machine validate_current_program_integrity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    roots: @ProgramRoots,
+    sel_functions: @[SelectedFunctionSummary],
+    sel_blocks: @[SelectedBlockSummary],
+    sel_inst_ids: @[u32],
+    phys_functions: @[|inst|::PostAllocationMachineFunction],
+    phys_blocks: @[|inst|::PostAllocationMachineBlock],
+    phys_insts: @[|inst|::PostAllocationMachineInstruction]
+) -> u8
+    terminates?
+{
+    let reg_ok: bool = digest32_eq(@roots.machine_env_identity, @roots.env_identity) && digest32_eq(
+        @roots.machine_physical_model_identity,
+        @roots.physical_model_identity
+    ) && target_eq(roots.machine_target, roots.env_target);
+    match !reg_ok {
+        true -> VAL_ERR_REGISTER_MISMATCH,
+        _ -> {
+            let pres_ok: bool = digest32_eq(@roots.pres_selected_identity, @roots.machine_selected_identity) && digest32_eq(
+                @roots.pres_homes_identity,
+                @roots.machine_homes_identity
+            ) && digest32_eq(@roots.pres_manifest_identity, @roots.machine_manifest_identity) && digest32_eq(
+                @roots.pres_env_identity,
+                @roots.machine_env_identity
+            ) && digest32_eq(@roots.pres_physical_model_identity, @roots.machine_physical_model_identity) && target_eq(roots.pres_target, roots.machine_target)
+                && roots.pres_budget == roots.pub_budget;
+            match !pres_ok {
+                true -> VAL_ERR_PRESERVATION_MISMATCH,
+                _ -> {
+                    let pub_ok: bool = digest32_eq(@roots.pub_manifest_identity, @roots.machine_manifest_identity) && digest32_eq(
+                        @roots.pub_selected_identity,
+                        @roots.machine_selected_identity
+                    ) && digest32_eq(@roots.pub_homes_identity, @roots.machine_homes_identity) && target_eq(roots.pub_target, roots.machine_target)
+                        && digest32_eq(@roots.pub_env_identity, @roots.machine_env_identity);
+                    match !pub_ok {
+                        true -> VAL_ERR_PUBLICATION_MISMATCH,
+                        _ ->
+                            match sel_functions.length != phys_functions.length || sel_functions.length != roots.function_count {
+                                true -> VAL_ERR_FUNCTION_ROSTER_MISMATCH,
+                                _ -> {
+                                    let roster_err: u8 = check_functions(sel_functions, sel_blocks, sel_inst_ids, phys_functions, phys_blocks, phys_insts, 0u64);
+                                    match roster_err != VAL_OK {
+                                        true -> roster_err,
+                                        _ -> {
+                                            let phase_ok: bool = digest32_eq(@roots.phase.complete_selection, @roots.pub_complete_selection) && digest32_eq(
+                                                @roots.phase.phase_selections,
+                                                @roots.pub_phase_selection
+                                            );
+                                            match !phase_ok {
+                                                true -> VAL_ERR_PHASE_MISMATCH,
+                                                _ -> {
+                                                    let expected_id: [u8; 32] = recompute_program_identity(enc, roots);
+                                                    match digest32_eq(@roots.identity, @expected_id) {
+                                                        true -> VAL_OK,
+                                                        _ -> VAL_ERR_IDENTITY_MISMATCH
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_insts(
+        sel_ids: @[u32],
+        phys_slice: @[|inst|::PostAllocationMachineInstruction],
+        term_id: u32,
+        i: u64
+    ) -> u8
+        requires phys_slice.length > 0u64 && sel_ids.length == phys_slice.length - 1u64 && i <= sel_ids.length
+        terminates?
+    {
+        match i < sel_ids.length {
+            true ->
+                match sel_ids[i] == phys_slice[i].instruction_id {
+                    true -> check_insts(sel_ids, phys_slice, term_id, i + 1u64),
+                    _ -> VAL_ERR_INSTRUCTION_ROSTER_MISMATCH
+                },
+            _ ->
+                match term_id == phys_slice[sel_ids.length].instruction_id {
+                    true -> VAL_OK,
+                    _ -> VAL_ERR_INSTRUCTION_ROSTER_MISMATCH
+                }
+        }
+    }
+
+    machine check_blocks(
+        sb_slice: @[SelectedBlockSummary],
+        sel_inst_ids: @[u32],
+        pb_slice: @[|inst|::PostAllocationMachineBlock],
+        phys_insts: @[|inst|::PostAllocationMachineInstruction],
+        i: u64
+    ) -> u8
+        requires sb_slice.length == pb_slice.length && i <= sb_slice.length
+        terminates?
+    {
+        match i < sb_slice.length {
+            false -> VAL_OK,
+            _ -> {
+                let sb: SelectedBlockSummary = sb_slice[i];
+                let pb: |inst|::PostAllocationMachineBlock = pb_slice[i];
+                let s_valid: bool = sb.ordinary_inst_range.start <= sb.ordinary_inst_range.end && sb.ordinary_inst_range.end <= sel_inst_ids.length;
+                let p_valid: bool = pb.instructions_range.start <= pb.instructions_range.end && pb.instructions_range.end <= phys_insts.length;
+                match sb.block_id != pb.block_id || !s_valid || !p_valid {
+                    true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
+                    _ -> {
+                        let s_slice: @[u32] = @sel_inst_ids[sb.ordinary_inst_range.start..sb.ordinary_inst_range.end];
+                        let p_slice: @[|inst|::PostAllocationMachineInstruction] = @phys_insts[pb.instructions_range.start..pb.instructions_range.end];
+                        match p_slice.length == 0u64 || s_slice.length != p_slice.length - 1u64 {
+                            true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
+                            _ -> {
+                                let ie: u8 = check_insts(s_slice, p_slice, sb.terminator_inst_id, 0u64);
+                                match ie != VAL_OK {
+                                    true -> ie,
+                                    _ -> check_blocks(sb_slice, sel_inst_ids, pb_slice, phys_insts, i + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_functions(
+        sel_functions: @[SelectedFunctionSummary],
+        sel_blocks: @[SelectedBlockSummary],
+        sel_inst_ids: @[u32],
+        phys_functions: @[|inst|::PostAllocationMachineFunction],
+        phys_blocks: @[|inst|::PostAllocationMachineBlock],
+        phys_insts: @[|inst|::PostAllocationMachineInstruction],
+        i: u64
+    ) -> u8
+        requires sel_functions.length == phys_functions.length && i <= sel_functions.length
+        terminates?
+    {
+        match i < sel_functions.length {
+            false -> VAL_OK,
+            _ -> {
+                let sf: SelectedFunctionSummary = sel_functions[i];
+                let pf: |inst|::PostAllocationMachineFunction = phys_functions[i];
+                let meta_ok: bool = sf.machine_id == pf.machine_id && sf.local_storage_slot_count == pf.local_storage_slot_count && sf.outgoing_argument_count == pf.outgoing_argument_count;
+                match !meta_ok {
+                    true -> VAL_ERR_FUNCTION_ROSTER_MISMATCH,
+                    _ -> {
+                        let s_valid: bool = sf.blocks_range.start <= sf.blocks_range.end && sf.blocks_range.end <= sel_blocks.length;
+                        let p_valid: bool = pf.blocks_range.start <= pf.blocks_range.end && pf.blocks_range.end <= phys_blocks.length;
+                        match !s_valid || !p_valid {
+                            true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
+                            _ -> {
+                                let sb_slice: @[SelectedBlockSummary] = @sel_blocks[sf.blocks_range.start..sf.blocks_range.end];
+                                let pb_slice: @[|inst|::PostAllocationMachineBlock] = @phys_blocks[pf.blocks_range.start..pf.blocks_range.end];
+                                match sb_slice.length != pb_slice.length {
+                                    true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
+                                    _ -> {
+                                        let be: u8 = check_blocks(sb_slice, sel_inst_ids, pb_slice, phys_insts, 0u64);
+                                        match be != VAL_OK {
+                                            true -> be,
+                                            _ -> check_functions(sel_functions, sel_blocks, sel_inst_ids, phys_functions, phys_blocks, phys_insts, i + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

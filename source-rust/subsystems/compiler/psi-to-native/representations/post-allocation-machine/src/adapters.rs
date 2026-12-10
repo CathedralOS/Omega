@@ -171,34 +171,43 @@ impl AdapterInstructions {
         });
     }
 }
-#[derive(Default)]
 struct Effects {
     reads: Vec<MachineRegister>,
     writes: Vec<MachineRegister>,
-    used: Vec<calling_conventions::MachineState>,
-    clobbered: Vec<calling_conventions::MachineState>,
+    used: calling_conventions::MachineStateSet,
+    clobbered: calling_conventions::MachineStateSet,
 }
 
 impl Effects {
+    fn with_capacity(operations: usize) -> Self {
+        Self {
+            reads: Vec::with_capacity(operations.saturating_mul(2)),
+            writes: Vec::with_capacity(operations.saturating_mul(2)),
+            used: calling_conventions::MachineStateSet::empty(),
+            clobbered: calling_conventions::MachineStateSet::empty(),
+        }
+    }
     fn read(&mut self, register: MachineRegister) {
         self.reads.push(register);
         if register == MachineRegister::X86Rsp {
-            self.used
-                .push(calling_conventions::MachineState::StackPointer);
+            self.use_state(calling_conventions::MachineState::StackPointer);
         }
     }
     fn write(&mut self, register: MachineRegister) {
         self.writes.push(register);
         if register == MachineRegister::X86Rsp {
-            self.clobbered
-                .push(calling_conventions::MachineState::StackPointer);
+            self.clobber(calling_conventions::MachineState::StackPointer);
         }
     }
     fn use_state(&mut self, state: calling_conventions::MachineState) {
-        self.used.push(state);
+        self.used = self
+            .used
+            .union(calling_conventions::MachineStateSet::new([state]));
     }
     fn clobber(&mut self, state: calling_conventions::MachineState) {
-        self.clobbered.push(state);
+        self.clobbered = self
+            .clobbered
+            .union(calling_conventions::MachineStateSet::new([state]));
     }
     fn stack(&mut self, architecture: Architecture, write: bool) {
         self.use_state(calling_conventions::MachineState::StackPointer);
@@ -216,18 +225,22 @@ impl Effects {
         calling_conventions::StateEffectsEvidence::new(
             calling_conventions::RegisterSet::new(self.reads),
             calling_conventions::RegisterSet::new(self.writes),
-            calling_conventions::MachineStateSet::new(self.used),
-            calling_conventions::MachineStateSet::new(self.clobbered),
+            self.used,
+            self.clobbered,
         )
     }
 }
 
 impl AdapterInstructions {
     pub fn effects(&self) -> calling_conventions::StateEffectsEvidence {
-        self.operations.iter().fold(
-            calling_conventions::StateEffectsEvidence::empty(),
-            |effects, operation| effects.compose(&operation.effects(self.architecture)),
-        )
+        if self.operations.is_empty() {
+            return calling_conventions::StateEffectsEvidence::empty();
+        }
+        let mut effects = Effects::with_capacity(self.operations.len());
+        for operation in &self.operations {
+            operation.record_effects(self.architecture, &mut effects);
+        }
+        effects.finish()
     }
 }
 
@@ -240,10 +253,15 @@ fn needs_address_register(architecture: Architecture, offset: u32, size: u8) -> 
 
 impl AdapterOperation {
     pub fn effects(&self, architecture: Architecture) -> calling_conventions::StateEffectsEvidence {
+        let mut e = Effects::with_capacity(1);
+        self.record_effects(architecture, &mut e);
+        e.finish()
+    }
+
+    fn record_effects(&self, architecture: Architecture, e: &mut Effects) {
         use AdapterOperation as Op;
         use MachineRegister as R;
         use calling_conventions::MachineState as State;
-        let mut e = Effects::default();
         match *self {
             Op::Frame { bytes, .. } if bytes != 0 => {
                 e.stack(architecture, true);
@@ -408,7 +426,7 @@ impl AdapterOperation {
                 e.clobber(State::Flags);
                 e.clobber(State::InstructionPointer);
             }
-            Op::X86Fixed(template) => template.effects(&mut e),
+            Op::X86Fixed(template) => template.effects(e),
             Op::X86Scalar32(operation) => {
                 use Scalar32Operation as S;
                 match operation {
@@ -444,7 +462,6 @@ impl AdapterOperation {
                 }
             }
         }
-        e.finish()
     }
 }
 
@@ -529,5 +546,38 @@ impl X86AdapterTemplate {
                 e.clobber(State::Flags);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_pass_adapter_effects_match_folded_per_operation_compose() {
+        let mut x86 = AdapterInstructions::new(Architecture::X86_64);
+        x86.frame(32, 0, 0, true);
+        x86.push(AdapterOperation::X86PushPop {
+            register: 3,
+            pop: false,
+        });
+        x86.push(AdapterOperation::X86Scalar32(Scalar32Operation::Or {
+            destination: MachineRegister::X86Rax,
+            source: MachineRegister::X86Rcx,
+        }));
+        x86.push(AdapterOperation::X86Fixed(
+            X86AdapterTemplate::ReadTaskSelector,
+        ));
+        x86.push(AdapterOperation::Return);
+
+        let expected = x86.operations.iter().fold(
+            calling_conventions::StateEffectsEvidence::empty(),
+            |acc, op| acc.compose(&op.effects(x86.architecture)),
+        );
+        assert_eq!(x86.effects(), expected);
+        assert_eq!(
+            AdapterInstructions::new(Architecture::Aarch64).effects(),
+            calling_conventions::StateEffectsEvidence::empty()
+        );
     }
 }

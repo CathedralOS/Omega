@@ -46,8 +46,10 @@ pub fn validate_current_program(
         phase: original_phase,
     } = replay;
     let physical = environment.physical();
-    if program.contracts != selected.plan.contracts
-        || *machine.selected != *selected.plan
+    if (!std::sync::Arc::ptr_eq(&program.contracts, &selected.plan.contracts)
+        && program.contracts != selected.plan.contracts)
+        || (!std::ptr::eq(machine.selected.as_ref(), selected.plan)
+            && *machine.selected != *selected.plan)
         || program.psi != selected.plan.psi
         || program.work_schedule != selected.work_schedule
         || program.entry != selected.plan.entry
@@ -55,7 +57,7 @@ pub fn validate_current_program(
     {
         return Err(Error::SourceMismatch);
     }
-    if program.machine.as_ref() != machine {
+    if !std::ptr::eq(program.machine.as_ref(), machine) && program.machine.as_ref() != machine {
         return Err(Error::MachineMismatch);
     }
     if &program.environment != environment
@@ -77,7 +79,9 @@ pub fn validate_current_program(
     {
         return Err(Error::PreservationMismatch);
     }
-    if program.publication.as_ref() != original_publication {
+    if !std::ptr::eq(program.publication.as_ref(), original_publication)
+        && program.publication.as_ref() != original_publication
+    {
         return Err(Error::PublicationMismatch);
     }
     if program.phase != original_phase {
@@ -86,12 +90,20 @@ pub fn validate_current_program(
     if program.functions.len() != selected.plan.functions.len() {
         return Err(Error::FunctionRosterMismatch);
     }
-    for (current, original) in program.functions.iter().zip(selected.plan.functions.iter()) {
-        if current.contracts != original.contracts
-            || current.entry_block != original.entry_block
-            || current.blocks != original.blocks
-        {
-            return Err(Error::SourceMismatch);
+    if !program
+        .functions
+        .iter()
+        .next()
+        .zip(selected.plan.functions.iter().next())
+        .is_some_and(|(current, original)| std::ptr::eq(current, original))
+    {
+        for (current, original) in program.functions.iter().zip(selected.plan.functions.iter()) {
+            if current.contracts != original.contracts
+                || current.entry_block != original.entry_block
+                || current.blocks != original.blocks
+            {
+                return Err(Error::SourceMismatch);
+            }
         }
     }
     validate_current_program_integrity(program)
@@ -114,7 +126,10 @@ pub fn validate_current_program_integrity(
     let requirements = &program.preservation;
     if !requirements.selected.names(&machine.selected)
         || requirements.homes != machine.homes
-        || requirements.post_allocation_manifest != machine.post_allocation_manifest
+        || (!std::sync::Arc::ptr_eq(
+            &requirements.post_allocation_manifest,
+            &machine.post_allocation_manifest,
+        ) && requirements.post_allocation_manifest != machine.post_allocation_manifest)
         || requirements.register_environment != machine.register_environment
         || requirements.physical_register_model != machine.physical_register_model
         || requirements.target != machine.target
@@ -123,7 +138,8 @@ pub fn validate_current_program_integrity(
         return Err(Error::PreservationMismatch);
     }
     let publication = program.publication.record();
-    if *publication != machine.post_allocation_manifest
+    if (!std::sync::Arc::ptr_eq(publication, &machine.post_allocation_manifest)
+        && *publication != machine.post_allocation_manifest)
         || !publication.selected.names(&machine.selected)
         || publication.homes != machine.homes
         || publication.target != machine.target

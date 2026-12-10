@@ -1,0 +1,361 @@
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use operands.omg as op;
+use instructions.omg as inst;
+use adapters.omg as ad;
+use program.omg as prog;
+
+public data PamTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    roots: |prog|::ProgramRoots;
+    sel_funcs: [|prog|::SelectedFunctionSummary; 4];
+    sel_blocks: [|prog|::SelectedBlockSummary; 4];
+    sel_inst_ids: [u32; 8];
+    phys_funcs: [|inst|::PostAllocationMachineFunction; 4];
+    phys_blocks: [|inst|::PostAllocationMachineBlock; 4];
+    phys_insts: [|inst|::PostAllocationMachineInstruction; 8];
+    footprints: [|op|::PhysicalOperandFootprint; 8];
+    adapter_ops: [|ad|::AdapterOperation; 8];
+}
+
+public data PamTestFn = machine(bufs: @mutable PamTestBufs) crashes? Trap terminates?;
+
+public trait PostAllocationMachineTests {
+    machine run(
+        bufs: @mutable PamTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine with_pam_bufs<const Test: PamTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PamTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+    terminates?
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8
+    terminates?
+{
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        i: u64
+    )
+        requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true -> {
+                dst[i] = seed + (i as u8);
+                fill(dst, seed, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine init_valid_program(
+    bufs: @mutable PamTestBufs
+)
+    terminates?
+{
+    let linux_x64: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let contracts_id: [u8; 32] = make_digest(0x10u8);
+    let psi_fp: [u8; 32] = make_digest(0x20u8);
+    let env_id: [u8; 32] = make_digest(0x30u8);
+    let phys_id: [u8; 32] = make_digest(0x40u8);
+    let homes_id: [u8; 32] = make_digest(0x50u8);
+    let manifest_id: [u8; 32] = make_digest(0x60u8);
+    let sel_id: [u8; 32] = make_digest(0x70u8);
+    let complete_sel: [u8; 32] = make_digest(0x80u8);
+    let phase_sel: [u8; 32] = make_digest(0x90u8);
+
+    bufs.sel_inst_ids[0u64] = 10u32;
+    bufs.sel_inst_ids[1u64] = 11u32;
+    bufs.sel_blocks[0u64] = |prog|::SelectedBlockSummary {
+        block_id: 1u32,
+        ordinary_inst_range: |rv|::SliceRange { start: 0u64, end: 2u64 },
+        terminator_inst_id: 12u32
+    };
+    bufs.sel_funcs[0u64] = |prog|::SelectedFunctionSummary {
+        machine_id: 1u64,
+        entry_block_id: 1u32,
+        local_storage_slot_count: 2u32,
+        outgoing_argument_count: 1u32,
+        contracts_digest: contracts_id,
+        blocks_range: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+
+    bufs.phys_insts[0u64] = |inst|::PostAllocationMachineInstruction { instruction_id: 10u32, .. };
+    bufs.phys_insts[1u64] = |inst|::PostAllocationMachineInstruction { instruction_id: 11u32, .. };
+    bufs.phys_insts[2u64] = |inst|::PostAllocationMachineInstruction { instruction_id: 12u32, .. };
+    bufs.phys_blocks[0u64] = |inst|::PostAllocationMachineBlock {
+        block_id: 1u32,
+        instructions_range: |rv|::SliceRange { start: 0u64, end: 3u64 }
+    };
+    bufs.phys_funcs[0u64] = |inst|::PostAllocationMachineFunction {
+        machine_id: 1u64,
+        local_storage_slot_count: 2u32,
+        outgoing_argument_count: 1u32,
+        blocks_range: |rv|::SliceRange { start: 0u64, end: 1u64 }
+    };
+
+    bufs.roots = |prog|::ProgramRoots {
+        contracts_identity: contracts_id,
+        psi_fingerprint: psi_fp,
+        psi_vocabulary_marker: 1u32,
+        work_schedule_marker: 1u64,
+        entry_machine_id: 1u64,
+        target: linux_x64,
+        env_target: linux_x64,
+        env_identity: env_id,
+        physical_model_identity: phys_id,
+        machine_target: linux_x64,
+        machine_env_identity: env_id,
+        machine_physical_model_identity: phys_id,
+        machine_homes_identity: homes_id,
+        machine_manifest_identity: manifest_id,
+        machine_selected_identity: sel_id,
+        pres_target: linux_x64,
+        pres_env_identity: env_id,
+        pres_physical_model_identity: phys_id,
+        pres_homes_identity: homes_id,
+        pres_manifest_identity: manifest_id,
+        pres_selected_identity: sel_id,
+        pres_budget: 64u64,
+        pub_target: linux_x64,
+        pub_env_identity: env_id,
+        pub_homes_identity: homes_id,
+        pub_manifest_identity: manifest_id,
+        pub_selected_identity: sel_id,
+        pub_budget: 64u64,
+        pub_complete_selection: complete_sel,
+        pub_phase_selection: phase_sel,
+        phase: |inst|::PostAllocationMachinePhaseReceipt {
+            complete_selection: complete_sel,
+            phase_selections: phase_sel
+        },
+        function_count: 1u64,
+        ..
+    };
+    bufs.roots.identity = |prog|::recompute_program_identity(@mutable bufs.enc, @bufs.roots);
+}
+
+machine test_adapter_effects_x86_and_aarch64(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify AArch64 constant MOVZ/MOVN vs MOVK chunk rule.
+    require_true(!|ad|::aarch64_constant_needs_movk(0u64));
+    require_true(!|ad|::aarch64_constant_needs_movk(0x1234u64));
+    require_true(!|ad|::aarch64_constant_needs_movk(0xFFFFFFFFFFFF0000u64));
+    require_true(|ad|::aarch64_constant_needs_movk(0x00010002u64));
+
+    // Verify AArch64 needs_address_register alignment & 12-bit scaled limit.
+    require_true(!|ad|::needs_address_register(|tp|::ARCH_AARCH64, 32760u32, 8u8));
+    require_true(|ad|::needs_address_register(|tp|::ARCH_AARCH64, 32768u32, 8u8));
+    require_true(|ad|::needs_address_register(|tp|::ARCH_AARCH64, 4u32, 8u8));
+    require_true(!|ad|::needs_address_register(|tp|::ARCH_X86_64, 4u32, 8u8));
+
+    // x86-64 multi-op sequence: Frame(32) + PushPop(rbx, push) + Scalar32(Or rax, rcx) + Fixed(ReadTaskSelector).
+    bufs.adapter_ops[0u64] = |ad|::AdapterOperation { kind: |ad|::ADAPTER_FRAME, offset: 32u32, .. };
+    bufs.adapter_ops[1u64] = |ad|::AdapterOperation {
+        kind: |ad|::ADAPTER_X86_PUSH_POP,
+        reg_a: |ad|::REG_X86_RBX,
+        flag: false,
+        ..
+    };
+    bufs.adapter_ops[2u64] = |ad|::AdapterOperation {
+        kind: |ad|::ADAPTER_X86_SCALAR32,
+        sub_kind: |ad|::SCALAR32_OR,
+        reg_a: |ad|::REG_X86_RAX,
+        reg_b: |ad|::REG_X86_RCX,
+        ..
+    };
+    bufs.adapter_ops[3u64] = |ad|::AdapterOperation {
+        kind: |ad|::ADAPTER_X86_FIXED,
+        sub_kind: |ad|::TMPL_READ_TASK_SELECTOR,
+        ..
+    };
+
+    let combined: |ad|::AdapterEffects = |ad|::adapter_instructions_effects(|tp|::ARCH_X86_64, @bufs.adapter_ops[0u64..4u64]);
+    let u01: |ad|::AdapterEffects = |ad|::effects_union(
+        |ad|::adapter_operation_effects(bufs.adapter_ops[0u64], |tp|::ARCH_X86_64),
+        |ad|::adapter_operation_effects(bufs.adapter_ops[1u64], |tp|::ARCH_X86_64)
+    );
+    let u23: |ad|::AdapterEffects = |ad|::effects_union(
+        |ad|::adapter_operation_effects(bufs.adapter_ops[2u64], |tp|::ARCH_X86_64),
+        |ad|::adapter_operation_effects(bufs.adapter_ops[3u64], |tp|::ARCH_X86_64)
+    );
+    let folded: |ad|::AdapterEffects = |ad|::effects_union(u01, u23);
+
+    require_true(combined.reads_mask == folded.reads_mask && combined.writes_mask == folded.writes_mask && combined.used_state_mask == folded.used_state_mask
+        && combined.clobbered_state_mask == folded.clobbered_state_mask);
+    // Must read rsp, rbx, rax, rcx; write rsp, rax; use SP + ControlState; clobber SP + Flags.
+    require_true((combined.reads_mask & |ad|::reg_bit(|ad|::REG_X86_RBX)) != 0u64);
+    require_true((combined.writes_mask & |ad|::reg_bit(|ad|::REG_X86_RSP)) != 0u64);
+    require_true((combined.used_state_mask & |ad|::STATE_BIT_CONTROL_STATE) != 0u8);
+    require_true((combined.clobbered_state_mask & |ad|::STATE_BIT_FLAGS) != 0u8);
+
+    // AArch64 unaligned FrameMemory uses scratch register for address computation.
+    let fm_unaligned: |ad|::AdapterOperation = |ad|::AdapterOperation {
+        kind: |ad|::ADAPTER_FRAME_MEMORY,
+        reg_a: |ad|::REG_AARCH64_BASE + 1u8,
+        scratch: |ad|::REG_AARCH64_BASE + 9u8,
+        offset: 4u32,
+        size: 8u8,
+        flag: true,
+        ..
+    };
+    let eff_fm: |ad|::AdapterEffects = |ad|::adapter_operation_effects(fm_unaligned, |tp|::ARCH_AARCH64);
+    require_true((eff_fm.writes_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 9u8)) != 0u64);
+    require_true((eff_fm.reads_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 9u8)) != 0u64);
+    require_true((eff_fm.writes_mask & |ad|::reg_bit(|ad|::REG_AARCH64_BASE + 1u8)) != 0u64);
+}
+
+machine test_program_identity_and_integrity_validation(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    init_valid_program(bufs);
+    let ok: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(ok == |prog|::VAL_OK);
+
+    // Tamper instruction ID -> InstructionRosterMismatch.
+    bufs.phys_insts[2u64].instruction_id = 999u32;
+    let err_inst: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(err_inst == |prog|::VAL_ERR_INSTRUCTION_ROSTER_MISMATCH);
+    bufs.phys_insts[2u64].instruction_id = 12u32;
+
+    // Tamper identity byte -> IdentityMismatch.
+    bufs.roots.identity[0u64] = bufs.roots.identity[0u64] ^ 1u8;
+    let err_id: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(err_id == |prog|::VAL_ERR_IDENTITY_MISMATCH);
+    bufs.roots.identity[0u64] = bufs.roots.identity[0u64] ^ 1u8;
+
+    // Tamper preservation budget -> PreservationMismatch.
+    bufs.roots.pres_budget = 99u64;
+    let err_pres: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(err_pres == |prog|::VAL_ERR_PRESERVATION_MISMATCH);
+    bufs.roots.pres_budget = 64u64;
+
+    // Tamper phase receipt -> PhaseMismatch.
+    bufs.roots.phase.phase_selections[0u64] = bufs.roots.phase.phase_selections[0u64] ^ 1u8;
+    let err_phase: u8 = |prog|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(err_phase == |prog|::VAL_ERR_PHASE_MISMATCH);
+}
+
+machine test_operand_footprint_lookup_and_instruction_counts(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.footprints[0u64] = |op|::PhysicalOperandFootprint { operand: 0u16, virtual_register: 10u32, view_id: 3u16, .. };
+    bufs.footprints[1u64] = |op|::PhysicalOperandFootprint { operand: 2u16, virtual_register: 20u32, view_id: 5u16, .. };
+    let ins: |inst|::PostAllocationMachineInstruction = |inst|::PostAllocationMachineInstruction {
+        instruction_id: 7u32,
+        operands_range: |rv|::SliceRange { start: 0u64, end: 2u64 },
+        ..
+    };
+
+    let hit: |inst|::OptFootprintIndex = |inst|::find_operand_footprint(@ins, @bufs.footprints[..], 2u16);
+    let miss: |inst|::OptFootprintIndex = |inst|::find_operand_footprint(@ins, @bufs.footprints[..], 1u16);
+    require_true(hit.found && hit.index == 1u64 && !miss.found);
+
+    bufs.phys_blocks[0u64] = |inst|::PostAllocationMachineBlock {
+        block_id: 1u32,
+        instructions_range: |rv|::SliceRange { start: 0u64, end: 3u64 }
+    };
+    bufs.phys_blocks[1u64] = |inst|::PostAllocationMachineBlock {
+        block_id: 2u32,
+        instructions_range: |rv|::SliceRange { start: 3u64, end: 7u64 }
+    };
+    let total: u64 = |inst|::count_function_instructions(@bufs.phys_blocks[..], |rv|::SliceRange { start: 0u64, end: 2u64 });
+    require_true(total == 7u64);
+}
