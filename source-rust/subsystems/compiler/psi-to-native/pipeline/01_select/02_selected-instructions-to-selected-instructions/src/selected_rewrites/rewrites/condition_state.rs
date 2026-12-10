@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
 use register_model::{RegisterOperandAccess, RegisterUnitId};
@@ -234,6 +234,20 @@ pub(crate) fn backward_cone(predecessors: &[Vec<usize>], target: usize) -> Vec<b
     cone
 }
 
+fn insert_sorted_event(events: &mut Vec<ReachingEvent>, event: ReachingEvent) -> bool {
+    match events.binary_search(&event) {
+        Ok(_) => false,
+        Err(position) => {
+            events.insert(position, event);
+            true
+        }
+    }
+}
+
+fn instruction_writes_unit(instruction: &SelectedInstruction, unit: RegisterUnitId) -> bool {
+    instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit)
+}
+
 pub(crate) fn reaching_event(
     function: &SelectedFunction,
     entry: usize,
@@ -243,6 +257,12 @@ pub(crate) fn reaching_event(
     read_position: usize,
     unit: RegisterUnitId,
 ) -> Result<EventSite, ConditionStateError> {
+    if let Some(position) = function.blocks[block_index].instructions[..read_position]
+        .iter()
+        .rposition(|instruction| instruction_writes_unit(instruction, unit))
+    {
+        return Ok((block_index, position));
+    }
     let sites = reaching_events(
         function,
         entry,
@@ -252,10 +272,8 @@ pub(crate) fn reaching_event(
         read_position,
         unit,
     )?;
-    if sites.len() == 1
-        && let Some(&site) = sites.iter().next()
-    {
-        return Ok(site);
+    if sites.len() == 1 {
+        return Ok(sites[0]);
     }
     Err(ConditionStateError::Use)
 }
@@ -268,59 +286,78 @@ pub(crate) fn reaching_events(
     block_index: usize,
     read_position: usize,
     unit: RegisterUnitId,
-) -> Result<BTreeSet<EventSite>, ConditionStateError> {
+) -> Result<Vec<EventSite>, ConditionStateError> {
     let block = &function.blocks[block_index];
     if let Some(position) = block.instructions[..read_position]
         .iter()
-        .rposition(|instruction| {
-            instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit)
-        })
+        .rposition(|instruction| instruction_writes_unit(instruction, unit))
     {
-        return Ok(BTreeSet::from([(block_index, position)]));
+        return Ok(vec![(block_index, position)]);
     }
     let last_event: Vec<Option<EventSite>> = function
         .blocks
         .iter()
         .enumerate()
         .map(|(index, block)| {
-            block_instructions(block)
-                .enumerate()
-                .filter(|(_, instruction)| {
-                    instruction.implicit_defs.contains(&unit)
-                        || instruction.clobbers.contains(&unit)
-                })
-                .map(|(position, _)| (index, position))
-                .last()
+            if !cone[index] {
+                return None;
+            }
+            if instruction_writes_unit(terminator_instruction(&block.terminator), unit) {
+                return Some((index, block.instructions.len()));
+            }
+            block
+                .instructions
+                .iter()
+                .rposition(|instruction| instruction_writes_unit(instruction, unit))
+                .map(|position| (index, position))
         })
         .collect();
-    let mut entry_events = vec![BTreeSet::new(); function.blocks.len()];
-    entry_events[entry].insert(ReachingEvent::Unknown);
+    let mut entry_events: Vec<Vec<ReachingEvent>> = vec![Vec::new(); function.blocks.len()];
+    entry_events[entry].push(ReachingEvent::Unknown);
     let mut pending: VecDeque<usize> = (0..function.blocks.len()).filter(|&b| cone[b]).collect();
     while let Some(current) = pending.pop_front() {
-        let contribution = match last_event[current] {
-            Some(site) => BTreeSet::from([ReachingEvent::At(site)]),
-            None => entry_events[current].clone(),
-        };
-        if contribution.is_empty() {
+        if let Some(site) = last_event[current] {
+            let event = ReachingEvent::At(site);
+            for &successor in &successors[current] {
+                if !cone[successor] {
+                    continue;
+                }
+                if insert_sorted_event(&mut entry_events[successor], event) {
+                    pending.push_back(successor);
+                }
+            }
+            continue;
+        }
+        if entry_events[current].is_empty() {
             continue;
         }
         for &successor in &successors[current] {
-            if !cone[successor] {
+            if !cone[successor] || successor == current {
                 continue;
             }
-            let before = entry_events[successor].len();
-            entry_events[successor].extend(contribution.iter().copied());
-            if entry_events[successor].len() != before {
+            let (src, dst) = if current < successor {
+                let (left, right) = entry_events.split_at_mut(successor);
+                (&left[current], &mut right[0])
+            } else {
+                let (left, right) = entry_events.split_at_mut(current);
+                (&right[0], &mut left[successor])
+            };
+            let mut changed = false;
+            for &event in src {
+                if insert_sorted_event(dst, event) {
+                    changed = true;
+                }
+            }
+            if changed {
                 pending.push_back(successor);
             }
         }
     }
-    if entry_events[block_index].is_empty()
-        || entry_events[block_index].contains(&ReachingEvent::Unknown)
-    {
+    let arriving = &entry_events[block_index];
+    if arriving.is_empty() || arriving.binary_search(&ReachingEvent::Unknown).is_ok() {
         return Err(ConditionStateError::Use);
     }
-    Ok(entry_events[block_index]
+    Ok(arriving
         .iter()
         .map(|event| match event {
             ReachingEvent::At(site) => *site,

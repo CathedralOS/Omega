@@ -1,0 +1,86 @@
+// 1:1 port of rewrites/{place_storage.rs, window_hazards.rs}.
+
+public const REACH_PRIVATE: u8 = 0u8;
+public const REACH_STORE: u8 = 1u8;
+public const REACH_UNACCOUNTED: u8 = 2u8;
+
+public const MEM_EFFECT_NONE: u8 = 0u8;
+public const MEM_EFFECT_READ: u8 = 1u8;
+public const MEM_EFFECT_WRITE: u8 = 2u8;
+public const MEM_EFFECT_CALL_OR_BARRIER: u8 = 3u8;
+
+public machine extent_intersects(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    access_offset: u32,
+    access_count: u32
+) -> bool {
+    let off: u64 = byte_offset as u64;
+    let cnt: u64 = byte_count as u64;
+    let a_off: u64 = access_offset as u64;
+    let a_cnt: u64 = access_count as u64;
+    transition dynamic_reach {
+        true -> {
+            off < a_off + a_cnt
+        },
+        _ -> {
+            a_off < off + cnt && off < a_off + a_cnt
+        }
+    }
+}
+
+public machine extent_reached_by(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    access_offset: u32,
+    has_resolved_position: bool,
+    resolved_position: u64
+) -> bool {
+    let start: u64 = byte_offset as u64;
+    let end: u64 = start + (byte_count as u64);
+    transition has_resolved_position {
+        true -> {
+            transition dynamic_reach {
+                true -> {
+                    resolved_position >= start
+                },
+                _ -> {
+                    resolved_position >= start && resolved_position < end
+                }
+            }
+        },
+        _ -> {
+            transition dynamic_reach {
+                true -> true,
+                _ -> {
+                    (access_offset as u64) < end
+                }
+            }
+        }
+    }
+}
+
+public machine unrostered_reach(
+    is_private_spill_or_boundary_store: bool,
+    is_call_or_barrier: bool,
+    is_control_flow_terminator: bool,
+    memory_effect: u8
+) -> u8 {
+    transition is_private_spill_or_boundary_store {
+        true -> REACH_PRIVATE,
+        _ -> {
+            transition is_call_or_barrier || is_control_flow_terminator {
+                true -> REACH_UNACCOUNTED,
+                _ -> {
+                    transition memory_effect {
+                        3u8 -> REACH_UNACCOUNTED,
+                        2u8 -> REACH_STORE,
+                        _ -> REACH_PRIVATE
+                    }
+                }
+            }
+        }
+    }
+}

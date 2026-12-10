@@ -1,0 +1,352 @@
+// 1:1 port of rewrites/condition_state.rs.
+
+use address_fold.omg as af;
+
+public const CS_OK: u8 = 0u8;
+public const CS_ERR_USE: u8 = 1u8;
+public const CS_ERR_PRODUCER: u8 = 2u8;
+public const CS_ERR_LITERAL: u8 = 3u8;
+
+public const CK_OTHER: u8 = 0u8;
+public const CK_MATERIALIZE_I64: u8 = 1u8;
+public const CK_COMPARE_I64: u8 = 2u8;
+public const CK_COMPARE_I64_IMM: u8 = 3u8;
+public const CK_COMPARE_I64_ZERO: u8 = 4u8;
+
+public data CsInstruction [copy] {
+    kind: u8;
+    block_index: u32;
+    position: u32;
+    operands_start: u32;
+    operands_len: u32;
+    literal_valid: bool;
+    literal_bits: u64;
+    clean_units: bool;
+    def_or_clobber_mask: u64;
+}
+
+public data MaterializedResult [copy] {
+    status: u8;
+    bits: u64;
+}
+
+public data ConstantOperandsResult [copy] {
+    status: u8;
+    left: u64;
+    right: u64;
+}
+
+public data ReachingEventResult [copy] {
+    status: u8;
+    block_index: u32;
+    position: u32;
+}
+
+machine inst_defines_reg(
+    operands: @[|af|::AfOperand],
+    op_idx: u64,
+    op_end: u64,
+    vreg: u32
+) -> bool
+    requires op_idx <= op_end
+    requires op_end <= operands.length
+    terminates?
+{
+    transition op_idx >= op_end {
+        true -> false,
+        _ -> {
+            let op: |af|::AfOperand = operands[op_idx];
+            transition op.access != |af|::ACCESS_USE && op.vreg == vreg {
+                true -> true,
+                _ -> inst_defines_reg(operands, op_idx + 1u64, op_end, vreg)
+            }
+        }
+    }
+}
+
+data ProducerScan [copy] {
+    count: u8;
+    inst_idx: u64;
+}
+
+machine find_unique_mat_producer(
+    insts: @[CsInstruction],
+    operands: @[|af|::AfOperand],
+    vreg: u32,
+    idx: u64,
+    count: u8,
+    found_idx: u64
+) -> ProducerScan
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> ProducerScan { count: count, inst_idx: found_idx },
+        _ -> {
+            let inst: CsInstruction = insts[idx];
+            let start: u64 = inst.operands_start as u64;
+            let len: u64 = inst.operands_len as u64;
+            transition start > operands.length || len > operands.length - start {
+                true -> ProducerScan { count: 2u8, inst_idx: 0u64 },
+                _ -> {
+                    transition inst_defines_reg(operands, start, start + len, vreg) {
+                        true -> {
+                            transition count >= 1u8 {
+                                true -> ProducerScan { count: 2u8, inst_idx: 0u64 },
+                                _ -> find_unique_mat_producer(insts, operands, vreg, idx + 1u64, 1u8, idx)
+                            }
+                        },
+                        _ -> find_unique_mat_producer(insts, operands, vreg, idx + 1u64, count, found_idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine materialized_bits(
+    insts: @[CsInstruction],
+    operands: @[|af|::AfOperand],
+    vreg: u32
+) -> MaterializedResult
+    terminates?
+{
+    let scan: ProducerScan = find_unique_mat_producer(insts, operands, vreg, 0u64, 0u8, 0u64);
+    transition scan.count != 1u8 || scan.inst_idx >= insts.length {
+        true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
+        _ -> {
+            let prod: CsInstruction = insts[scan.inst_idx];
+            let start: u64 = prod.operands_start as u64;
+            let shape_ok: bool = prod.kind == CK_MATERIALIZE_I64 && prod.operands_len == 1u32 && prod.clean_units && start < operands.length;
+            transition !shape_ok {
+                true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
+                _ -> {
+                    let op: |af|::AfOperand = operands[start];
+                    let op_ok: bool = op.operand == 0u16 && op.access == |af|::ACCESS_DEF && op.vreg == vreg && op.plain;
+                    transition !op_ok {
+                        true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
+                        _ -> {
+                            transition !prod.literal_valid {
+                                true -> MaterializedResult { status: CS_ERR_LITERAL, bits: 0u64 },
+                                _ -> MaterializedResult { status: CS_OK, bits: prod.literal_bits }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine constant_operands(
+    insts: @[CsInstruction],
+    operands: @[|af|::AfOperand],
+    compare_idx: u64
+) -> ConstantOperandsResult
+    terminates?
+{
+    transition compare_idx >= insts.length {
+        true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
+        _ -> {
+            let cmp: CsInstruction = insts[compare_idx];
+            let start: u64 = cmp.operands_start as u64;
+            transition cmp.kind == CK_COMPARE_I64 {
+                true -> {
+                    transition cmp.operands_len != 2u32 || operands.length < 2u64 || start > operands.length - 2u64 {
+                        true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
+                        _ -> {
+                            let op0: |af|::AfOperand = operands[start];
+                            let op1: |af|::AfOperand = operands[start + 1u64];
+                            let ok_ops: bool = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain && op1.operand == 1u16 && op1.access == |af|::ACCESS_USE
+                                && op1.plain;
+                            transition !ok_ops {
+                                true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
+                                _ -> {
+                                    transition op0.vreg == op1.vreg {
+                                        true -> ConstantOperandsResult { status: CS_OK, left: 0u64, right: 0u64 },
+                                        _ -> {
+                                            let lhs: MaterializedResult = materialized_bits(insts, operands, op0.vreg);
+                                            transition lhs.status != CS_OK {
+                                                true -> ConstantOperandsResult { status: lhs.status, left: 0u64, right: 0u64 },
+                                                _ -> {
+                                                    let rhs: MaterializedResult = materialized_bits(insts, operands, op1.vreg);
+                                                    transition rhs.status != CS_OK {
+                                                        true -> ConstantOperandsResult { status: rhs.status, left: 0u64, right: 0u64 },
+                                                        _ -> ConstantOperandsResult { status: CS_OK, left: lhs.bits, right: rhs.bits }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition cmp.kind == CK_COMPARE_I64_IMM || cmp.kind == CK_COMPARE_I64_ZERO {
+                        true -> {
+                            transition cmp.operands_len != 1u32 || start >= operands.length {
+                                true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
+                                _ -> {
+                                    let op0: |af|::AfOperand = operands[start];
+                                    let ok_op: bool = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain;
+                                    transition !ok_op {
+                                        true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
+                                        _ -> {
+                                            transition cmp.kind == CK_COMPARE_I64_IMM && !cmp.literal_valid {
+                                                true -> ConstantOperandsResult { status: CS_ERR_LITERAL, left: 0u64, right: 0u64 },
+                                                _ -> {
+                                                    let lhs: MaterializedResult = materialized_bits(insts, operands, op0.vreg);
+                                                    transition lhs.status != CS_OK {
+                                                        true -> ConstantOperandsResult { status: lhs.status, left: 0u64, right: 0u64 },
+                                                        _ -> {
+                                                            transition cmp.kind == CK_COMPARE_I64_IMM {
+                                                                true -> ConstantOperandsResult { status: CS_OK, left: lhs.bits, right: cmp.literal_bits },
+                                                                _ -> ConstantOperandsResult { status: CS_OK, left: lhs.bits, right: 0u64 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Same-block fast path for reaching_event (mirrors optimized condition_state.rs::reaching_event).
+machine same_block_last_event_loop(
+    insts: @[CsInstruction],
+    block_index: u32,
+    read_pos: u32,
+    unit_mask: u64,
+    idx: u64,
+    found: bool,
+    best_pos: u32
+) -> ReachingEventResult
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> {
+            transition found {
+                true -> ReachingEventResult { status: CS_OK, block_index: block_index, position: best_pos },
+                _ -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 }
+            }
+        },
+        _ -> {
+            let inst: CsInstruction = insts[idx];
+            let hit: bool = inst.block_index == block_index && inst.position < read_pos && (inst.def_or_clobber_mask & unit_mask) != 0u64 && (!found
+                || inst.position >= best_pos);
+            transition hit {
+                true -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, idx + 1u64, true, inst.position),
+                _ -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, idx + 1u64, found, best_pos)
+            }
+        }
+    }
+}
+
+public machine same_block_reaching_event(
+    insts: @[CsInstruction],
+    block_index: u32,
+    read_position: u32,
+    unit_mask: u64
+) -> ReachingEventResult
+    terminates?
+{
+    same_block_last_event_loop(insts, block_index, read_position, unit_mask, 0u64, false, 0u32)
+}
+
+// Backward cone over CSR predecessor graph (pred_starts/pred_lens/preds).
+machine push_preds_loop(
+    preds: @[u32],
+    p_idx: u64,
+    p_end: u64,
+    cone: @mutable [bool],
+    frontier: @mutable [u32],
+    f_len: u64
+) -> u64
+    requires p_idx <= p_end
+    requires p_end <= preds.length
+    terminates?
+{
+    transition p_idx >= p_end {
+        true -> f_len,
+        _ -> {
+            let pred: u64 = preds[p_idx] as u64;
+            transition pred >= cone.length || cone[pred] || f_len >= frontier.length {
+                true -> push_preds_loop(preds, p_idx + 1u64, p_end, cone, frontier, f_len),
+                _ -> {
+                    cone[pred] = true;
+                    frontier[f_len] = pred as u32;
+                    push_preds_loop(preds, p_idx + 1u64, p_end, cone, frontier, f_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine cone_bfs_loop(
+    pred_starts: @[u32],
+    pred_lens: @[u32],
+    preds: @[u32],
+    cone: @mutable [bool],
+    frontier: @mutable [u32],
+    f_len: u64
+) -> u8
+    requires f_len <= frontier.length
+    terminates?
+{
+    transition f_len == 0u64 {
+        true -> CS_OK,
+        _ -> {
+            let next_len: u64 = f_len - 1u64;
+            let cur: u64 = frontier[next_len] as u64;
+            transition cur >= pred_starts.length || cur >= pred_lens.length {
+                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len),
+                _ -> {
+                    let s: u64 = pred_starts[cur] as u64;
+                    let l: u64 = pred_lens[cur] as u64;
+                    let p_end: u64 = s + l;
+                    transition s > preds.length || p_end > preds.length {
+                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len),
+                        _ -> {
+                            let pushed: u64 = push_preds_loop(preds, s, p_end, cone, frontier, next_len);
+                            transition pushed > frontier.length {
+                                true -> CS_ERR_USE,
+                                _ -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_backward_cone(
+    pred_starts: @[u32],
+    pred_lens: @[u32],
+    preds: @[u32],
+    target_block: u32,
+    cone: @mutable [bool],
+    frontier: @mutable [u32]
+) -> u8
+    terminates?
+{
+    let t: u64 = target_block as u64;
+    transition t >= cone.length || frontier.length == 0u64 {
+        true -> CS_ERR_USE,
+        _ -> {
+            cone[t] = true;
+            frontier[0u64] = target_block;
+            cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64)
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use address_fold_and_state_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_address_fold_and_state" };
+    _ = builder.tests.group::<|test|::AddressFoldAndStateTests::run, |test|::with_bufs>();
+}

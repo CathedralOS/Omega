@@ -49,18 +49,17 @@ pub(crate) fn local_slot_is_place_storage(
         | LocalStorageSlotId::WideScratch { .. } => false,
     }
 }
-pub(crate) fn extent_intersects(
+pub(crate) const fn extent_intersects(
     byte_offset: u32,
     byte_count: u32,
     dynamic_reach: bool,
     access: &SelectedMemoryAccess,
 ) -> bool {
     if dynamic_reach {
-        return u64::from(byte_offset)
-            < u64::from(access.byte_offset) + u64::from(access.byte_count);
+        return (byte_offset as u64) < (access.byte_offset as u64) + (access.byte_count as u64);
     }
-    u64::from(access.byte_offset) < u64::from(byte_offset) + u64::from(byte_count)
-        && u64::from(byte_offset) < u64::from(access.byte_offset) + u64::from(access.byte_count)
+    (access.byte_offset as u64) < (byte_offset as u64) + (byte_count as u64)
+        && (byte_offset as u64) < (access.byte_offset as u64) + (access.byte_count as u64)
 }
 
 fn resolved_sequence_position<'a>(
