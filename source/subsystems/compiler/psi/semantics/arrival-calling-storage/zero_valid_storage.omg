@@ -1,0 +1,19 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/storage/zero_valid_storage.rs`.
+// Determines whether a structural type declaration is a primitive scalar that accepts zero.
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_OTHER: u8 = 1u8;
+
+public data ZeroValidScalarDecl [copy] {
+    shape_kind: u8;
+    has_scalar_restriction: bool;
+    restriction_accepts_zero: bool;
+}
+
+public machine scalar_declaration_accepts_zero(
+    decl: ZeroValidScalarDecl
+) -> bool
+    terminates?
+{
+    decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && (!decl.has_scalar_restriction || decl.restriction_accepts_zero)
+}
