@@ -1,0 +1,291 @@
+// Selected execution bodies: Psi's checked bodies and external execution meaning.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/src/bodies/bodies.rs` 1:1.
+
+use external_providers.omg as ep;
+
+public const BODY_OK: u32 = 0u32;
+public const BODY_ERR_NOT_CHECKED_ADAPTER: u32 = 1u32;
+public const BODY_ERR_PACKAGE_MISMATCH: u32 = 2u32;
+public const BODY_ERR_NO_UNIQUE_CANDIDATE: u32 = 3u32;
+public const BODY_ERR_LOST_SEALED_MEANING: u32 = 4u32;
+public const BODY_ERR_NONNUMERIC_RETAINED_WITHOUT_EXTERNAL: u32 = 5u32;
+public const BODY_ERR_NUMERIC_MISSING_MEANING: u32 = 6u32;
+public const BODY_ERR_EXTERNAL_BASE: u32 = 100u32;
+
+public data BoundaryApplicationCandidate [copy] {
+    requirement_id: u32;
+    application_id: u32;
+    selection_identity_id: u32;
+    has_selection_package: bool;
+    selection_package_id: u32;
+    has_target: bool;
+    target_id: u32;
+    body_machine_id: u32;
+    body_state_id: u32;
+    body_contract_digest: u64;
+    has_specialization: bool;
+    specialization_template_id: u32;
+    specialization_commitment: u64;
+}
+
+public data CheckedBodySelectionOutcome [copy] {
+    status: u32;
+    candidate_index: u64;
+}
+
+machine opt_u32_eq(
+    has_a: bool,
+    a: u32,
+    has_b: bool,
+    b: u32
+) -> bool {
+    transition (has_a != has_b) {
+        true -> false,
+        false -> {
+            transition (!has_a) {
+                true -> true,
+                false -> {
+                    a == b
+                }
+            }
+        }
+    }
+}
+
+machine find_checked_body_iter(
+    candidates: @[BoundaryApplicationCandidate],
+    requirement_id: u32,
+    application_id: u32,
+    callable_id: u32,
+    has_package: bool,
+    package_id: u32,
+    target_id: u32,
+    idx: u64,
+    found_count: u64,
+    first_idx: u64
+) -> CheckedBodySelectionOutcome
+    requires idx <= candidates.length
+    terminates?
+{
+    transition (idx >= candidates.length) {
+        true -> {
+            transition (found_count == 1u64) {
+                true -> CheckedBodySelectionOutcome { status: BODY_OK, candidate_index: first_idx },
+                false -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 }
+            }
+        },
+        false -> {
+            let cand: BoundaryApplicationCandidate = candidates[idx];
+            let target_ok: bool = !cand.has_target || cand.target_id == target_id;
+            let matched: bool = cand.requirement_id == requirement_id && cand.application_id == application_id && cand.selection_identity_id == callable_id
+                && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id) && target_ok;
+            transition (!matched) {
+                true ->
+                    find_checked_body_iter(
+                        candidates,
+                        requirement_id,
+                        application_id,
+                        callable_id,
+                        has_package,
+                        package_id,
+                        target_id,
+                        idx + 1u64,
+                        found_count,
+                        first_idx
+                    ),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true ->
+                            find_checked_body_iter(
+                                candidates,
+                                requirement_id,
+                                application_id,
+                                callable_id,
+                                has_package,
+                                package_id,
+                                target_id,
+                                idx + 1u64,
+                                1u64,
+                                idx
+                            ),
+                        false -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_terminal_checked_body(
+    candidates: @[BoundaryApplicationCandidate],
+    requirement_id: u32,
+    application_id: u32,
+    plan: |ep|::PlanSummary,
+    row: |ep|::PlanRowSummary
+) -> CheckedBodySelectionOutcome
+    terminates?
+{
+    transition (row.binding_kind != |ep|::BINDING_CHECKED_ADAPTER) {
+        true -> CheckedBodySelectionOutcome { status: BODY_ERR_NOT_CHECKED_ADAPTER, candidate_index: 0u64 },
+        false -> {
+            let pkg_ok: bool = opt_u32_eq(row.has_adapter_package, row.adapter_package_id, plan.has_origin_package, plan.origin_package_id);
+            transition (!pkg_ok) {
+                true -> CheckedBodySelectionOutcome { status: BODY_ERR_PACKAGE_MISMATCH, candidate_index: 0u64 },
+                false ->
+                    find_checked_body_iter(
+                        candidates,
+                        requirement_id,
+                        application_id,
+                        row.machine_or_adapter_id,
+                        row.has_adapter_package,
+                        row.adapter_package_id,
+                        plan.target_id,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+public machine selected_external_execution(
+    external_providers: @[|ep|::ExternalProviderRecord],
+    requirement_decl_id: u32,
+    plan: |ep|::PlanSummary,
+    row: |ep|::PlanRowSummary,
+    has_retained: bool,
+    retained_exec: u32,
+    has_realization: bool,
+    realization_id: u32
+) -> |ep|::ExecutionOutcome
+    terminates?
+{
+    let sealed_sel: |ep|::ExternalSelectionOutcome = |ep|::selected_sealed_native_provider(
+        external_providers,
+        requirement_decl_id,
+        has_realization,
+        realization_id,
+        plan,
+        row
+    );
+    transition (sealed_sel.status != |ep|::EXT_OK) {
+        true -> |ep|::ExecutionOutcome {
+                status: sealed_sel.status,
+                has_execution: false,
+                execution_id: |ep|::EXEC_NONE
+            },
+        false -> {
+            transition (sealed_sel.found && sealed_sel.provider_index < external_providers.length) {
+                true -> {
+                    let cand: |ep|::ExternalProviderRecord = external_providers[sealed_sel.provider_index];
+                    let expected: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(cand, plan.target_id, plan.target_kind);
+                    transition (expected.status != |ep|::EXT_OK) {
+                        true -> expected,
+                        false -> {
+                            transition (!expected.has_execution) {
+                                true -> |ep|::ExecutionOutcome {
+                                        status: BODY_ERR_LOST_SEALED_MEANING,
+                                        has_execution: false,
+                                        execution_id: |ep|::EXEC_NONE
+                                    },
+                                false -> |ep|::reconcile_sealed_execution(expected.execution_id, has_retained, retained_exec)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let num_sel: |ep|::ExternalSelectionOutcome = |ep|::selected_numeric_provider(
+                        external_providers,
+                        requirement_decl_id,
+                        has_realization,
+                        realization_id,
+                        plan,
+                        row
+                    );
+                    transition (num_sel.status != |ep|::EXT_OK) {
+                        true -> |ep|::ExecutionOutcome {
+                                status: num_sel.status,
+                                has_execution: false,
+                                execution_id: |ep|::EXEC_NONE
+                            },
+                        false -> {
+                            transition (!num_sel.found || num_sel.provider_index >= external_providers.length) {
+                                true -> {
+                                    let nonnumeric_retained: bool = has_retained && !|ep|::execution_is_numeric(retained_exec);
+                                    transition (nonnumeric_retained) {
+                                        true ->
+                                            |ep|::ExecutionOutcome {
+                                                status: BODY_ERR_NONNUMERIC_RETAINED_WITHOUT_EXTERNAL,
+                                                has_execution: false,
+                                                execution_id: |ep|::EXEC_NONE
+                                            },
+                                        false -> {
+                                            let rec_status: u32 = |ep|::reconcile_numeric_meaning(false, 0u32, false, has_retained, retained_exec);
+                                            transition (rec_status != |ep|::EXT_OK) {
+                                                true -> |ep|::ExecutionOutcome {
+                                                        status: rec_status,
+                                                        has_execution: false,
+                                                        execution_id: |ep|::EXEC_NONE
+                                                    },
+                                                false ->
+                                                    |ep|::ExecutionOutcome {
+                                                        status: |ep|::EXT_OK,
+                                                        has_execution: has_retained,
+                                                        execution_id: retained_exec
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let cand: |ep|::ExternalProviderRecord = external_providers[num_sel.provider_index];
+                                    transition (!cand.has_numeric_intrinsic) {
+                                        true ->
+                                            |ep|::ExecutionOutcome {
+                                                status: BODY_ERR_NUMERIC_MISSING_MEANING,
+                                                has_execution: false,
+                                                execution_id: |ep|::EXEC_NONE
+                                            },
+                                        false -> {
+                                            let exec_id: u32 = |ep|::numeric_to_execution(cand.numeric_intrinsic_id);
+                                            transition (!has_retained) {
+                                                true -> |ep|::ExecutionOutcome {
+                                                        status: |ep|::EXT_OK,
+                                                        has_execution: true,
+                                                        execution_id: exec_id
+                                                    },
+                                                false -> {
+                                                    let rec_status: u32 = |ep|::reconcile_numeric_meaning(
+                                                        true,
+                                                        cand.numeric_intrinsic_id,
+                                                        cand.numeric_has_signature,
+                                                        true,
+                                                        retained_exec
+                                                    );
+                                                    transition (rec_status != |ep|::EXT_OK) {
+                                                        true ->
+                                                            |ep|::ExecutionOutcome {
+                                                                status: rec_status,
+                                                                has_execution: false,
+                                                                execution_id: |ep|::EXEC_NONE
+                                                            },
+                                                        false -> |ep|::ExecutionOutcome {
+                                                                status: |ep|::EXT_OK,
+                                                                has_execution: true,
+                                                                execution_id: exec_id
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use provider_correspondence_test.omg as test;
+use correspondence_modules_test.omg as mod_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "provider_correspondence" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = builder.tests.group::<|test|::ProviderCorrespondenceTests::run, |test|::with_correspondence_bufs>();
+    _ = builder.tests.group::<|mod_test|::CorrespondenceModulesTests::run, |mod_test|::with_correspondence_modules_bufs>();
 }

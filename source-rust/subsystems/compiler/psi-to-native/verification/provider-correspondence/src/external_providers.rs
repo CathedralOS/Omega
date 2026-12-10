@@ -130,24 +130,24 @@ pub fn matches_external_selection(
     machine: &str,
 ) -> bool {
     candidate.numeric_intrinsic.is_some()
-        && matches_requirement_schema(candidate, identities, plan, row)
-        && identities.text(candidate.requirement_identity)
-            == Some(plan.identities.text(row.requirement_identity))
+        && candidate.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
         && candidate.requirement_package == plan.schema.declaration.trait_package_identity
+        && candidate.realization_package == plan.origin_package_identity
         && candidate
             .target
             .as_ref()
             .is_none_or(|target| *target == plan.target)
-        && candidate.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
-        && identities.text(candidate.realization.callable) == Some(machine)
-        && candidate.realization_package == plan.origin_package_identity
         && match &candidate.provider {
             Some(provider) => {
-                identities.text(provider.identity) == Some(plan.provider_type.as_str())
-                    && provider.package == plan.provider_type_package_identity
+                provider.package == plan.provider_type_package_identity
+                    && identities.text(provider.identity) == Some(plan.provider_type.as_str())
             }
             None => plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none(),
         }
+        && identities.text(candidate.realization.callable) == Some(machine)
+        && identities.text(candidate.requirement_identity)
+            == Some(plan.identities.text(row.requirement_identity))
+        && matches_requirement_schema(candidate, identities, plan, row)
 }
 
 pub fn reconcile_numeric_meaning(
@@ -277,6 +277,20 @@ pub fn selected_sealed_native_provider<'a>(
     let mut rows = providers.iter().filter(|candidate| {
         candidate.sealed_intrinsic.is_some()
             && candidate.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+            && candidate.realization_package == plan.origin_package_identity
+            && candidate
+                .target
+                .as_deref()
+                .is_none_or(|target| target == plan.target)
+            && match &candidate.provider {
+                Some(provider) => {
+                    provider.package == plan.provider_type_package_identity
+                        && identities.text(provider.identity) == Some(plan.provider_type.as_str())
+                }
+                None => {
+                    plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none()
+                }
+            }
             && identities.text(candidate.realization.callable) == Some(machine.as_str())
             && (identities.text(candidate.requirement.identity())
                 == Some(required_or_realized_declaration)
@@ -285,20 +299,6 @@ pub fn selected_sealed_native_provider<'a>(
             && realization.is_none_or(|realization| {
                 identities.text(candidate.realization.machine.identity()) == Some(realization)
             })
-            && candidate.realization_package == plan.origin_package_identity
-            && candidate
-                .target
-                .as_deref()
-                .is_none_or(|target| target == plan.target)
-            && match &candidate.provider {
-                Some(provider) => {
-                    identities.text(provider.identity) == Some(plan.provider_type.as_str())
-                        && provider.package == plan.provider_type_package_identity
-                }
-                None => {
-                    plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none()
-                }
-            }
     });
     let row = rows.next();
     if rows.next().is_some() {

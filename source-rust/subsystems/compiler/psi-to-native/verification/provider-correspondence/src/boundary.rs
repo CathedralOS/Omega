@@ -39,7 +39,12 @@ pub fn select_boundary_applications(
             "boundary applications have misaligned selected-plan provenance",
         ));
     }
-    let mut selected_rows = Vec::new();
+    let total_rows = if demands.rows().is_empty() {
+        0
+    } else {
+        plans.iter().map(|plan| plan.rows.len()).sum()
+    };
+    let mut selected_rows = Vec::with_capacity(total_rows);
     for (plan, retained) in plans.iter().zip(provenance) {
         if plan != retained.plan
             || plan.rows.len() != retained.row_executions.len()
@@ -49,41 +54,57 @@ pub fn select_boundary_applications(
                 "boundary applications have substituted or incomplete selected rows",
             ));
         }
+        if demands.rows().is_empty() {
+            continue;
+        }
+        let trait_name = plan
+            .schema
+            .identity_text(plan.schema.declaration.trait_name);
+        let trait_package = plan.schema.declaration.trait_package_identity;
         for ((row, execution), realization) in plan
             .rows
             .iter()
             .zip(retained.row_executions)
             .zip(&plan.row_numeric_realizations)
         {
-            selected_rows.push((plan, row, *execution, realization.as_deref()));
+            let row_requirement = plan.identities.text(row.requirement_identity);
+            selected_rows.push((
+                plan,
+                row,
+                *execution,
+                realization.as_deref(),
+                trait_name,
+                trait_package,
+                row_requirement,
+            ));
         }
     }
     let mut rows = Vec::with_capacity(demands.rows().len());
     for demand in demands.rows() {
         let requirement = demand.requirement();
-        let mut matching = selected_rows.iter().filter(|(plan, row, _, _)| {
-            plan.schema
-                .identity_text(plan.schema.declaration.trait_name)
-                == requirement.overload()
-                && plan.schema.declaration.trait_package_identity == requirement.package()
-                && plan.identities.text(row.requirement_identity) == requirement.overload()
-        });
+        let overload = requirement.overload();
+        let package = requirement.package();
+        let mut matching = selected_rows.iter().filter(
+            |(_, _, _, _, trait_name, trait_package, row_requirement)| {
+                *trait_name == overload && *trait_package == package && *row_requirement == overload
+            },
+        );
         let first = matching.next();
         let second = matching.next();
-        let (Some((plan, row, execution, external_realization)), None) = (first, second) else {
+        let (Some((plan, row, execution, external_realization, _, _, _)), None) = (first, second)
+        else {
             return Err(error(&format!(
                 "Terminal boundary application has no unique exact selected row: requirement `{}` in package {:?} at operation {:?}, {} selected matches; selected coordinates: {:?}",
-                requirement.overload(),
-                requirement.package(),
+                overload,
+                package,
                 demand.terminal_operation(),
                 if first.is_none() { "no" } else { "multiple" },
                 selected_rows
                     .iter()
-                    .map(|(plan, row, _, _)| (
-                        plan.schema
-                            .identity_text(plan.schema.declaration.trait_name),
-                        plan.schema.declaration.trait_package_identity,
-                        plan.identities.text(row.requirement_identity),
+                    .map(|(_, _, _, _, trait_name, trait_package, row_requirement)| (
+                        *trait_name,
+                        *trait_package,
+                        *row_requirement,
                     ))
                     .collect::<Vec<_>>(),
             )));

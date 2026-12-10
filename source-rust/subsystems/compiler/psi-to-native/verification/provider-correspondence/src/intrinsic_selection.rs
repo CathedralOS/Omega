@@ -73,13 +73,31 @@ pub fn visit_selected_intrinsics<'a>(
     if demanded_boundaries.is_empty() {
         return Ok(());
     }
-    if !selected_rows
-        .is_sorted_by(|left, right| left.requirement_identity <= right.requirement_identity)
+    if selected_rows.len() > 1
+        && !selected_rows
+            .is_sorted_by(|left, right| left.requirement_identity <= right.requirement_identity)
     {
         selected_rows.sort_unstable_by(|left, right| {
             left.requirement_identity.cmp(right.requirement_identity)
         });
     }
+
+    let boundary_index = (demanded_boundaries.len() > 1 && boundaries.len() > 8).then(|| {
+        let mut index = std::collections::HashMap::with_capacity(boundaries.len());
+        for boundary in boundaries {
+            if let Some(name) = identities.text(boundary.identity) {
+                index
+                    .entry(name)
+                    .and_modify(
+                        |slot: &mut Option<&terminal_psi::BoundaryMachineDeclaration>| {
+                            *slot = None;
+                        },
+                    )
+                    .or_insert(Some(boundary));
+            }
+        }
+        index
+    });
 
     let mut diagnostics = Vec::new();
     for requirement in demanded_boundaries {
@@ -109,11 +127,18 @@ pub fn visit_selected_intrinsics<'a>(
             }
             continue;
         };
-        let mut matching_boundaries = boundaries
-            .iter()
-            .filter(|boundary| identities.text(boundary.identity) == Some(requirement.as_str()));
-        let (Some(boundary), None) = (matching_boundaries.next(), matching_boundaries.next())
-        else {
+        let unique_boundary = if let Some(index) = &boundary_index {
+            index.get(requirement.as_str()).copied().flatten()
+        } else {
+            let mut matching_boundaries = boundaries.iter().filter(|boundary| {
+                identities.text(boundary.identity) == Some(requirement.as_str())
+            });
+            match (matching_boundaries.next(), matching_boundaries.next()) {
+                (Some(boundary), None) => Some(boundary),
+                _ => None,
+            }
+        };
+        let Some(boundary) = unique_boundary else {
             diagnostics.push(Diagnostic::error(format!(
                 "compiler-builtin proposal for `{requirement}` does not rejoin one Terminal boundary"
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));

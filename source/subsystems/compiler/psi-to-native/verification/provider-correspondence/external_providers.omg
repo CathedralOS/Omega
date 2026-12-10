@@ -1,0 +1,612 @@
+// Join checked external provider declarations from canonical Terminal Psi with
+// selected provider plans without consulting source declarations.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/src/external_providers.rs` 1:1.
+
+public const EXT_OK: u32 = 0u32;
+public const EXT_ERR_NOT_COMPILER_INTRINSIC: u32 = 1u32;
+public const EXT_ERR_AMBIGUOUS_NUMERIC: u32 = 2u32;
+public const EXT_ERR_AMBIGUOUS_SEALED: u32 = 3u32;
+public const EXT_ERR_INVALID_RECORD: u32 = 4u32;
+public const EXT_ERR_NUMERIC_MEANING_DISAGREES: u32 = 5u32;
+public const EXT_ERR_TARGET_MISMATCH: u32 = 6u32;
+public const EXT_ERR_WRONG_BINDING_MECHANISM: u32 = 7u32;
+public const EXT_ERR_DUAL_CANONICAL_MEANINGS: u32 = 8u32;
+public const EXT_ERR_HOSTED_TARGET_UNSUPPORTED: u32 = 9u32;
+public const EXT_ERR_RETIRED_READ_BYTE: u32 = 10u32;
+public const EXT_ERR_FIXED_IMAGE_TARGET: u32 = 11u32;
+public const EXT_ERR_WASM_TARGET: u32 = 12u32;
+public const EXT_ERR_SEALED_EXECUTION_DRIFT: u32 = 13u32;
+
+public const BINDING_COMPILER_INTRINSIC: u8 = 1u8;
+public const BINDING_CHECKED_ADAPTER: u8 = 2u8;
+public const BINDING_OTHER: u8 = 3u8;
+
+public const TARGET_KIND_HOSTED: u8 = 1u8;
+public const TARGET_KIND_UEFI_X86_64: u8 = 2u8;
+public const TARGET_KIND_WASM: u8 = 3u8;
+public const TARGET_KIND_OTHER: u8 = 4u8;
+
+// Sealed native intrinsic meanings.
+public const SEALED_NONE: u32 = 0u32;
+public const SEALED_HOSTED_PROCESS_EXIT: u32 = 1u32;
+public const SEALED_HOSTED_CONSOLE_READ_BYTE: u32 = 2u32;
+public const SEALED_HOSTED_CONSOLE_WRITE_BYTE: u32 = 3u32;
+public const SEALED_FIXED_PROGRAM_STORAGE_ENTRY: u32 = 4u32;
+public const SEALED_FIXED_RETAINED_SUFFIX_START: u32 = 5u32;
+public const SEALED_WASM_MEMORY_GROW: u32 = 6u32;
+public const SEALED_WASM_ATOMIC_WAIT32: u32 = 7u32;
+public const SEALED_WASM_ATOMIC_WAIT64: u32 = 8u32;
+public const SEALED_WASM_ATOMIC_CELL_WAIT64: u32 = 9u32;
+public const SEALED_WASM_ATOMIC_NOTIFY: u32 = 10u32;
+public const SEALED_WASM_ATOMIC_CELL_NOTIFY: u32 = 11u32;
+
+// CompilerIntrinsicExecutionIdentity codes (0 = None, 1..99 = sealed, >= 100 = numeric).
+public const EXEC_NONE: u32 = 0u32;
+public const EXEC_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
+public const EXEC_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
+public const EXEC_PROGRAM_STORAGE_ENTRY: u32 = 3u32;
+public const EXEC_PROGRAM_RETAINED_SUFFIX_START: u32 = 4u32;
+public const EXEC_WASM_MEMORY_GROW: u32 = 5u32;
+public const EXEC_WASM_ATOMIC_WAIT32: u32 = 6u32;
+public const EXEC_WASM_ATOMIC_WAIT64: u32 = 7u32;
+public const EXEC_WASM_ATOMIC_NOTIFY: u32 = 8u32;
+public const EXEC_NUMERIC_BASE: u32 = 100u32;
+
+public machine execution_is_numeric(
+    exec_id: u32
+) -> bool {
+    exec_id >= EXEC_NUMERIC_BASE
+}
+
+public machine numeric_to_execution(
+    numeric_id: u32
+) -> u32 {
+    transition (numeric_id == 0u32 || numeric_id > 1000000u32) {
+        true -> EXEC_NONE,
+        false -> {
+            EXEC_NUMERIC_BASE + numeric_id
+        }
+    }
+}
+
+public data ExternalProviderRecord [copy] {
+    requirement_decl_id: u32;
+    requirement_identity_id: u32;
+    has_requirement_package: bool;
+    requirement_package_id: u32;
+    has_requirement_schema: bool;
+    schema_identity_id: u32;
+    schema_method_id: u32;
+    schema_owner_id: u32;
+    realization_machine_id: u32;
+    realization_callable_id: u32;
+    has_realization_package: bool;
+    realization_package_id: u32;
+    has_target: bool;
+    target_id: u32;
+    binding_kind: u8;
+    has_provider: bool;
+    provider_identity_id: u32;
+    has_provider_package: bool;
+    provider_package_id: u32;
+    has_numeric_intrinsic: bool;
+    numeric_intrinsic_id: u32;
+    numeric_has_signature: bool;
+    sealed_intrinsic: u32;
+    valid: bool;
+}
+
+public data PlanSummary [copy] {
+    plan_digest: u64;
+    target_id: u32;
+    target_kind: u8;
+    trait_name_id: u32;
+    has_trait_package: bool;
+    trait_package_id: u32;
+    has_origin_package: bool;
+    origin_package_id: u32;
+    has_provider_type: bool;
+    provider_type_id: u32;
+    has_provider_type_package: bool;
+    provider_type_package_id: u32;
+    single_method_and_row: bool;
+    method_requirement_identity_id: u32;
+    has_method_owner_package: bool;
+    method_owner_package_id: u32;
+    method_name_id: u32;
+    method_owner_id: u32;
+    row_binds_method: bool;
+}
+
+public data PlanRowSummary [copy] {
+    row_index: u32;
+    requirement_identity_id: u32;
+    binding_kind: u8;
+    machine_or_adapter_id: u32;
+    has_adapter_package: bool;
+    adapter_package_id: u32;
+}
+
+public data ExternalSelectionOutcome [copy] {
+    status: u32;
+    found: bool;
+    provider_index: u64;
+}
+
+public data ExecutionOutcome [copy] {
+    status: u32;
+    has_execution: bool;
+    execution_id: u32;
+}
+
+machine opt_u32_eq(
+    has_a: bool,
+    a: u32,
+    has_b: bool,
+    b: u32
+) -> bool {
+    transition (has_a != has_b) {
+        true -> false,
+        false -> {
+            transition (!has_a) {
+                true -> true,
+                false -> {
+                    a == b
+                }
+            }
+        }
+    }
+}
+
+public machine matches_requirement_schema(
+    candidate: ExternalProviderRecord,
+    plan: PlanSummary,
+    row: PlanRowSummary
+) -> bool {
+    candidate.has_requirement_schema && plan.single_method_and_row && row.row_index == 0u32 && opt_u32_eq(
+        plan.has_trait_package,
+        plan.trait_package_id,
+        candidate.has_requirement_package,
+        candidate.requirement_package_id
+    ) && opt_u32_eq(plan.has_method_owner_package, plan.method_owner_package_id, candidate.has_requirement_package, candidate.requirement_package_id)
+        && plan.method_requirement_identity_id == candidate.requirement_identity_id && row.requirement_identity_id == candidate.requirement_identity_id
+        && plan.row_binds_method && plan.trait_name_id == candidate.schema_identity_id && plan.method_name_id == candidate.schema_method_id && plan.method_owner_id == candidate.schema_owner_id
+}
+
+machine matches_provider_binding_identity(
+    candidate: ExternalProviderRecord,
+    plan: PlanSummary
+) -> bool {
+    transition (candidate.has_provider) {
+        true -> {
+            plan.has_provider_type && candidate.provider_identity_id == plan.provider_type_id && opt_u32_eq(
+                candidate.has_provider_package,
+                candidate.provider_package_id,
+                plan.has_provider_type_package,
+                plan.provider_type_package_id
+            )
+        },
+        false -> {
+            !plan.has_provider_type && !plan.has_provider_type_package
+        }
+    }
+}
+
+public machine matches_external_selection(
+    candidate: ExternalProviderRecord,
+    plan: PlanSummary,
+    row: PlanRowSummary,
+    machine_id: u32
+) -> bool {
+    let target_ok: bool = !candidate.has_target || candidate.target_id == plan.target_id;
+    candidate.has_numeric_intrinsic && candidate.binding_kind == BINDING_COMPILER_INTRINSIC && target_ok && opt_u32_eq(
+        candidate.has_requirement_package,
+        candidate.requirement_package_id,
+        plan.has_trait_package,
+        plan.trait_package_id
+    ) && opt_u32_eq(candidate.has_realization_package, candidate.realization_package_id, plan.has_origin_package, plan.origin_package_id) && candidate.realization_callable_id == machine_id
+        && candidate.requirement_identity_id == row.requirement_identity_id && matches_provider_binding_identity(candidate, plan) && matches_requirement_schema(
+        candidate,
+        plan,
+        row
+    )
+}
+
+machine find_numeric_iter(
+    providers: @[ExternalProviderRecord],
+    requirement_decl_id: u32,
+    has_realization: bool,
+    realization_id: u32,
+    plan: PlanSummary,
+    row: PlanRowSummary,
+    machine_id: u32,
+    idx: u64,
+    found_count: u64,
+    first_idx: u64
+) -> ExternalSelectionOutcome
+    requires idx <= providers.length
+    terminates?
+{
+    transition (idx >= providers.length) {
+        true -> {
+            transition (found_count == 0u64) {
+                true -> ExternalSelectionOutcome { status: EXT_OK, found: false, provider_index: 0u64 },
+                false -> {
+                    transition (found_count > 1u64) {
+                        true -> ExternalSelectionOutcome {
+                                status: EXT_ERR_AMBIGUOUS_NUMERIC,
+                                found: false,
+                                provider_index: 0u64
+                            },
+                        false -> {
+                            transition (first_idx >= providers.length) {
+                                true -> ExternalSelectionOutcome {
+                                        status: EXT_ERR_INVALID_RECORD,
+                                        found: false,
+                                        provider_index: 0u64
+                                    },
+                                false -> {
+                                    transition (!providers[first_idx].valid) {
+                                        true -> ExternalSelectionOutcome {
+                                                status: EXT_ERR_INVALID_RECORD,
+                                                found: false,
+                                                provider_index: 0u64
+                                            },
+                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_idx }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let cand: ExternalProviderRecord = providers[idx];
+            let real_ok: bool = !has_realization || cand.realization_machine_id == realization_id;
+            let is_match: bool = cand.requirement_decl_id == requirement_decl_id && real_ok && matches_external_selection(cand, plan, row, machine_id);
+            transition (!is_match) {
+                true ->
+                    find_numeric_iter(
+                        providers,
+                        requirement_decl_id,
+                        has_realization,
+                        realization_id,
+                        plan,
+                        row,
+                        machine_id,
+                        idx + 1u64,
+                        found_count,
+                        first_idx
+                    ),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true -> find_numeric_iter(providers, requirement_decl_id, has_realization, realization_id, plan, row, machine_id, idx + 1u64, 1u64, idx),
+                        false -> ExternalSelectionOutcome {
+                                status: EXT_ERR_AMBIGUOUS_NUMERIC,
+                                found: false,
+                                provider_index: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine selected_numeric_provider(
+    providers: @[ExternalProviderRecord],
+    requirement_decl_id: u32,
+    has_realization: bool,
+    realization_id: u32,
+    plan: PlanSummary,
+    row: PlanRowSummary
+) -> ExternalSelectionOutcome
+    terminates?
+{
+    transition (row.binding_kind != BINDING_COMPILER_INTRINSIC) {
+        true -> ExternalSelectionOutcome {
+                status: EXT_ERR_NOT_COMPILER_INTRINSIC,
+                found: false,
+                provider_index: 0u64
+            },
+        false -> find_numeric_iter(providers, requirement_decl_id, has_realization, realization_id, plan, row, row.machine_or_adapter_id, 0u64, 0u64, 0u64)
+    }
+}
+
+public machine reconcile_numeric_meaning(
+    has_meaning: bool,
+    meaning_id: u32,
+    meaning_has_sig: bool,
+    has_selected: bool,
+    selected_exec: u32
+) -> u32 {
+    let selected_is_num: bool = has_selected && execution_is_numeric(selected_exec);
+    transition (has_meaning) {
+        true -> {
+            let expected: u32 = numeric_to_execution(meaning_id);
+            transition (has_selected && meaning_has_sig && expected == selected_exec && expected != EXEC_NONE) {
+                true -> EXT_OK,
+                false -> EXT_ERR_NUMERIC_MEANING_DISAGREES
+            }
+        },
+        false -> {
+            transition (!selected_is_num) {
+                true -> EXT_OK,
+                false -> EXT_ERR_NUMERIC_MEANING_DISAGREES
+            }
+        }
+    }
+}
+
+public machine sealed_native_execution(
+    meaning: u32,
+    target_kind: u8
+) -> ExecutionOutcome {
+    transition (meaning == SEALED_HOSTED_PROCESS_EXIT || meaning == SEALED_HOSTED_CONSOLE_READ_BYTE || meaning == SEALED_HOSTED_CONSOLE_WRITE_BYTE) {
+        true -> {
+            transition (target_kind != TARGET_KIND_HOSTED) {
+                true -> ExecutionOutcome {
+                        status: EXT_ERR_HOSTED_TARGET_UNSUPPORTED,
+                        has_execution: false,
+                        execution_id: EXEC_NONE
+                    },
+                false -> {
+                    transition (meaning == SEALED_HOSTED_PROCESS_EXIT) {
+                        true -> ExecutionOutcome {
+                                status: EXT_OK,
+                                has_execution: true,
+                                execution_id: EXEC_HOSTED_EXIT_PROCESS_I32
+                            },
+                        false -> {
+                            transition (meaning == SEALED_HOSTED_CONSOLE_WRITE_BYTE) {
+                                true -> ExecutionOutcome {
+                                        status: EXT_OK,
+                                        has_execution: true,
+                                        execution_id: EXEC_HOSTED_WRITE_BYTE_I32
+                                    },
+                                false -> ExecutionOutcome {
+                                        status: EXT_ERR_RETIRED_READ_BYTE,
+                                        has_execution: false,
+                                        execution_id: EXEC_NONE
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (meaning == SEALED_FIXED_PROGRAM_STORAGE_ENTRY || meaning == SEALED_FIXED_RETAINED_SUFFIX_START) {
+                true -> {
+                    transition (target_kind != TARGET_KIND_UEFI_X86_64) {
+                        true -> ExecutionOutcome {
+                                status: EXT_ERR_FIXED_IMAGE_TARGET,
+                                has_execution: false,
+                                execution_id: EXEC_NONE
+                            },
+                        false -> {
+                            transition (meaning == SEALED_FIXED_PROGRAM_STORAGE_ENTRY) {
+                                true -> ExecutionOutcome {
+                                        status: EXT_OK,
+                                        has_execution: true,
+                                        execution_id: EXEC_PROGRAM_STORAGE_ENTRY
+                                    },
+                                false -> ExecutionOutcome {
+                                        status: EXT_OK,
+                                        has_execution: true,
+                                        execution_id: EXEC_PROGRAM_RETAINED_SUFFIX_START
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (target_kind != TARGET_KIND_WASM) {
+                        true -> ExecutionOutcome {
+                                status: EXT_ERR_WASM_TARGET,
+                                has_execution: false,
+                                execution_id: EXEC_NONE
+                            },
+                        false -> {
+                            transition (meaning == SEALED_WASM_MEMORY_GROW) {
+                                true -> ExecutionOutcome {
+                                        status: EXT_OK,
+                                        has_execution: true,
+                                        execution_id: EXEC_WASM_MEMORY_GROW
+                                    },
+                                false -> {
+                                    transition (meaning == SEALED_WASM_ATOMIC_WAIT32) {
+                                        true -> ExecutionOutcome {
+                                                status: EXT_OK,
+                                                has_execution: true,
+                                                execution_id: EXEC_WASM_ATOMIC_WAIT32
+                                            },
+                                        false -> {
+                                            transition (meaning == SEALED_WASM_ATOMIC_WAIT64 || meaning == SEALED_WASM_ATOMIC_CELL_WAIT64) {
+                                                true -> ExecutionOutcome {
+                                                        status: EXT_OK,
+                                                        has_execution: true,
+                                                        execution_id: EXEC_WASM_ATOMIC_WAIT64
+                                                    },
+                                                false -> ExecutionOutcome {
+                                                        status: EXT_OK,
+                                                        has_execution: true,
+                                                        execution_id: EXEC_WASM_ATOMIC_NOTIFY
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_external_execution(
+    declaration: ExternalProviderRecord,
+    target_id: u32,
+    target_kind: u8
+) -> ExecutionOutcome {
+    let has_sealed: bool = declaration.sealed_intrinsic != SEALED_NONE;
+    transition (declaration.has_target && declaration.target_id != target_id) {
+        true -> ExecutionOutcome {
+                status: EXT_ERR_TARGET_MISMATCH,
+                has_execution: false,
+                execution_id: EXEC_NONE
+            },
+        false -> {
+            transition ((has_sealed || declaration.has_numeric_intrinsic) && declaration.binding_kind != BINDING_COMPILER_INTRINSIC) {
+                true -> ExecutionOutcome {
+                        status: EXT_ERR_WRONG_BINDING_MECHANISM,
+                        has_execution: false,
+                        execution_id: EXEC_NONE
+                    },
+                false -> {
+                    transition (has_sealed && declaration.has_numeric_intrinsic) {
+                        true -> ExecutionOutcome {
+                                status: EXT_ERR_DUAL_CANONICAL_MEANINGS,
+                                has_execution: false,
+                                execution_id: EXEC_NONE
+                            },
+                        false -> {
+                            transition (declaration.has_numeric_intrinsic) {
+                                true ->
+                                    ExecutionOutcome {
+                                        status: EXT_OK,
+                                        has_execution: true,
+                                        execution_id: numeric_to_execution(declaration.numeric_intrinsic_id)
+                                    },
+                                false -> {
+                                    transition (has_sealed) {
+                                        true -> sealed_native_execution(declaration.sealed_intrinsic, target_kind),
+                                        false -> ExecutionOutcome {
+                                                status: EXT_OK,
+                                                has_execution: false,
+                                                execution_id: EXEC_NONE
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reconcile_sealed_execution(
+    expected: u32,
+    has_retained: bool,
+    retained: u32
+) -> ExecutionOutcome {
+    transition (has_retained && retained != expected) {
+        true -> ExecutionOutcome {
+                status: EXT_ERR_SEALED_EXECUTION_DRIFT,
+                has_execution: false,
+                execution_id: EXEC_NONE
+            },
+        false -> ExecutionOutcome { status: EXT_OK, has_execution: true, execution_id: expected }
+    }
+}
+
+machine find_sealed_iter(
+    providers: @[ExternalProviderRecord],
+    req_or_real_decl_id: u32,
+    has_realization: bool,
+    realization_id: u32,
+    plan: PlanSummary,
+    machine_id: u32,
+    idx: u64,
+    found_count: u64,
+    first_idx: u64
+) -> ExternalSelectionOutcome
+    requires idx <= providers.length
+    terminates?
+{
+    transition (idx >= providers.length) {
+        true -> {
+            transition (found_count == 0u64) {
+                true -> ExternalSelectionOutcome { status: EXT_OK, found: false, provider_index: 0u64 },
+                false -> {
+                    transition (found_count > 1u64) {
+                        true -> ExternalSelectionOutcome {
+                                status: EXT_ERR_AMBIGUOUS_SEALED,
+                                found: false,
+                                provider_index: 0u64
+                            },
+                        false -> {
+                            transition (first_idx >= providers.length) {
+                                true -> ExternalSelectionOutcome {
+                                        status: EXT_ERR_INVALID_RECORD,
+                                        found: false,
+                                        provider_index: 0u64
+                                    },
+                                false -> {
+                                    transition (!providers[first_idx].valid) {
+                                        true -> ExternalSelectionOutcome {
+                                                status: EXT_ERR_INVALID_RECORD,
+                                                found: false,
+                                                provider_index: 0u64
+                                            },
+                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_idx }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let cand: ExternalProviderRecord = providers[idx];
+            let target_ok: bool = !cand.has_target || cand.target_id == plan.target_id;
+            let real_ok: bool = !has_realization || cand.realization_machine_id == realization_id;
+            let decl_ok: bool = cand.requirement_decl_id == req_or_real_decl_id || cand.realization_machine_id == req_or_real_decl_id;
+            let is_match: bool = cand.sealed_intrinsic != SEALED_NONE && cand.binding_kind == BINDING_COMPILER_INTRINSIC && target_ok && opt_u32_eq(
+                cand.has_realization_package,
+                cand.realization_package_id,
+                plan.has_origin_package,
+                plan.origin_package_id
+            ) && cand.realization_callable_id == machine_id && decl_ok && real_ok && matches_provider_binding_identity(cand, plan);
+            transition (!is_match) {
+                true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, idx + 1u64, found_count, first_idx),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, idx + 1u64, 1u64, idx),
+                        false -> ExternalSelectionOutcome {
+                                status: EXT_ERR_AMBIGUOUS_SEALED,
+                                found: false,
+                                provider_index: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine selected_sealed_native_provider(
+    providers: @[ExternalProviderRecord],
+    req_or_real_decl_id: u32,
+    has_realization: bool,
+    realization_id: u32,
+    plan: PlanSummary,
+    row: PlanRowSummary
+) -> ExternalSelectionOutcome
+    terminates?
+{
+    transition (row.binding_kind != BINDING_COMPILER_INTRINSIC) {
+        true -> ExternalSelectionOutcome {
+                status: EXT_ERR_NOT_COMPILER_INTRINSIC,
+                found: false,
+                provider_index: 0u64
+            },
+        false -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, row.machine_or_adapter_id, 0u64, 0u64, 0u64)
+    }
+}

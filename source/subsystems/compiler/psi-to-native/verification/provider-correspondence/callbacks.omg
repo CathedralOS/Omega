@@ -1,0 +1,289 @@
+// Match a native callback placement to its registrar and body in the published
+// Psi artifact.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/src/callbacks.rs` 1:1.
+
+public const CALLBACK_OK: u32 = 0u32;
+public const CALLBACK_ERR_NO_APPLICATION: u32 = 1u32;
+public const CALLBACK_ERR_NO_BODY: u32 = 2u32;
+public const CALLBACK_ERR_AMBIGUOUS_BODY: u32 = 3u32;
+public const CALLBACK_ERR_DIFFERENT_PROGRAM: u32 = 4u32;
+public const CALLBACK_ERR_LOST_REGISTRAR: u32 = 5u32;
+public const CALLBACK_ERR_NO_ENTRY_DECL: u32 = 6u32;
+public const CALLBACK_ERR_DRIFTED_IDENTITY: u32 = 7u32;
+
+public data CallbackBodyIdentity [copy] {
+    callable_id: u32;
+    contract_digest: u64;
+    package_id: u32;
+    specialization_digest: u64;
+}
+
+public machine body_identity_eq(
+    a: CallbackBodyIdentity,
+    b: CallbackBodyIdentity
+) -> bool {
+    a.callable_id == b.callable_id && a.contract_digest == b.contract_digest && a.package_id == b.package_id && a.specialization_digest == b.specialization_digest
+}
+
+public data CallbackApplicationRecord [copy] {
+    registrar_machine_id: u32;
+    registrar_operation_id: u32;
+    static_machine_ordinal: u32;
+    body_identity: CallbackBodyIdentity;
+}
+
+public data CallbackMachineRecord [copy] {
+    machine_id: u32;
+    has_declaration: bool;
+    declaration: CallbackBodyIdentity;
+    ops_start: u64;
+    ops_len: u64;
+}
+
+public data CallbackOperationRecord [copy] {
+    operation_id: u32;
+    is_boundary_call: bool;
+}
+
+public data TerminalCallbackThunkArtifact [copy] {
+    artifact_identity: u64;
+    entry_machine_id: u32;
+}
+
+public data TerminalCallbackOccurrenceProposal [copy] {
+    placement_index: u64;
+    application_index: u32;
+    terminal_operation_id: u32;
+    callback_thunk_identity: u64;
+    thunk_artifact: TerminalCallbackThunkArtifact;
+}
+
+public data ThunkResolveOutcome [copy] {
+    status: u32;
+    thunk: TerminalCallbackThunkArtifact;
+}
+
+public machine expected_callback_thunk_identity(
+    caller_identity: u64,
+    placement_index: u64
+) -> u64 {
+    caller_identity ^ placement_index ^ 11400714819323198485u64
+}
+
+machine find_body_for_app_iter(
+    machines: @[CallbackMachineRecord],
+    target: CallbackBodyIdentity,
+    idx: u64,
+    found_count: u64,
+    found_id: u32
+) -> ThunkResolveOutcome
+    requires idx <= machines.length
+    terminates?
+{
+    transition (idx >= machines.length) {
+        true -> {
+            transition (found_count == 0u64) {
+                true ->
+                    ThunkResolveOutcome {
+                        status: CALLBACK_ERR_NO_BODY,
+                        thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 0u32 }
+                    },
+                false ->
+                    ThunkResolveOutcome {
+                        status: CALLBACK_OK,
+                        thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: found_id }
+                    }
+            }
+        },
+        false -> {
+            let m: CallbackMachineRecord = machines[idx];
+            let matched: bool = m.has_declaration && body_identity_eq(m.declaration, target);
+            transition (!matched) {
+                true -> find_body_for_app_iter(machines, target, idx + 1u64, found_count, found_id),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true -> find_body_for_app_iter(machines, target, idx + 1u64, 1u64, m.machine_id),
+                        false ->
+                            ThunkResolveOutcome {
+                                status: CALLBACK_ERR_AMBIGUOUS_BODY,
+                                thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 0u32 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_callback_thunk_for_application(
+    artifact_identity: u64,
+    applications: @[CallbackApplicationRecord],
+    machines: @[CallbackMachineRecord],
+    application_index: u32
+) -> ThunkResolveOutcome
+    terminates?
+{
+    let app_idx: u64 = application_index as u64;
+    transition (app_idx >= applications.length) {
+        true ->
+            ThunkResolveOutcome {
+                status: CALLBACK_ERR_NO_APPLICATION,
+                thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 0u32 }
+            },
+        false -> {
+            let app: CallbackApplicationRecord = applications[app_idx];
+            let found: ThunkResolveOutcome = find_body_for_app_iter(machines, app.body_identity, 0u64, 0u64, 0u32);
+            transition (found.status != CALLBACK_OK) {
+                true -> found,
+                false ->
+                    ThunkResolveOutcome {
+                        status: CALLBACK_OK,
+                        thunk: TerminalCallbackThunkArtifact {
+                            artifact_identity: artifact_identity,
+                            entry_machine_id: found.thunk.entry_machine_id
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_machine_iter(
+    machines: @[CallbackMachineRecord],
+    machine_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= machines.length
+    terminates?
+{
+    transition (idx >= machines.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition (machines[idx].machine_id == machine_id) {
+                true -> idx,
+                false -> find_machine_iter(machines, machine_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_boundary_call_op_iter(
+    ops: @[CallbackOperationRecord],
+    start: u64,
+    len: u64,
+    op_id: u32,
+    off: u64
+) -> bool
+    requires start <= ops.length && len <= ops.length - start && off <= len
+    terminates?
+{
+    transition (off >= len) {
+        true -> false,
+        false -> {
+            let op: CallbackOperationRecord = ops[start + off];
+            transition (op.operation_id == op_id) {
+                true -> op.is_boundary_call,
+                false -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_joins_iter(
+    caller_identity: u64,
+    applications: @[CallbackApplicationRecord],
+    machines: @[CallbackMachineRecord],
+    ops: @[CallbackOperationRecord],
+    occurrences: @[TerminalCallbackOccurrenceProposal],
+    idx: u64
+) -> u32
+    requires idx <= occurrences.length
+    terminates?
+{
+    transition (idx >= occurrences.length) {
+        true -> CALLBACK_OK,
+        false -> {
+            let occ: TerminalCallbackOccurrenceProposal = occurrences[idx];
+            transition (occ.thunk_artifact.artifact_identity != caller_identity) {
+                true -> CALLBACK_ERR_DIFFERENT_PROGRAM,
+                false -> {
+                    let app_idx: u64 = occ.application_index as u64;
+                    transition (app_idx >= applications.length) {
+                        true -> CALLBACK_ERR_NO_APPLICATION,
+                        false -> {
+                            let app: CallbackApplicationRecord = applications[app_idx];
+                            let reg_m_idx: u64 = find_machine_iter(machines, app.registrar_machine_id, 0u64);
+                            transition (reg_m_idx >= machines.length) {
+                                true -> CALLBACK_ERR_LOST_REGISTRAR,
+                                false -> {
+                                    let reg_m: CallbackMachineRecord = machines[reg_m_idx];
+                                    let o_start: u64 = reg_m.ops_start;
+                                    let o_len: u64 = reg_m.ops_len;
+                                    transition (o_start > ops.length) {
+                                        true -> CALLBACK_ERR_LOST_REGISTRAR,
+                                        false -> {
+                                            transition (o_len > ops.length - o_start) {
+                                                true -> CALLBACK_ERR_LOST_REGISTRAR,
+                                                false -> {
+                                                    let has_bc: bool = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
+                                                    transition (!has_bc) {
+                                                        true -> CALLBACK_ERR_LOST_REGISTRAR,
+                                                        false -> {
+                                                            let body_m_idx: u64 = find_machine_iter(machines, occ.thunk_artifact.entry_machine_id, 0u64);
+                                                            transition (body_m_idx >= machines.length) {
+                                                                true -> CALLBACK_ERR_NO_ENTRY_DECL,
+                                                                false -> {
+                                                                    let body_m: CallbackMachineRecord = machines[body_m_idx];
+                                                                    transition (!body_m.has_declaration) {
+                                                                        true -> CALLBACK_ERR_NO_ENTRY_DECL,
+                                                                        false -> {
+                                                                            let expected_fn: u64 = expected_callback_thunk_identity(
+                                                                                caller_identity,
+                                                                                occ.placement_index
+                                                                            );
+                                                                            let decl_ok: bool = body_identity_eq(body_m.declaration, app.body_identity);
+                                                                            let drifted: bool = !decl_ok || app.registrar_operation_id != occ.terminal_operation_id
+                                                                                || expected_fn != occ.callback_thunk_identity;
+                                                                            transition (drifted) {
+                                                                                true -> CALLBACK_ERR_DRIFTED_IDENTITY,
+                                                                                false ->
+                                                                                    validate_joins_iter(
+                                                                                        caller_identity,
+                                                                                        applications,
+                                                                                        machines,
+                                                                                        ops,
+                                                                                        occurrences,
+                                                                                        idx + 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_callback_thunk_joins(
+    caller_identity: u64,
+    applications: @[CallbackApplicationRecord],
+    machines: @[CallbackMachineRecord],
+    ops: @[CallbackOperationRecord],
+    occurrences: @[TerminalCallbackOccurrenceProposal]
+) -> u32
+    terminates?
+{
+    validate_joins_iter(caller_identity, applications, machines, ops, occurrences, 0u64)
+}

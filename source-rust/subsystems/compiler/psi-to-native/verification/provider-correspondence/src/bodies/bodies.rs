@@ -153,7 +153,6 @@ pub fn selected_external_execution(
         reconcile_numeric_meaning(None, retained)?;
         return Ok(retained);
     };
-    candidate.validate(identities)?;
     let meaning = candidate
         .numeric_intrinsic
         .ok_or("numeric provider has no canonical meaning")?;

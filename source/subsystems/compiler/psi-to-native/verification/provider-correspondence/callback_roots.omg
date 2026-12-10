@@ -1,0 +1,650 @@
+// Pre-optimization callback roots and installed interrupt helper roots.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/src/bodies/callback_roots.rs` 1:1.
+
+use callbacks.omg as cb;
+use external_providers.omg as ep;
+
+public const CBROOT_OK: u32 = 0u32;
+public const CBROOT_ERR_NO_UNIQUE_HELPER_APP: u32 = 1u32;
+public const CBROOT_ERR_NO_UNIQUE_HELPER_BODY: u32 = 2u32;
+public const CBROOT_ERR_DUPLICATE_REGISTRATION: u32 = 3u32;
+public const CBROOT_ERR_UNPREPARED_PROVIDERS: u32 = 4u32;
+public const CBROOT_ERR_CAPACITY: u32 = 5u32;
+public const CBROOT_ERR_DIAGNOSTICS: u32 = 6u32;
+
+public const CBREG_CHECKED_SOURCE: u8 = 0u8;
+public const CBREG_EXTERNAL: u8 = 1u8;
+public const CBREG_ERROR: u8 = 2u8;
+
+public const CBDIAG_REGISTRATION_ERROR: u32 = 1u32;
+public const CBDIAG_ADAPTER_NO_CHECKED_BODY: u32 = 2u32;
+public const CBDIAG_FOREIGN_NEEDS_CALLING_PLAN: u32 = 3u32;
+public const CBDIAG_PLAN_WITHOUT_CHECKED_ENTRY: u32 = 4u32;
+public const CBDIAG_WRONG_PLAN_COUNT: u32 = 5u32;
+
+public data InstalledInterruptRegistration [copy] {
+    machine_id: u32;
+    operation_id: u32;
+}
+
+public data InstalledHelperRootsEntry [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    status: u32;
+    helper_1: u32;
+    helper_2: u32;
+    helper_3: u32;
+}
+
+public data InstalledHelperRootsOutcome [copy] {
+    status: u32;
+    count: u64;
+}
+
+public data PreparedCallbackProviderRow [copy] {
+    requirement_identity_id: u32;
+    binding_kind: u8;
+    adapter_body_ok: bool;
+    adapter_supplies_checked_body: bool;
+}
+
+public data CallbackUseRecord [copy] {
+    usage_id: u32;
+    requirement_id: u32;
+    registration_kind: u8;
+    external_identity_id: u32;
+    has_checked_entry: bool;
+    satisfaction_is_boundary: bool;
+}
+
+public data SelectCallbacksOutcome [copy] {
+    status: u32;
+    roots_len: u64;
+    diagnostics_len: u64;
+}
+
+data FindOneOutcome [copy] {
+    found_count: u64;
+    first_idx: u64;
+}
+
+machine find_helper_app_iter(
+    applications: @[|cb|::CallbackApplicationRecord],
+    machine_id: u32,
+    operation_id: u32,
+    ordinal: u32,
+    idx: u64,
+    found_count: u64,
+    first_idx: u64
+) -> FindOneOutcome
+    requires idx <= applications.length
+    terminates?
+{
+    transition (idx >= applications.length) {
+        true -> FindOneOutcome { found_count: found_count, first_idx: first_idx },
+        false -> {
+            let app: |cb|::CallbackApplicationRecord = applications[idx];
+            let matched: bool = app.registrar_machine_id == machine_id && app.registrar_operation_id == operation_id && app.static_machine_ordinal == ordinal;
+            transition (!matched) {
+                true -> find_helper_app_iter(applications, machine_id, operation_id, ordinal, idx + 1u64, found_count, first_idx),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true -> find_helper_app_iter(applications, machine_id, operation_id, ordinal, idx + 1u64, 1u64, idx),
+                        false -> FindOneOutcome { found_count: 2u64, first_idx: first_idx }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_helper_body_iter(
+    machines: @[|cb|::CallbackMachineRecord],
+    body_id: |cb|::CallbackBodyIdentity,
+    idx: u64,
+    found_count: u64,
+    first_idx: u64
+) -> FindOneOutcome
+    requires idx <= machines.length
+    terminates?
+{
+    transition (idx >= machines.length) {
+        true -> FindOneOutcome { found_count: found_count, first_idx: first_idx },
+        false -> {
+            let m: |cb|::CallbackMachineRecord = machines[idx];
+            let matched: bool = m.has_declaration && |cb|::body_identity_eq(m.declaration, body_id);
+            transition (!matched) {
+                true -> find_helper_body_iter(machines, body_id, idx + 1u64, found_count, first_idx),
+                false -> {
+                    transition (found_count == 0u64) {
+                        true -> find_helper_body_iter(machines, body_id, idx + 1u64, 1u64, idx),
+                        false -> FindOneOutcome { found_count: 2u64, first_idx: first_idx }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SingleHelperOutcome [copy] {
+    status: u32;
+    machine_id: u32;
+}
+
+machine resolve_one_helper(
+    applications: @[|cb|::CallbackApplicationRecord],
+    machines: @[|cb|::CallbackMachineRecord],
+    machine_id: u32,
+    operation_id: u32,
+    ordinal: u32
+) -> SingleHelperOutcome
+    terminates?
+{
+    let app_res: FindOneOutcome = find_helper_app_iter(applications, machine_id, operation_id, ordinal, 0u64, 0u64, 0u64);
+    transition (app_res.found_count != 1u64 || app_res.first_idx >= applications.length) {
+        true -> SingleHelperOutcome { status: CBROOT_ERR_NO_UNIQUE_HELPER_APP, machine_id: 0u32 },
+        false -> {
+            let sel: |cb|::CallbackApplicationRecord = applications[app_res.first_idx];
+            let body_res: FindOneOutcome = find_helper_body_iter(machines, sel.body_identity, 0u64, 0u64, 0u64);
+            transition (body_res.found_count != 1u64 || body_res.first_idx >= machines.length) {
+                true -> SingleHelperOutcome { status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY, machine_id: 0u32 },
+                false -> SingleHelperOutcome {
+                        status: CBROOT_OK,
+                        machine_id: machines[body_res.first_idx].machine_id
+                    }
+            }
+        }
+    }
+}
+
+machine helper_entry_le(
+    a: InstalledHelperRootsEntry,
+    b: InstalledHelperRootsEntry
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id <= b.operation_id)
+}
+
+machine insert_helper_entry_iter(
+    buf: @mutable [InstalledHelperRootsEntry],
+    pos: u64,
+    key: InstalledHelperRootsEntry
+)
+    requires pos < buf.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: InstalledHelperRootsEntry = buf[pos - 1u64];
+            transition (helper_entry_le(prev, key)) {
+                true -> {
+                    buf[pos] = key;
+                },
+                false -> {
+                    buf[pos] = prev;
+                    insert_helper_entry_iter(buf, pos - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_helper_entries_iter(
+    buf: @mutable [InstalledHelperRootsEntry],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            let key: InstalledHelperRootsEntry = buf[idx];
+            insert_helper_entry_iter(buf, idx, key);
+            sort_helper_entries_iter(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_and_mark_duplicates_iter(
+    buf: @mutable [InstalledHelperRootsEntry],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
+    terminates?
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let cur: InstalledHelperRootsEntry = buf[read_idx];
+            let prev: InstalledHelperRootsEntry = buf[write_idx - 1u64];
+            let same_key: bool = cur.machine_id == prev.machine_id && cur.operation_id == prev.operation_id;
+            transition (same_key) {
+                true -> {
+                    buf[write_idx - 1u64] = InstalledHelperRootsEntry {
+                        machine_id: prev.machine_id,
+                        operation_id: prev.operation_id,
+                        status: CBROOT_ERR_DUPLICATE_REGISTRATION,
+                        helper_1: 0u32,
+                        helper_2: 0u32,
+                        helper_3: 0u32
+                    };
+                    dedup_and_mark_duplicates_iter(buf, len, read_idx + 1u64, write_idx)
+                },
+                false -> {
+                    buf[write_idx] = cur;
+                    dedup_and_mark_duplicates_iter(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_helper_roots_iter(
+    registrations: @[InstalledInterruptRegistration],
+    applications: @[|cb|::CallbackApplicationRecord],
+    machines: @[|cb|::CallbackMachineRecord],
+    idx: u64,
+    out_entries: @mutable [InstalledHelperRootsEntry]
+) -> u32
+    requires idx <= registrations.length && registrations.length <= out_entries.length
+    terminates?
+{
+    transition (idx >= registrations.length) {
+        true -> CBROOT_OK,
+        false -> {
+            let reg: InstalledInterruptRegistration = registrations[idx];
+            let h1: SingleHelperOutcome = resolve_one_helper(applications, machines, reg.machine_id, reg.operation_id, 1u32);
+            transition (h1.status != CBROOT_OK) {
+                true -> {
+                    out_entries[idx] = InstalledHelperRootsEntry {
+                        machine_id: reg.machine_id,
+                        operation_id: reg.operation_id,
+                        status: h1.status,
+                        helper_1: 0u32,
+                        helper_2: 0u32,
+                        helper_3: 0u32
+                    };
+                    build_helper_roots_iter(registrations, applications, machines, idx + 1u64, out_entries)
+                },
+                false -> {
+                    let h2: SingleHelperOutcome = resolve_one_helper(applications, machines, reg.machine_id, reg.operation_id, 2u32);
+                    transition (h2.status != CBROOT_OK) {
+                        true -> {
+                            out_entries[idx] = InstalledHelperRootsEntry {
+                                machine_id: reg.machine_id,
+                                operation_id: reg.operation_id,
+                                status: h2.status,
+                                helper_1: 0u32,
+                                helper_2: 0u32,
+                                helper_3: 0u32
+                            };
+                            build_helper_roots_iter(registrations, applications, machines, idx + 1u64, out_entries)
+                        },
+                        false -> {
+                            let h3: SingleHelperOutcome = resolve_one_helper(applications, machines, reg.machine_id, reg.operation_id, 3u32);
+                            transition (h3.status != CBROOT_OK) {
+                                true -> {
+                                    out_entries[idx] = InstalledHelperRootsEntry {
+                                        machine_id: reg.machine_id,
+                                        operation_id: reg.operation_id,
+                                        status: h3.status,
+                                        helper_1: 0u32,
+                                        helper_2: 0u32,
+                                        helper_3: 0u32
+                                    };
+                                    build_helper_roots_iter(registrations, applications, machines, idx + 1u64, out_entries)
+                                },
+                                false -> {
+                                    out_entries[idx] = InstalledHelperRootsEntry {
+                                        machine_id: reg.machine_id,
+                                        operation_id: reg.operation_id,
+                                        status: CBROOT_OK,
+                                        helper_1: h1.machine_id,
+                                        helper_2: h2.machine_id,
+                                        helper_3: h3.machine_id
+                                    };
+                                    build_helper_roots_iter(registrations, applications, machines, idx + 1u64, out_entries)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine installed_helper_roots(
+    registrations: @[InstalledInterruptRegistration],
+    applications: @[|cb|::CallbackApplicationRecord],
+    machines: @[|cb|::CallbackMachineRecord],
+    out_entries: @mutable [InstalledHelperRootsEntry]
+) -> InstalledHelperRootsOutcome
+    terminates?
+{
+    transition (registrations.length == 0u64) {
+        true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: 0u64 },
+        false -> {
+            transition (registrations.length > out_entries.length) {
+                true -> InstalledHelperRootsOutcome { status: CBROOT_ERR_CAPACITY, count: 0u64 },
+                false -> {
+                    let st: u32 = build_helper_roots_iter(registrations, applications, machines, 0u64, out_entries);
+                    transition (st != CBROOT_OK) {
+                        true -> InstalledHelperRootsOutcome { status: st, count: 0u64 },
+                        false -> {
+                            let total: u64 = registrations.length;
+                            transition (total <= 1u64) {
+                                true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: total },
+                                false -> {
+                                    sort_helper_entries_iter(out_entries, total, 1u64);
+                                    let dedup_len: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
+                                    InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_len }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- select_callback_declarations ---
+
+machine find_prepared_row_iter(
+    rows: @[PreparedCallbackProviderRow],
+    identity_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    terminates?
+{
+    transition (idx >= rows.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition (rows[idx].requirement_identity_id == identity_id) {
+                true -> idx,
+                false -> find_prepared_row_iter(rows, identity_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_calling_matches_iter(
+    calling_requirements: @[u32],
+    target_req: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= calling_requirements.length && acc <= idx
+    terminates?
+{
+    transition (idx >= calling_requirements.length) {
+        true -> acc,
+        false -> {
+            let hit: u64 = match (calling_requirements[idx] == target_req) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_calling_matches_iter(calling_requirements, target_req, idx + 1u64, acc + hit)
+        }
+    }
+}
+
+data ForeignEvalOutcome [copy] {
+    has_error: bool;
+    error_code: u32;
+    is_foreign: bool;
+}
+
+machine evaluate_registration_foreign(
+    usage: CallbackUseRecord,
+    prepared_rows: @[PreparedCallbackProviderRow]
+) -> ForeignEvalOutcome
+    terminates?
+{
+    transition (usage.registration_kind == CBREG_ERROR) {
+        true -> ForeignEvalOutcome {
+                has_error: true,
+                error_code: CBDIAG_REGISTRATION_ERROR,
+                is_foreign: false
+            },
+        false -> {
+            transition (usage.registration_kind == CBREG_CHECKED_SOURCE) {
+                true -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false },
+                false -> {
+                    let p_idx: u64 = find_prepared_row_iter(prepared_rows, usage.external_identity_id, 0u64);
+                    transition (p_idx >= prepared_rows.length) {
+                        true -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false },
+                        false -> {
+                            let row: PreparedCallbackProviderRow = prepared_rows[p_idx];
+                            transition (row.binding_kind == |ep|::BINDING_CHECKED_ADAPTER) {
+                                true -> {
+                                    transition (!row.adapter_body_ok || !row.adapter_supplies_checked_body) {
+                                        true -> ForeignEvalOutcome {
+                                                has_error: true,
+                                                error_code: CBDIAG_ADAPTER_NO_CHECKED_BODY,
+                                                is_foreign: false
+                                            },
+                                        false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false }
+                                    }
+                                },
+                                false -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_callbacks_iter(
+    uses: @[CallbackUseRecord],
+    calling_requirements: @[u32],
+    prepared_rows: @[PreparedCallbackProviderRow],
+    idx: u64,
+    out_roots: @mutable [u32],
+    roots_len: u64,
+    out_diags: @mutable [u32],
+    diags_len: u64
+) -> SelectCallbacksOutcome
+    requires idx <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
+    terminates?
+{
+    transition (idx >= uses.length) {
+        true -> {
+            let status: u32 = match (diags_len == 0u64) {
+                true -> CBROOT_OK,
+                false -> CBROOT_ERR_DIAGNOSTICS
+            };
+            SelectCallbacksOutcome {
+                status: status,
+                roots_len: roots_len,
+                diagnostics_len: diags_len
+            }
+        },
+        false -> {
+            let u: CallbackUseRecord = uses[idx];
+            let reg: ForeignEvalOutcome = evaluate_registration_foreign(u, prepared_rows);
+            transition (reg.has_error) {
+                true -> {
+                    transition (diags_len >= out_diags.length) {
+                        true -> SelectCallbacksOutcome {
+                                status: CBROOT_ERR_CAPACITY,
+                                roots_len: roots_len,
+                                diagnostics_len: diags_len
+                            },
+                        false -> {
+                            out_diags[diags_len] = reg.error_code;
+                            select_callbacks_iter(uses, calling_requirements, prepared_rows, idx + 1u64, out_roots, roots_len, out_diags, diags_len + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    let plan_matches: u64 = count_calling_matches_iter(calling_requirements, u.requirement_id, 0u64, 0u64);
+                    transition (!u.has_checked_entry) {
+                        true -> {
+                            transition (reg.is_foreign && u.satisfaction_is_boundary) {
+                                true -> {
+                                    transition (diags_len >= out_diags.length) {
+                                        true -> SelectCallbacksOutcome {
+                                                status: CBROOT_ERR_CAPACITY,
+                                                roots_len: roots_len,
+                                                diagnostics_len: diags_len
+                                            },
+                                        false -> {
+                                            out_diags[diags_len] = CBDIAG_FOREIGN_NEEDS_CALLING_PLAN;
+                                            select_callbacks_iter(
+                                                uses,
+                                                calling_requirements,
+                                                prepared_rows,
+                                                idx + 1u64,
+                                                out_roots,
+                                                roots_len,
+                                                out_diags,
+                                                diags_len + 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (plan_matches != 0u64) {
+                                        true -> {
+                                            transition (diags_len >= out_diags.length) {
+                                                true -> SelectCallbacksOutcome {
+                                                        status: CBROOT_ERR_CAPACITY,
+                                                        roots_len: roots_len,
+                                                        diagnostics_len: diags_len
+                                                    },
+                                                false -> {
+                                                    out_diags[diags_len] = CBDIAG_PLAN_WITHOUT_CHECKED_ENTRY;
+                                                    select_callbacks_iter(
+                                                        uses,
+                                                        calling_requirements,
+                                                        prepared_rows,
+                                                        idx + 1u64,
+                                                        out_roots,
+                                                        roots_len,
+                                                        out_diags,
+                                                        diags_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            select_callbacks_iter(
+                                                uses,
+                                                calling_requirements,
+                                                prepared_rows,
+                                                idx + 1u64,
+                                                out_roots,
+                                                roots_len,
+                                                out_diags,
+                                                diags_len
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (plan_matches != 1u64) {
+                                true -> {
+                                    transition (diags_len >= out_diags.length) {
+                                        true -> SelectCallbacksOutcome {
+                                                status: CBROOT_ERR_CAPACITY,
+                                                roots_len: roots_len,
+                                                diagnostics_len: diags_len
+                                            },
+                                        false -> {
+                                            out_diags[diags_len] = CBDIAG_WRONG_PLAN_COUNT;
+                                            select_callbacks_iter(
+                                                uses,
+                                                calling_requirements,
+                                                prepared_rows,
+                                                idx + 1u64,
+                                                out_roots,
+                                                roots_len,
+                                                out_diags,
+                                                diags_len + 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (!reg.is_foreign) {
+                                        true ->
+                                            select_callbacks_iter(
+                                                uses,
+                                                calling_requirements,
+                                                prepared_rows,
+                                                idx + 1u64,
+                                                out_roots,
+                                                roots_len,
+                                                out_diags,
+                                                diags_len
+                                            ),
+                                        false -> {
+                                            transition (roots_len >= out_roots.length) {
+                                                true -> SelectCallbacksOutcome {
+                                                        status: CBROOT_ERR_CAPACITY,
+                                                        roots_len: roots_len,
+                                                        diagnostics_len: diags_len
+                                                    },
+                                                false -> {
+                                                    out_roots[roots_len] = u.usage_id;
+                                                    select_callbacks_iter(
+                                                        uses,
+                                                        calling_requirements,
+                                                        prepared_rows,
+                                                        idx + 1u64,
+                                                        out_roots,
+                                                        roots_len + 1u64,
+                                                        out_diags,
+                                                        diags_len
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_callback_declarations(
+    uses: @[CallbackUseRecord],
+    calling_requirements: @[u32],
+    providers_prepared: bool,
+    prepared_rows: @[PreparedCallbackProviderRow],
+    out_roots: @mutable [u32],
+    out_diags: @mutable [u32]
+) -> SelectCallbacksOutcome
+    terminates?
+{
+    transition (uses.length == 0u64) {
+        true -> SelectCallbacksOutcome { status: CBROOT_OK, roots_len: 0u64, diagnostics_len: 0u64 },
+        false -> {
+            transition (!providers_prepared) {
+                true -> SelectCallbacksOutcome {
+                        status: CBROOT_ERR_UNPREPARED_PROVIDERS,
+                        roots_len: 0u64,
+                        diagnostics_len: 0u64
+                    },
+                false -> select_callbacks_iter(uses, calling_requirements, prepared_rows, 0u64, out_roots, 0u64, out_diags, 0u64)
+            }
+        }
+    }
+}

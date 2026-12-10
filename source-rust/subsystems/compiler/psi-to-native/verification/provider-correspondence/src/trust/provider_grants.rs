@@ -71,14 +71,24 @@ pub fn selected_provider_grants<'grant, 'native>(
     } else {
         Vec::new()
     };
-    let mut selected_rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
-    if !selected_rows
-        .is_sorted_by(|(_, left), (_, right)| application_key(left) <= application_key(right))
+    let selected_rows = if authored_grants
+        .iter()
+        .any(|grant| matches!(&grant.subject, RootGrantSubject::Provider { .. }))
     {
-        selected_rows.sort_unstable_by(|(_, left), (_, right)| {
-            application_key(left).cmp(&application_key(right))
-        });
-    }
+        let mut rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
+        if rows.len() > 1
+            && !rows.is_sorted_by(|(_, left), (_, right)| {
+                application_key(left) <= application_key(right)
+            })
+        {
+            rows.sort_unstable_by(|(_, left), (_, right)| {
+                application_key(left).cmp(&application_key(right))
+            });
+        }
+        rows
+    } else {
+        Vec::new()
+    };
     let mut resolved_authored = Vec::with_capacity(authored_grants.len());
     for authored in authored_grants {
         let refusal = |reason: &str| {
