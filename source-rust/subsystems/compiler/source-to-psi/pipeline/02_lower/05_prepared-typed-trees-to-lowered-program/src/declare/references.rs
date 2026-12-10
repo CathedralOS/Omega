@@ -27,6 +27,7 @@ pub(crate) struct DeclarationReferences {
     /// (referenced symbol, declaring symbol), sorted by `key` of the
     /// referenced symbol and deduplicated. The declaring symbol is `None` for
     /// a reference reached before the walk asked about any declaration.
+    #[cfg(test)]
     rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
 }
 
@@ -37,53 +38,7 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
 }
 
 impl DeclarationReferences {
-    pub(crate) fn new(typed: &TypedTrees) -> Self {
-        let workers = worker_budget::current_workers();
-        if workers > 1 {
-            use worker_budget::prelude::*;
-            let sidecars = MachineSidecarIndex::default();
-            let mut counter = Recorder {
-                current: None,
-                rows: Vec::new(),
-                unit_range: Some(0..0),
-                next_unit: 0,
-            };
-            visit_program_with_sidecars(typed, &mut counter, &sidecars);
-            let units = counter.next_unit;
-            let runs = (workers * 2).min(32).min(units).max(1);
-            let walked: Vec<_> = (0..runs)
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|run| {
-                    let start = units * run / runs;
-                    let end = units * (run + 1) / runs;
-                    let mut recorder = Recorder {
-                        current: None,
-                        rows: Vec::new(),
-                        unit_range: Some(start..end),
-                        next_unit: 0,
-                    };
-                    visit_program_with_sidecars(typed, &mut recorder, &sidecars);
-                    recorder.rows
-                })
-                .collect();
-            let total: usize = walked.iter().map(Vec::len).sum();
-            let mut rows = Vec::with_capacity(total);
-            for chunk in walked {
-                rows.extend(chunk);
-            }
-            return Self::from_rows(rows);
-        }
-        let mut recorder = Recorder {
-            current: None,
-            rows: Vec::new(),
-            unit_range: None,
-            next_unit: 0,
-        };
-        visit_program(typed, &mut recorder);
-        Self::from_rows(recorder.rows)
-    }
-
+    #[cfg(test)]
     fn from_rows(mut rows: Vec<(SymbolHandle, Option<SymbolHandle>)>) -> Self {
         rows.sort_unstable_by_key(|(symbol, declaration)| (key(*symbol), declaration.map(key)));
         rows.dedup_by_key(|(symbol, declaration)| (key(*symbol), declaration.map(key)));
@@ -92,6 +47,7 @@ impl DeclarationReferences {
     }
 
     /// Whether a declaration that is not among `lowered` refers to `symbol`.
+    #[cfg(test)]
     pub(crate) fn referenced_outside(
         &self,
         symbol: SymbolHandle,
@@ -105,6 +61,134 @@ impl DeclarationReferences {
             .any(|(_, declaration)| {
                 declaration.is_none_or(|declaration| !lowered.contains(declaration))
             })
+    }
+
+    /// Returns the sorted `(generation, arena_index)` keys of every target in
+    /// `targets` that is referenced by any declaration outside `lowered` (or
+    /// outside any declaration). Avoids building a whole-program reference table
+    /// when only a handful of private helper symbols are queried.
+    pub(crate) fn targets_referenced_outside(
+        typed: &TypedTrees,
+        targets: &[SymbolHandle],
+        lowered: &LoweredSymbols,
+    ) -> Vec<(u32, u32)> {
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let mut target_keys: Vec<(u32, u32)> = targets
+            .iter()
+            .copied()
+            .filter(|symbol| symbol.is_valid())
+            .map(key)
+            .collect();
+        target_keys.sort_unstable();
+        target_keys.dedup();
+        if target_keys.is_empty() {
+            return Vec::new();
+        }
+        let mut target_mask = 0u64;
+        for &(_, index) in &target_keys {
+            target_mask |= 1u64 << (index & 63);
+        }
+
+        struct TargetScanner<'a> {
+            target_keys: &'a [(u32, u32)],
+            target_mask: u64,
+            lowered: &'a LoweredSymbols,
+            found: Vec<bool>,
+            unit_range: Option<std::ops::Range<usize>>,
+            next_unit: usize,
+        }
+
+        impl Extend<SymbolHandle> for TargetScanner<'_> {
+            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+                for symbol in symbols {
+                    if !symbol.is_valid() {
+                        continue;
+                    }
+                    let bit = 1u64 << (symbol.arena_index() & 63);
+                    if (self.target_mask & bit) != 0
+                        && let Ok(pos) = self.target_keys.binary_search(&key(symbol))
+                    {
+                        self.found[pos] = true;
+                    }
+                }
+            }
+        }
+
+        impl TypedReferences for TargetScanner<'_> {
+            fn specialization_origin(&mut self, _: SymbolHandle) {}
+
+            fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+                if let Some(range) = &self.unit_range {
+                    let unit = self.next_unit;
+                    self.next_unit += 1;
+                    if !range.contains(&unit) {
+                        return false;
+                    }
+                }
+                !self.lowered.contains(symbol)
+            }
+        }
+
+        let workers = worker_budget::current_workers();
+        let found = if workers > 1 {
+            use worker_budget::prelude::*;
+            let sidecars = MachineSidecarIndex::default();
+            let mut counter = TargetScanner {
+                target_keys: &target_keys,
+                target_mask,
+                lowered,
+                found: vec![false; target_keys.len()],
+                unit_range: Some(0..0),
+                next_unit: 0,
+            };
+            visit_program_with_sidecars(typed, &mut counter, &sidecars);
+            let units = counter.next_unit;
+            let runs = (workers * 2).min(32).min(units).max(1);
+            let mut merged = counter.found;
+            let chunks: Vec<Vec<bool>> = (0..runs)
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|run| {
+                    let start = units * run / runs;
+                    let end = units * (run + 1) / runs;
+                    let mut scanner = TargetScanner {
+                        target_keys: &target_keys,
+                        target_mask,
+                        lowered,
+                        found: vec![false; target_keys.len()],
+                        unit_range: Some(start..end),
+                        next_unit: 0,
+                    };
+                    visit_program_with_sidecars(typed, &mut scanner, &sidecars);
+                    scanner.found
+                })
+                .collect();
+            for chunk in chunks {
+                for (slot, hit) in merged.iter_mut().zip(chunk) {
+                    *slot |= hit;
+                }
+            }
+            merged
+        } else {
+            let mut scanner = TargetScanner {
+                target_keys: &target_keys,
+                target_mask,
+                lowered,
+                found: vec![false; target_keys.len()],
+                unit_range: None,
+                next_unit: 0,
+            };
+            visit_program(typed, &mut scanner);
+            scanner.found
+        };
+
+        target_keys
+            .into_iter()
+            .zip(found)
+            .filter_map(|(k, hit)| hit.then_some(k))
+            .collect()
     }
 }
 
@@ -127,45 +211,6 @@ impl LoweredSymbols {
 
     fn contains(&self, symbol: SymbolHandle) -> bool {
         symbol.is_valid() && self.keys.binary_search(&key(symbol)).is_ok()
-    }
-}
-
-/// Visits every declaration and records which one each reference came from.
-struct Recorder {
-    current: Option<SymbolHandle>,
-    rows: Vec<(SymbolHandle, Option<SymbolHandle>)>,
-    unit_range: Option<std::ops::Range<usize>>,
-    next_unit: usize,
-}
-
-impl Extend<SymbolHandle> for Recorder {
-    fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
-        // An invalid handle names no helper, so nothing can ask about it.
-        let current = self.current;
-        self.rows.extend(
-            symbols
-                .into_iter()
-                .filter(|symbol| symbol.is_valid())
-                .map(|symbol| (symbol, current)),
-        );
-    }
-}
-
-impl TypedReferences for Recorder {
-    // The copy records its template for declaration identity. Its calls and
-    // callable selections are visited separately and still count as uses.
-    fn specialization_origin(&mut self, _: SymbolHandle) {}
-
-    fn declaration(&mut self, symbol: SymbolHandle) -> bool {
-        if let Some(range) = &self.unit_range {
-            let unit = self.next_unit;
-            self.next_unit += 1;
-            if !range.contains(&unit) {
-                return false;
-            }
-        }
-        self.current = Some(symbol);
-        true
     }
 }
 

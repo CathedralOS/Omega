@@ -44,7 +44,6 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
         calling_catalogs: Default::default(),
         service_declaration_commitments: Default::default(),
         sealed_collections: Default::default(),
-        declaration_references: Default::default(),
         width_parameter_types: Default::default(),
     })
 }
@@ -81,11 +80,6 @@ pub(crate) struct SharedProgram {
     /// indexed once per dependency scope (`Product`, `Build`) instead of
     /// scanning every machine on each array/byte indexing operation.
     sealed_collections: [std::sync::OnceLock<SealedCollectionCatalog>; 2],
-    /// Which declarations refer to each symbol. The closure and every
-    /// conformance witness check their private helpers' input boundary
-    /// against the same program (`Program::private_input_contracts`), so the
-    /// first reading that asks walks the program and the rest borrow it.
-    declaration_references: std::sync::OnceLock<crate::declare::references::DeclarationReferences>,
 }
 
 type CallingCatalog = Result<
@@ -261,14 +255,6 @@ impl SharedProgram {
                 Err("core indexing operation has no authenticated declaration in core::indexing")
             }
         }
-    }
-
-    pub(crate) fn declaration_references(
-        &self,
-        typed: &TypedTrees,
-    ) -> &crate::declare::references::DeclarationReferences {
-        self.declaration_references
-            .get_or_init(|| crate::declare::references::DeclarationReferences::new(typed))
     }
 
     /// How many purposes have prepared a calling catalog, for tests that pin

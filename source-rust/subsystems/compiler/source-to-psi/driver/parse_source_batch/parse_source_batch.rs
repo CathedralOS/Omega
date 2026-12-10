@@ -87,7 +87,10 @@ impl CompilationSources {
                 {
                     self.parsed
                         .get(&file.path)
-                        .filter(|unit| unit.source() == &file.source)
+                        .filter(|unit| {
+                            std::sync::Arc::ptr_eq(unit.source(), &file.source)
+                                || unit.source() == &file.source
+                        })
                         .cloned()
                 } else {
                     None
@@ -107,6 +110,12 @@ impl CompilationSources {
             .collect();
         if !lookup_requests.is_empty() {
             toolchain_store::load_retained_parses(&lookup_requests, &mut units);
+            for &(i, _, _) in &lookup_requests {
+                if let Some(unit) = &units[i] {
+                    self.parsed
+                        .insert(files[i].path.clone(), std::sync::Arc::clone(unit));
+                }
+            }
         }
         let missing: Vec<usize> = files
             .iter()

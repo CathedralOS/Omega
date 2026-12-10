@@ -340,8 +340,10 @@ impl<'t> Program<'t> {
         }
         let lowered =
             crate::declare::references::LoweredSymbols::new(lowered_symbols).ok_or_else(invalid)?;
-        // The closure and every witness of this program ask the same walk.
-        let references = self.shared.declaration_references(self.typed);
+        let referenced_outside =
+            crate::declare::references::DeclarationReferences::targets_referenced_outside(
+                self.typed, &targets, &lowered,
+            );
         private_helpers.retain(|id| {
             let symbol = *self.symbols.get(*id).expect("candidate was read above");
             let state = self
@@ -350,7 +352,7 @@ impl<'t> Program<'t> {
                 .1;
             [symbol, state.symbol]
                 .iter()
-                .all(|symbol| !references.referenced_outside(*symbol, &lowered))
+                .all(|symbol| referenced_outside.binary_search(&sym_key(*symbol)).is_err())
         });
         private_helpers.sort_unstable();
         private_helpers.dedup();
