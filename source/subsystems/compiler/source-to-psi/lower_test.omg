@@ -226,6 +226,24 @@ machine test_fl_zii(
     s1 && lower_plain(@lt_fl_zii[..], prog, mono, d1, ts, ir) && ir.ok
 }
 
+machine lower_fixed_layout_contract_projection(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: [u8; 1132] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}Good satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:3}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:0}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine valid(s: @LayoutStorage<Hdr,Good>) -> u8 requires s.a == 7u8 ensures result == 7u8 { s.a } machine invalid(s: @LayoutStorage<Hdr,Good>) -> u8 requires s.a == 7u8 ensures result == 7u8 { 0u8 }";
+    mutable cs: |cst|::CheckState;
+    let scanned: bool = |index|::scan_file(@src[..], ts, prog);
+    let invalid: u64 = find_last_machine_did(prog);
+    require_true(scanned && invalid > 1 && lower_plain(@src[..], prog, mono, invalid - 1, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(lower_plain(@src[..], prog, mono, invalid, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
 machine test_fl_rep_bits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

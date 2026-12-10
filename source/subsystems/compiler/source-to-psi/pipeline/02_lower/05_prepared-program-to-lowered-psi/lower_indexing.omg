@@ -620,6 +620,14 @@ machine lower_contract_plain_leaf(
         transition {
             bty == |fir|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) -> emit_sl_len(prog, i + 3, pid, exp_ty, pos, ir),
             rec_ty == |fir|::TY_CODE_LAYOUT -> emit_cl_contract_field(src, prog, ts, i, pid, f_pos, f_len, is_br, exp_ty, pos, base, ir),
+            |fir|::is_layout_storage_type(rec_ty) -> {
+                let did: u64 = |lcor|::resolve_ls_or_data_did(prog, rec_ty);
+                let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
+                match fi.found {
+                    true -> emit_data_fr(prog, i + 3, pid, fi, exp_ty, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                }
+            },
             |fir|::is_data_type(rec_ty) -> do_rec_field_chain(src, prog, ts, i + 1, pid, rec_ty, 0, 0, is_br, exp_ty, pos, base, owner, actuals, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -1651,7 +1659,7 @@ machine lower_contract_plain_leaf(
         requires pid < |fir|::MAX_PLACES
         terminates?
     {
-        let is_br: bool = |fir|::is_borrow_type(ir.places[pid].type_id);
+        let is_br: bool = |fir|::is_borrow_type(|fir|::strip_domains(prog, ir.places[pid].type_id));
         let rec_ty: u16 = |fir|::strip_domains(
             prog,
             match is_br {
@@ -1664,7 +1672,10 @@ machine lower_contract_plain_leaf(
             true -> |lcor|::find_ls_plan_entry(prog, rec_ty, fi.field_idx),
             _ -> 0
         };
-        let is_bits: bool = ls_pe > 0 && ls_pe < 256 && prog.layout_plans.entry_kind[ls_pe] == |arena|::FPLAN_BITS;
+        let entry_kind: u8 = match ls_pe > 0 && ls_pe < 256 {
+            true -> prog.layout_plans.entry_kind[ls_pe],
+            _ -> |arena|::FPLAN_NONE
+        };
         let ltid: u64 = match is_ls {
             true -> |fir|::layout_storage_tid(rec_ty),
             _ -> 0
@@ -1687,9 +1698,11 @@ machine lower_contract_plain_leaf(
             true -> |fir|::OP_DEREF_FIELD_READ,
             _ -> |fir|::OP_FIELD_READ
         };
-        let vid: u64 = match is_bits && plan_id > 0 && plan_id < 64 {
-            true -> |lcor|::emit_ls_bits_read_val(prog, pid, is_br, plan_id, fi.field_idx, fi.type_id, pos, ir),
-            _ -> |lcor|::emit_val_inst_local(op, fi.type_id, pid, eff_leaf, eff_off, pos, ir)
+        let vid: u64 = match {
+            is_ls && entry_kind == |arena|::FPLAN_BITS && plan_id > 0 && plan_id < 64 ->
+                |lcor|::emit_ls_bits_read_val(prog, pid, is_br, plan_id, fi.field_idx, fi.type_id, pos, ir),
+            !is_ls || entry_kind == |arena|::FPLAN_AT -> |lcor|::emit_val_inst_local(op, fi.type_id, pid, eff_leaf, eff_off, pos, ir),
+            _ -> 0
         };
         transition vid > 0 && vid < |fir|::MAX_VALS {
             true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
