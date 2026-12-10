@@ -1,0 +1,294 @@
+use scalar_qualifications.omg as sq;
+use scalar_field_requirements.omg as sfr;
+use scalar_observations.omg as so;
+
+public trait PsiSemanticsScalarQualificationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_scalar_qualifications_and_coercions()
+    satisfies PsiSemanticsScalarQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: false };
+    let bool_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_BOOL, bits: 1u8, is_signed: false };
+
+    // Arithmetic policy matching with cheap-checks-first gating.
+    let wrap_dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+        id: 1u64,
+        carrier: u64_tag,
+        semantic_domain: 1u64,
+        identity_tag: 1u64,
+        has_predicate: false,
+        has_establishment_routes: false,
+        has_access_policy: false,
+        has_access_rules: false,
+        has_required_memberships: true,
+        required_count: 0u64
+    };
+    let pred_dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+        id: 2u64,
+        carrier: u64_tag,
+        semantic_domain: 2u64,
+        identity_tag: 1u64,
+        has_predicate: true,
+        has_establishment_routes: false,
+        has_access_policy: true,
+        has_access_rules: true,
+        has_required_memberships: true,
+        required_count: 0u64
+    };
+    assert_true(|sq|::matches_arithmetic_policy(wrap_dom, u64_tag, |sq|::POLICY_WRAPPING, 0u64));
+    assert_true(!|sq|::matches_arithmetic_policy(wrap_dom, u64_tag, |sq|::POLICY_EXACT, 0u64));
+    assert_true(!|sq|::matches_arithmetic_policy(wrap_dom, bool_tag, |sq|::POLICY_WRAPPING, 0u64));
+    assert_true(!|sq|::matches_arithmetic_policy(pred_dom, u64_tag, |sq|::POLICY_WRAPPING, 0u64));
+
+    // Canonical set ordering checks.
+    let dom_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let sets_ok: [|sq|::ScalarSetRow; 1] = [|sq|::ScalarSetRow { id: 1u64, dom_start: 0u64, dom_len: 2u64 }];
+    let sets_bad: [|sq|::ScalarSetRow; 1] = [|sq|::ScalarSetRow { id: 1u64, dom_start: 1u64, dom_len: 2u64 }];
+    assert_true(|sq|::sets_canonical_loop(@sets_ok[..], 1u64, @dom_pool[..], 0u64));
+    assert_true(!|sq|::sets_canonical_loop(@sets_bad[..], 1u64, @dom_pool[..], 0u64));
+
+    // Coercion validation: unrestricted leaf add succeeds; erasing access rules fails; predicate add needs invariant + completion.
+    let domains: [|sq|::ScalarDomainRow; 2] = [wrap_dom, pred_dom];
+    let v_src: |sq|::ValueDeclRow = |sq|::ValueDeclRow { id: 10u64, scalar_type: u64_tag, qualifications: 0u64 };
+    let v_dst: |sq|::ValueDeclRow = |sq|::ValueDeclRow { id: 11u64, scalar_type: u64_tag, qualifications: 1u64 };
+    let empty_u64: [u64; 1] = [0u64];
+    let d1: [u64; 1] = [1u64];
+    let d2: [u64; 1] = [2u64];
+
+    assert_true(|sq|::validate_scalar_coercion(
+        @domains[..],
+        2u64,
+        v_src,
+        v_dst,
+        @empty_u64[..],
+        0u64,
+        0u64,
+        @d1[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64
+    ) == |sq|::COERCION_OK);
+
+    assert_true(|sq|::validate_scalar_coercion(
+        @domains[..],
+        2u64,
+        v_src,
+        v_dst,
+        @d2[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        0u64,
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64
+    ) == |sq|::COERCION_ERASES_ACCESS_RULES);
+
+    assert_true(|sq|::validate_scalar_coercion(
+        @domains[..],
+        2u64,
+        v_src,
+        v_dst,
+        @empty_u64[..],
+        0u64,
+        0u64,
+        @d2[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        0u64,
+        @d2[..],
+        1u64
+    ) == |sq|::COERCION_MISSING_PREDICATE_ARRIVAL);
+
+    assert_true(|sq|::validate_scalar_coercion(@domains[..], 2u64, v_src, v_dst, @empty_u64[..], 0u64, 0u64, @d2[..], 0u64, 1u64, @d2[..], 1u64, @d2[..], 1u64) == |sq|::COERCION_OK);
+
+    // Return origin authorization.
+    assert_true(|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_VACUOUS, |sq|::SITE_COMPLETION, wrap_dom, false, false, false));
+    assert_true(!|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_VACUOUS, |sq|::SITE_NORMAL_EXIT, wrap_dom, false, false, false));
+    assert_true(|sq|::scalar_return_origin_authorized(|sq|::ORIGIN_PROVED, |sq|::SITE_COMPLETION, pred_dom, false, false, false));
+}
+
+machine test_scalar_field_requirements()
+    satisfies PsiSemanticsScalarQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let i64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: true };
+    let narrow: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
+        kind: |sfr|::FIELD_BOUNDED_INT,
+        carrier: i64_tag,
+        min_i64: 1i64,
+        max_i64: 10i64,
+        has_bounds: true
+    };
+    let wide: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
+        kind: |sfr|::FIELD_BOUNDED_INT,
+        carrier: i64_tag,
+        min_i64: -5i64,
+        max_i64: 20i64,
+        has_bounds: true
+    };
+    let atomic_pos: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
+        kind: |sfr|::FIELD_ATOMIC_BOUNDED_INT,
+        carrier: i64_tag,
+        min_i64: 1i64,
+        max_i64: 10i64,
+        has_bounds: true
+    };
+
+    assert_true(|sfr|::scalar_field_requires_evidence(|sfr|::FIELD_BOUNDED_INT));
+    assert_true(!|sfr|::scalar_field_requires_evidence(|sfr|::FIELD_ATOMIC_BOUNDED_INT));
+    assert_true(|sfr|::scalar_field_requires_initialization_evidence(|sfr|::FIELD_ATOMIC_BOUNDED_INT));
+
+    assert_true(!|sfr|::scalar_field_accepts_zero(narrow, false));
+    assert_true(|sfr|::scalar_field_accepts_zero(wide, false));
+    assert_true(!|sfr|::scalar_field_accepts_zero(atomic_pos, false));
+
+    assert_true(|sfr|::bounded_field_entails(narrow, wide));
+    assert_true(!|sfr|::bounded_field_entails(wide, narrow));
+
+    assert_true(!|sfr|::scalar_domain_admits_zero(true, |sq|::SCALAR_INT, false, true));
+    assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, false, false));
+    assert_true(!|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_CALLABLE, true, true));
+    assert_true(|sfr|::scalar_domain_admits_zero(false, |sq|::SCALAR_INT, true, true));
+}
+
+machine test_scalar_observations()
+    satisfies PsiSemanticsScalarQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b1: |so|::AlignmentBounds = |so|::storage_alignment_bounds(true, 8u64, 8u64, true, 16u64);
+    assert_true(b1.minimum == 8u64 && b1.has_maximum && b1.maximum == 8u64);
+    assert_true(|so|::known_storage_alignment(true, 8u64, 8u64) == 8u64);
+    assert_true(|so|::known_storage_alignment(true, 4u64, 8u64) == 0u64);
+
+    // Type table:
+    // 1: Primitive u64
+    // 2: FixedArray[1; 4]
+    // 3: Reference(@shared 2)
+    // 4: ByteSequence(@shared, cap 8)
+    // 5: ByteSequence(@write_only, cap 8)
+    let types: [|so|::ObservationTypeRow; 5] = [
+        |so|::ObservationTypeRow {
+            id: 1u64,
+            shape: |so|::SHAPE_PRIMITIVE,
+            access: |so|::ACCESS_OWNED,
+            child_type: 0u64,
+            has_literal_cap: false,
+            literal_cap: 0u64,
+            scalar_kind: |sq|::SCALAR_INT,
+            scalar_bits: 64u8
+        },
+        |so|::ObservationTypeRow {
+            id: 2u64,
+            shape: |so|::SHAPE_FIXED_ARRAY,
+            access: |so|::ACCESS_OWNED,
+            child_type: 1u64,
+            has_literal_cap: true,
+            literal_cap: 4u64,
+            scalar_kind: 0u8,
+            scalar_bits: 0u8
+        },
+        |so|::ObservationTypeRow {
+            id: 3u64,
+            shape: |so|::SHAPE_REFERENCE,
+            access: |so|::ACCESS_SHARED,
+            child_type: 2u64,
+            has_literal_cap: false,
+            literal_cap: 0u64,
+            scalar_kind: 0u8,
+            scalar_bits: 0u8
+        },
+        |so|::ObservationTypeRow {
+            id: 4u64,
+            shape: |so|::SHAPE_BYTE_SEQUENCE,
+            access: |so|::ACCESS_SHARED,
+            child_type: 0u64,
+            has_literal_cap: true,
+            literal_cap: 8u64,
+            scalar_kind: 0u8,
+            scalar_bits: 0u8
+        },
+        |so|::ObservationTypeRow {
+            id: 5u64,
+            shape: |so|::SHAPE_BYTE_SEQUENCE,
+            access: |so|::ACCESS_WRITE_ONLY,
+            child_type: 0u64,
+            has_literal_cap: true,
+            literal_cap: 8u64,
+            scalar_kind: 0u8,
+            scalar_bits: 0u8
+        }
+    ];
+
+    // Referent -> FixedIndex(2) on Ref<FixedArray<u64; 4>> -> ok, u64, primitive_type_id=1.
+    let steps_ok: [|so|::ReadStepRow; 2] = [
+        |so|::ReadStepRow {
+            kind: |so|::PROJ_REFERENT,
+            id_or_index: 0u64,
+            is_address_index: false
+        },
+        |so|::ReadStepRow {
+            kind: |so|::PROJ_FIXED_INDEX,
+            id_or_index: 2u64,
+            is_address_index: false
+        }
+    ];
+    let r1: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 3u64, @steps_ok[..], 2u64);
+    assert_true(r1.ok && r1.scalar_kind == |sq|::SCALAR_INT && r1.scalar_bits == 64u8 && r1.primitive_type_id == 1u64);
+
+    // Out-of-bounds FixedIndex(4) -> rejected.
+    let steps_oob: [|so|::ReadStepRow; 2] = [
+        |so|::ReadStepRow {
+            kind: |so|::PROJ_REFERENT,
+            id_or_index: 0u64,
+            is_address_index: false
+        },
+        |so|::ReadStepRow {
+            kind: |so|::PROJ_FIXED_INDEX,
+            id_or_index: 4u64,
+            is_address_index: false
+        }
+    ];
+    let r2: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 3u64, @steps_oob[..], 2u64);
+    assert_true(!r2.ok);
+
+    // ByteSequence(@shared, cap 8)[3] -> u8; ByteSequence(@write_only, cap 8).extent -> rejected.
+    let step_byte: [|so|::ReadStepRow; 1] = [|so|::ReadStepRow { kind: |so|::PROJ_FIXED_INDEX, id_or_index: 3u64, is_address_index: false }];
+    let r3: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 4u64, @step_byte[..], 1u64);
+    assert_true(r3.ok && r3.scalar_bits == 8u8);
+
+    let step_ext: [|so|::ReadStepRow; 1] = [|so|::ReadStepRow { kind: |so|::PROJ_EXTENT, id_or_index: 0u64, is_address_index: false }];
+    let r4: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 5u64, @step_ext[..], 1u64);
+    assert_true(!r4.ok);
+    let r5: |so|::ReadEndpointResult = |so|::scalar_read_endpoint(@types[..], 5u64, 4u64, @step_ext[..], 1u64);
+    assert_true(r5.ok && r5.scalar_bits == 64u8);
+}

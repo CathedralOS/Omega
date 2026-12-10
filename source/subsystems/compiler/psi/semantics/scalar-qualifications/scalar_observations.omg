@@ -1,0 +1,387 @@
+// Scalar observations: alignment bounds, known storage alignment, and
+// structural scalar read projection endpoint typing.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_observations.rs`.
+
+use scalar_qualifications.omg as sq;
+
+public const PROJ_ALIGNMENT: u8 = 0u8;
+public const PROJ_EXTENT: u8 = 1u8;
+public const PROJ_REFERENT: u8 = 2u8;
+public const PROJ_CASE: u8 = 3u8;
+public const PROJ_FIELD: u8 = 4u8;
+public const PROJ_FIXED_INDEX: u8 = 5u8;
+public const PROJ_DYNAMIC_INDEX: u8 = 6u8;
+
+public const SHAPE_PRIMITIVE: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_REFERENCE: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 6u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public data AlignmentBounds [copy] {
+    minimum: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+public data ReadStepRow [copy] {
+    kind: u8;
+    id_or_index: u64;
+    is_address_index: bool;
+}
+
+public data ObservationTypeRow [copy] {
+    id: u64;
+    shape: u8;
+    access: u8;
+    child_type: u64;
+    has_literal_cap: bool;
+    literal_cap: u64;
+    scalar_kind: u8;
+    scalar_bits: u8;
+}
+
+public data ReadEndpointResult [copy] {
+    ok: bool;
+    scalar_kind: u8;
+    scalar_bits: u8;
+    primitive_type_id: u64;
+}
+
+public machine storage_alignment_bounds(
+    has_fresh_inline: bool,
+    fresh_min: u64,
+    fresh_max: u64,
+    has_cap: bool,
+    cap: u64
+) -> AlignmentBounds {
+    transition (has_fresh_inline) {
+        true -> AlignmentBounds { minimum: fresh_min, has_maximum: true, maximum: fresh_max },
+        false -> AlignmentBounds { minimum: 1u64, has_maximum: has_cap, maximum: cap }
+    }
+}
+
+public machine known_storage_alignment(
+    has_fresh_inline: bool,
+    fresh_min: u64,
+    fresh_max: u64
+) -> u64 {
+    transition (has_fresh_inline && fresh_min == fresh_max) {
+        true -> fresh_max,
+        false -> 0u64
+    }
+}
+
+public machine find_obs_type_loop(
+    types: @[ObservationTypeRow],
+    count: u64,
+    id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition (idx >= count || idx >= types.length) {
+        true -> count,
+        false -> {
+            transition (types[idx].id == id) {
+                true -> idx,
+                false -> find_obs_type_loop(types, count, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_reading_borrow(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED || access == ACCESS_MUTABLE
+}
+
+// Mirrors `scalar_read_endpoint` over a sequence of `ReadStepRow` steps starting
+// from `root_type`.
+public machine scalar_read_endpoint_loop(
+    types: @[ObservationTypeRow],
+    type_count: u64,
+    steps: @[ReadStepRow],
+    step_count: u64,
+    idx: u64,
+    is_scalar: bool,
+    scalar_kind: u8,
+    scalar_bits: u8,
+    current_type: u64
+) -> ReadEndpointResult
+    terminates?
+{
+    transition (idx >= step_count || idx >= steps.length) {
+        true -> {
+            transition (is_scalar) {
+                true -> ReadEndpointResult {
+                        ok: true,
+                        scalar_kind: scalar_kind,
+                        scalar_bits: scalar_bits,
+                        primitive_type_id: 0u64
+                    },
+                false -> {
+                    let pos: u64 = find_obs_type_loop(types, type_count, current_type, 0u64);
+                    transition (pos < type_count && pos < types.length && types[pos].shape == SHAPE_PRIMITIVE) {
+                        true ->
+                            ReadEndpointResult {
+                                ok: true,
+                                scalar_kind: types[pos].scalar_kind,
+                                scalar_bits: types[pos].scalar_bits,
+                                primitive_type_id: current_type
+                            },
+                        false -> ReadEndpointResult {
+                                ok: false,
+                                scalar_kind: 0u8,
+                                scalar_bits: 0u8,
+                                primitive_type_id: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let step: ReadStepRow = steps[idx];
+            let is_last: bool = idx == step_count - 1u64;
+            transition (step.kind == PROJ_ALIGNMENT) {
+                true -> {
+                    transition (!is_last) {
+                        true -> ReadEndpointResult {
+                                ok: false,
+                                scalar_kind: 0u8,
+                                scalar_bits: 0u8,
+                                primitive_type_id: 0u64
+                            },
+                        false -> {
+                            transition (is_scalar) {
+                                true -> ReadEndpointResult {
+                                        ok: true,
+                                        scalar_kind: |sq|::SCALAR_INT,
+                                        scalar_bits: 64u8,
+                                        primitive_type_id: 0u64
+                                    },
+                                false -> {
+                                    let pos: u64 = find_obs_type_loop(types, type_count, current_type, 0u64);
+                                    transition (pos < type_count && pos < types.length) {
+                                        true -> ReadEndpointResult {
+                                                ok: true,
+                                                scalar_kind: |sq|::SCALAR_INT,
+                                                scalar_bits: 64u8,
+                                                primitive_type_id: 0u64
+                                            },
+                                        false -> ReadEndpointResult {
+                                                ok: false,
+                                                scalar_kind: 0u8,
+                                                scalar_bits: 0u8,
+                                                primitive_type_id: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (is_scalar) {
+                        true -> ReadEndpointResult {
+                                ok: false,
+                                scalar_kind: 0u8,
+                                scalar_bits: 0u8,
+                                primitive_type_id: 0u64
+                            },
+                        false -> {
+                            let pos: u64 = find_obs_type_loop(types, type_count, current_type, 0u64);
+                            transition (pos >= type_count || pos >= types.length) {
+                                true -> ReadEndpointResult {
+                                        ok: false,
+                                        scalar_kind: 0u8,
+                                        scalar_bits: 0u8,
+                                        primitive_type_id: 0u64
+                                    },
+                                false -> {
+                                    let row: ObservationTypeRow = types[pos];
+                                    transition (step.kind == PROJ_EXTENT) {
+                                        true -> {
+                                            transition (!is_last || row.access == ACCESS_WRITE_ONLY || (row.shape != SHAPE_ELEMENT_VIEW && row.shape != SHAPE_BYTE_SEQUENCE)) {
+                                                true -> ReadEndpointResult {
+                                                        ok: false,
+                                                        scalar_kind: 0u8,
+                                                        scalar_bits: 0u8,
+                                                        primitive_type_id: 0u64
+                                                    },
+                                                false ->
+                                                    ReadEndpointResult {
+                                                        ok: true,
+                                                        scalar_kind: |sq|::SCALAR_INT,
+                                                        scalar_bits: 64u8,
+                                                        primitive_type_id: 0u64
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (step.kind == PROJ_REFERENT) {
+                                                true -> {
+                                                    transition (row.shape != SHAPE_REFERENCE || !is_reading_borrow(row.access)) {
+                                                        true -> ReadEndpointResult {
+                                                                ok: false,
+                                                                scalar_kind: 0u8,
+                                                                scalar_bits: 0u8,
+                                                                primitive_type_id: 0u64
+                                                            },
+                                                        false ->
+                                                            scalar_read_endpoint_loop(
+                                                                types,
+                                                                type_count,
+                                                                steps,
+                                                                step_count,
+                                                                idx + 1u64,
+                                                                false,
+                                                                0u8,
+                                                                0u8,
+                                                                row.child_type
+                                                            )
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (step.kind == PROJ_FIXED_INDEX || step.kind == PROJ_DYNAMIC_INDEX) {
+                                                        true -> {
+                                                            let is_fixed: bool = step.kind == PROJ_FIXED_INDEX;
+                                                            transition (!is_fixed && step.is_address_index) {
+                                                                true ->
+                                                                    ReadEndpointResult {
+                                                                        ok: false,
+                                                                        scalar_kind: 0u8,
+                                                                        scalar_bits: 0u8,
+                                                                        primitive_type_id: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                                        true -> {
+                                                                            transition (is_fixed && row.has_literal_cap && step.id_or_index >= row.literal_cap) {
+                                                                                true ->
+                                                                                    ReadEndpointResult {
+                                                                                        ok: false,
+                                                                                        scalar_kind: 0u8,
+                                                                                        scalar_bits: 0u8,
+                                                                                        primitive_type_id: 0u64
+                                                                                    },
+                                                                                false ->
+                                                                                    scalar_read_endpoint_loop(
+                                                                                        types,
+                                                                                        type_count,
+                                                                                        steps,
+                                                                                        step_count,
+                                                                                        idx + 1u64,
+                                                                                        false,
+                                                                                        0u8,
+                                                                                        0u8,
+                                                                                        row.child_type
+                                                                                    )
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition (row.shape == SHAPE_ELEMENT_VIEW) {
+                                                                                true -> {
+                                                                                    transition (row.access == ACCESS_WRITE_ONLY) {
+                                                                                        true ->
+                                                                                            ReadEndpointResult {
+                                                                                                ok: false,
+                                                                                                scalar_kind: 0u8,
+                                                                                                scalar_bits: 0u8,
+                                                                                                primitive_type_id: 0u64
+                                                                                            },
+                                                                                        false ->
+                                                                                            scalar_read_endpoint_loop(
+                                                                                                types,
+                                                                                                type_count,
+                                                                                                steps,
+                                                                                                step_count,
+                                                                                                idx + 1u64,
+                                                                                                false,
+                                                                                                0u8,
+                                                                                                0u8,
+                                                                                                row.child_type
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    transition (row.shape == SHAPE_BYTE_SEQUENCE) {
+                                                                                        true -> {
+                                                                                            transition (row.access == ACCESS_WRITE_ONLY || (is_fixed
+                                                                                                    && row.has_literal_cap && step.id_or_index >= row.literal_cap)) {
+                                                                                                true ->
+                                                                                                    ReadEndpointResult {
+                                                                                                        ok: false,
+                                                                                                        scalar_kind: 0u8,
+                                                                                                        scalar_bits: 0u8,
+                                                                                                        primitive_type_id: 0u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    scalar_read_endpoint_loop(
+                                                                                                        types,
+                                                                                                        type_count,
+                                                                                                        steps,
+                                                                                                        step_count,
+                                                                                                        idx + 1u64,
+                                                                                                        true,
+                                                                                                        |sq|::SCALAR_INT,
+                                                                                                        8u8,
+                                                                                                        0u64
+                                                                                                    )
+                                                                                            }
+                                                                                        },
+                                                                                        false ->
+                                                                                            ReadEndpointResult {
+                                                                                                ok: false,
+                                                                                                scalar_kind: 0u8,
+                                                                                                scalar_bits: 0u8,
+                                                                                                primitive_type_id: 0u64
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> ReadEndpointResult {
+                                                                ok: false,
+                                                                scalar_kind: 0u8,
+                                                                scalar_bits: 0u8,
+                                                                primitive_type_id: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_read_endpoint(
+    types: @[ObservationTypeRow],
+    type_count: u64,
+    root_type: u64,
+    steps: @[ReadStepRow],
+    step_count: u64
+) -> ReadEndpointResult
+    terminates?
+{
+    scalar_read_endpoint_loop(types, type_count, steps, step_count, 0u64, false, 0u8, 0u8, root_type)
+}
