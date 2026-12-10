@@ -9,7 +9,6 @@ first and reopens every selected directory without following symlinks, so a
 replaced ancestor cannot redirect later metadata or membership observations.
 */
 
-use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,7 +155,7 @@ impl<T> Drop for WorkGuard<'_, T> {
 
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
-    entries: HashMap<PathBuf, Arc<CapabilityDirectory>>,
+    entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
 }
 
 impl OpenDirectoryHandles {
@@ -166,7 +165,7 @@ impl OpenDirectoryHandles {
     ) -> Result<Self, SourceResolveError> {
         Ok(Self {
             root: Arc::new(root_directory.try_clone().at(root_display)?),
-            entries: HashMap::new(),
+            entries: Vec::new(),
         })
     }
 
@@ -178,8 +177,11 @@ impl OpenDirectoryHandles {
         if relative_path.as_os_str().is_empty() {
             return Ok(Arc::clone(&self.root));
         }
-        if let Some(directory) = self.entries.get(relative_path) {
-            return Ok(Arc::clone(directory));
+        if let Ok(position) = self
+            .entries
+            .binary_search_by(|(path, _)| path.as_path().cmp(relative_path))
+        {
+            return Ok(Arc::clone(&self.entries[position].1));
         }
         if self.entries.len() >= MAX_OPEN_DIRECTORIES {
             self.entries.clear();
@@ -191,8 +193,15 @@ impl OpenDirectoryHandles {
             .expect("nonempty directory relative path");
         let display_path = root_display.join(relative_path);
         let child = open_verified_child(&parent_directory, leaf, &display_path)?;
-        self.entries
-            .insert(relative_path.to_path_buf(), Arc::clone(&child));
+        match self
+            .entries
+            .binary_search_by(|(path, _)| path.as_path().cmp(relative_path))
+        {
+            Ok(position) => self.entries[position].1 = Arc::clone(&child),
+            Err(position) => self
+                .entries
+                .insert(position, (relative_path.to_path_buf(), Arc::clone(&child))),
+        }
         Ok(child)
     }
 }
@@ -301,36 +310,68 @@ enum VerifyTask<'a> {
     },
 }
 
+fn group_by_parent<'a, T>(mut rows: Vec<(&'a Path, T)>) -> Vec<(&'a Path, Vec<T>)> {
+    rows.sort_by_key(|(left, _)| *left);
+    let mut grouped: Vec<(&'a Path, Vec<T>)> = Vec::new();
+    for (parent, item) in rows {
+        if let Some((_, bucket)) = grouped.last_mut().filter(|(last, _)| *last == parent) {
+            bucket.push(item);
+        } else {
+            grouped.push((parent, vec![item]));
+        }
+    }
+    grouped
+}
+
+fn lookup_grouped<'b, T>(grouped: &'b [(&Path, Vec<T>)], key: &Path) -> Option<&'b [T]> {
+    grouped
+        .binary_search_by(|(parent, _)| (*parent).cmp(key))
+        .ok()
+        .map(|position| grouped[position].1.as_slice())
+}
+
 pub(super) fn verify_captured_tree(
     root_directory: &CapabilityDirectory,
     root: &Path,
     observations: &CapturedTreeObservations,
     policy: SourceTreePolicy,
 ) -> Result<(), SourceResolveError> {
-    let mut members_by_parent: HashMap<&Path, Vec<&CapturedMemberObservation>> = HashMap::new();
-    for member in &observations.members {
-        let parent = member.relative_path.parent().unwrap_or(Path::new(""));
-        members_by_parent.entry(parent).or_default().push(member);
+    let members_by_parent = group_by_parent(
+        observations
+            .members
+            .iter()
+            .map(|member| {
+                let parent = member.relative_path.parent().unwrap_or(Path::new(""));
+                (parent, member)
+            })
+            .collect(),
+    );
+
+    let mut dir_paths: Vec<&Path> = observations
+        .directories
+        .iter()
+        .map(|record| record.relative_path.as_path())
+        .collect();
+    if dir_paths.len() > 1 {
+        dir_paths.sort_unstable();
+        dir_paths.dedup();
     }
 
-    let mut dir_set: HashMap<&Path, &CapturedDirectoryObservation> = HashMap::new();
-    for record in &observations.directories {
-        dir_set.insert(record.relative_path.as_path(), record);
-    }
-    let mut children_by_parent: HashMap<&Path, Vec<&CapturedDirectoryObservation>> = HashMap::new();
+    let mut child_rows: Vec<(&Path, &CapturedDirectoryObservation)> = Vec::new();
     let mut roots: Vec<&CapturedDirectoryObservation> = Vec::new();
     for record in &observations.directories {
         if record.relative_path.as_os_str().is_empty() {
             roots.push(record);
         } else {
             let parent = record.relative_path.parent().unwrap_or(Path::new(""));
-            if dir_set.contains_key(parent) {
-                children_by_parent.entry(parent).or_default().push(record);
+            if dir_paths.binary_search(&parent).is_ok() {
+                child_rows.push((parent, record));
             } else {
                 roots.push(record);
             }
         }
     }
+    let children_by_parent = group_by_parent(child_rows);
 
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
     let mut initial_tasks: Vec<VerifyTask<'_>> = roots
@@ -345,7 +386,7 @@ pub(super) fn verify_captured_tree(
     // `observations.directories` (only possible in synthetic unit fixtures).
     let mut orphan_members: Vec<(&Path, Vec<&CapturedMemberObservation>)> = Vec::new();
     for (parent, members) in &members_by_parent {
-        if !dir_set.contains_key(parent) {
+        if dir_paths.binary_search(parent).is_err() {
             orphan_members.push((*parent, members.clone()));
         }
     }
@@ -413,8 +454,8 @@ struct VerifyContext<'a, 'b> {
     root_directory: &'b CapabilityDirectory,
     root_arc: &'b Arc<CapabilityDirectory>,
     root: &'b Path,
-    children_by_parent: &'b HashMap<&'a Path, Vec<&'a CapturedDirectoryObservation>>,
-    members_by_parent: &'b HashMap<&'a Path, Vec<&'a CapturedMemberObservation>>,
+    children_by_parent: &'b [(&'a Path, Vec<&'a CapturedDirectoryObservation>)],
+    members_by_parent: &'b [(&'a Path, Vec<&'a CapturedMemberObservation>)],
     parallel_members: bool,
     policy: SourceTreePolicy,
 }
@@ -464,9 +505,8 @@ fn process_verify_task<'a>(
                 }
             }
 
-            if let Some(children) = context
-                .children_by_parent
-                .get(record.relative_path.as_path())
+            if let Some(children) =
+                lookup_grouped(context.children_by_parent, record.relative_path.as_path())
             {
                 queue.push_many(children.iter().map(|child| VerifyTask::Directory {
                     parent_directory: Some(Arc::clone(&directory)),
@@ -474,9 +514,8 @@ fn process_verify_task<'a>(
                 }));
             }
 
-            if let Some(members) = context
-                .members_by_parent
-                .get(record.relative_path.as_path())
+            if let Some(members) =
+                lookup_grouped(context.members_by_parent, record.relative_path.as_path())
             {
                 if context.parallel_members && members.len() >= 32 {
                     queue.push_many(members.chunks(16).map(|batch| VerifyTask::MemberBatch {

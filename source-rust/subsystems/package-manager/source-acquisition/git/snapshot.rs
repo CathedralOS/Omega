@@ -38,7 +38,6 @@ use crate::source_acquisition::tree::filesystem::{
 };
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -386,27 +385,52 @@ fn verify_captured_git_snapshot_shape(
     for entry in entries {
         entry.validate_source_entry()?;
     }
-    let mut expected_directories = git_directory_paths(entries);
+    let expected_directories = git_directory_paths(entries);
+    let mut seen_directories = vec![false; expected_directories.len()];
+    let mut matched_directories = 0usize;
     let mut expected_leaves = entries
         .iter()
         .filter(|entry| !matches!(entry.kind, GitTreeEntryKind::Tree))
         .map(|entry| (entry.relative_bytes.as_slice(), &entry.kind))
-        .collect::<BTreeMap<_, _>>();
+        .collect::<Vec<_>>();
+    if expected_leaves.len() > 1 {
+        expected_leaves.sort_unstable_by_key(|(path, _)| *path);
+    }
+    let mut seen_leaves = vec![false; expected_leaves.len()];
+    let mut matched_leaves = 0usize;
     for entry in captured {
         let path = source.join(&entry.relative_path);
         match &entry.kind {
             CapturedLocalEntryKind::Directory => {
-                if !expected_directories.remove(&entry.relative_bytes) {
+                let Ok(position) = expected_directories
+                    .binary_search_by(|expected| expected.as_slice().cmp(&entry.relative_bytes))
+                else {
+                    return Err(cache_invalid(
+                        &path,
+                        "snapshot contains an undeclared directory",
+                    ));
+                };
+                if seen_directories[position] {
                     return Err(cache_invalid(
                         &path,
                         "snapshot contains an undeclared directory",
                     ));
                 }
+                seen_directories[position] = true;
+                matched_directories += 1;
             }
             CapturedLocalEntryKind::File { executable, .. } => {
-                let Some(expected) = expected_leaves.remove(entry.relative_bytes.as_slice()) else {
+                let Ok(position) = expected_leaves.binary_search_by(|(expected, _)| {
+                    expected.cmp(&entry.relative_bytes.as_slice())
+                }) else {
                     return Err(cache_invalid(&path, "snapshot contains an undeclared file"));
                 };
+                if seen_leaves[position] {
+                    return Err(cache_invalid(&path, "snapshot contains an undeclared file"));
+                }
+                seen_leaves[position] = true;
+                matched_leaves += 1;
+                let expected = expected_leaves[position].1;
                 if !matches!(
                     expected,
                     GitTreeEntryKind::File {
@@ -421,12 +445,23 @@ fn verify_captured_git_snapshot_shape(
                 }
             }
             CapturedLocalEntryKind::Symlink { .. } => {
-                let Some(expected) = expected_leaves.remove(entry.relative_bytes.as_slice()) else {
+                let Ok(position) = expected_leaves.binary_search_by(|(expected, _)| {
+                    expected.cmp(&entry.relative_bytes.as_slice())
+                }) else {
                     return Err(cache_invalid(
                         &path,
                         "snapshot contains an undeclared symlink",
                     ));
                 };
+                if seen_leaves[position] {
+                    return Err(cache_invalid(
+                        &path,
+                        "snapshot contains an undeclared symlink",
+                    ));
+                }
+                seen_leaves[position] = true;
+                matched_leaves += 1;
+                let expected = expected_leaves[position].1;
                 if !matches!(expected, GitTreeEntryKind::Symlink { .. }) {
                     return Err(cache_invalid(
                         &path,
@@ -436,7 +471,8 @@ fn verify_captured_git_snapshot_shape(
             }
         }
     }
-    if !expected_directories.is_empty() || !expected_leaves.is_empty() {
+    if matched_directories != expected_directories.len() || matched_leaves != expected_leaves.len()
+    {
         return Err(cache_invalid(
             source,
             "snapshot paths do not exactly match the validated Git tree",

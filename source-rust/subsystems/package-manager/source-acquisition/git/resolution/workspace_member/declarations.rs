@@ -5,10 +5,13 @@
 use crate::source_acquisition::error::{too_many_bytes, too_many_files};
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
-use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, GitTreeEntry, GitTreeEntryKind};
-use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
+use crate::source_acquisition::git::objects::{
+    AuthenticatedGitTreeInspection, GitTreeEntry, GitTreeEntryKind,
+};
+use crate::source_acquisition::git::workspace::{
+    GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits,
+};
 use crate::source_acquisition::{LocalSourceLimits, SourceRelativePath, SourceResolveError};
-use std::collections::BTreeSet;
 
 pub(in crate::source_acquisition::git::resolution) fn open_root(
     inspection: &AuthenticatedGitTreeInspection,
@@ -63,14 +66,17 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         return Err(too_many_files(maximum_members));
     }
 
-    let mut unique_members = BTreeSet::new();
+    let mut unique_members: Vec<&SourceRelativePath> = Vec::with_capacity(member_paths.len());
     let mut member_declaration_paths = Vec::with_capacity(member_paths.len());
     for member_path in member_paths {
-        if !unique_members.insert(member_path.clone()) {
-            return Err(SourceResolveError::GitTreeInvalid {
-                path: member_path.as_str().as_bytes().to_vec(),
-                message: "workspace planner returned one member path more than once".to_owned(),
-            });
+        match unique_members.binary_search(&member_path) {
+            Ok(_) => {
+                return Err(SourceResolveError::GitTreeInvalid {
+                    path: member_path.as_str().as_bytes().to_vec(),
+                    message: "workspace planner returned one member path more than once".to_owned(),
+                });
+            }
+            Err(position) => unique_members.insert(position, member_path),
         }
         member_declaration_paths.push(format!("{}/build.omg", member_path.as_str()).into_bytes());
     }

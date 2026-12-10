@@ -6,7 +6,6 @@
 //! worker pool so there are no per-level thread-spawn barriers, while opening
 //! regular files and subdirectories directly with no-follow handles.
 
-use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -184,9 +183,9 @@ pub(super) fn capture_members(
     }
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
     let budget = SharedBudget::new(root, limits);
-    let mut seen_scoped: HashSet<Vec<u8>> = HashSet::from([Vec::new()]);
-    let mut partial_ancestors: BTreeMap<PathBuf, platform_custody::capability::fs::Metadata> =
-        BTreeMap::new();
+    let mut seen_scoped: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut partial_ancestors: Vec<(PathBuf, platform_custody::capability::fs::Metadata)> =
+        Vec::new();
     let mut initial_dirs: Vec<ActiveDirectory> = Vec::new();
     let mut explicit_leaves: Vec<ChildWork> = Vec::new();
     let mut enumerated_root = false;
@@ -223,9 +222,15 @@ pub(super) fn capture_members(
             .filter(|(_, byte)| **byte == b'/')
         {
             let ancestor_bytes = &declared[..end];
-            if seen_scoped.contains(ancestor_bytes) {
+            if seen_scoped
+                .binary_search_by(|path| path.as_slice().cmp(ancestor_bytes))
+                .is_ok()
+            {
                 let ancestor_path = source_path(ancestor_bytes, root)?;
-                if !partial_ancestors.contains_key(&ancestor_path) {
+                if partial_ancestors
+                    .binary_search_by(|(path, _)| path.as_path().cmp(ancestor_path.as_path()))
+                    .is_err()
+                {
                     reachable = false;
                     break;
                 }
@@ -257,12 +262,21 @@ pub(super) fn capture_members(
                 });
             }
             budget.admit_path(ancestor_bytes)?;
-            seen_scoped.insert(ancestor_bytes.to_vec());
+            if let Err(pos) =
+                seen_scoped.binary_search_by(|path| path.as_slice().cmp(ancestor_bytes))
+            {
+                seen_scoped.insert(pos, ancestor_bytes.to_vec());
+            }
             observations.members.push(CapturedMemberObservation {
                 relative_path: ancestor_path.clone(),
                 metadata: metadata.clone(),
             });
-            partial_ancestors.insert(ancestor_path.clone(), metadata);
+            match partial_ancestors
+                .binary_search_by(|(path, _)| path.as_path().cmp(ancestor_path.as_path()))
+            {
+                Ok(pos) => partial_ancestors[pos].1 = metadata,
+                Err(pos) => partial_ancestors.insert(pos, (ancestor_path.clone(), metadata)),
+            }
             push_entry(entries, ancestor_path, SourceEntryKind::Directory, limits)?;
         }
 
@@ -295,13 +309,16 @@ pub(super) fn capture_members(
                         limit: limits.max_depth,
                     });
                 }
-                if !seen_scoped.insert(declared.to_vec()) {
-                    return Err(selection_io_error(
-                        root,
-                        SourceSelectionError::DuplicatePath {
-                            path: declared.to_vec(),
-                        },
-                    ));
+                match seen_scoped.binary_search_by(|path| path.as_slice().cmp(declared)) {
+                    Ok(_) => {
+                        return Err(selection_io_error(
+                            root,
+                            SourceSelectionError::DuplicatePath {
+                                path: declared.to_vec(),
+                            },
+                        ));
+                    }
+                    Err(pos) => seen_scoped.insert(pos, declared.to_vec()),
                 }
                 budget.admit_path(declared)?;
                 if opening.is_dir() {
@@ -354,7 +371,13 @@ pub(super) fn capture_members(
     drop(open_dirs);
 
     if !enumerated_root {
-        partial_ancestors.insert(PathBuf::new(), root_metadata);
+        let root_path = PathBuf::new();
+        match partial_ancestors
+            .binary_search_by(|(path, _)| path.as_path().cmp(root_path.as_path()))
+        {
+            Ok(pos) => partial_ancestors[pos].1 = root_metadata,
+            Err(pos) => partial_ancestors.insert(pos, (root_path, root_metadata)),
+        }
     }
     for (relative_path, metadata) in partial_ancestors {
         observations.directories.push(CapturedDirectoryObservation {
