@@ -145,7 +145,7 @@ fn parse_fact_list<'tokens, 'source>(
     let mut after_separator = false;
     while (requires_first_fact && facts.is_empty()) || !is_terminator(input, after_separator) {
         after_separator = false;
-        if input.tokens.is_empty() {
+        if input.is_empty() {
             return Err(input.error_here("expected proof fact terminator"));
         }
 
@@ -309,7 +309,7 @@ fn parse_fact_list<'tokens, 'source>(
         } else if input.at_punctuation(PunctuationKind::Semicolon) {
             let after = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
             if machine_final_semicolon
-                && (starts_following_item(syntax_trees, after) || after.tokens.is_empty())
+                && (starts_following_item(syntax_trees, after) || after.is_empty())
             {
                 break;
             }

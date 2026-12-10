@@ -157,7 +157,7 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         } else {
             parse_components(syntax_trees, pattern_input, true)?
         };
-    if subject.is_empty() && !pattern_rest.tokens.is_empty() {
+    if subject.is_empty() && !pattern_rest.is_empty() {
         return Err(pattern_rest.error_here("expected transition pattern"));
     }
 
@@ -271,7 +271,7 @@ fn parse_row_guard(
     tail: Input<'_, '_>,
     bindings: &[DestructureBindings],
 ) -> Result<Option<ExpressionHandle>, ParseError> {
-    if tail.tokens.is_empty() {
+    if tail.is_empty() {
         return Ok(None);
     }
     if !tail.at_keyword(KeywordKind::If) {
@@ -279,7 +279,7 @@ fn parse_row_guard(
     }
     let input = tail.take_keyword(KeywordKind::If, "if")?;
     let (guard, rest) = parse_expression_handle_without_struct_literals(syntax_trees, input)?;
-    if !rest.tokens.is_empty() {
+    if !rest.is_empty() {
         return Err(rest.error_here("expected the end of the row guard"));
     }
     Ok(Some(rewrite_row_bindings(syntax_trees, guard, bindings)))
@@ -425,14 +425,11 @@ fn parse_decomposition<'tokens, 'source>(
         (members, Default::default(), rest)
     };
     if path.count() == 1
-        && (after_path.tokens.is_empty()
+        && (after_path.is_empty()
             || after_path.at_keyword(KeywordKind::If)
             || after_path.at_punctuation(PunctuationKind::Comma)
             || after_path.at_punctuation(PunctuationKind::RightParen))
-        && pattern_input
-            .tokens
-            .first()
-            .is_some_and(|token| token.kind == tokens::TokenKind::Identifier)
+        && pattern_input.at_identifier()
         && !pattern_input.at_contextual("_")
         && !pattern_input.at_contextual("true")
         && !pattern_input.at_contextual("false")

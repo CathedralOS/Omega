@@ -480,10 +480,7 @@ fn run_type_parser<'tokens, 'source>(
                 }
 
                 if input.at_integer()
-                    || input
-                        .tokens
-                        .first()
-                        .is_some_and(|token| token.float_literal_kind().is_some())
+                    || input.at_float()
                     || input.at_punctuation(PunctuationKind::Minus)
                     || input.at_punctuation(PunctuationKind::Exclamation)
                     || input.at_punctuation(PunctuationKind::Tilde)

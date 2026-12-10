@@ -58,12 +58,12 @@ fn parse_conformance_members<'tokens, 'source>(
 
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let head = if input.at_keyword(KeywordKind::Public) {
-            input.restarted(input.tokens.get(1..).unwrap_or_default())
+            input.restarted_after_first()
         } else {
             input
         };
         let head = if head.at_contextual("boundary") {
-            head.restarted(head.tokens.get(1..).unwrap_or_default())
+            head.restarted_after_first()
         } else {
             head
         };

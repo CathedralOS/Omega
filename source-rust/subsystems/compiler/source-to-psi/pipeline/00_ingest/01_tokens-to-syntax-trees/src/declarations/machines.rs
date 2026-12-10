@@ -28,12 +28,10 @@ pub(crate) fn parse_machine<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Machine> {
     let declaration_start = input;
     let file_qualified_head = input.at_punctuation(PunctuationKind::Pipe)
-        && input.tokens.get(2).and_then(|token| token.punctuation()) == Some(PunctuationKind::Pipe);
+        && input.punctuation_at_raw(2) == Some(PunctuationKind::Pipe);
     let (spelling, input) = if !input.at_name_like()
         && !file_qualified_head
-        && input.tokens.first().is_some_and(|token| {
-            token.punctuation().is_some() && token.punctuation() != Some(PunctuationKind::Semicolon)
-        }) {
+        && input.first_punctuation().is_some_and(|p| p != PunctuationKind::Semicolon) {
         let (spelling, input) = parse_operator_spelling(input)?;
         (Some(spelling), input)
     } else {

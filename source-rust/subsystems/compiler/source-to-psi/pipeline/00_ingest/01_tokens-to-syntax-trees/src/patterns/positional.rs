@@ -35,7 +35,7 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
     let mut separated = false;
     let mut rest_markers = 0usize;
     let mut semantic = 0usize;
-    let mut remaining = input.tokens.iter().filter(|token| !token.is_trivia());
+    let mut remaining = input.iter_tokens().filter(|token| !token.is_trivia());
     for token in remaining.by_ref() {
         match token.punctuation() {
             Some(

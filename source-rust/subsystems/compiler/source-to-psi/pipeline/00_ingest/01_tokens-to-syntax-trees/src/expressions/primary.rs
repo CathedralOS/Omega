@@ -114,16 +114,15 @@ fn probe_applied_requirement_head<'tokens, 'source>(
                 after_member.at_punctuation(PunctuationKind::LeftParen)
             };
             if is_call {
-                if separator.tokens.len() == after_head.tokens.len() {
+                if separator.len() == after_head.len() {
                     return Some((reference, separator));
                 }
-                let mut receiver = input;
-                receiver.tokens = &input.tokens[..input.tokens.len() - separator.tokens.len()];
+                let receiver = input.slice_before(separator);
                 syntax.rewind_appended(receiver_checkpoint);
                 let (selection, end) =
                     parse_name_selection(syntax, receiver, SelectionPosition::Expression)
                         .ok()??;
-                if !end.tokens.is_empty() {
+                if !end.is_empty() {
                     return None;
                 }
                 let reference = syntax.type_references.insert(
@@ -176,7 +175,7 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
         if !is_applied_type {
             return None;
         }
-        let accepted = rest.tokens.is_empty()
+        let accepted = rest.is_empty()
             || [
                 PunctuationKind::Arrow,
                 PunctuationKind::EqualEqual,
@@ -222,7 +221,7 @@ pub(crate) fn starts_fixed_array_type(input: Input<'_, '_>) -> bool {
     let mut bracket_depth = 0usize;
     let mut parenthesis_depth = 0usize;
     let mut brace_depth = 0usize;
-    for token in input.tokens {
+    for token in input.iter_tokens() {
         match token.kind {
             TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
             TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,

@@ -38,9 +38,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, &captures)?;
         let source_span = rest
-            .tokens
-            .first()
-            .map(|token| rest.source_span(token))
+            .first_source_span()
             .expect("recognized transition arrow has a source token");
         input = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
 
@@ -129,7 +127,7 @@ fn parse_expression_list_until_punctuation<'tokens, 'source>(
     let (expressions, rest_after_expression) =
         parse_dispatch_subjects(syntax_trees, expression_input)?;
 
-    if !rest_after_expression.tokens.is_empty() {
+    if !rest_after_expression.is_empty() {
         return Err(rest_after_expression.error_here("expected transition subject expression"));
     }
 

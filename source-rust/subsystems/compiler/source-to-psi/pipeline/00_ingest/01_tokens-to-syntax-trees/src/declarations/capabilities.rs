@@ -79,7 +79,7 @@ fn parse_capability_state<'tokens, 'source>(
         while !(input.at_keyword(KeywordKind::State)
             || input.at_contextual("entry")
             || input.at_punctuation(PunctuationKind::RightBrace)
-            || input.tokens.is_empty())
+            || input.is_empty())
         {
             let (contract, rest) = parse_capability_contract(syntax_trees, input)?;
             let handle = syntax_trees.items.append_capability_contract(contract);
@@ -152,5 +152,5 @@ fn capability_contract_terminator(input: Input<'_, '_>) -> bool {
         || input.at_contextual("requires")
         || input.at_contextual("ensures")
         || input.at_contextual("boundary")
-        || input.tokens.is_empty()
+        || input.is_empty()
 }

@@ -82,12 +82,9 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
     mut expression: ExpressionHandle,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    let mut access_source_span = input.source_span(
-        input
-            .tokens
-            .first()
-            .expect("recognized member punctuation has a source token"),
-    );
+    let mut access_source_span = input
+        .first_source_span()
+        .expect("recognized member punctuation has a source token");
     let after_dot = input.take_punctuation(PunctuationKind::Dot, ".")?;
     let (qualifier, member, rest) = if let Ok((head, after_head)) = after_dot.take_path_head()
         && after_head.at_path_member()
@@ -170,11 +167,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     }
     let target_start = input;
     let (target_type, rest) = parse_cast_target_type_reference_handle(syntax_trees, input)?;
-    let consumed = target_start.tokens.len().saturating_sub(rest.tokens.len());
-    let target_label_text = target_start.tokens[..consumed]
-        .iter()
-        .map(|token| target_start.spelling(token))
-        .collect::<String>();
+    let target_label_text = target_start.consumed_text_until(rest);
     let mut target_label = HandleSpan::empty();
     syntax_trees
         .expressions
@@ -286,11 +279,7 @@ fn parse_cast_entries<'tokens, 'source>(
             .append_identifier_path_member_to_span(&mut semantic_domain, domain_name);
         let (semantic_domain_arguments, rest) = parse_domain_argument_handles(syntax_trees, rest)?;
         input = rest;
-        let consumed = entry_start.tokens.len().saturating_sub(input.tokens.len());
-        let label_text = entry_start.tokens[..consumed]
-            .iter()
-            .map(|token| entry_start.spelling(token))
-            .collect::<String>();
+        let label_text = entry_start.consumed_text_until(input);
         let mut target_label = HandleSpan::empty();
         syntax_trees
             .expressions

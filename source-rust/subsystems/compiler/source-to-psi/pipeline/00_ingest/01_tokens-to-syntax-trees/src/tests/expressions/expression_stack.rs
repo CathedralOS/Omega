@@ -10,7 +10,7 @@ fn nested_negation_keeps_the_float_literal_and_its_format() {
     let mut parsed = SyntaxTrees::new(source);
     let input = crate::token_input::cursor::Input::new(source, &tokens, &mut parsed);
     let (handle, rest) = parse_expression_handle(&mut parsed, input).unwrap();
-    assert!(rest.tokens.is_empty());
+    assert!(rest.is_empty());
     let ExpressionNode::Float(spelling) = parsed.expressions.expression(handle) else {
         panic!("nested signs should fold to a float literal")
     };
@@ -41,7 +41,7 @@ fn nested_aggregates_and_grouped_unary_prefixes_use_the_default_stack() {
     );
     let (_, rest) = parse_expression_handle(&mut parsed, input)
         .expect("parse nested values on the default stack");
-    assert!(rest.tokens.is_empty());
+    assert!(rest.is_empty());
     let count = |predicate: fn(&ExpressionNode) -> bool| {
         parsed
             .expressions
@@ -75,7 +75,7 @@ fn parse_expression(source: &str) -> (SyntaxTrees, ExpressionHandle) {
     let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
     let (expression, rest) = parse_expression_handle(&mut parsed, input).expect("parse expression");
     assert!(
-        rest.tokens.is_empty(),
+        rest.is_empty(),
         "expression must consume all input: {source}"
     );
     (parsed, expression)
@@ -573,7 +573,7 @@ fn nested_types_parse_and_diagnose_depth_on_a_small_thread_stack() {
                 let (_, rest) =
                     crate::types::references::parse_type_reference_handle(&mut parsed, input)
                         .unwrap_or_else(|error| panic!("shape {shape} failed: {error:?}"));
-                assert!(rest.tokens.is_empty(), "shape {shape} left trailing tokens");
+                assert!(rest.is_empty(), "shape {shape} left trailing tokens");
             })
             .expect("spawn small-stack type parser thread")
             .join()

@@ -240,7 +240,7 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
         || input.at_contextual("access")
         || input.at_contextual("satisfies")
         || input.at_punctuation(PunctuationKind::LeftBrace)
-        || input.tokens.is_empty()
+        || input.is_empty()
     {
         return true;
     }

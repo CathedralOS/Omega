@@ -30,6 +30,15 @@ impl ParseError {
 
 impl ParseError {
     /// Formats the source location captured by the stage with its error message.
+    pub fn with_location(
+        mut self,
+        path: std::path::PathBuf,
+        position: source_text::SourcePosition,
+    ) -> Self {
+        self.location = Some((path, position));
+        self
+    }
+
     pub fn into_diagnostic(self) -> diagnostics::Diagnostic {
         let diagnostic = match self.location {
             Some((path, position)) => diagnostics::Diagnostic::error(format!(

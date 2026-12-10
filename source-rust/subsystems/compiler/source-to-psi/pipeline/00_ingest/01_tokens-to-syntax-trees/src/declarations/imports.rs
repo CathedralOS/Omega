@@ -25,7 +25,7 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
     let stem = loop {
         let beginning = rest;
         let (component, next) = file_component(rest)?;
-        let implicit_alias = beginning.tokens.first().is_some_and(|token| {
+        let implicit_alias = beginning.first_token().is_some_and(|token| {
             token.kind == TokenKind::Identifier && token.span == component.source_span().span
         });
         let is_last = next.at_punctuation(P::Dot);
@@ -39,11 +39,7 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
     };
     let alias = if rest.at_contextual("as") {
         let at_alias = rest.take_contextual("as")?;
-        if !at_alias
-            .tokens
-            .first()
-            .is_some_and(|token| token.kind == TokenKind::Identifier)
-        {
+        if !at_alias.at_identifier() {
             return Err(at_alias.error_here_with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
                 "expected a file import alias",
@@ -77,7 +73,7 @@ fn file_component<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, Identifier> {
     let mut rest = input;
     let mut end = None;
-    while let Some(token) = rest.tokens.first() {
+    while let Some(token) = rest.first_token() {
         let spelling = rest.spelling(token);
         if end.is_some_and(|end| end != token.span.start)
             || !language_core::logical_filename::is_component(spelling)

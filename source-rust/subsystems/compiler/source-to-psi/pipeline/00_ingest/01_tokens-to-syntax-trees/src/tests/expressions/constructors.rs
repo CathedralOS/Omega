@@ -18,7 +18,7 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
         let (expression, rest) =
             crate::expressions::parse::parse_expression_handle(&mut trees, input)
                 .expect("qualified constructor");
-        assert!(rest.tokens.is_empty());
+        assert!(rest.is_empty());
         let ExpressionNode::StructLiteral(literal) = trees.expressions.expression(expression)
         else {
             panic!("constructor must remain an ordinary structural literal");

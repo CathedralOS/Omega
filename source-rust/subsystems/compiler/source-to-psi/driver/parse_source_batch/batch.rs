@@ -4,6 +4,7 @@ use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stage
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::LoadedSource;
 use source_files::LoadedSources;
+use source_text::SourcePosition;
 use std::time::Instant;
 use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
 use worker_budget::prelude::*;
@@ -252,6 +253,18 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> Vec<usize> {
     ends
 }
 
+fn lex_error_diagnostic(source: &LoadedSource, error: source_lexer::LexError) -> Diagnostic {
+    let position = SourcePosition::of(&source.source, error.span.start);
+    Diagnostic::error(format!(
+        "{}:{}:{}: {}",
+        diagnostics::display_diagnostic_path(&source.path),
+        position.line,
+        position.column,
+        error.message
+    ))
+    .with_refusal_kind(error.kind)
+}
+
 fn parse_page(
     sources: &mut [LoadedSource],
     syntax: &mut SyntaxTrees,
@@ -263,26 +276,55 @@ fn parse_page(
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()
     };
-    // Keep this frontier streamed: lex and parse one admitted unit,
-    // then recycle its token buffer for the next. After a parse error
+    // Keep this frontier streamed: lex directly into 5-byte/token SoA
+    // `CompactTokenStream`, parse without materializing `Vec<Token>`, and
+    // recycle the compact buffers for the next unit. After a parse error
     // we still scan later units to preserve lexical-error precedence.
-    let mut scratch = tokens::TokenScratch::default();
+    let mut scratch = source_lexer::CompactTokenScratch::default();
     if !timings_enabled {
         for source in sources {
-            let mut file = match source_lexer::lex_file(source, &mut scratch) {
-                Ok(file) => file,
+            let tokens = match source_lexer::lex_unit_compact_reusing(&source.source, &mut scratch)
+            {
+                Ok(tokens) => tokens,
                 Err(error) => {
-                    page.lexical_error = Some(error.into_diagnostic());
+                    page.lexical_error = Some(lex_error_diagnostic(source, error));
                     break;
                 }
             };
             if page.parse_error.is_none() {
-                match source_parser::parse_file(syntax, &mut file) {
-                    Ok(parsed) => page.sources.push(parsed),
-                    Err(error) => page.parse_error = Some(error.into_diagnostic()),
+                let path = std::mem::take(&mut source.path);
+                let toolchain = source.origin.map(|origin| origin != Default::default());
+                let literal_lookup = |index: usize| tokens.literal_bytes(index);
+                let compact = source_parser::CompactTokenInput::new(
+                    tokens.source_text(),
+                    tokens.kinds_raw(),
+                    tokens.starts(),
+                    &literal_lookup,
+                );
+                match source_parser::parse_compact_with_origin(
+                    syntax,
+                    source.source_id,
+                    source.source.clone(),
+                    toolchain,
+                    &compact,
+                ) {
+                    Ok(root_items) => page.sources.push(ParsedSource {
+                        source_id: source.source_id,
+                        path,
+                        source: source.source.clone(),
+                        origin: source.origin,
+                        root_items: root_items.items,
+                        import_root_range: root_items.import_range,
+                        scope: source.scope,
+                    }),
+                    Err(error) => {
+                        let position =
+                            SourcePosition::of(&source.source, error.source_span.span.start);
+                        page.parse_error = Some(error.with_location(path, position).into_diagnostic());
+                    }
                 }
             }
-            file.tokens.recycle(&mut scratch);
+            tokens.recycle(&mut scratch);
         }
         return page;
     }
@@ -290,26 +332,41 @@ fn parse_page(
     for source in sources {
         let bytes = source.source.len() as u64;
         let lex_start = Instant::now();
-        let lexed = source_lexer::lex_file(source, &mut scratch);
+        let lexed = source_lexer::lex_unit_compact_reusing(&source.source, &mut scratch);
         page.timings.lex_us = page
             .timings
             .lex_us
             .saturating_add(lex_start.elapsed().as_micros());
         page.timings.lex_files = page.timings.lex_files.saturating_add(1);
         page.timings.lex_bytes = page.timings.lex_bytes.saturating_add(bytes);
-        let mut file = match lexed {
-            Ok(file) => file,
+        let tokens = match lexed {
+            Ok(tokens) => tokens,
             Err(error) => {
-                page.lexical_error = Some(error.into_diagnostic());
+                page.lexical_error = Some(lex_error_diagnostic(source, error));
                 break;
             }
         };
-        let token_count = file.tokens.len() as u64;
+        let token_count = tokens.len() as u64;
         page.timings.lex_tokens = page.timings.lex_tokens.saturating_add(token_count);
         if page.parse_error.is_none() {
             let nodes_before = syntax.syntax_node_count() as u64;
             let parse_start = Instant::now();
-            let parsed = source_parser::parse_file(syntax, &mut file);
+            let path = std::mem::take(&mut source.path);
+            let toolchain = source.origin.map(|origin| origin != Default::default());
+            let literal_lookup = |index: usize| tokens.literal_bytes(index);
+            let compact = source_parser::CompactTokenInput::new(
+                tokens.source_text(),
+                tokens.kinds_raw(),
+                tokens.starts(),
+                &literal_lookup,
+            );
+            let parsed = source_parser::parse_compact_with_origin(
+                syntax,
+                source.source_id,
+                source.source.clone(),
+                toolchain,
+                &compact,
+            );
             page.timings.parse_us = page
                 .timings
                 .parse_us
@@ -317,18 +374,29 @@ fn parse_page(
             page.timings.parse_files = page.timings.parse_files.saturating_add(1);
             page.timings.parse_tokens = page.timings.parse_tokens.saturating_add(token_count);
             match parsed {
-                Ok(parsed) => {
+                Ok(root_items) => {
                     let nodes_after = syntax.syntax_node_count() as u64;
                     page.timings.parse_nodes = page
                         .timings
                         .parse_nodes
                         .saturating_add(nodes_after.saturating_sub(nodes_before));
-                    page.sources.push(parsed);
+                    page.sources.push(ParsedSource {
+                        source_id: source.source_id,
+                        path,
+                        source: source.source.clone(),
+                        origin: source.origin,
+                        root_items: root_items.items,
+                        import_root_range: root_items.import_range,
+                        scope: source.scope,
+                    });
                 }
-                Err(error) => page.parse_error = Some(error.into_diagnostic()),
+                Err(error) => {
+                    let position = SourcePosition::of(&source.source, error.source_span.span.start);
+                    page.parse_error = Some(error.with_location(path, position).into_diagnostic());
+                }
             }
         }
-        file.tokens.recycle(&mut scratch);
+        tokens.recycle(&mut scratch);
     }
     page
 }
