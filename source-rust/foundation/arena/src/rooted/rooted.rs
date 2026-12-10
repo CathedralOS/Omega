@@ -129,7 +129,7 @@ impl<T> RootedArena<T> {
             .map_or_else(Vec::new, |slots| std::mem::take(&mut slots.free_indices));
         let active_count = length - free_slots.len();
         let page_count = length.div_ceil(ASSOCIATIONS_PER_PAGE);
-        let mut page_free_slots = slots.as_ref().map(|_| {
+        let mut page_free_slots = (slots.is_some() && !free_slots.is_empty()).then(|| {
             let mut free_counts = vec![0usize; page_count];
             for slot in &free_slots {
                 free_counts[(*slot as usize - 1) / ASSOCIATIONS_PER_PAGE] += 1;
@@ -159,11 +159,11 @@ impl<T> RootedArena<T> {
             let page_slots = slots.as_ref().map(|slots| ArenaSlotStorage {
                 generations: slots.generations[start..end].to_vec(),
                 occupied: slots.occupied[start..end].to_vec(),
-                free_indices: page_free_slots
-                    .as_mut()
-                    .expect("explicit association metadata")
-                    .next()
-                    .expect("one free roster per association page"),
+                free_indices: page_free_slots.as_mut().map_or_else(Vec::new, |rosters| {
+                    rosters
+                        .next()
+                        .expect("one free roster per association page")
+                }),
             });
             associations.push(Arc::new(
                 Arena::from_storage(
@@ -575,6 +575,11 @@ impl<T> RootedArena<T> {
 
     fn share_address(&mut self, handle: Handle<T>) -> RecordAddress<T> {
         let position = handle.arena_index() as usize - 1;
+        let current = self.associations[position / ASSOCIATIONS_PER_PAGE].storage_slice()
+            [position % ASSOCIATIONS_PER_PAGE];
+        if !current.exclusive {
+            return current;
+        }
         let row = Arc::make_mut(&mut self.associations[position / ASSOCIATIONS_PER_PAGE])
             .get_mut(Self::association_handle(handle));
         row.exclusive = false;
@@ -669,11 +674,11 @@ impl<T> RootedArena<T> {
         {
             return false;
         }
-        let all_batches_shared =
-            self.batches.len() == other.batches.len() && self.batches_prefix_covers(other);
+        let shared_batches_prefix =
+            self.batches_prefix_covers(other) || other.batches_prefix_covers(self);
         if self.associations.len() == other.associations.len() {
             for (left_page, right_page) in self.associations.iter().zip(&other.associations) {
-                if all_batches_shared && Arc::ptr_eq(left_page, right_page) {
+                if shared_batches_prefix && Arc::ptr_eq(left_page, right_page) {
                     continue;
                 }
                 let left_storage = left_page.storage_view();

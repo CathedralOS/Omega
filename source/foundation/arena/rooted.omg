@@ -1,0 +1,439 @@
+// Rooted declaration arenas and slice-like logical row views over 128-slot association pages.
+// 1:1 port of the pure address, page-partitioning, non-detaching projection, shared-extension,
+// and symmetric shared-prefix skip mechanics in `source-rust/foundation/arena/src/rooted/`.
+
+use handles.omg as h;
+
+public const ASSOCIATIONS_PER_PAGE: u64 = 128u64;
+
+public data RecordAddress [copy] {
+    batch: u32;
+    row: u32;
+    exclusive: bool;
+}
+
+public data ExtendSharedPlan [copy] {
+    fill_last_page: u64;
+    full_pages: u64;
+    tail_count: u64;
+}
+
+public data ShareAddressResult [copy] {
+    ok: bool;
+    detached: bool;
+    address: RecordAddress;
+}
+
+public data RootRowsRange [copy] {
+    start_slot: u64;
+    len: u64;
+}
+
+public data SplitLastResult [copy] {
+    some: bool;
+    last_slot: u64;
+    prefix: RootRowsRange;
+}
+
+public machine record_address_default(
+) -> RecordAddress {
+    RecordAddress { batch: 0u32, row: 0u32, exclusive: false }
+}
+
+public machine association_page_count(
+    length: u64
+) -> u64 {
+    match length == 0u64 {
+        true -> 0u64,
+        false -> ((length - 1u64) / ASSOCIATIONS_PER_PAGE) + 1u64
+    }
+}
+
+public machine association_page_of_slot(
+    slot: u64
+) -> u64 {
+    slot / ASSOCIATIONS_PER_PAGE
+}
+
+public machine association_offset_of_slot(
+    slot: u64
+) -> u64 {
+    slot % ASSOCIATIONS_PER_PAGE
+}
+
+// Mirrors `RootedArena::association_handle`.
+public machine association_handle(
+    handle: |h|::Handle
+) -> |h|::Handle {
+    let raw_idx: u64 = handle.arena_index as u64;
+    match raw_idx > 0u64 {
+        false -> |h|::handle_invalid(),
+        true -> {
+            let local_slot: u64 = ((raw_idx - 1u64) % ASSOCIATIONS_PER_PAGE) + 1u64;
+            |h|::handle_from_parts(local_slot as u32, handle.generation)
+        }
+    }
+}
+
+// Mirrors `RootedArena::extend_shared` page-fill decomposition for appending `count`
+// identical non-exclusive addresses after `current_length`.
+public machine plan_extend_shared(
+    current_length: u64,
+    count: u64
+) -> ExtendSharedPlan {
+    let rem_in_last: u64 = current_length % ASSOCIATIONS_PER_PAGE;
+    let fill_last: u64 = match rem_in_last == 0u64 {
+        true -> 0u64,
+        false -> {
+            let space: u64 = ASSOCIATIONS_PER_PAGE - rem_in_last;
+            match space < count {
+                true -> space,
+                false -> count
+            }
+        }
+    };
+    let after_fill: u64 = count - fill_last;
+    let full_pages: u64 = after_fill / ASSOCIATIONS_PER_PAGE;
+    let tail_count: u64 = after_fill % ASSOCIATIONS_PER_PAGE;
+    ExtendSharedPlan {
+        fill_last_page: fill_last,
+        full_pages: full_pages,
+        tail_count: tail_count
+    }
+}
+
+// Mirrors the optimized `RootedArena::share_address`: when `exclusive` is already false,
+// returns the address immediately without detaching/mutating the association page.
+public machine share_address_slot(
+    addresses: @mutable [RecordAddress],
+    slot: u64
+) -> ShareAddressResult {
+    match slot < addresses.length {
+        false -> ShareAddressResult {
+                ok: false,
+                detached: false,
+                address: record_address_default()
+            },
+        true -> {
+            let current: RecordAddress = addresses[slot];
+            match current.exclusive {
+                false -> ShareAddressResult { ok: true, detached: false, address: current },
+                true -> {
+                    let shared: RecordAddress = RecordAddress { batch: current.batch, row: current.row, exclusive: false };
+                    addresses[slot] = shared;
+                    ShareAddressResult { ok: true, detached: true, address: shared }
+                }
+            }
+        }
+    }
+}
+
+machine validate_span_slots_loop(
+    generations: @[u32],
+    occupied: @[bool],
+    target_gen: u32,
+    pos: u64,
+    end: u64
+) -> bool
+    requires end <= generations.length
+    requires end <= occupied.length
+    terminates?
+{
+    match pos < end {
+        false -> true,
+        true ->
+            match occupied[pos] && generations[pos] == target_gen {
+                true -> validate_span_slots_loop(generations, occupied, target_gen, pos + 1u64, end),
+                false -> false
+            }
+    }
+}
+
+// Mirrors `RootedArena::span`: O(1) fast path when `fresh && span.generation == fresh_generation`,
+// otherwise checks slot occupancy and generation across all spanned association slots.
+public machine validate_rooted_span(
+    length: u64,
+    fresh: bool,
+    fresh_generation: u32,
+    generations: @[u32],
+    occupied: @[bool],
+    span: |h|::HandleSpan
+) -> bool
+    terminates?
+{
+    match span.count == 0u32 {
+        true -> true,
+        false -> {
+            let raw_start: u64 = span.start.arena_index as u64;
+            match raw_start > 0u64 {
+                false -> false,
+                true -> {
+                    let start: u64 = raw_start - 1u64;
+                    let span_len: u64 = span.count as u64;
+                    match start <= length {
+                        false -> false,
+                        true ->
+                            match span_len <= length - start {
+                                false -> false,
+                                true ->
+                                    match fresh && span.start.generation == fresh_generation {
+                                        true -> true,
+                                        false -> {
+                                            let end: u64 = start + span_len;
+                                            match end <= generations.length {
+                                                false -> false,
+                                                true ->
+                                                    match end <= occupied.length {
+                                                        false -> false,
+                                                        true -> validate_span_slots_loop(generations, occupied, span.start.generation, start, end)
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RootRows::slice`.
+public machine rows_slice(
+    rows: RootRowsRange,
+    rel_start: u64,
+    rel_end: u64
+) -> RootRowsRange {
+    match rel_start <= rel_end {
+        false -> RootRowsRange { start_slot: 0u64, len: 0u64 },
+        true ->
+            match rel_end <= rows.len {
+                false -> RootRowsRange { start_slot: 0u64, len: 0u64 },
+                true ->
+                    match rel_start == rel_end {
+                        true -> RootRowsRange { start_slot: 0u64, len: 0u64 },
+                        false ->
+                            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - rel_start {
+                                true -> RootRowsRange {
+                                        start_slot: rows.start_slot + rel_start,
+                                        len: rel_end - rel_start
+                                    },
+                                false -> RootRowsRange { start_slot: 0u64, len: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `RootRows::split_last`.
+public machine rows_split_last(
+    rows: RootRowsRange
+) -> SplitLastResult {
+    match rows.len > 0u64 {
+        false -> SplitLastResult {
+                some: false,
+                last_slot: 0u64,
+                prefix: RootRowsRange { start_slot: 0u64, len: 0u64 }
+            },
+        true -> {
+            let prefix_len: u64 = rows.len - 1u64;
+            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - prefix_len {
+                true ->
+                    SplitLastResult {
+                        some: true,
+                        last_slot: rows.start_slot + prefix_len,
+                        prefix: RootRowsRange { start_slot: rows.start_slot, len: prefix_len }
+                    },
+                false -> SplitLastResult {
+                        some: false,
+                        last_slot: 0u64,
+                        prefix: RootRowsRange { start_slot: 0u64, len: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine batches_prefix_covers_loop(
+    longer: @[u64],
+    shorter: @[u64],
+    shorter_len: u64,
+    idx: u64
+) -> bool
+    requires shorter_len <= longer.length
+    requires shorter_len <= shorter.length
+    terminates?
+{
+    match idx < shorter_len {
+        false -> true,
+        true ->
+            match longer[idx] == shorter[idx] {
+                true -> batches_prefix_covers_loop(longer, shorter, shorter_len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+// Symmetric batch-prefix identity check matching the optimized `RootRows::starts_with_shared`
+// and `RootedArena::eq_shared`.
+public machine batches_share_prefix_symmetric(
+    left_batch_ids: @[u64],
+    left_batch_count: u64,
+    right_batch_ids: @[u64],
+    right_batch_count: u64
+) -> bool
+    terminates?
+{
+    match left_batch_count <= left_batch_ids.length {
+        false -> false,
+        true ->
+            match right_batch_count <= right_batch_ids.length {
+                false -> false,
+                true ->
+                    match left_batch_count <= right_batch_count {
+                        true -> batches_prefix_covers_loop(right_batch_ids, left_batch_ids, left_batch_count, 0u64),
+                        false -> batches_prefix_covers_loop(left_batch_ids, right_batch_ids, right_batch_count, 0u64)
+                    }
+            }
+    }
+}
+
+machine compare_range_slots_loop(
+    left_values: @[u64],
+    right_values: @[u64],
+    slot: u64,
+    page_end: u64,
+    comparisons: @mutable u64
+) -> bool
+    requires page_end <= left_values.length
+    requires page_end <= right_values.length
+    terminates?
+{
+    match slot < page_end {
+        false -> true,
+        true -> {
+            let cur_cmp: u64 = $comparisons;
+            match cur_cmp < 0xFFFF_FFFF_FFFF_FFFFu64 {
+                true -> {
+                    $comparisons = cur_cmp + 1u64;
+                },
+                false -> {
+                }
+            };
+            match left_values[slot] == right_values[slot] {
+                true -> compare_range_slots_loop(left_values, right_values, slot + 1u64, page_end, comparisons),
+                false -> false
+            }
+        }
+    }
+}
+
+machine starts_with_shared_pages_loop(
+    left_page_ids: @[u64],
+    right_page_ids: @[u64],
+    left_values: @[u64],
+    right_values: @[u64],
+    slot: u64,
+    end: u64,
+    comparisons: @mutable u64
+) -> bool
+    requires end <= left_values.length
+    requires end <= right_values.length
+    terminates?
+{
+    match slot < end {
+        false -> true,
+        true -> {
+            let page: u64 = slot / ASSOCIATIONS_PER_PAGE;
+            let page_offset: u64 = slot % ASSOCIATIONS_PER_PAGE;
+            let rem_in_page: u64 = ASSOCIATIONS_PER_PAGE - page_offset;
+            let rem_total: u64 = end - slot;
+            let next_slot: u64 = match rem_in_page < rem_total {
+                true -> slot + rem_in_page,
+                false -> end
+            };
+            let shared_page: bool = match page < left_page_ids.length {
+                true ->
+                    match page < right_page_ids.length {
+                        true -> left_page_ids[page] == right_page_ids[page],
+                        false -> false
+                    },
+                false -> false
+            };
+            match shared_page {
+                true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
+                false ->
+                    match next_slot <= left_values.length {
+                        false -> false,
+                        true ->
+                            match next_slot <= right_values.length {
+                                false -> false,
+                                true ->
+                                    match compare_range_slots_loop(left_values, right_values, slot, next_slot, comparisons) {
+                                        true ->
+                                            starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `RootRows::starts_with_shared` with symmetric batch-prefix and O(1) shared-page skipping.
+public machine rows_starts_with_shared(
+    left_range: RootRowsRange,
+    left_batch_ids: @[u64],
+    left_batch_count: u64,
+    left_page_ids: @[u64],
+    left_values: @[u64],
+    right_range: RootRowsRange,
+    right_batch_ids: @[u64],
+    right_batch_count: u64,
+    right_page_ids: @[u64],
+    right_values: @[u64],
+    comparisons: @mutable u64
+) -> bool
+    terminates?
+{
+    match right_range.len > left_range.len {
+        true -> false,
+        false ->
+            match right_range.len == 0u64 {
+                true -> true,
+                false ->
+                    match left_range.start_slot == right_range.start_slot {
+                        false -> false,
+                        true ->
+                            match left_range.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - right_range.len {
+                                false -> false,
+                                true -> {
+                                    let end: u64 = left_range.start_slot + right_range.len;
+                                    match end <= left_values.length {
+                                        false -> false,
+                                        true ->
+                                            match end <= right_values.length {
+                                                false -> false,
+                                                true ->
+                                                    match batches_share_prefix_symmetric(left_batch_ids, left_batch_count, right_batch_ids, right_batch_count) {
+                                                        true ->
+                                                            starts_with_shared_pages_loop(
+                                                                left_page_ids,
+                                                                right_page_ids,
+                                                                left_values,
+                                                                right_values,
+                                                                left_range.start_slot,
+                                                                end,
+                                                                comparisons
+                                                            ),
+                                                        false -> compare_range_slots_loop(left_values, right_values, left_range.start_slot, end, comparisons)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

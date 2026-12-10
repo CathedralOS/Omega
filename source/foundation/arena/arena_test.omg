@@ -14,6 +14,7 @@ use retained.omg as ret;
 use retained_rows.omg as rrows;
 use paged.omg as pg;
 use interners.omg as itxt;
+use rooted.omg as rt;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -673,4 +674,103 @@ public machine test_paged_arena_and_text_interner(
     require_true(|itxt|::validate_renumbering(@good_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@dup_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
+}
+
+public machine test_rooted_arena_and_rows(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    // Page coordinate mapping and association handles across 128-slot page boundaries.
+    require_true(|rt|::association_page_count(0u64) == 0u64);
+    require_true(|rt|::association_page_count(1u64) == 1u64);
+    require_true(|rt|::association_page_count(128u64) == 1u64);
+    require_true(|rt|::association_page_count(129u64) == 2u64);
+    require_true(|rt|::association_page_of_slot(128u64) == 1u64);
+    require_true(|rt|::association_offset_of_slot(129u64) == 1u64);
+
+    let ah1: |h|::Handle = |rt|::association_handle(|h|::handle_from_parts(1u32, 3u32));
+    let ah129: |h|::Handle = |rt|::association_handle(|h|::handle_from_parts(129u32, 3u32));
+    let ah_inv: |h|::Handle = |rt|::association_handle(|h|::handle_invalid());
+    require_true(ah1.arena_index == 1u32 && ah1.generation == 3u32);
+    require_true(ah129.arena_index == 1u32 && ah129.generation == 3u32);
+    require_true(!|h|::handle_is_valid(ah_inv));
+
+    // Shared extension plan: 10 existing rows + 400 shared -> fill 118, 2 full pages (256), tail 26.
+    let plan: |rt|::ExtendSharedPlan = |rt|::plan_extend_shared(10u64, 400u64);
+    require_true(plan.fill_last_page == 118u64 && plan.full_pages == 2u64 && plan.tail_count == 26u64);
+
+    // Non-detaching share_address: exclusive row detaches once; second share does NOT detach.
+    mutable addrs: [|rt|::RecordAddress; 2];
+    addrs[0u64] = |rt|::RecordAddress { batch: 1u32, row: 0u32, exclusive: true };
+    addrs[1u64] = |rt|::RecordAddress { batch: 1u32, row: 1u32, exclusive: false };
+    let s0_first: |rt|::ShareAddressResult = |rt|::share_address_slot(@mutable addrs[..], 0u64);
+    require_true(s0_first.ok && s0_first.detached && !s0_first.address.exclusive);
+    let s0_second: |rt|::ShareAddressResult = |rt|::share_address_slot(@mutable addrs[..], 0u64);
+    require_true(s0_second.ok && !s0_second.detached && !s0_second.address.exclusive);
+    let s1_shared: |rt|::ShareAddressResult = |rt|::share_address_slot(@mutable addrs[..], 1u64);
+    require_true(s1_shared.ok && !s1_shared.detached && s1_shared.address.row == 1u32);
+
+    // Multi-slot span validation: fresh fast path and explicit retired-slot rejection.
+    let gens: [u32; 4] = [1u32, 1u32, 2u32, 1u32];
+    let occ: [bool; 4] = [true, true, true, false];
+    let sp_ok: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 1u32), 2u32);
+    let sp_bad_gen: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 1u32), 3u32);
+    let sp_retired: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(4u32, 1u32), 1u32);
+    require_true(|rt|::validate_rooted_span(4u64, true, 1u32, @gens[..], @occ[..], sp_ok));
+    require_true(|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_ok));
+    require_true(!|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_bad_gen));
+    require_true(!|rt|::validate_rooted_span(4u64, false, 1u32, @gens[..], @occ[..], sp_retired));
+
+    // RootRows slice & split_last.
+    let range: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 10u64, len: 5u64 };
+    let sub: |rt|::RootRowsRange = |rt|::rows_slice(range, 1u64, 4u64);
+    require_true(sub.start_slot == 11u64 && sub.len == 3u64);
+    let split: |rt|::SplitLastResult = |rt|::rows_split_last(sub);
+    require_true(split.some && split.last_slot == 13u64 && split.prefix.start_slot == 11u64 && split.prefix.len == 2u64);
+
+    // Symmetric shared-prefix skip across parent (1 batch) and child (2 batches) with shared page 0.
+    let parent_batches: [u64; 1] = [100u64];
+    let child_batches: [u64; 2] = [100u64, 200u64];
+    let shared_pages: [u64; 1] = [500u64];
+    let detached_pages: [u64; 1] = [501u64];
+    let vals_a: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let vals_b: [u64; 4] = [10u64, 20u64, 30u64, 99u64];
+    let rng3: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 0u64, len: 3u64 };
+    let rng4: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 0u64, len: 4u64 };
+
+    mutable cmp_count: u64 = 0u64;
+    // Parent (shorter batches) -> Child (longer batches) with shared page 0: 0 comparisons!
+    require_true(|rt|::rows_starts_with_shared(
+        rng3,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_a[..],
+        rng3,
+        @child_batches[..],
+        2u64,
+        @shared_pages[..],
+        @vals_b[..],
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 0u64);
+
+    // Detached page 0 compares element-by-element and rejects mismatch at slot 3.
+    require_true(!|rt|::rows_starts_with_shared(
+        rng4,
+        @child_batches[..],
+        2u64,
+        @detached_pages[..],
+        @vals_a[..],
+        rng4,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_b[..],
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 4u64);
 }
