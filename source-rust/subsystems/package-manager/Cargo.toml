@@ -45,3 +45,7 @@ path = "tests/diamond_builds.rs"
 
 [dev-dependencies]
 worker-budget = { path = "../compiler/foundation/worker-budget" }
+
+[[example]]
+name = "bootstrap-hosted-build"
+path = "../../../tests/bootstrap/independent/hosted_build.rs"

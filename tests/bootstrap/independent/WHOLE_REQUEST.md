@@ -70,6 +70,49 @@ can therefore be checked separately on the complete deployment while the
 compiler's 192 KiB retained-source limit still applies to code generation.
 Running the Build bodies and checking platform services remain later stages.
 
+### Replay the selected hosted Build
+
+The production Build opened the complete Git source at `a675929dc4bc`,
+evaluated `build.omg`, and selected `product.omg` as its interpreted
+successor. Replaying that Build on the 655 verified files alone stopped at
+`admit.omg:13`: an explicit import of
+`representations/operation-evidence/value_ranges.omg` crosses a nested
+standalone Build boundary within the psi-to-native package. The compiler
+excludes the nested package from its initial subject inventory and admits
+this file on demand. The standalone capture now reads explicit additional
+Product imports from [the pinned source list](hosted-imports.sources).
+
+The following comparison runs the ordinary Rust Build planner as an explicit
+comparator. Both runs use the same Linux x86-64 target and the same immutable
+installed library. One starts with the complete Git `source/` tree and the
+other with only the verified deployment files. The runner compares the
+interpreted successor, application name, requester-local Product edges,
+selected sources and optimization settings before Product code generation.
+The `reference.tsv` and `frozen.tsv` outputs retain the two observations.
+
+```sh
+mbx build --release -p package-manager --example bootstrap-hosted-build
+python3 tests/bootstrap/independent/replay_hosted_build.py "$(git rev-parse HEAD)" /tmp/omega-hosted-plan \
+  --plan-runner "${CARGO_TARGET_DIR:-target}/release/examples/bootstrap-hosted-build" --omega omega
+```
+
+At `f1d28572a87d`, the repaired 20,566,032-byte packet contained 643
+Product units and 13 Build files (SHA-256
+`a2c4cab491b30110e4c269a93b82f49b976d940e0cd9d9ebd774f1277a906c7c`).
+Both executions selected Application `omega`, the same 17 Product edges
+and ten optimization rules (mask `472877960873902206`). The handoff recorded
+457 selected source instances across 436 paths. Each instance's package,
+Build or Product scope, origin, and SHA-256 matched. Both TSVs hashed to
+`15270d7a7fc5b3aecea37754534b556ecc4c94859d5140686c2020dacb1c9c13`.
+Removing the observed `compiler_foundation` → `wire` edge failed the graph
+comparison. The runner writes the list derived from the reference's selected
+sources to `hosted-imports.sources` before comparing it with the capture's
+pinned list.
+
+The planner here came from the Rust compiler. The seed-origin route must
+still emit and run the hosted CLI using its platform providers, then use
+that executable to reproduce the selected optimized Product.
+
 On Linux x86-64, the offline launcher below rebuilt Beta, Gamma, the Delta
 compiler, and the Epsilon compiler from the audited seed and repository inputs:
 
