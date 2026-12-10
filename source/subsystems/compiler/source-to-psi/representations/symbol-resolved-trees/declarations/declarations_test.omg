@@ -9,6 +9,7 @@ use domain_contracts.omg as dc;
 use machine_contracts.omg as mc;
 use declaration_selection.omg as ds;
 use source_selections.omg as ss;
+use span_index.omg as si;
 
 public data DeclarationsTestBufs {
     rows_a: [|ss|::AuthoredDeclarationSelection; 16];
@@ -16,6 +17,7 @@ public data DeclarationsTestBufs {
     rows_out: [|ss|::AuthoredDeclarationSelection; 16];
     operands: [|ds|::ProductDeclarationOperandView; 8];
     pool: [u8; 256];
+    span_index: |si|::SpanIndex;
 }
 
 public trait SourceDeclarationsTests {
@@ -560,4 +562,64 @@ public machine test_suffix_rebase_preserves_prefix_and_rejects_tampering(
         @mutable bufs.rows_out[..]
     );
     assert_true(tgt_err.status == |ss|::REBASE_ERR_PREFIX_TARGET_MISMATCH);
+}
+
+// Mirrors `SpanIndex` single-position inline storage, overflow remapping,
+// canonical LEB128 varint wire-order sorting, and absent-span lookup.
+public machine test_span_index_inline_single_and_overflow_wire_order(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    |si|::si_reset(@mutable bufs.span_index);
+
+    // LEB128 bytes:
+    //   10  -> [0x0a]
+    //   256 -> [0x80, 0x02]
+    //   129 -> [0x81, 0x01]
+    // Canonical LEB128 wire order: 10 < 256 < 129 (non-numeric!).
+    let s_a: |st|::SourceSpan = mk_span(10u64, 14u64);
+    let s_b: |st|::SourceSpan = mk_span(256u64, 260u64);
+    let s_c: |st|::SourceSpan = mk_span(129u64, 135u64);
+    let s_missing: |st|::SourceSpan = mk_span(99u64, 100u64);
+
+    // Negative twin: empty index lookup fails closed with count 0.
+    let empty_hit: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_a);
+    assert_true(empty_hit.count == 0u64);
+
+    // Verify canonical LEB128 wire order: 10 ([0x0a]) < 256 ([0x80, 0x02]) < 129 ([0x81, 0x01]).
+    assert_true(|si|::si_span_wire_cmp(s_a, s_b) < 0i8);
+    assert_true(|si|::si_span_wire_cmp(s_b, s_c) < 0i8);
+
+    // Insert s_c twice (inline + overflow), then insert earlier spans s_b and s_a
+    // to exercise entry shifting and overflow slot remapping.
+    assert_true(|si|::si_add(@mutable bufs.span_index, s_c, 10u32));
+    assert_true(|si|::si_add(@mutable bufs.span_index, s_c, 14u32));
+    assert_true(|si|::si_add(@mutable bufs.span_index, s_b, 20u32));
+    assert_true(|si|::si_add(@mutable bufs.span_index, s_a, 30u32));
+    assert_true(|si|::si_add(@mutable bufs.span_index, s_a, 35u32));
+
+    assert_true(bufs.span_index.len == 3u64);
+    assert_true(bufs.span_index.overflow_len == 2u64);
+    assert_true(|si|::si_span_eq(bufs.span_index.entries[0u64].span, s_a));
+    assert_true(|si|::si_span_eq(bufs.span_index.entries[1u64].span, s_b));
+    assert_true(|si|::si_span_eq(bufs.span_index.entries[2u64].span, s_c));
+
+    let hit_a: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_a);
+    assert_true(hit_a.count == 2u64 && hit_a.first == 30u32 && hit_a.second == 35u32);
+
+    // Single-occurrence span stays inline with zero extra overflow entries.
+    let hit_b: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_b);
+    assert_true(hit_b.count == 1u64 && hit_b.first == 20u32 && hit_b.second == 0u32);
+    assert_true(bufs.span_index.entries[1u64].extra_count == 0u32);
+
+    // Overflow edge for s_c survived two shifts before it.
+    let hit_c: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_c);
+    assert_true(hit_c.count == 2u64 && hit_c.first == 10u32 && hit_c.second == 14u32);
+
+    // Negative twin: absent span is not matched.
+    let hit_miss: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_missing);
+    assert_true(hit_miss.count == 0u64 && hit_miss.first == 0u32 && hit_miss.second == 0u32);
 }
