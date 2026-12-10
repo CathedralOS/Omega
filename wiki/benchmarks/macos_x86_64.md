@@ -7,18 +7,18 @@ history keeps earlier revisions.
 ## Measured environment
 
 - **Date:** 2026-12-09
-- **Source revision:** `c2a2e8c97c9`
+- **Source revision:** `13a5db63d06`
 - **Host:** Intel Core i9-9880H @ 2.30GHz (8 cores / 16 threads, 16 GiB RAM), macOS 15.8.1 (Build `24H32`, `x86_64`)
 - **Build profile:** `mbx build --release -p omega` (built outside timed runs)
-- **Release `omega` SHA-256:** `1c01a55f4c8963c439a58e72aa1d097a5829d83c9d1a8afa6b8f97908ddcf0de`
-- **Rust Psi 00 lexer comparator SHA-256:** `75bda67f0657c1f2a5d80197c860d3ab55df85b34740367506c507dad4d469a6`
-- **Conditions:** Measured on a developer laptop. The compiler suite ran first, and the full runtime suite was rerun with the Rust lexer comparator path supplied explicitly.
+- **Release `omega` SHA-256:** `058621b9527e216ca8b95542f47cc81705b5b621fa562420ab5f33b2fb5dc6ae`
+- **Rust Psi 00 lexer comparator SHA-256:** `41f2805d0f4c15255bdde131371b63a3c5f672f41b596fcaa515558987457e9d`
+- **Conditions:** The compiler and runtime suites ran sequentially on a developer laptop.
 
 ---
 
 ## Profile: `Omega in Rust` (`source-rust/`)
 
-- **Compiler build wall time:** 680.7 s.
+- **Compiler build wall time:** 968.5 s.
 
 ### Compiler throughput (`suite/v1 --mode build --runs 3`)
 
@@ -26,21 +26,19 @@ All 13 workloads passed compilation and Mach-O emission. Wall time, CPU time, an
 
 | Workload | Status | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Top stages (ms) |
 | --- | --- | ---: | ---: | ---: | --- |
-| `floor` | PASS | 707.0 | 1,073.2 | 259.3 | `Psi 05` 57.9, `Psi 02` 46.3, `Psi 06` 44.2 |
-| `filesystem` | PASS | 5,322.7 | 16,535.0 | 949.4 | `Psi 04` 1,404.5, `Psi 05` 1,167.0, `Psi 06` 733.6 |
-| `compiler_snapshot` | PASS | 1,777.4 | 8,554.8 | 432.6 | `Psi 06` 454.2, `Psi 05` 249.9, `Psi 02` 207.6 |
-| `numerical` | PASS | 2,584.0 | 7,502.2 | 614.0 | `Psi 06` 320.6, `Psi 05` 295.6, `Psi 04` 150.8 |
-| `proof_heavy` | PASS | 1,341.2 | 3,143.9 | 398.2 | `Psi 06` 190.5, `Psi 05` 104.8, `Psi 02` 61.6 |
-| `generics_heavy` | PASS | 886.4 | 2,076.6 | 312.9 | `Psi 06` 121.1, `Psi 05` 83.6, `Psi 02` 52.7 |
-| `codegen_heavy` | PASS | 2,566.7 | 8,354.7 | 613.9 | `Psi 06` 352.0, `Psi 05` 290.4, `Psi 04` 147.4 |
-| `scale_files_1x` | PASS | 812.2 | 1,403.3 | 284.6 | `Psi 06` 125.6, `Psi 05` 56.7, `Psi 02` 51.2 |
-| `scale_files_4x` | PASS | 799.5 | 1,401.7 | 282.4 | `Psi 06` 125.0, `Psi 05` 56.7, `Psi 02` 52.2 |
-| `scale_files_16x` | PASS | 803.8 | 1,392.5 | 282.9 | `Psi 06` 125.8, `Psi 05` 58.6, `Psi 02` 53.4 |
-| `scale_joins_1x` | PASS | 739.9 | 1,118.5 | 274.9 | `Psi 06` 84.0, `Psi 05` 58.9, `Psi 02` 49.3 |
-| `scale_joins_4x` | PASS | 777.8 | 1,379.4 | 288.1 | `Psi 06` 83.4, `Psi 05` 58.5, `Psi 02` 48.5 |
-| `scale_joins_16x` | PASS | 1,068.2 | 3,200.4 | 438.6 | `Psi 06` 250.6, `Psi 05` 63.3, `Psi 02` 50.5 |
-
-Neither scaling family triggered a superlinear flag. The `scale_joins` 4x to 16x step recorded a 5.6x change in Native 02 at 4.8 ms, below the suite’s 5 ms threshold.
+| `floor` | PASS | 2,287.7 | 2,784.6 | 258.4 | `Psi 02` 172.0, `Psi 05` 163.5, `Psi 06` 119.1 |
+| `filesystem` | PASS | 16,892.4 | 33,458.6 | 903.2 | `Psi 04` 4,571.8, `Psi 05` 3,632.2, `Psi 06` 2,298.6 |
+| `compiler_snapshot` | PASS | 6,025.5 | 15,827.0 | 442.6 | `Psi 06` 1,472.3, `Psi 02` 899.7, `Psi 05` 755.3 |
+| `numerical` | PASS | 8,187.0 | 16,333.1 | 606.4 | `Psi 05` 979.8, `Psi 06` 830.4, `Psi 04` 457.3 |
+| `proof_heavy` | PASS | 4,144.8 | 7,507.5 | 401.2 | `Psi 06` 575.1, `Psi 05` 319.4, `Psi 02` 176.8 |
+| `generics_heavy` | PASS | 3,028.7 | 4,771.4 | 310.2 | `Psi 06` 302.3, `Psi 05` 212.0, `Psi 02` 159.5 |
+| `codegen_heavy` | PASS | 8,839.9 | 17,182.1 | 602.9 | `Psi 06` 1,107.3, `Psi 05` 892.7, `Psi 04` 519.4 |
+| `scale_files_1x` | PASS | 2,554.9 | 3,483.4 | 289.1 | `Psi 06` 381.5, `Psi 05` 164.3, `Psi 02` 155.2 |
+| `scale_files_4x` | PASS | 2,641.6 | 3,435.9 | 281.0 | `Psi 06` 366.8, `Psi 02` 182.5, `Psi 05` 164.2 |
+| `scale_files_16x` | PASS | 1,111.9 | 1,863.0 | 284.5 | `Psi 06` 154.9, `Psi 05` 66.8, `Psi 02` 59.9 |
+| `scale_joins_1x` | PASS | 1,095.4 | 1,645.7 | 272.4 | `Psi 06` 96.5, `Psi 05` 64.6, `Psi 02` 55.4 |
+| `scale_joins_4x` | PASS | 1,197.8 | 1,855.0 | 295.5 | `Psi 06` 129.8, `Psi 05` 77.8, `Psi 02` 59.1 |
+| `scale_joins_16x` | PASS | 1,597.5 | 4,392.0 | 436.9 | `Psi 06` 359.5, `Psi 05` 83.5, `Psi 02` 62.8 |
 
 ### Native runtime (`runtime/v1 --runs 3`)
 
@@ -48,13 +46,13 @@ All seven kernels passed. All six Omega-emitted executables verified native/Psi 
 
 | Kernel | Verify | Kernel (ms) | Wall (ms) | Peak RSS (MiB) | Binary (KiB) | Throughput | Checksum |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| `omega_lexer` | AGREE | 186.8 | 201.2 | 1.1 | 113.1 | 332.2 MiB/s (66.4 M tok/s) | `12868985339300746390` |
-| `rust_psi00_lexer` | SKIP | 121.7 | 157.4 | 3.4 | 2,630.1 | 510.1 MiB/s (164.3 M tok/s) | `12766003771389675526` |
-| `numerical` | AGREE | 88.7 | 98.8 | 0.6 | 20.4 | 72.1 M steps/s | `4220119318516040904` |
-| `aggregate_memory` | AGREE | 57.5 | 69.5 | 0.6 | 20.4 | 44.5 M records/s | `407038399449500783` |
-| `call_heavy` | AGREE | 95.4 | 105.4 | 0.6 | 20.4 | 53.7 M dispatches/s | `14097135984413816762` |
-| `simd` | AGREE | 9.1 | 19.8 | 0.6 | 20.4 | 1,120.0 M lanes/s | `9325280819600760624` |
-| `prism_dsp` | AGREE | 1.5 | 11.1 | 0.6 | 28.4 | 2,767.1 M ops/s | `11857269905083354669` |
+| `omega_lexer` | AGREE | 234.3 | 244.9 | 1.1 | 113.1 | 264.9 MiB/s (53.0 M tok/s) | `12868985339300746390` |
+| `rust_psi00_lexer` | SKIP | 122.4 | 153.2 | 3.4 | 2,626.2 | 507.1 MiB/s (163.3 M tok/s) | `12766003771389675526` |
+| `numerical` | AGREE | 97.1 | 104.6 | 0.6 | 20.4 | 65.9 M steps/s | `4220119318516040904` |
+| `aggregate_memory` | AGREE | 66.1 | 75.8 | 0.6 | 20.4 | 38.8 M records/s | `407038399449500783` |
+| `call_heavy` | AGREE | 115.3 | 125.7 | 0.6 | 20.4 | 44.4 M dispatches/s | `14097135984413816762` |
+| `simd` | AGREE | 11.1 | 21.6 | 0.6 | 20.4 | 925.7 M lanes/s | `9325280819600760624` |
+| `prism_dsp` | AGREE | 1.5 | 10.7 | 0.6 | 28.4 | 2,745.2 M ops/s | `11857269905083354669` |
 
 ---
 
