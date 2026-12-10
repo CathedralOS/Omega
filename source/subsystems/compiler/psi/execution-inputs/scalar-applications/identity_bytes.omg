@@ -1,0 +1,318 @@
+// Port of `native_value_identity_bytes` and scope completion checks from
+// `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/completion.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const SCALAR_VAL_BOOLEAN: u8 = 0u8;
+public const SCALAR_VAL_INTEGER: u8 = 1u8;
+public const SCALAR_VAL_FLOAT32: u8 = 2u8;
+public const SCALAR_VAL_FLOAT64: u8 = 3u8;
+public const SCALAR_VAL_CALLABLE: u8 = 4u8;
+public const SCALAR_VAL_HOST_ADDRESS: u8 = 5u8;
+public const SCALAR_VAL_UNDETERMINED_NAN: u8 = 6u8;
+public const SCALAR_VAL_WIDE_INTEGER: u8 = 7u8;
+
+public const INT_SIGN_SIGNED: u8 = 0u8;
+public const INT_SIGN_UNSIGNED: u8 = 1u8;
+
+public const INT_WIDTH_UNBOUNDED: u8 = 0u8;
+public const INT_WIDTH_FIXED: u8 = 1u8;
+public const INT_WIDTH_PARAMETER: u8 = 2u8;
+
+public const FLOAT_FORMAT_BINARY32: u8 = 0u8;
+public const FLOAT_FORMAT_BINARY64: u8 = 1u8;
+
+public data IntegerTypeKey [copy] {
+    sign: u8;
+    width_kind: u8;
+    width_bits: u16;
+    param_id: u32;
+}
+
+public data EncodeIdentityResult [copy] {
+    ok: bool;
+    next_offset: u64;
+}
+
+// Mirrors `semantic_vocabulary::identity_encoding::encode_integer_type`.
+public machine encode_integer_type_key(
+    buf: @mutable [u8],
+    off: u64,
+    key: IntegerTypeKey
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, key.sign);
+    match !w0.ok {
+        true -> EncodeIdentityResult { ok: false, next_offset: off },
+        _ ->
+            match key.width_kind == INT_WIDTH_UNBOUNDED {
+                true -> {
+                    let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 0u8);
+                    EncodeIdentityResult { ok: w1.ok, next_offset: w1.next_pos }
+                },
+                _ ->
+                    match key.width_kind == INT_WIDTH_FIXED {
+                        true -> {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 1u8);
+                            let w2: |cb|::WriteResult = match w1.ok {
+                                true -> |cb|::write_u16(buf, w1.next_pos, key.width_bits),
+                                _ -> w1
+                            };
+                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+                        },
+                        _ -> {
+                            let w1: |cb|::WriteResult = |cb|::write_byte(buf, w0.next_pos, 2u8);
+                            let w2: |cb|::WriteResult = match w1.ok {
+                                true -> |cb|::write_u32(buf, w1.next_pos, key.param_id),
+                                _ -> w1
+                            };
+                            EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+                        }
+                    }
+            }
+    }
+}
+
+public machine encode_boolean_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    bit: bool
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_BOOLEAN),
+        _ -> w0
+    };
+    let b: u8 = match bit {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let w2: |cb|::WriteResult = match w1.ok {
+        true -> |cb|::write_byte(buf, w1.next_pos, b),
+        _ -> w1
+    };
+    EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+}
+
+public machine encode_unsigned_integer_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    scalar_type: IntegerTypeKey,
+    value_lo: u64,
+    value_hi: u64
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_INTEGER),
+        _ -> w0
+    };
+    match !w1.ok {
+        true -> EncodeIdentityResult { ok: false, next_offset: off },
+        _ -> {
+            let r2: EncodeIdentityResult = encode_integer_type_key(buf, w1.next_pos, scalar_type);
+            match !r2.ok {
+                true -> EncodeIdentityResult { ok: false, next_offset: off },
+                _ -> {
+                    let w3: |cb|::WriteResult = |cb|::write_byte(buf, r2.next_offset, 1u8);
+                    let w4: |cb|::WriteResult = match w3.ok {
+                        true -> |cb|::write_u64(buf, w3.next_pos, value_lo),
+                        _ -> w3
+                    };
+                    let w5: |cb|::WriteResult = match w4.ok {
+                        true -> |cb|::write_u64(buf, w4.next_pos, value_hi),
+                        _ -> w4
+                    };
+                    EncodeIdentityResult { ok: w5.ok, next_offset: w5.next_pos }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_float32_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    bits: u32
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_FLOAT32),
+        _ -> w0
+    };
+    let w2: |cb|::WriteResult = match w1.ok {
+        true -> |cb|::write_u32(buf, w1.next_pos, bits),
+        _ -> w1
+    };
+    EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+}
+
+public machine encode_float64_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    bits: u64
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_FLOAT64),
+        _ -> w0
+    };
+    let w2: |cb|::WriteResult = match w1.ok {
+        true -> |cb|::write_u64(buf, w1.next_pos, bits),
+        _ -> w1
+    };
+    EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+}
+
+public machine encode_callable_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    contract_id: u64,
+    descriptor_id: u64
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_CALLABLE),
+        _ -> w0
+    };
+    let w2: |cb|::WriteResult = match w1.ok {
+        true -> |cb|::write_u64(buf, w1.next_pos, contract_id),
+        _ -> w1
+    };
+    let w3: |cb|::WriteResult = match w2.ok {
+        true -> |cb|::write_u64(buf, w2.next_pos, descriptor_id),
+        _ -> w2
+    };
+    EncodeIdentityResult { ok: w3.ok, next_offset: w3.next_pos }
+}
+
+public machine encode_undetermined_nan_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    format: u8
+) -> EncodeIdentityResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+    let w1: |cb|::WriteResult = match w0.ok {
+        true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_UNDETERMINED_NAN),
+        _ -> w0
+    };
+    let w2: |cb|::WriteResult = match w1.ok {
+        true -> |cb|::write_byte(buf, w1.next_pos, format),
+        _ -> w1
+    };
+    EncodeIdentityResult { ok: w2.ok, next_offset: w2.next_pos }
+}
+
+public machine encode_wide_integer_observation(
+    buf: @mutable [u8],
+    off: u64,
+    application_id: u64,
+    scalar_type: IntegerTypeKey,
+    is_negative: bool,
+    magnitude_words: @[u64]
+) -> EncodeIdentityResult
+    terminates?
+{
+    match magnitude_words.length > 4294967295u64 {
+        true -> EncodeIdentityResult { ok: false, next_offset: off },
+        _ -> {
+            let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
+            let w1: |cb|::WriteResult = match w0.ok {
+                true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_WIDE_INTEGER),
+                _ -> w0
+            };
+            match !w1.ok {
+                true -> EncodeIdentityResult { ok: false, next_offset: off },
+                _ -> {
+                    let r2: EncodeIdentityResult = encode_integer_type_key(buf, w1.next_pos, scalar_type);
+                    match !r2.ok {
+                        true -> EncodeIdentityResult { ok: false, next_offset: off },
+                        _ -> {
+                            let neg_b: u8 = match is_negative {
+                                true -> 1u8,
+                                _ -> 0u8
+                            };
+                            let w3: |cb|::WriteResult = |cb|::write_byte(buf, r2.next_offset, neg_b);
+                            let w4: |cb|::WriteResult = match w3.ok {
+                                true -> |cb|::write_u32(buf, w3.next_pos, magnitude_words.length as u32),
+                                _ -> w3
+                            };
+                            match !w4.ok {
+                                true -> EncodeIdentityResult { ok: false, next_offset: off },
+                                _ -> write_words(buf, w4.next_pos, magnitude_words, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_words(
+        buf: @mutable [u8],
+        cur: u64,
+        words: @[u64],
+        i: u64
+    ) -> EncodeIdentityResult
+        requires i <= words.length
+        terminates?
+    {
+        transition i < words.length {
+            true -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(buf, cur, words[i]);
+                match !w.ok {
+                    true -> EncodeIdentityResult { ok: false, next_offset: cur },
+                    _ -> write_words(buf, w.next_pos, words, i + 1u64)
+                }
+            },
+            _ -> EncodeIdentityResult { ok: true, next_offset: cur }
+        }
+    }
+}
+
+public machine all_selected_discharged(
+    selected_positions: @[u64],
+    discharged_flags: @[bool]
+) -> bool
+    terminates?
+{
+    check(selected_positions, discharged_flags, 0u64)
+
+    machine check(
+        selected_positions: @[u64],
+        discharged_flags: @[bool],
+        i: u64
+    ) -> bool
+        requires i <= selected_positions.length
+        terminates?
+    {
+        transition i < selected_positions.length {
+            true -> {
+                let pos: u64 = selected_positions[i];
+                match pos < discharged_flags.length && discharged_flags[pos] {
+                    true -> check(selected_positions, discharged_flags, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

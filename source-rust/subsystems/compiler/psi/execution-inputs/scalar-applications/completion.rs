@@ -184,7 +184,7 @@ fn native_value_identity_bytes(
     use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue, IntegerValue};
     use terminal_semantics::entry_values::TerminalScalarValue as Value;
 
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(observations.size_hint().0.saturating_mul(16));
     for (application, value) in observations {
         bytes.extend_from_slice(&application.get().to_le_bytes());
         match value {

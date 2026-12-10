@@ -71,7 +71,9 @@ impl CompletedScalarConditions {
     fn new(conditions: &ScalarConditionSelection<'_>) -> Self {
         fn sorted(positions: &[usize]) -> Vec<usize> {
             let mut positions = positions.to_vec();
-            positions.sort_unstable();
+            if !positions.is_sorted() {
+                positions.sort_unstable();
+            }
             positions
         }
         Self {

@@ -1,0 +1,430 @@
+// Port of condition selection, scope membership, and sorted condition merging
+// from `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/conditions.rs`
+// and `completion.rs`.
+
+public const SCOPE_SOURCE: u8 = 0u8;
+public const SCOPE_SOURCE_ROOTS: u8 = 1u8;
+public const SCOPE_INVOCATION: u8 = 2u8;
+public const SCOPE_ABI_STORAGE: u8 = 3u8;
+
+public const SUBJECT_MODULE: u8 = 0u8;
+public const SUBJECT_DECLARATION: u8 = 1u8;
+public const SUBJECT_APPLICATION: u8 = 2u8;
+
+public const ROW_RANGE: u8 = 0u8;
+public const ROW_PREDICATE: u8 = 1u8;
+public const ROW_COMPLETION: u8 = 2u8;
+
+public const ENTRY_MEMBERSHIP_SOURCE: u8 = 0u8;
+public const ENTRY_MEMBERSHIP_SELECTED: u8 = 1u8;
+public const ENTRY_MEMBERSHIP_NONE: u8 = 2u8;
+
+public data ScalarConditionRowView [copy] {
+    subject_kind: u8;
+    subject_id: u64;
+    address_model: bool;
+    row_kind: u8;
+    position: u64;
+}
+
+public data SelectCounts [copy] {
+    ranges: u64;
+    predicates: u64;
+    completions: u64;
+}
+
+public machine contains_u64(
+    items: @[u64],
+    needle: u64
+) -> bool
+    terminates?
+{
+    scan(items, needle, 0u64)
+
+    machine scan(
+        items: @[u64],
+        needle: u64,
+        i: u64
+    ) -> bool
+        requires i <= items.length
+        terminates?
+    {
+        transition i < items.length {
+            true ->
+                match items[i] == needle {
+                    true -> true,
+                    _ -> scan(items, needle, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine contains_sorted_u64(
+    items: @[u64],
+    needle: u64
+) -> bool
+    terminates?
+{
+    bsearch(items, needle, 0u64, items.length)
+
+    machine bsearch(
+        items: @[u64],
+        needle: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires lo <= hi
+        requires hi <= items.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: u64 = items[mid];
+                match cur == needle {
+                    true -> true,
+                    _ ->
+                        match cur < needle {
+                            true -> bsearch(items, needle, mid + 1u64, hi),
+                            _ -> bsearch(items, needle, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine condition_row_applies(
+    row: ScalarConditionRowView,
+    scope_kind: u8,
+    primary: bool,
+    machines: @[u64],
+    declarations: @[u64],
+    all_declarations: @[u64],
+    demanded: @[u64]
+) -> bool
+    terminates?
+{
+    let source_formation: bool = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
+    match row.subject_kind == SUBJECT_MODULE {
+        true -> true,
+        _ ->
+            match row.subject_kind == SUBJECT_DECLARATION {
+                true ->
+                    contains_u64(machines, row.subject_id) || (row.address_model && (contains_u64(declarations, row.subject_id) || (source_formation
+                        && primary && contains_u64(all_declarations, row.subject_id)))),
+                _ ->
+                    match row.subject_kind == SUBJECT_APPLICATION {
+                        true -> contains_u64(demanded, row.subject_id),
+                        _ -> false
+                    }
+            }
+    }
+}
+
+public machine select_condition_rows(
+    rows: @[ScalarConditionRowView],
+    scope_kind: u8,
+    primary: bool,
+    machines: @[u64],
+    declarations: @[u64],
+    all_declarations: @[u64],
+    demanded: @[u64],
+    out_ranges: @mutable [u64],
+    out_predicates: @mutable [u64],
+    out_completions: @mutable [u64]
+) -> SelectCounts
+    requires rows.length <= out_ranges.length
+    requires rows.length <= out_predicates.length
+    requires rows.length <= out_completions.length
+    terminates?
+{
+    loop_rows(
+        rows,
+        scope_kind,
+        primary,
+        machines,
+        declarations,
+        all_declarations,
+        demanded,
+        out_ranges,
+        out_predicates,
+        out_completions,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    )
+
+    machine loop_rows(
+        rows: @[ScalarConditionRowView],
+        scope_kind: u8,
+        primary: bool,
+        machines: @[u64],
+        declarations: @[u64],
+        all_declarations: @[u64],
+        demanded: @[u64],
+        out_ranges: @mutable [u64],
+        out_predicates: @mutable [u64],
+        out_completions: @mutable [u64],
+        i: u64,
+        rc: u64,
+        pc: u64,
+        cc: u64
+    ) -> SelectCounts
+        requires rows.length <= out_ranges.length
+        requires rows.length <= out_predicates.length
+        requires rows.length <= out_completions.length
+        requires i <= rows.length
+        requires rc <= i
+        requires pc <= i
+        requires cc <= i
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let row: ScalarConditionRowView = rows[i];
+                match condition_row_applies(row, scope_kind, primary, machines, declarations, all_declarations, demanded) {
+                    false ->
+                        loop_rows(
+                            rows,
+                            scope_kind,
+                            primary,
+                            machines,
+                            declarations,
+                            all_declarations,
+                            demanded,
+                            out_ranges,
+                            out_predicates,
+                            out_completions,
+                            i + 1u64,
+                            rc,
+                            pc,
+                            cc
+                        ),
+                    true ->
+                        match row.row_kind == ROW_RANGE {
+                            true -> {
+                                out_ranges[rc] = row.position;
+                                loop_rows(
+                                    rows,
+                                    scope_kind,
+                                    primary,
+                                    machines,
+                                    declarations,
+                                    all_declarations,
+                                    demanded,
+                                    out_ranges,
+                                    out_predicates,
+                                    out_completions,
+                                    i + 1u64,
+                                    rc + 1u64,
+                                    pc,
+                                    cc
+                                )
+                            },
+                            _ ->
+                                match row.row_kind == ROW_PREDICATE {
+                                    true -> {
+                                        out_predicates[pc] = row.position;
+                                        loop_rows(
+                                            rows,
+                                            scope_kind,
+                                            primary,
+                                            machines,
+                                            declarations,
+                                            all_declarations,
+                                            demanded,
+                                            out_ranges,
+                                            out_predicates,
+                                            out_completions,
+                                            i + 1u64,
+                                            rc,
+                                            pc + 1u64,
+                                            cc
+                                        )
+                                    },
+                                    _ -> {
+                                        out_completions[cc] = row.position;
+                                        loop_rows(
+                                            rows,
+                                            scope_kind,
+                                            primary,
+                                            machines,
+                                            declarations,
+                                            all_declarations,
+                                            demanded,
+                                            out_ranges,
+                                            out_predicates,
+                                            out_completions,
+                                            i + 1u64,
+                                            rc,
+                                            pc,
+                                            cc + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                }
+            },
+            _ -> SelectCounts { ranges: rc, predicates: pc, completions: cc }
+        }
+    }
+}
+
+public machine merge_unique_sorted_u64(
+    a: @[u64],
+    b: @[u64],
+    out: @mutable [u64]
+) -> u64
+    terminates?
+{
+    merge_loop(a, b, out, 0u64, 0u64, 0u64)
+
+    machine push_if_new(
+        out: @mutable [u64],
+        w: u64,
+        val: u64
+    ) -> u64
+        requires w <= out.length
+        terminates?
+    {
+        let dup: bool = match w > 0u64 {
+            true -> {
+                out[w - 1u64] == val
+            },
+            _ -> false
+        };
+        match dup {
+            true -> w,
+            _ ->
+                match w < out.length {
+                    true -> {
+                        out[w] = val;
+                        w + 1u64
+                    },
+                    _ -> w
+                }
+        }
+    }
+
+    machine merge_loop(
+        a: @[u64],
+        b: @[u64],
+        out: @mutable [u64],
+        ia: u64,
+        ib: u64,
+        w: u64
+    ) -> u64
+        requires ia <= a.length
+        requires ib <= b.length
+        requires w <= out.length
+        terminates?
+    {
+        transition ia < a.length && ib < b.length {
+            true -> {
+                let va: u64 = a[ia];
+                let vb: u64 = b[ib];
+                match va < vb {
+                    true -> {
+                        let nw: u64 = push_if_new(out, w, va);
+                        match nw <= out.length {
+                            true -> merge_loop(a, b, out, ia + 1u64, ib, nw),
+                            _ -> w
+                        }
+                    },
+                    _ ->
+                        match vb < va {
+                            true -> {
+                                let nw: u64 = push_if_new(out, w, vb);
+                                match nw <= out.length {
+                                    true -> merge_loop(a, b, out, ia, ib + 1u64, nw),
+                                    _ -> w
+                                }
+                            },
+                            _ -> {
+                                let nw: u64 = push_if_new(out, w, va);
+                                match nw <= out.length {
+                                    true -> merge_loop(a, b, out, ia + 1u64, ib + 1u64, nw),
+                                    _ -> w
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> drain_a(a, b, out, ia, ib, w)
+        }
+    }
+
+    machine drain_a(
+        a: @[u64],
+        b: @[u64],
+        out: @mutable [u64],
+        ia: u64,
+        ib: u64,
+        w: u64
+    ) -> u64
+        requires ia <= a.length
+        requires ib <= b.length
+        requires w <= out.length
+        terminates?
+    {
+        transition ia < a.length {
+            true -> {
+                let nw: u64 = push_if_new(out, w, a[ia]);
+                match nw <= out.length {
+                    true -> drain_a(a, b, out, ia + 1u64, ib, nw),
+                    _ -> w
+                }
+            },
+            _ -> drain_b(b, out, ib, w)
+        }
+    }
+
+    machine drain_b(
+        b: @[u64],
+        out: @mutable [u64],
+        ib: u64,
+        w: u64
+    ) -> u64
+        requires ib <= b.length
+        requires w <= out.length
+        terminates?
+    {
+        transition ib < b.length {
+            true -> {
+                let nw: u64 = push_if_new(out, w, b[ib]);
+                match nw <= out.length {
+                    true -> drain_b(b, out, ib + 1u64, nw),
+                    _ -> w
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+public machine admits_machine(
+    entry_membership_kind: u8,
+    conditions_empty: bool,
+    has_owner: bool,
+    owner_id: u64,
+    members: @[u64]
+) -> bool
+    terminates?
+{
+    match entry_membership_kind == ENTRY_MEMBERSHIP_SOURCE {
+        true -> true,
+        _ ->
+            match entry_membership_kind == ENTRY_MEMBERSHIP_NONE {
+                true -> false,
+                _ ->
+                    match conditions_empty {
+                        true -> true,
+                        _ -> has_owner && contains_u64(members, owner_id)
+                    }
+            }
+    }
+}
