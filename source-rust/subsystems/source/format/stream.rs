@@ -22,13 +22,13 @@ pub(crate) struct CodeToken<'a> {
     /// Bitflags: `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
     pub flags: u8,
     /// Slice range in `TokenModel::comments` for standalone comments on lines before this token.
-    pub leading_start: u32,
-    pub leading_len: u32,
+    pub leading_comment_start_index: u32,
+    pub leading_comment_count: u32,
     /// Slice range in `TokenModel::comments` for inline block comments on the same line before this token.
-    pub inline_start: u32,
-    pub inline_len: u32,
+    pub inline_comment_start_index: u32,
+    pub inline_comment_count: u32,
     /// 1-based index into `TokenModel::comments` for a trailing same-line comment (`0` = none).
-    pub trailing_comment_index: u32,
+    pub one_based_trailing_comment_index: u32,
 }
 
 impl<'a> CodeToken<'a> {
@@ -49,17 +49,17 @@ impl<'a> CodeToken<'a> {
 
     #[inline]
     pub(crate) fn has_leading_comments(&self) -> bool {
-        self.leading_len != 0
+        self.leading_comment_count != 0
     }
 
     #[inline]
     pub(crate) fn has_inline_comments(&self) -> bool {
-        self.inline_len != 0
+        self.inline_comment_count != 0
     }
 
     #[inline]
     pub(crate) fn has_trailing_comment(&self) -> bool {
-        self.trailing_comment_index != 0
+        self.one_based_trailing_comment_index != 0
     }
 }
 
@@ -67,10 +67,10 @@ impl<'a> CodeToken<'a> {
 pub(crate) struct TokenModel<'a> {
     pub tokens: Vec<CodeToken<'a>>,
     pub comments: Vec<Comment<'a>>,
-    pub eof_leading_start: u32,
-    pub eof_leading_len: u32,
-    pub eof_inline_start: u32,
-    pub eof_inline_len: u32,
+    pub eof_leading_comment_start_index: u32,
+    pub eof_leading_comment_count: u32,
+    pub eof_inline_comment_start_index: u32,
+    pub eof_inline_comment_count: u32,
     pub source_len: usize,
 }
 
@@ -78,37 +78,41 @@ impl<'a> TokenModel<'a> {
     #[inline]
     pub(crate) fn leading_comments(&self, token_index: usize) -> &[Comment<'a>] {
         let token = &self.tokens[token_index];
-        let start = token.leading_start as usize;
-        &self.comments[start..start + token.leading_len as usize]
+        let first_comment_index = token.leading_comment_start_index as usize;
+        &self.comments
+            [first_comment_index..first_comment_index + token.leading_comment_count as usize]
     }
 
     #[inline]
     pub(crate) fn inline_comments_before(&self, token_index: usize) -> &[Comment<'a>] {
         let token = &self.tokens[token_index];
-        let start = token.inline_start as usize;
-        &self.comments[start..start + token.inline_len as usize]
+        let first_comment_index = token.inline_comment_start_index as usize;
+        &self.comments
+            [first_comment_index..first_comment_index + token.inline_comment_count as usize]
     }
 
     #[inline]
     pub(crate) fn trailing_comment(&self, token_index: usize) -> Option<Comment<'a>> {
-        let encoded_comment_index = self.tokens[token_index].trailing_comment_index;
-        if encoded_comment_index == 0 {
+        let one_based_comment_index = self.tokens[token_index].one_based_trailing_comment_index;
+        if one_based_comment_index == 0 {
             None
         } else {
-            Some(self.comments[(encoded_comment_index - 1) as usize])
+            Some(self.comments[(one_based_comment_index - 1) as usize])
         }
     }
 
     #[inline]
     pub(crate) fn eof_leading_comments(&self) -> &[Comment<'a>] {
-        let start = self.eof_leading_start as usize;
-        &self.comments[start..start + self.eof_leading_len as usize]
+        let first_comment_index = self.eof_leading_comment_start_index as usize;
+        &self.comments
+            [first_comment_index..first_comment_index + self.eof_leading_comment_count as usize]
     }
 
     #[inline]
     pub(crate) fn eof_inline_comments(&self) -> &[Comment<'a>] {
-        let start = self.eof_inline_start as usize;
-        &self.comments[start..start + self.eof_inline_len as usize]
+        let first_comment_index = self.eof_inline_comment_start_index as usize;
+        &self.comments
+            [first_comment_index..first_comment_index + self.eof_inline_comment_count as usize]
     }
 
     pub(crate) fn from_stream(source: &'a str, stream: &TokenStream<'a>) -> Self {
@@ -138,7 +142,7 @@ impl<'a> TokenModel<'a> {
                     // have a trailing comment (for line comments).
                     if newlines_since_previous_code_token == 0
                         && let Some(previous_token) = code_tokens.last_mut()
-                        && previous_token.trailing_comment_index == 0
+                        && previous_token.one_based_trailing_comment_index == 0
                         && comment_kind == CommentKind::Line
                     {
                         let trailing_comment_table_index = comments.len() as u32;
@@ -147,7 +151,8 @@ impl<'a> TokenModel<'a> {
                             text: token_text,
                             blank_line_before: false,
                         });
-                        previous_token.trailing_comment_index = trailing_comment_table_index + 1;
+                        previous_token.one_based_trailing_comment_index =
+                            trailing_comment_table_index + 1;
                         newlines_since_last_trivia = 0;
                         continue;
                     }
@@ -196,11 +201,11 @@ impl<'a> TokenModel<'a> {
                         text: token_text,
                         span: source_token.span,
                         flags: code_token_flags,
-                        leading_start: first_pending_leading_comment_index,
-                        leading_len: pending_leading_comment_count,
-                        inline_start: first_pending_inline_comment_index,
-                        inline_len: pending_inline_comment_count,
-                        trailing_comment_index: 0,
+                        leading_comment_start_index: first_pending_leading_comment_index,
+                        leading_comment_count: pending_leading_comment_count,
+                        inline_comment_start_index: first_pending_inline_comment_index,
+                        inline_comment_count: pending_inline_comment_count,
+                        one_based_trailing_comment_index: 0,
                     });
                     first_pending_leading_comment_index = 0;
                     pending_leading_comment_count = 0;
@@ -213,16 +218,16 @@ impl<'a> TokenModel<'a> {
             }
         }
 
-        // Precompute `|alias|::` module qualifier flag directly in `CodeToken::code_token_flags`.
+        // Precompute `|alias|::` module qualifier flag directly in `CodeToken::flags`.
         mark_module_alias_parts(&mut code_tokens);
 
         Self {
             tokens: code_tokens,
             comments,
-            eof_leading_start: first_pending_leading_comment_index,
-            eof_leading_len: pending_leading_comment_count,
-            eof_inline_start: first_pending_inline_comment_index,
-            eof_inline_len: pending_inline_comment_count,
+            eof_leading_comment_start_index: first_pending_leading_comment_index,
+            eof_leading_comment_count: pending_leading_comment_count,
+            eof_inline_comment_start_index: first_pending_inline_comment_index,
+            eof_inline_comment_count: pending_inline_comment_count,
             source_len: source.len(),
         }
     }
