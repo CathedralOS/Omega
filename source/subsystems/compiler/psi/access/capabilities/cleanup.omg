@@ -1,0 +1,92 @@
+// Port of `source-rust/subsystems/compiler/psi/access/cleanup.rs`.
+
+use borrows.omg;
+
+public data StructuralAffineDiscard [copy] {
+    place: u64;
+    path: |borrows|::Span;
+    structural_type: u64;
+}
+
+public data NominalCleanupSelection [copy] {
+    declaration_identity: u32;
+    cleanup_machine: u64;
+}
+
+public data StructuralArgumentRef [copy] {
+    place: u64;
+    path: |borrows|::Span;
+}
+
+public data OwnedCleanupInvocation [copy] {
+    subject: StructuralArgumentRef;
+    structural_type: u64;
+    cleanup_machine: u64;
+    claim_transfers: |borrows|::Span;
+    requirement_obligations: |borrows|::Span;
+}
+
+public data CleanupModuleInvocationSummary [copy] {
+    callee: u64;
+    has_required_contract: bool;
+    structural_argument_count: u64;
+    subject: StructuralArgumentRef;
+    claim_transfers: |borrows|::Span;
+    requirement_obligations: |borrows|::Span;
+}
+
+public data TerminalAffineCleanupAction [copy] {
+    case DiscardRoot(place: u64);
+    case DiscardResidual(discard: StructuralAffineDiscard);
+    case InvokeOwned(cleanup: OwnedCleanupInvocation);
+    case RetireHome(place: u64);
+}
+
+public data OptionalMachineId [copy] {
+    case None;
+    case Some(machine_id: u64);
+}
+
+public machine owned_cleanup_module_invocation(
+    cleanup: OwnedCleanupInvocation
+) -> CleanupModuleInvocationSummary {
+    CleanupModuleInvocationSummary {
+        callee: cleanup.cleanup_machine,
+        has_required_contract: false,
+        structural_argument_count: 1u64,
+        subject: cleanup.subject,
+        claim_transfers: cleanup.claim_transfers,
+        requirement_obligations: cleanup.requirement_obligations
+    }
+}
+
+public machine cleanup_action_path(
+    action: TerminalAffineCleanupAction
+) -> |borrows|::Span {
+    transition action {
+        TerminalAffineCleanupAction::DiscardRoot { place as _ } -> |borrows|::Span { start: 0u64, len: 0u64 },
+        TerminalAffineCleanupAction::RetireHome { place as _ } -> |borrows|::Span { start: 0u64, len: 0u64 },
+        TerminalAffineCleanupAction::DiscardResidual { discard } -> discard.path,
+        TerminalAffineCleanupAction::InvokeOwned { cleanup } -> cleanup.subject.path
+    }
+}
+
+public machine cleanup_action_invoked_machine(
+    action: TerminalAffineCleanupAction
+) -> OptionalMachineId {
+    transition action {
+        TerminalAffineCleanupAction::InvokeOwned { cleanup } -> OptionalMachineId::Some { machine_id: cleanup.cleanup_machine },
+        _ -> OptionalMachineId::None
+    }
+}
+
+public machine cleanup_action_place(
+    action: TerminalAffineCleanupAction
+) -> u64 {
+    transition action {
+        TerminalAffineCleanupAction::DiscardRoot { place } -> place,
+        TerminalAffineCleanupAction::RetireHome { place } -> place,
+        TerminalAffineCleanupAction::DiscardResidual { discard } -> discard.place,
+        TerminalAffineCleanupAction::InvokeOwned { cleanup } -> cleanup.subject.place
+    }
+}

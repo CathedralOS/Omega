@@ -1,0 +1,98 @@
+// Port of `source-rust/subsystems/compiler/psi/access/claims.rs`.
+
+use capabilities.omg as caps;
+use borrows.omg;
+
+public data LoanCompletion [copy] {
+    operation: u64;
+    place: u64;
+    path: |borrows|::Span;
+    multiplicity: |caps|::StructuralMultiplicity;
+    claims: |borrows|::Span;
+}
+
+public data EntryClaim [copy] {
+    claim: u64;
+    input: u64;
+    path: |borrows|::Span;
+}
+
+public data ClaimTransfer [copy] {
+    claim: u64;
+    argument_index: u32;
+    path: |borrows|::Span;
+}
+
+public data CompletionReceipt [copy] {
+    claim: u64;
+    argument_index: u32;
+    path: |borrows|::Span;
+}
+
+machine find_transfer_step(
+    transfers: @[ClaimTransfer],
+    idx: u64,
+    len: u64,
+    claim: u64
+) -> u64
+    requires idx <= len
+    requires len <= transfers.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            let t: ClaimTransfer = transfers[idx];
+            transition t.claim == claim {
+                true -> idx,
+                false -> find_transfer_step(transfers, idx + 1u64, len, claim)
+            }
+        }
+    }
+}
+
+public machine find_claim_transfer(
+    transfers: @[ClaimTransfer],
+    len: u64,
+    claim: u64
+) -> u64
+    requires len <= transfers.length
+    terminates?
+{
+    find_transfer_step(transfers, 0u64, len, claim)
+}
+
+machine find_receipt_step(
+    receipts: @[CompletionReceipt],
+    idx: u64,
+    len: u64,
+    claim: u64,
+    argument_index: u32
+) -> u64
+    requires idx <= len
+    requires len <= receipts.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            let r: CompletionReceipt = receipts[idx];
+            transition r.claim == claim && r.argument_index == argument_index {
+                true -> idx,
+                false -> find_receipt_step(receipts, idx + 1u64, len, claim, argument_index)
+            }
+        }
+    }
+}
+
+public machine find_completion_receipt(
+    receipts: @[CompletionReceipt],
+    len: u64,
+    claim: u64,
+    argument_index: u32
+) -> u64
+    requires len <= receipts.length
+    terminates?
+{
+    find_receipt_step(receipts, 0u64, len, claim, argument_index)
+}
