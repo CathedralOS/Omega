@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{
     MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
@@ -119,6 +117,7 @@ impl ConditionMaterializationRule {
         self.operand_resolution
     }
 
+    #[inline]
     pub(crate) fn decided_value(&self, left: u64, right: u64) -> IntegerValue {
         #[allow(clippy::wildcard_enum_match_arm)]
         // Declared consumers are strictly the 5 MaterializeBoolean* kinds.
@@ -132,7 +131,7 @@ impl ConditionMaterializationRule {
             }
             _ => unreachable!("declared consumers are the materialization kinds"),
         };
-        IntegerValue::Unsigned(u128::from(holds))
+        IntegerValue::Unsigned(holds as u128)
     }
 
     pub(crate) fn admits_unit_flow(
@@ -151,7 +150,7 @@ impl ConditionMaterializationRule {
 
     pub(crate) fn admits_declarations(
         &self,
-        flag_universe: &BTreeSet<RegisterUnitId>,
+        flag_universe: &[RegisterUnitId],
         consumer: &MachineEffectDeclaration,
         rewritten: &MachineEffectDeclaration,
     ) -> bool {
@@ -213,7 +212,7 @@ pub(crate) fn declared_producers() -> impl Iterator<Item = MachineSemanticKind> 
 
 fn materialization_alternative(
     alternative: &MachineAlternative,
-    flag_universe: &BTreeSet<RegisterUnitId>,
+    flag_universe: &[RegisterUnitId],
 ) -> bool {
     let encoded = &alternative.encoded;
     encoded.memory == MachineEncodedMemoryEffect::NoneV1

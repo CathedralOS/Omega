@@ -29,20 +29,21 @@ pub(crate) fn surface_sizes(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(usize, usize), ConstantBooleanError> {
     let keys = environment.selected_keys();
-    let mut flag_universe = BTreeSet::new();
+    let mut flag_universe: Vec<RegisterUnitId> = Vec::new();
     for key in [
         keys.compare_i64,
         keys.compare_i64_immediate,
         keys.compare_i64_zero,
     ] {
-        flag_universe.extend(
-            environment
-                .constraint(key)
-                .ok_or(ConstantBooleanError::ConstraintMismatch)?
-                .implicit_defs
-                .iter()
-                .copied(),
-        );
+        for &unit in &environment
+            .constraint(key)
+            .ok_or(ConstantBooleanError::ConstraintMismatch)?
+            .implicit_defs
+        {
+            if !flag_universe.contains(&unit) {
+                flag_universe.push(unit);
+            }
+        }
     }
     let materialize_row = environment
         .constraint(
@@ -50,13 +51,17 @@ pub(crate) fn surface_sizes(
                 .ok_or(ConstantBooleanError::ConstraintMismatch)?,
         )
         .ok_or(ConstantBooleanError::ConstraintMismatch)?;
-    let materialize_surface: BTreeSet<RegisterUnitId> = materialize_row
+    let mut materialize_surface: Vec<RegisterUnitId> = Vec::new();
+    for &unit in materialize_row
         .implicit_uses
         .iter()
         .chain(materialize_row.implicit_defs.iter())
         .chain(materialize_row.clobbers.iter())
-        .copied()
-        .collect();
+    {
+        if !materialize_surface.contains(&unit) {
+            materialize_surface.push(unit);
+        }
+    }
     Ok((flag_universe.len(), materialize_surface.len()))
 }
 
@@ -92,7 +97,6 @@ use selected_instructions::{
     SelectedInstructionPlan,
 };
 use semantic_vocabulary::WorkScheduleIdentity;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 validated_transformed_receipt!(ValidatedConstantBoolean, ConstantBooleanReceipt);

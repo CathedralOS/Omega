@@ -1,0 +1,467 @@
+// 1:1 port of branch_and_compare_rewrites/constant_branch/{pair.rs, admission.rs, constant_branch.rs}.
+
+use constant_boolean.omg as cb;
+
+public const SEM_BRANCH_NONZERO: u8 = 10u8;
+public const SEM_BRANCH_ZERO: u8 = 11u8;
+public const SEM_BRANCH_U64_LT: u8 = 12u8;
+public const SEM_BRANCH_I64_LT: u8 = 13u8;
+
+public data BranchRule [copy] {
+    valid: bool;
+    producer: u8;
+    consumer: u8;
+    resolution: u8;
+}
+
+public data BranchConsumerInfo [copy] {
+    id: u32;
+    semantic_kind: u8;
+    block_index: u32;
+    matches_terminator_variant: bool;
+    operand_count: u16;
+    implicit_uses_start: u32;
+    implicit_uses_len: u32;
+    implicit_defs_start: u32;
+    implicit_defs_len: u32;
+    clobbers_start: u32;
+    clobbers_len: u32;
+    jump_operand_count: u16;
+    jump_uses_start: u32;
+    jump_uses_len: u32;
+    jump_defs_start: u32;
+    jump_defs_len: u32;
+    jump_clobbers_start: u32;
+    jump_clobbers_len: u32;
+    taken_block_id: u32;
+    fallthrough_block_id: u32;
+    effects_admitted: bool;
+}
+
+public data ConstantBranchAdmission [copy] {
+    status: u8;
+    block_index: u32;
+    branch_id: u32;
+    decided_target_block: u32;
+    measured_steps: u64;
+}
+
+public machine terminator_pair_rule(
+    producer: u8,
+    consumer: u8
+) -> BranchRule {
+    let valid_consumer: bool = consumer >= SEM_BRANCH_NONZERO && consumer <= SEM_BRANCH_I64_LT;
+    transition !valid_consumer {
+        true -> BranchRule {
+                valid: false,
+                producer: 0u8,
+                consumer: 0u8,
+                resolution: |cb|::RES_NONE
+            },
+        _ -> {
+            transition producer {
+                1u8 -> BranchRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: |cb|::RES_TWO_REGISTERS
+                    },
+                2u8 -> BranchRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: |cb|::RES_REG_AND_IMM
+                    },
+                3u8 -> BranchRule {
+                        valid: true,
+                        producer: producer,
+                        consumer: consumer,
+                        resolution: |cb|::RES_REG_AND_ZERO
+                    },
+                _ -> BranchRule {
+                        valid: false,
+                        producer: 0u8,
+                        consumer: 0u8,
+                        resolution: |cb|::RES_NONE
+                    }
+            }
+        }
+    }
+}
+
+public machine declared_branch_consumer(
+    semantic_kind: u8
+) -> bool {
+    semantic_kind >= SEM_BRANCH_NONZERO && semantic_kind <= SEM_BRANCH_I64_LT
+}
+
+// Evaluates which branch arm (`taken_block_id` vs `fallthrough_block_id`) executes.
+// For BranchNonZero: taken = when_nonzero (left != right), fallthrough = when_zero
+// For BranchZero:    taken = when_zero (left == right),    fallthrough = when_nonzero
+// For BranchU64Lt:   taken = when_less (left < right),     fallthrough = when_not_less
+// For BranchI64Lt:   taken = when_less ((left as i64) < (right as i64)), fallthrough = when_not_less
+public machine decided_branch_target(
+    consumer: u8,
+    left: u64,
+    right: u64,
+    taken_block: u32,
+    fallthrough_block: u32
+) -> u32 {
+    let s_left: u64 = left ^ |cb|::SIGN_BIT_U64;
+    let s_right: u64 = right ^ |cb|::SIGN_BIT_U64;
+    let take_primary: bool = branch_takes_primary(consumer, left, right, s_left, s_right);
+    transition take_primary {
+        true -> taken_block,
+        _ -> fallthrough_block
+    }
+}
+
+machine branch_takes_primary(
+    consumer: u8,
+    left: u64,
+    right: u64,
+    s_left: u64,
+    s_right: u64
+) -> bool {
+    transition consumer {
+        10u8 -> {
+            left != right
+        },
+        11u8 -> {
+            left == right
+        },
+        12u8 -> {
+            left < right
+        },
+        13u8 -> {
+            s_left < s_right
+        },
+        _ -> false
+    }
+}
+
+machine find_event_for_unit(
+    events: @[|cb|::ReachingCompare],
+    unit: u16,
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= events.length {
+        true -> events.length,
+        _ -> {
+            transition events[idx].unit == unit {
+                true -> idx,
+                _ -> find_event_for_unit(events, unit, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_branch_implicit_uses(
+    units_pool: @[u16],
+    u_idx: u64,
+    u_end: u64,
+    flag_universe: @[u16],
+    jump_uses_start: u64,
+    jump_uses_end: u64,
+    events: @[|cb|::ReachingCompare],
+    has_flag: bool,
+    ev_block: u32,
+    ev_pos: u32
+) -> |cb|::FlagScanResult
+    requires u_idx <= u_end
+    requires u_end <= units_pool.length
+    requires jump_uses_start <= jump_uses_end
+    requires jump_uses_end <= units_pool.length
+    terminates?
+{
+    transition u_idx >= u_end {
+        true -> |cb|::FlagScanResult {
+                ok: true,
+                has_flag_use: has_flag,
+                has_plain_use: false,
+                event_block: ev_block,
+                event_position: ev_pos
+            },
+        _ -> {
+            let u: u16 = units_pool[u_idx];
+            let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            transition !is_flag {
+                true -> {
+                    // Plain use must be retained by jump_row.implicit_uses
+                    let in_jump: bool = |cb|::slice_contains_u16(units_pool, jump_uses_start, jump_uses_end, u);
+                    transition !in_jump {
+                        true -> |cb|::FlagScanResult {
+                                ok: false,
+                                has_flag_use: has_flag,
+                                has_plain_use: true,
+                                event_block: 0u32,
+                                event_position: 0u32
+                            },
+                        _ ->
+                            scan_branch_implicit_uses(
+                                units_pool,
+                                u_idx + 1u64,
+                                u_end,
+                                flag_universe,
+                                jump_uses_start,
+                                jump_uses_end,
+                                events,
+                                has_flag,
+                                ev_block,
+                                ev_pos
+                            )
+                    }
+                },
+                _ -> {
+                    let ev_i: u64 = find_event_for_unit(events, u, 0u64);
+                    transition ev_i >= events.length {
+                        true -> |cb|::FlagScanResult {
+                                ok: false,
+                                has_flag_use: has_flag,
+                                has_plain_use: false,
+                                event_block: 0u32,
+                                event_position: 0u32
+                            },
+                        _ -> {
+                            let ev: |cb|::ReachingCompare = events[ev_i];
+                            let conflict: bool = !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
+                            transition conflict {
+                                true ->
+                                    |cb|::FlagScanResult {
+                                        ok: false,
+                                        has_flag_use: has_flag,
+                                        has_plain_use: false,
+                                        event_block: 0u32,
+                                        event_position: 0u32
+                                    },
+                                _ ->
+                                    scan_branch_implicit_uses(
+                                        units_pool,
+                                        u_idx + 1u64,
+                                        u_end,
+                                        flag_universe,
+                                        jump_uses_start,
+                                        jump_uses_end,
+                                        events,
+                                        true,
+                                        ev.event_block,
+                                        ev.event_position
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine branch_flag_uses_defined(
+    units_pool: @[u16],
+    u_idx: u64,
+    u_end: u64,
+    flag_universe: @[u16],
+    prod_defs_start: u64,
+    prod_defs_end: u64
+) -> bool
+    requires u_idx <= u_end
+    requires u_end <= units_pool.length
+    requires prod_defs_start <= prod_defs_end
+    requires prod_defs_end <= units_pool.length
+    terminates?
+{
+    transition u_idx >= u_end {
+        true -> true,
+        _ -> {
+            let u: u16 = units_pool[u_idx];
+            let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            transition !is_flag {
+                true -> branch_flag_uses_defined(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end),
+                _ -> {
+                    let defd: bool = |cb|::slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
+                    transition !defd {
+                        true -> false,
+                        _ -> branch_flag_uses_defined(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine jump_uses_covered_by_plain(
+    units_pool: @[u16],
+    j_idx: u64,
+    j_end: u64,
+    b_uses_start: u64,
+    b_uses_end: u64,
+    flag_universe: @[u16]
+) -> bool
+    requires j_idx <= j_end
+    requires j_end <= units_pool.length
+    requires b_uses_start <= b_uses_end
+    requires b_uses_end <= units_pool.length
+    terminates?
+{
+    transition j_idx >= j_end {
+        true -> true,
+        _ -> {
+            let u: u16 = units_pool[j_idx];
+            let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            let in_branch: bool = |cb|::slice_contains_u16(units_pool, b_uses_start, b_uses_end, u);
+            transition is_flag || !in_branch {
+                true -> false,
+                _ -> jump_uses_covered_by_plain(units_pool, j_idx + 1u64, j_end, b_uses_start, b_uses_end, flag_universe)
+            }
+        }
+    }
+}
+
+machine br_err(
+    code: u8
+) -> ConstantBranchAdmission {
+    ConstantBranchAdmission {
+        status: code,
+        block_index: 0u32,
+        branch_id: 0u32,
+        decided_target_block: 0u32,
+        measured_steps: 0u64
+    }
+}
+
+public machine admit_constant_branch(
+    consumer: BranchConsumerInfo,
+    units_pool: @[u16],
+    flag_universe: @[u16],
+    events: @[|cb|::ReachingCompare],
+    producer: |cb|::ProducerInfo,
+    step_cost: u64,
+    budget_limit: u64
+) -> ConstantBranchAdmission
+    terminates?
+{
+    let shape_ok: bool = declared_branch_consumer(consumer.semantic_kind) && consumer.matches_terminator_variant && consumer.operand_count == 0u16
+        && consumer.implicit_uses_len > 0u32;
+    transition !shape_ok {
+        true -> br_err(|cb|::CB_ERR_UNSUPPORTED_INSTRUCTION),
+        _ -> {
+            let defs_match: bool = |cb|::same_unit_set(
+                units_pool,
+                consumer.jump_defs_start as u64,
+                consumer.jump_defs_len as u64,
+                units_pool,
+                consumer.implicit_defs_start as u64,
+                consumer.implicit_defs_len as u64
+            );
+            let clobbers_match: bool = |cb|::same_unit_set(
+                units_pool,
+                consumer.jump_clobbers_start as u64,
+                consumer.jump_clobbers_len as u64,
+                units_pool,
+                consumer.clobbers_start as u64,
+                consumer.clobbers_len as u64
+            );
+            transition consumer.jump_operand_count != 0u16 || !defs_match || !clobbers_match {
+                true -> br_err(|cb|::CB_ERR_CONSTRAINT_MISMATCH),
+                _ -> admit_branch_reaching(consumer, units_pool, flag_universe, events, producer, step_cost, budget_limit)
+            }
+        }
+    }
+}
+
+machine admit_branch_reaching(
+    consumer: BranchConsumerInfo,
+    units_pool: @[u16],
+    flag_universe: @[u16],
+    events: @[|cb|::ReachingCompare],
+    producer: |cb|::ProducerInfo,
+    step_cost: u64,
+    budget_limit: u64
+) -> ConstantBranchAdmission
+    terminates?
+{
+    let u_start: u64 = consumer.implicit_uses_start as u64;
+    let u_len: u64 = consumer.implicit_uses_len as u64;
+    let ju_start: u64 = consumer.jump_uses_start as u64;
+    let ju_len: u64 = consumer.jump_uses_len as u64;
+    let p_start: u64 = producer.implicit_defs_start as u64;
+    let p_len: u64 = producer.implicit_defs_len as u64;
+    let bounds_bad: bool = u_start > units_pool.length || u_len > units_pool.length - u_start || ju_start > units_pool.length || ju_len > units_pool.length - ju_start
+        || p_start > units_pool.length || p_len > units_pool.length - p_start;
+    transition bounds_bad {
+        true -> br_err(|cb|::CB_ERR_SOURCE_MISMATCH),
+        _ -> {
+            let scan: |cb|::FlagScanResult = scan_branch_implicit_uses(
+                units_pool,
+                u_start,
+                u_start + u_len,
+                flag_universe,
+                ju_start,
+                ju_start + ju_len,
+                events,
+                false,
+                0u32,
+                0u32
+            );
+            transition !scan.ok {
+                true -> br_err(|cb|::CB_ERR_UNSUPPORTED_USE),
+                _ -> {
+                    transition !scan.has_flag_use {
+                        true -> br_err(|cb|::CB_ERR_UNSUPPORTED_INSTRUCTION),
+                        _ -> {
+                            let site_ok: bool = scan.event_block == producer.block_index && scan.event_position == producer.position && branch_flag_uses_defined(
+                                units_pool,
+                                u_start,
+                                u_start + u_len,
+                                flag_universe,
+                                p_start,
+                                p_start + p_len
+                            ) && jump_uses_covered_by_plain(units_pool, ju_start, ju_start + ju_len, u_start, u_start + u_len, flag_universe);
+                            transition !site_ok {
+                                true -> br_err(|cb|::CB_ERR_UNSUPPORTED_USE),
+                                _ -> {
+                                    let rule: BranchRule = terminator_pair_rule(producer.semantic_kind, consumer.semantic_kind);
+                                    transition !rule.valid {
+                                        true -> br_err(|cb|::CB_ERR_UNSUPPORTED_PRODUCER),
+                                        _ -> {
+                                            let pair: |cb|::ResolvedPair = |cb|::resolve_compare_operands(producer, rule.resolution);
+                                            transition !pair.ok {
+                                                true -> br_err(|cb|::CB_ERR_UNSUPPORTED_LITERAL),
+                                                _ -> {
+                                                    transition !consumer.effects_admitted {
+                                                        true -> br_err(|cb|::CB_ERR_EFFECT_SURFACE_MISMATCH),
+                                                        _ -> {
+                                                            transition step_cost > budget_limit {
+                                                                true -> br_err(|cb|::CB_ERR_WORK_BUDGET_EXCEEDED),
+                                                                _ ->
+                                                                    ConstantBranchAdmission {
+                                                                        status: |cb|::CB_OK,
+                                                                        block_index: consumer.block_index,
+                                                                        branch_id: consumer.id,
+                                                                        decided_target_block: decided_branch_target(
+                                                                            consumer.semantic_kind,
+                                                                            pair.left,
+                                                                            pair.right,
+                                                                            consumer.taken_block_id,
+                                                                            consumer.fallthrough_block_id
+                                                                        ),
+                                                                        measured_steps: step_cost
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
