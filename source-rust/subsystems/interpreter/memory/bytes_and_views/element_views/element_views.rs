@@ -432,10 +432,11 @@ impl ElementView {
         source: &crate::boundary::values::StructuralRuntimePlace,
         destination: &crate::boundary::values::StructuralRuntimePlace,
     ) -> Result<Self, TerminalInterpretError> {
-        let mut descriptor = self.descriptor_home.clone().ok_or(malformed())?;
-        if crate::boundary::values::StructuralRuntimePlace::from(&descriptor) != *source {
+        let home = self.descriptor_home.as_ref().ok_or(malformed())?;
+        if home.opaque_identity != source.opaque_identity || home.path != source.path {
             return Err(malformed());
         }
+        let mut descriptor = home.clone();
         descriptor.opaque_identity = destination.opaque_identity;
         descriptor.path = destination.path.clone();
         Ok(self.clone().with_descriptor_home(descriptor))
@@ -471,7 +472,8 @@ impl ElementView {
             return Err(malformed());
         }
         let home = self.home.as_ref().map(|home| {
-            let mut home_path = home.path.clone();
+            let mut home_path = Vec::with_capacity(home.path.len() + projection.len());
+            home_path.extend_from_slice(&home.path);
             home_path.extend(projection);
             ElementViewHome {
                 storage: home.storage,
@@ -499,9 +501,10 @@ impl ElementView {
             return false;
         };
         expected.opaque_identity == actual.opaque_identity
-            && expected.path == actual.path
             && expected.structural_type == actual.structural_type
             && self.window == returned.window
+            && returned.access.admits_referent(self.access)
+            && expected.path == actual.path
             && match (&self.home, &returned.home) {
                 (Some(expected), Some(actual)) => {
                     expected.storage == actual.storage && expected.path == actual.path
@@ -509,7 +512,6 @@ impl ElementView {
                 (None, None) => true,
                 _ => false,
             }
-            && returned.access.admits_referent(self.access)
     }
 
     pub(crate) fn detached_descriptor(&self) -> Self {
@@ -624,16 +626,19 @@ impl ElementView {
         let ElementViewBacking::Structural { collection } = &self.backing else {
             return false;
         };
+        if self.access != StructuralAccess::MutableBorrow
+            || selected.opaque_identity != collection.opaque_identity
+        {
+            return false;
+        }
         let Some(path) = selected.path.strip_prefix(collection.path.as_slice()) else {
             return false;
         };
         let Some(StructuralPathSegment::FixedIndex(element_index)) = path.first() else {
             return false;
         };
-        selected.opaque_identity == collection.opaque_identity
-            && self.access == StructuralAccess::MutableBorrow
-            && usize::try_from(*element_index)
-                .is_ok_and(|element_index| self.window.contains(&element_index))
+        usize::try_from(*element_index)
+            .is_ok_and(|element_index| self.window.contains(&element_index))
     }
 
     pub(crate) fn captured_structural_index(
@@ -691,9 +696,14 @@ impl ElementView {
             self.structural_projection(&types, path, false)?
         };
         if let Some(home) = &self.home {
-            let mut selected = home.path.clone();
-            selected.extend(projection);
-            execution.initialized_empty_array_in_frame(home.storage, &selected, expected)
+            if projection.is_empty() {
+                execution.initialized_empty_array_in_frame(home.storage, &home.path, expected)
+            } else {
+                let mut selected = Vec::with_capacity(home.path.len() + projection.len());
+                selected.extend_from_slice(&home.path);
+                selected.extend(projection);
+                execution.initialized_empty_array_in_frame(home.storage, &selected, expected)
+            }
         } else {
             let selected =
                 crate::engine::custody::project_structural_value(&types, &collection, &projection)?;
@@ -793,9 +803,10 @@ impl ElementView {
             let ElementViewBacking::Structural { collection } = &self.backing else {
                 return Err(malformed());
             };
-            let mut selected = vec![StructuralPathSegment::FixedIndex(
+            let mut selected = Vec::with_capacity(1 + suffix.len());
+            selected.push(StructuralPathSegment::FixedIndex(
                 u64::try_from(position).map_err(|_| malformed())?,
-            )];
+            ));
             selected.extend_from_slice(suffix);
             let scalar = if writing {
                 terminal_semantics::primitive_projection_type
@@ -833,10 +844,12 @@ impl ElementView {
         if start > end || end > self.len() || !access.admits_referent(self.access) {
             return None;
         }
+        let window_start = self.window.start.checked_add(start)?;
+        let window_end = self.window.start.checked_add(end)?;
         Some(Self {
             diagnostic_source: self.diagnostic_source,
             backing: self.backing.clone(),
-            window: self.window.start.checked_add(start)?..self.window.start.checked_add(end)?,
+            window: window_start..window_end,
             home: self.home.clone(),
             descriptor_home: None,
             access,

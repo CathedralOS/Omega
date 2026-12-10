@@ -1,0 +1,159 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/immutable_sequence.rs.
+
+public const MAX_SEQ_LEN: u64 = 8u64;
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data StructuralValueSummary [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    path_len: u64;
+    lead_segment: u64;
+    has_lead_fixed_index: bool;
+    qual_count: u64;
+    projected_qual_count: u64;
+}
+
+public data ImmutableSequenceResult [copy] {
+    ok: bool;
+    len: u64;
+    reserved_bytes: u64;
+    elements: [StructuralValueSummary; 8];
+}
+
+data CheckedMulSeq [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine empty_structural_summary(
+) -> StructuralValueSummary {
+    StructuralValueSummary {
+        opaque_identity: 0u64,
+        structural_type: 0u64,
+        path_len: 0u64,
+        lead_segment: 0u64,
+        has_lead_fixed_index: false,
+        qual_count: 0u64,
+        projected_qual_count: 0u64
+    }
+}
+
+machine fail_sequence(
+) -> ImmutableSequenceResult {
+    let e: StructuralValueSummary = empty_structural_summary();
+    ImmutableSequenceResult {
+        ok: false,
+        len: 0u64,
+        reserved_bytes: 0u64,
+        elements: [e, e, e, e, e, e, e, e]
+    }
+}
+
+machine checked_mul_seq_loop(
+    a: u64,
+    b: u64,
+    acc: u64
+) -> CheckedMulSeq
+    terminates?
+{
+    transition (b == 0u64) {
+        true -> CheckedMulSeq { ok: true, value: acc },
+        false -> {
+            let odd: bool = b % 2u64 == 1u64;
+            let half: u64 = b / 2u64;
+            transition (odd) {
+                true -> {
+                    transition (acc > U64_MAX - a) {
+                        true -> CheckedMulSeq { ok: false, value: 0u64 },
+                        false -> {
+                            let next_acc: u64 = acc + a;
+                            transition (half == 0u64) {
+                                true -> CheckedMulSeq { ok: true, value: next_acc },
+                                false -> {
+                                    transition (a > U64_MAX - a) {
+                                        true -> CheckedMulSeq { ok: false, value: 0u64 },
+                                        false -> checked_mul_seq_loop(a + a, half, next_acc)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (a > U64_MAX - a) {
+                        true -> CheckedMulSeq { ok: false, value: 0u64 },
+                        false -> checked_mul_seq_loop(a + a, half, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_elements_loop(
+    values: [StructuralValueSummary; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_SEQ_LEN && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            let v: StructuralValueSummary = values[idx];
+            transition (v.path_len != 0u64 || v.qual_count != 0u64 || v.projected_qual_count != 0u64) {
+                true -> false,
+                false -> validate_elements_loop(values, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ImmutableStructuralSequence::from_values`: checks overflow of
+// `length * elem_size`, verifies budget capacity, requires exact `provided_len == length`,
+// and rejects any element carrying non-empty path or qualifications.
+public machine build_immutable_sequence(
+    expected_len: u64,
+    provided_len: u64,
+    elem_size_bytes: u64,
+    budget_bytes: u64,
+    values: [StructuralValueSummary; 8]
+) -> ImmutableSequenceResult
+    requires expected_len <= MAX_SEQ_LEN
+    terminates?
+{
+    transition (provided_len != expected_len) {
+        true -> fail_sequence(),
+        false -> {
+            let mul_res: CheckedMulSeq = checked_mul_seq_loop(elem_size_bytes, expected_len, 0u64);
+            transition (!mul_res.ok || mul_res.value > budget_bytes) {
+                true -> fail_sequence(),
+                false -> {
+                    let valid: bool = validate_elements_loop(values, expected_len, 0u64);
+                    transition (!valid) {
+                        true -> fail_sequence(),
+                        false -> ImmutableSequenceResult {
+                                ok: true,
+                                len: expected_len,
+                                reserved_bytes: mul_res.value,
+                                elements: values
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sequence_element_at(
+    seq: ImmutableSequenceResult,
+    pos: u64
+) -> StructuralValueSummary {
+    let len: u64 = seq.len;
+    transition (!seq.ok || len > MAX_SEQ_LEN || pos >= len) {
+        true -> empty_structural_summary(),
+        false -> seq.elements[pos]
+    }
+}

@@ -1,0 +1,275 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/element_views.rs.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const BACKING_STRUCTURAL: u8 = 0u8;
+public const BACKING_SHARED_AGGREGATE: u8 = 1u8;
+public const BACKING_IMMUTABLE_SEQUENCE: u8 = 2u8;
+public const BACKING_PROVIDER_ELEMENTS: u8 = 3u8;
+public const BACKING_TYPED: u8 = 4u8;
+public const BACKING_REPRESENTATION: u8 = 5u8;
+
+public const MULT_NONE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+public const MULT_LINEAR: u8 = 3u8;
+
+public const U64_MAX_EV: u64 = 18446744073709551615u64;
+
+public data ElementViewMeta [copy] {
+    backing_kind: u8;
+    collection_identity: u64;
+    collection_type: u64;
+    collection_path_tag: u64;
+    window_start: u64;
+    window_end: u64;
+    has_home: bool;
+    home_storage_id: u64;
+    home_path_tag: u64;
+    has_descriptor_home: bool;
+    descriptor_identity: u64;
+    descriptor_type: u64;
+    descriptor_path_tag: u64;
+    access: u8;
+}
+
+public data SubsliceResult [copy] {
+    ok: bool;
+    view: ElementViewMeta;
+}
+
+public data IndexedResult [copy] {
+    ok: bool;
+    position: u64;
+}
+
+// Mirrors `StructuralAccess::admits_referent(self, source_access)`.
+public machine access_admits_referent(
+    requested: u8,
+    source: u8
+) -> bool {
+    transition (requested == source) {
+        true -> true,
+        false -> {
+            transition (source == ACCESS_MUTABLE_BORROW) {
+                true -> {
+                    requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine element_view_len(
+    view: ElementViewMeta
+) -> u64 {
+    transition (view.window_end >= view.window_start) {
+        true -> {
+            view.window_end - view.window_start
+        },
+        false -> 0u64
+    }
+}
+
+// Mirrors `ElementView::indexed_path`: bounds-checks `index < len()` and computes `window.start + index`.
+public machine element_view_indexed_position(
+    view: ElementViewMeta,
+    has_leading_fixed_index: bool,
+    index: u64
+) -> IndexedResult {
+    let len: u64 = element_view_len(view);
+    let ws: u64 = view.window_start;
+    transition (!has_leading_fixed_index || index >= len || ws > U64_MAX_EV - index) {
+        true -> IndexedResult { ok: false, position: 0u64 },
+        false -> IndexedResult { ok: true, position: ws + index }
+    }
+}
+
+// Mirrors `ElementView::subslice`: validates `start <= end <= len()`, access admission,
+// and checked window bounds BEFORE constructing the detached subslice.
+public machine element_view_subslice(
+    view: ElementViewMeta,
+    start: u64,
+    end: u64,
+    access: u8
+) -> SubsliceResult {
+    let len: u64 = element_view_len(view);
+    let ws: u64 = view.window_start;
+    transition (start > end || end > len || !access_admits_referent(access, view.access) || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end) {
+        true -> SubsliceResult { ok: false, view: view },
+        false ->
+            SubsliceResult {
+                ok: true,
+                view: ElementViewMeta {
+                    backing_kind: view.backing_kind,
+                    collection_identity: view.collection_identity,
+                    collection_type: view.collection_type,
+                    collection_path_tag: view.collection_path_tag,
+                    window_start: ws + start,
+                    window_end: ws + end,
+                    has_home: view.has_home,
+                    home_storage_id: view.home_storage_id,
+                    home_path_tag: view.home_path_tag,
+                    has_descriptor_home: false,
+                    descriptor_identity: 0u64,
+                    descriptor_type: 0u64,
+                    descriptor_path_tag: 0u64,
+                    access: access
+                }
+            }
+    }
+}
+
+// Mirrors `ElementView::lends_same_array_storage` (scalar-first short-circuit order).
+public machine lends_same_array_storage(
+    expected: ElementViewMeta,
+    actual: ElementViewMeta
+) -> bool {
+    transition (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.collection_identity != actual.collection_identity
+            || expected.collection_type != actual.collection_type || expected.window_start != actual.window_start || expected.window_end != actual.window_end
+            || !access_admits_referent(actual.access, expected.access) || expected.collection_path_tag != actual.collection_path_tag) {
+        true -> false,
+        false -> {
+            transition (expected.has_home != actual.has_home) {
+                true -> false,
+                false -> {
+                    transition (!expected.has_home) {
+                        true -> true,
+                        false -> {
+                            expected.home_storage_id == actual.home_storage_id && expected.home_path_tag == actual.home_path_tag
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ElementView::lends_structural_storage` (scalar identity & access check first).
+public machine lends_structural_storage(
+    view: ElementViewMeta,
+    selected_identity: u64,
+    matches_collection_prefix: bool,
+    has_leading_fixed_index: bool,
+    leading_index: u64
+) -> bool {
+    transition (view.backing_kind != BACKING_STRUCTURAL || view.access != ACCESS_MUTABLE_BORROW || selected_identity != view.collection_identity
+            || !matches_collection_prefix || !has_leading_fixed_index) {
+        true -> false,
+        false -> {
+            leading_index >= view.window_start && leading_index < view.window_end
+        }
+    }
+}
+
+// Mirrors `ElementView::captured_structural_index` for structural backing.
+public machine captured_structural_index(
+    view: ElementViewMeta,
+    selected_identity: u64,
+    matches_collection_prefix: bool,
+    has_leading_fixed_index: bool,
+    leading_index: u64
+) -> IndexedResult {
+    let ws: u64 = view.window_start;
+    let we: u64 = view.window_end;
+    transition (view.backing_kind != BACKING_STRUCTURAL || selected_identity != view.collection_identity || !matches_collection_prefix || !has_leading_fixed_index
+            || leading_index < ws || leading_index >= we) {
+        true -> IndexedResult { ok: false, position: 0u64 },
+        false -> IndexedResult { ok: true, position: leading_index - ws }
+    }
+}
+
+// Mirrors `ElementView::relocated_descriptor`: validates descriptor home identity
+// and path match before relocating.
+public machine relocated_descriptor(
+    view: ElementViewMeta,
+    source_identity: u64,
+    source_path_tag: u64,
+    dest_identity: u64,
+    dest_path_tag: u64
+) -> SubsliceResult {
+    transition (!view.has_descriptor_home || view.descriptor_identity != source_identity || view.descriptor_path_tag != source_path_tag) {
+        true -> SubsliceResult { ok: false, view: view },
+        false ->
+            SubsliceResult {
+                ok: true,
+                view: ElementViewMeta {
+                    backing_kind: view.backing_kind,
+                    collection_identity: view.collection_identity,
+                    collection_type: view.collection_type,
+                    collection_path_tag: view.collection_path_tag,
+                    window_start: view.window_start,
+                    window_end: view.window_end,
+                    has_home: view.has_home,
+                    home_storage_id: view.home_storage_id,
+                    home_path_tag: view.home_path_tag,
+                    has_descriptor_home: true,
+                    descriptor_identity: dest_identity,
+                    descriptor_type: view.descriptor_type,
+                    descriptor_path_tag: dest_path_tag,
+                    access: view.access
+                }
+            }
+    }
+}
+
+// Mirrors `ElementView::exclusive_reborrow`: upgrades SharedBorrow structural view to MutableBorrow.
+public machine exclusive_reborrow(
+    view: ElementViewMeta
+) -> SubsliceResult {
+    transition (view.access != ACCESS_SHARED_BORROW || view.backing_kind != BACKING_STRUCTURAL) {
+        true -> SubsliceResult { ok: false, view: view },
+        false ->
+            SubsliceResult {
+                ok: true,
+                view: ElementViewMeta {
+                    backing_kind: view.backing_kind,
+                    collection_identity: view.collection_identity,
+                    collection_type: view.collection_type,
+                    collection_path_tag: view.collection_path_tag,
+                    window_start: view.window_start,
+                    window_end: view.window_end,
+                    has_home: view.has_home,
+                    home_storage_id: view.home_storage_id,
+                    home_path_tag: view.home_path_tag,
+                    has_descriptor_home: view.has_descriptor_home,
+                    descriptor_identity: view.descriptor_identity,
+                    descriptor_type: view.descriptor_type,
+                    descriptor_path_tag: view.descriptor_path_tag,
+                    access: ACCESS_MUTABLE_BORROW
+                }
+            }
+    }
+}
+
+// Mirrors `ElementView::owned_multiplicity`.
+public machine owned_multiplicity(
+    view: ElementViewMeta,
+    is_owned_element_view_decl: bool,
+    declared_owned_mult: u8
+) -> u8 {
+    transition (view.access == ACCESS_SHARED_BORROW && view.backing_kind == BACKING_IMMUTABLE_SEQUENCE && is_owned_element_view_decl) {
+        true -> {
+            transition (declared_owned_mult == MULT_LINEAR) {
+                true -> MULT_NONE,
+                false -> declared_owned_mult
+            }
+        },
+        false -> {
+            transition (view.access == ACCESS_SHARED_BORROW) {
+                true -> MULT_UNRESTRICTED,
+                false -> {
+                    transition (view.access == ACCESS_MUTABLE_BORROW) {
+                        true -> MULT_AFFINE,
+                        false -> MULT_NONE
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,136 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/typed.rs.
+
+public const MAX_LEAVES: u64 = 8u64;
+public const U64_MAX_VAL: u64 = 18446744073709551615u64;
+
+public data TypedLeaf [copy] {
+    path_tag: u64;
+    scalar_type_tag: u64;
+    has_bounds: bool;
+    min_value: u64;
+    max_value: u64;
+}
+
+public data TypedSelectionResult [copy] {
+    ok: bool;
+    position: u64;
+    source_leaf: TypedLeaf;
+    target_leaf: TypedLeaf;
+}
+
+public machine empty_typed_leaf(
+) -> TypedLeaf {
+    TypedLeaf {
+        path_tag: 0u64,
+        scalar_type_tag: 0u64,
+        has_bounds: false,
+        min_value: 0u64,
+        max_value: 0u64
+    }
+}
+
+machine fail_typed_selection(
+) -> TypedSelectionResult {
+    TypedSelectionResult {
+        ok: false,
+        position: 0u64,
+        source_leaf: empty_typed_leaf(),
+        target_leaf: empty_typed_leaf()
+    }
+}
+
+// Mirrors `checked_value`: confirms scalar type match and optional bounded-integer containment.
+public machine checked_typed_value(
+    value_scalar_tag: u64,
+    value_num: u64,
+    belongs_to_type: bool,
+    leaf: TypedLeaf
+) -> bool {
+    transition (value_scalar_tag != leaf.scalar_type_tag || !belongs_to_type) {
+        true -> false,
+        false -> {
+            transition (!leaf.has_bounds) {
+                true -> true,
+                false -> {
+                    value_num >= leaf.min_value && value_num <= leaf.max_value
+                }
+            }
+        }
+    }
+}
+
+// Checks O(1) `scalar_type_tag` before comparing path tags, requiring a unique match.
+machine find_unique_typed_leaf_loop(
+    target_leaves: [TypedLeaf; 8],
+    leaf_count: u64,
+    idx: u64,
+    path_tag: u64,
+    scalar_type_tag: u64,
+    matched_idx: u64,
+    hits: u64
+) -> u64
+    requires leaf_count <= MAX_LEAVES && idx <= leaf_count && matched_idx <= MAX_LEAVES && hits <= idx
+    ensures result <= MAX_LEAVES
+    terminates?
+{
+    transition (idx == leaf_count) {
+        true -> {
+            transition (hits == 1u64) {
+                true -> matched_idx,
+                false -> MAX_LEAVES
+            }
+        },
+        false -> {
+            let leaf: TypedLeaf = target_leaves[idx];
+            transition (leaf.scalar_type_tag == scalar_type_tag && leaf.path_tag == path_tag) {
+                true -> {
+                    transition (hits >= 1u64) {
+                        true -> MAX_LEAVES,
+                        false -> find_unique_typed_leaf_loop(target_leaves, leaf_count, idx + 1u64, path_tag, scalar_type_tag, idx, hits + 1u64)
+                    }
+                },
+                false -> find_unique_typed_leaf_loop(target_leaves, leaf_count, idx + 1u64, path_tag, scalar_type_tag, matched_idx, hits)
+            }
+        }
+    }
+}
+
+// Mirrors `TypedElementView::selected`: checks `index < view_len`, checked-adds
+// `window_start + index`, and requires a unique matching `(source, target)` leaf pair.
+public machine select_typed_element(
+    source_leaves: [TypedLeaf; 8],
+    target_leaves: [TypedLeaf; 8],
+    leaf_count: u64,
+    window_start: u64,
+    window_end: u64,
+    index: u64,
+    path_tag: u64,
+    scalar_type_tag: u64
+) -> TypedSelectionResult
+    requires leaf_count <= MAX_LEAVES
+    terminates?
+{
+    transition (window_end < window_start) {
+        true -> fail_typed_selection(),
+        false -> {
+            let view_len: u64 = window_end - window_start;
+            transition (index >= view_len || window_start > U64_MAX_VAL - index) {
+                true -> fail_typed_selection(),
+                false -> {
+                    let pos: u64 = window_start + index;
+                    let idx: u64 = find_unique_typed_leaf_loop(target_leaves, leaf_count, 0u64, path_tag, scalar_type_tag, MAX_LEAVES, 0u64);
+                    transition (idx >= leaf_count) {
+                        true -> fail_typed_selection(),
+                        false -> TypedSelectionResult {
+                                ok: true,
+                                position: pos,
+                                source_leaf: source_leaves[idx],
+                                target_leaf: target_leaves[idx]
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,400 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/representation.rs.
+
+public const REP_STORAGE_EMPTY: u8 = 0u8;
+public const REP_STORAGE_ARRAY: u8 = 1u8;
+public const REP_STORAGE_PROVIDER: u8 = 2u8;
+public const REP_STORAGE_IMMUTABLE: u8 = 3u8;
+public const REP_STORAGE_TYPED: u8 = 4u8;
+
+public const CLOSED_SCALAR_INT: u8 = 0u8;
+public const CLOSED_SCALAR_FLOAT32: u8 = 1u8;
+public const CLOSED_SCALAR_FLOAT64: u8 = 2u8;
+public const CLOSED_SCALAR_OTHER: u8 = 3u8;
+
+public const MAX_REP_LEAVES: u64 = 8u64;
+public const U64_MAX_REP: u64 = 18446744073709551615u64;
+
+public data RepLeaf [copy] {
+    path_tag: u64;
+    scalar_type_tag: u64;
+    closed_kind: u8;
+    closed_bits: u64;
+    closed_is_address: bool;
+    offset: u64;
+}
+
+public data RepresentationViewMeta [copy] {
+    storage_kind: u8;
+    allocation_id: u64;
+    storage_offset: u64;
+    storage_byte_len: u64;
+    start: u64;
+    length: u64;
+    stride: u64;
+    leaf_count: u64;
+    leaves: [RepLeaf; 8];
+}
+
+public data ProviderByteWindow [copy] {
+    ok: bool;
+    has_window: bool;
+    allocation_id: u64;
+    byte_offset: u64;
+    byte_len: u64;
+}
+
+public data ScalarPositionResult [copy] {
+    ok: bool;
+    byte_position: u64;
+    width: u64;
+    leaf_idx: u64;
+}
+
+data CheckedMulRep [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine empty_rep_leaf(
+) -> RepLeaf {
+    RepLeaf {
+        path_tag: 0u64,
+        scalar_type_tag: 0u64,
+        closed_kind: CLOSED_SCALAR_OTHER,
+        closed_bits: 0u64,
+        closed_is_address: false,
+        offset: 0u64
+    }
+}
+
+machine checked_mul_rep_loop(
+    a: u64,
+    b: u64,
+    acc: u64
+) -> CheckedMulRep
+    terminates?
+{
+    transition (b == 0u64) {
+        true -> CheckedMulRep { ok: true, value: acc },
+        false -> {
+            let odd: bool = b % 2u64 == 1u64;
+            let half: u64 = b / 2u64;
+            transition (odd) {
+                true -> {
+                    transition (acc > U64_MAX_REP - a) {
+                        true -> CheckedMulRep { ok: false, value: 0u64 },
+                        false -> {
+                            let next_acc: u64 = acc + a;
+                            transition (half == 0u64) {
+                                true -> CheckedMulRep { ok: true, value: next_acc },
+                                false -> {
+                                    transition (a > U64_MAX_REP - a) {
+                                        true -> CheckedMulRep { ok: false, value: 0u64 },
+                                        false -> checked_mul_rep_loop(a + a, half, next_acc)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (a > U64_MAX_REP - a) {
+                        true -> CheckedMulRep { ok: false, value: 0u64 },
+                        false -> checked_mul_rep_loop(a + a, half, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_width`: supports non-address integers of 8/16/32/64 bits, f32 (4), f64 (8).
+public machine rep_scalar_width(
+    closed_kind: u8,
+    closed_bits: u64,
+    closed_is_address: bool
+) -> u64 {
+    transition (closed_kind == CLOSED_SCALAR_INT) {
+        true -> {
+            transition (!closed_is_address && (closed_bits == 8u64 || closed_bits == 16u64 || closed_bits == 32u64 || closed_bits == 64u64)) {
+                true -> {
+                    closed_bits / 8u64
+                },
+                false -> 0u64
+            }
+        },
+        false -> {
+            transition (closed_kind == CLOSED_SCALAR_FLOAT32) {
+                true -> 4u64,
+                false -> {
+                    transition (closed_kind == CLOSED_SCALAR_FLOAT64) {
+                        true -> 8u64,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RepresentationView::of_provider_bytes`.
+public machine of_provider_bytes(
+    allocation_id: u64,
+    offset: u64,
+    byte_length: u64,
+    stride: u64,
+    leaves: [RepLeaf; 8],
+    leaf_count: u64
+) -> RepresentationViewMeta
+    requires leaf_count <= MAX_REP_LEAVES
+{
+    transition (stride == 0u64 || byte_length % stride != 0u64) {
+        true ->
+            RepresentationViewMeta {
+                storage_kind: REP_STORAGE_EMPTY,
+                allocation_id: 0u64,
+                storage_offset: 0u64,
+                storage_byte_len: 0u64,
+                start: 0u64,
+                length: 0u64,
+                stride: 0u64,
+                leaf_count: 0u64,
+                leaves: leaves
+            },
+        false ->
+            RepresentationViewMeta {
+                storage_kind: REP_STORAGE_PROVIDER,
+                allocation_id: allocation_id,
+                storage_offset: offset,
+                storage_byte_len: byte_length,
+                start: 0u64,
+                length: byte_length / stride,
+                stride: stride,
+                leaf_count: leaf_count,
+                leaves: leaves
+            }
+    }
+}
+
+machine fail_provider_window(
+) -> ProviderByteWindow {
+    ProviderByteWindow {
+        ok: false,
+        has_window: false,
+        allocation_id: 0u64,
+        byte_offset: 0u64,
+        byte_len: 0u64
+    }
+}
+
+// Mirrors `RepresentationView::provider_byte_window`.
+public machine provider_byte_window(
+    rep: RepresentationViewMeta,
+    window_start: u64,
+    window_end: u64
+) -> ProviderByteWindow
+    terminates?
+{
+    transition (rep.storage_kind != REP_STORAGE_PROVIDER) {
+        true -> ProviderByteWindow {
+                ok: true,
+                has_window: false,
+                allocation_id: 0u64,
+                byte_offset: 0u64,
+                byte_len: 0u64
+            },
+        false -> {
+            let r_start: u64 = rep.start;
+            let r_len: u64 = rep.length;
+            let stride: u64 = rep.stride;
+            let s_off: u64 = rep.storage_offset;
+            let s_len: u64 = rep.storage_byte_len;
+            transition (window_end < window_start || r_start > U64_MAX_REP - window_start || r_start > U64_MAX_REP - window_end || r_start > U64_MAX_REP - r_len) {
+                true -> fail_provider_window(),
+                false -> {
+                    let start_elem: u64 = r_start + window_start;
+                    let end_elem: u64 = r_start + window_end;
+                    transition (end_elem > r_start + r_len || stride == 0u64) {
+                        true -> fail_provider_window(),
+                        false -> {
+                            let rs: CheckedMulRep = checked_mul_rep_loop(stride, start_elem, 0u64);
+                            let re: CheckedMulRep = checked_mul_rep_loop(stride, end_elem, 0u64);
+                            transition (!rs.ok || !re.ok) {
+                                true -> fail_provider_window(),
+                                false -> {
+                                    let rel_start: u64 = rs.value;
+                                    let rel_end: u64 = re.value;
+                                    transition (rel_end > s_len || rel_end < rel_start || s_off > U64_MAX_REP - rel_start) {
+                                        true -> fail_provider_window(),
+                                        false ->
+                                            ProviderByteWindow {
+                                                ok: true,
+                                                has_window: true,
+                                                allocation_id: rep.allocation_id,
+                                                byte_offset: s_off + rel_start,
+                                                byte_len: rel_end - rel_start
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_rep_leaf_loop(
+    leaves: [RepLeaf; 8],
+    count: u64,
+    idx: u64,
+    path_tag: u64,
+    expected_scalar_tag: u64
+) -> u64
+    requires count <= MAX_REP_LEAVES && idx <= count
+    ensures result <= MAX_REP_LEAVES
+    terminates?
+{
+    transition (idx == count) {
+        true -> MAX_REP_LEAVES,
+        false -> {
+            let leaf: RepLeaf = leaves[idx];
+            transition (leaf.scalar_type_tag == expected_scalar_tag && leaf.path_tag == path_tag) {
+                true -> idx,
+                false -> find_rep_leaf_loop(leaves, count, idx + 1u64, path_tag, expected_scalar_tag)
+            }
+        }
+    }
+}
+
+machine fail_scalar_pos(
+) -> ScalarPositionResult {
+    ScalarPositionResult {
+        ok: false,
+        byte_position: 0u64,
+        width: 0u64,
+        leaf_idx: MAX_REP_LEAVES
+    }
+}
+
+// Mirrors `RepresentationView::scalar_position`.
+public machine rep_scalar_position(
+    rep: RepresentationViewMeta,
+    window_start: u64,
+    window_end: u64,
+    index: u64,
+    path_tag: u64,
+    expected_scalar_tag: u64,
+    closed_kind: u8,
+    closed_bits: u64,
+    closed_is_address: bool
+) -> ScalarPositionResult
+    terminates?
+{
+    let lcount: u64 = rep.leaf_count;
+    transition (lcount > MAX_REP_LEAVES || window_end < window_start) {
+        true -> fail_scalar_pos(),
+        false -> {
+            let view_len: u64 = window_end - window_start;
+            transition (index >= view_len || window_start > U64_MAX_REP - index) {
+                true -> fail_scalar_pos(),
+                false -> {
+                    let elem: u64 = window_start + index;
+                    transition (elem >= rep.length) {
+                        true -> fail_scalar_pos(),
+                        false -> {
+                            let lidx: u64 = find_rep_leaf_loop(rep.leaves, lcount, 0u64, path_tag, expected_scalar_tag);
+                            transition (lidx >= lcount) {
+                                true -> fail_scalar_pos(),
+                                false -> {
+                                    let leaf: RepLeaf = rep.leaves[lidx];
+                                    let width: u64 = rep_scalar_width(closed_kind, closed_bits, closed_is_address);
+                                    let stride: u64 = rep.stride;
+                                    let off: u64 = leaf.offset;
+                                    let r_start: u64 = rep.start;
+                                    transition (width == 0u64 || stride == 0u64 || off > U64_MAX_REP - width || off + width > stride) {
+                                        true -> fail_scalar_pos(),
+                                        false -> {
+                                            let mul_res: CheckedMulRep = checked_mul_rep_loop(stride, elem, 0u64);
+                                            transition (!mul_res.ok) {
+                                                true -> fail_scalar_pos(),
+                                                false -> {
+                                                    let elem_off: u64 = mul_res.value;
+                                                    transition (r_start > U64_MAX_REP - elem_off) {
+                                                        true -> fail_scalar_pos(),
+                                                        false -> {
+                                                            let base: u64 = r_start + elem_off;
+                                                            transition (base > U64_MAX_REP - off) {
+                                                                true -> fail_scalar_pos(),
+                                                                false ->
+                                                                    ScalarPositionResult {
+                                                                        ok: true,
+                                                                        byte_position: base + off,
+                                                                        width: width,
+                                                                        leaf_idx: lidx
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `representation_scalar_leaf`: locates the leaf covering byte `offset`.
+public machine find_leaf_at_offset_loop(
+    leaves: [RepLeaf; 8],
+    count: u64,
+    idx: u64,
+    offset: u64
+) -> u64
+    requires count <= MAX_REP_LEAVES && idx <= count
+    ensures result <= MAX_REP_LEAVES
+    terminates?
+{
+    transition (idx == count) {
+        true -> MAX_REP_LEAVES,
+        false -> {
+            let leaf: RepLeaf = leaves[idx];
+            let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
+            let start: u64 = leaf.offset;
+            transition (width > 0u64 && offset >= start && offset - start < width) {
+                true -> idx,
+                false -> find_leaf_at_offset_loop(leaves, count, idx + 1u64, offset)
+            }
+        }
+    }
+}
+
+// Mirrors `whole_representation_view` element count scaling.
+public machine whole_rep_view_length(
+    is_shared_borrow: bool,
+    source_len: u64,
+    source_size: u64,
+    target_size: u64
+) -> u64
+    terminates?
+{
+    transition (!is_shared_borrow || source_size == 0u64 || target_size == 0u64 || source_size % target_size != 0u64) {
+        true -> U64_MAX_REP,
+        false -> {
+            let ratio: u64 = source_size / target_size;
+            let mul_res: CheckedMulRep = checked_mul_rep_loop(source_len, ratio, 0u64);
+            transition (!mul_res.ok) {
+                true -> U64_MAX_REP,
+                false -> mul_res.value
+            }
+        }
+    }
+}

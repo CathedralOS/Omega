@@ -49,7 +49,7 @@ impl TypedElementView {
             .leaves
             .iter()
             .zip(&self.relation.target_layout.leaves)
-            .filter(|(_, target)| target.path == path && target.scalar_type == scalar);
+            .filter(|(_, target)| target.scalar_type == scalar && target.path == path);
         let (Some((source, target)), None) = (matching.next(), matching.next()) else {
             return Err(malformed());
         };
