@@ -11,8 +11,16 @@ pub struct FieldBits<F> {
 /// Return the owners of the first unintended overlap. An allowed intersection
 /// can sit inside a wider field, so adjacent entries alone cannot decide this.
 pub fn conflicting_fields<F: Copy + Eq>(bits: &mut [FieldBits<F>]) -> Option<(F, F)> {
-    bits.sort_unstable_by_key(|span| (span.start, span.end));
+    if bits.len() <= 1 {
+        return None;
+    }
+    if !bits.is_sorted_by_key(|span| (span.start, span.end)) {
+        bits.sort_unstable_by_key(|span| (span.start, span.end));
+    }
     for (index, a) in bits.iter().enumerate() {
+        if a.start >= a.end {
+            continue;
+        }
         for b in bits[index + 1..].iter().take_while(|b| b.start < a.end) {
             if b.start < b.end && (a.field == b.field || a.group.is_none() || a.group != b.group) {
                 return Some((a.field, b.field));
