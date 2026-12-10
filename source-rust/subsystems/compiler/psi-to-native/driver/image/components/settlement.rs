@@ -48,7 +48,7 @@ impl<'input> ComponentCall<'input> {
         let (bytes, hosted_foreign_frames) = demand.same_stack_supply().ok_or_else(|| {
             invalid("component calls require a supplier stack demand without compiler imports")
         })?;
-        let hosted_foreign_frames = hosted_foreign_frames.clone();
+        let hosted_foreign_frames = hosted_foreign_frames.to_vec();
         let mut digest = DomainDigestEncoder::new(b"omega.component-native-call.v1");
         digest.raw(product.locator().identity_digest());
         digest.raw(&product.authority().review().identity());

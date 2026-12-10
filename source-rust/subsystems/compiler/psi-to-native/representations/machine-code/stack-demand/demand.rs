@@ -3,7 +3,6 @@
 
 use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeSet;
 use target::NativeTarget;
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::TerminalPsiIdentity;
@@ -53,10 +52,10 @@ struct DfsFrame {
 struct Composition {
     states: Vec<VisitState>,
     visited_count: usize,
-    reports: BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>,
-    commitments: BTreeSet<provider_stack_contribution::SameStackContributionCommitment>,
-    hosted: BTreeSet<[u8; 32]>,
-    compiler_imports: BTreeSet<target_vocabulary::CompilerImport>,
+    reports: Vec<provider_stack_contribution::AdmittedStackContributionReportId>,
+    commitments: Vec<provider_stack_contribution::SameStackContributionCommitment>,
+    hosted: Vec<[u8; 32]>,
+    compiler_imports: Vec<target_vocabulary::CompilerImport>,
 }
 
 pub fn derive_physical_stack_demand(
@@ -104,10 +103,10 @@ fn derive_physical_stack_demand_unchecked_entry(
     let mut composition = Composition {
         states: vec![VisitState::Unvisited; functions.len()],
         visited_count: 0,
-        reports: BTreeSet::new(),
-        commitments: BTreeSet::new(),
-        hosted: BTreeSet::new(),
-        compiler_imports: BTreeSet::new(),
+        reports: Vec::new(),
+        commitments: Vec::new(),
+        hosted: Vec::new(),
+        compiler_imports: Vec::new(),
     };
     let private_index: Option<Vec<([u8; function_identity::ENCODED_LEN], usize)>> =
         if private_demands.len() > 8 {
@@ -155,6 +154,14 @@ fn derive_physical_stack_demand_unchecked_entry(
             contributing_machines.push(function.machine);
         }
     }
+    composition.reports.sort_unstable();
+    composition.reports.dedup();
+    composition.commitments.sort_unstable();
+    composition.commitments.dedup();
+    composition.hosted.sort_unstable();
+    composition.hosted.dedup();
+    composition.compiler_imports.sort_unstable();
+    composition.compiler_imports.dedup();
     Ok(StackDemand {
         psi: program.psi,
         target: program.target,
@@ -270,25 +277,25 @@ fn visit_iterative(
                     caller_bytes.ok_or(Error::UnaccountedTerminalStack(machine))?
                 }
                 ForeignStackExtent::Admitted(contribution) => {
-                    composition.reports.insert(contribution.report_identity());
-                    composition.commitments.insert(contribution.commitment());
+                    composition.reports.push(contribution.report_identity());
+                    composition.commitments.push(contribution.commitment());
                     composition
                         .hosted
-                        .extend(contribution.hosted_foreign_frames());
+                        .extend_from_slice(contribution.hosted_foreign_frames());
                     contribution.bytes()
                 }
                 ForeignStackExtent::NativeBinding { bytes, commitment } => {
-                    composition.commitments.insert(*commitment);
+                    composition.commitments.push(*commitment);
                     bytes.get()
                 }
                 extent => {
                     if let ForeignStackExtent::CompilerImport(import) = extent {
-                        composition.compiler_imports.insert(*import);
+                        composition.compiler_imports.push(*import);
                     }
                     if let ForeignStackExtent::Hosted { receipt } = extent {
                         composition
                             .hosted
-                            .insert(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
+                            .push(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
                     }
                     if u64::from(call.caller_live_bytes) > frame.peak {
                         frame.peak = u64::from(call.caller_live_bytes);
@@ -303,14 +310,16 @@ fn visit_iterative(
                     .ok_or(Error::InvalidPrivateFunctionIdentity)?;
                 composition
                     .reports
-                    .extend(&demand.admitted_contribution_report_identities);
+                    .extend_from_slice(&demand.admitted_contribution_report_identities);
                 composition
                     .commitments
-                    .extend(&demand.admitted_contribution_commitments);
-                composition.hosted.extend(&demand.hosted_native_bindings);
+                    .extend_from_slice(&demand.admitted_contribution_commitments);
+                composition
+                    .hosted
+                    .extend_from_slice(&demand.hosted_native_bindings);
                 composition
                     .compiler_imports
-                    .extend(&demand.compiler_imports);
+                    .extend_from_slice(&demand.compiler_imports);
                 callback_peak = callback_peak.max(demand.ceiling_bytes);
             }
             let composed = u64::from(call.caller_live_bytes)
@@ -348,11 +357,11 @@ pub struct StackDemand {
     stack_alignment: u32,
     contributing_machines: Vec<MachineId>,
     admitted_contribution_report_identities:
-        std::collections::BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>,
+        Vec<provider_stack_contribution::AdmittedStackContributionReportId>,
     admitted_contribution_commitments:
-        std::collections::BTreeSet<provider_stack_contribution::SameStackContributionCommitment>,
-    hosted_native_bindings: std::collections::BTreeSet<[u8; 32]>,
-    compiler_imports: BTreeSet<target_vocabulary::CompilerImport>,
+        Vec<provider_stack_contribution::SameStackContributionCommitment>,
+    hosted_native_bindings: Vec<[u8; 32]>,
+    compiler_imports: Vec<target_vocabulary::CompilerImport>,
     peak_path: Vec<MachineId>,
     private_demands: Vec<(function_identity::MachineFunctionIdentity, StackDemand)>,
 }
@@ -391,7 +400,7 @@ impl StackDemand {
     /// the hosted bindings whose unbounded frames run above them. Hosted
     /// frames pass to the caller, which must run on a hosted loader stack;
     /// a compiler import has no published receipt to pass, so it still refuses.
-    pub fn same_stack_supply(&self) -> Option<(u64, &BTreeSet<[u8; 32]>)> {
+    pub fn same_stack_supply(&self) -> Option<(u64, &[[u8; 32]])> {
         self.compiler_imports
             .is_empty()
             .then_some((self.ceiling_bytes, &self.hosted_native_bindings))
@@ -401,7 +410,7 @@ impl StackDemand {
         !self.hosted_native_bindings.is_empty() || !self.compiler_imports.is_empty()
     }
 
-    pub fn hosted_native_bindings(&self) -> &std::collections::BTreeSet<[u8; 32]> {
+    pub fn hosted_native_bindings(&self) -> &[[u8; 32]] {
         &self.hosted_native_bindings
     }
 
@@ -419,17 +428,15 @@ impl StackDemand {
         &self.contributing_machines
     }
 
-    pub const fn admitted_contribution_report_identities(
+    pub fn admitted_contribution_report_identities(
         &self,
-    ) -> &std::collections::BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>
-    {
+    ) -> &[provider_stack_contribution::AdmittedStackContributionReportId] {
         &self.admitted_contribution_report_identities
     }
 
-    pub const fn admitted_contribution_commitments(
+    pub fn admitted_contribution_commitments(
         &self,
-    ) -> &std::collections::BTreeSet<provider_stack_contribution::SameStackContributionCommitment>
-    {
+    ) -> &[provider_stack_contribution::SameStackContributionCommitment] {
         &self.admitted_contribution_commitments
     }
 }

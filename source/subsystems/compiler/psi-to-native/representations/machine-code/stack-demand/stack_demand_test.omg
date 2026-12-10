@@ -1,4 +1,5 @@
 use stack_demand.omg as sd;
+use hosted_frames_and_intern.omg as hfi;
 
 public trait NativeStackDemandTests {
     machine run()
@@ -266,4 +267,48 @@ public machine test_cycle_and_missing_entry_rejection()
         32u64
     );
     require_ok(diff.verdict == |sd|::ERR_DIFFERENT_ENTRY);
+}
+
+public machine test_hosted_frames_merge_and_open_addressed_intern()
+    satisfies NativeStackDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    let r1: |hfi|::DigestWords = |hfi|::DigestWords { w0: 1u64, w1: 0u64, w2: 0u64, w3: 0u64 };
+    let r2: |hfi|::DigestWords = |hfi|::DigestWords { w0: 2u64, w1: 0u64, w2: 0u64, w3: 0u64 };
+    let r3: |hfi|::DigestWords = |hfi|::DigestWords { w0: 3u64, w1: 0u64, w2: 0u64, w3: 0u64 };
+    let r4: |hfi|::DigestWords = |hfi|::DigestWords { w0: 9u64, w1: 7u64, w2: 0u64, w3: 0u64 };
+
+    // 1. Two-pointer union merges {r1, r3} and {r2, r3, r4} -> {r1, r2, r3, r4} without duplicates.
+    let set_a: [|hfi|::DigestWords; 2] = [r1, r3];
+    let set_b: [|hfi|::DigestWords; 3] = [r2, r3, r4];
+    let expected: [|hfi|::DigestWords; 4] = [r1, r2, r3, r4];
+    let zero_d: |hfi|::DigestWords = |hfi|::DigestWords { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 };
+    mutable merged: [|hfi|::DigestWords; 5] = [zero_d, zero_d, zero_d, zero_d, zero_d];
+    let count: u64 = |hfi|::merge_sorted_hosted_receipts(@set_a[..], @set_b[..], @mutable merged[..]);
+    require_ok(count == 4u64);
+    require_ok(|hfi|::hosted_receipts_eq(@merged[0u64..4u64], @expected[..]));
+    require_ok(!|hfi|::hosted_receipts_eq(@merged[0u64..3u64], @expected[..]));
+
+    // 2. Open-addressed 256-bit digest interning handles hits and linear-probe collisions.
+    // Table size 8: r1 (w0=1 -> slot 1) and r4 (w0=9 -> slot 1) collide and probe to slot 2!
+    let empty_slot: |hfi|::InternSlot = |hfi|::InternSlot { occupied: false, digest: zero_d, row_index: 0u32 };
+    mutable table: [|hfi|::InternSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    let ins1: |hfi|::InternOutcome = |hfi|::intern_digest_open_addressed(@mutable table[..], r1, 10u32);
+    require_ok(!ins1.found_existing && ins1.row_index == 10u32 && ins1.slot_index == 1u64);
+    let ins4: |hfi|::InternOutcome = |hfi|::intern_digest_open_addressed(@mutable table[..], r4, 11u32);
+    require_ok(!ins4.found_existing && ins4.row_index == 11u32 && ins4.slot_index == 2u64);
+    let hit4: |hfi|::InternOutcome = |hfi|::intern_digest_open_addressed(@mutable table[..], r4, 99u32);
+    require_ok(hit4.found_existing && hit4.row_index == 11u32 && hit4.slot_index == 2u64);
+    let hit1: |hfi|::InternOutcome = |hfi|::intern_digest_open_addressed(@mutable table[..], r1, 99u32);
+    require_ok(hit1.found_existing && hit1.row_index == 10u32 && hit1.slot_index == 1u64);
 }

@@ -182,9 +182,7 @@ fn a_component_that_reaches_a_hosted_binding_passes_its_unbounded_frames_to_the_
         requirement,
     )
     .unwrap();
-    let hosted = finite
-        .clone()
-        .with_hosted_foreign_frames([[7; 32]].into_iter().collect());
+    let hosted = finite.clone().with_hosted_foreign_frames([[7; 32]]);
     assert_ne!(hosted.commitment(), finite.commitment());
     assert_eq!(hosted.bytes(), 96);
 

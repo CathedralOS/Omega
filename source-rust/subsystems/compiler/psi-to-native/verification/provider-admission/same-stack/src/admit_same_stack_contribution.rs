@@ -100,7 +100,7 @@ pub struct AdmittedSameStackContribution {
     receipt: SameStackContributionAdmissionReceiptId,
     bytes: u64,
     alignment: u64,
-    hosted_foreign_frames: std::collections::BTreeSet<[u8; 32]>,
+    hosted_foreign_frames: Vec<[u8; 32]>,
 }
 
 impl AdmittedSameStackContribution {
@@ -110,8 +110,11 @@ impl AdmittedSameStackContribution {
     #[must_use]
     pub fn with_hosted_foreign_frames(
         mut self,
-        receipts: std::collections::BTreeSet<[u8; 32]>,
+        receipts: impl IntoIterator<Item = [u8; 32]>,
     ) -> Self {
+        let mut receipts: Vec<[u8; 32]> = receipts.into_iter().collect();
+        receipts.sort_unstable();
+        receipts.dedup();
         if receipts.is_empty() {
             return self;
         }
@@ -128,12 +131,14 @@ impl AdmittedSameStackContribution {
             self.hosted_foreign_frames = receipts;
         } else {
             self.hosted_foreign_frames.extend(receipts);
+            self.hosted_foreign_frames.sort_unstable();
+            self.hosted_foreign_frames.dedup();
         }
         self
     }
 
     /// Hosted native-binding receipts whose unbounded frames run above `bytes`.
-    pub const fn hosted_foreign_frames(&self) -> &std::collections::BTreeSet<[u8; 32]> {
+    pub fn hosted_foreign_frames(&self) -> &[[u8; 32]] {
         &self.hosted_foreign_frames
     }
 
@@ -229,7 +234,7 @@ pub fn admit_same_stack_contribution(
         receipt: candidate.receipt,
         bytes: candidate.bytes,
         alignment: candidate.alignment,
-        hosted_foreign_frames: std::collections::BTreeSet::new(),
+        hosted_foreign_frames: Vec::new(),
     })
 }
 
