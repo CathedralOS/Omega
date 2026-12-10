@@ -2010,7 +2010,7 @@ public machine check_field_read_inst(
         transition cs.place_live[slot] == 1 {
             true -> {
                 cs.val_key[dst] = cs.place_key[slot];
-                cs.val_loan_id[dst] = cs.place_loan_id[slot];
+                cs.val_loan_id[dst] = exact_stored_loan(prog, ir, cs, slot, ins.type_id);
                 let ok: bool = copy_bounds(prog, ins, idx, dst, slot, cs);
                 match ok && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 {
                     true -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, ins.imm, ins.type_id, cs),
@@ -2022,6 +2022,32 @@ public machine check_field_read_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
         }
     }
+    machine exact_stored_loan(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        slot: u64,
+        ty: u16
+    ) -> u8
+        requires slot < |fir|::MAX_PLACES
+        terminates?
+    {
+        let stored: u64 = cs.place_val[slot];
+        let recorded: u8 = cs.place_loan_id[slot];
+        let base: u16 = |fir|::strip_domains(prog, ty);
+        transition stored > 0 && stored < |fir|::MAX_VALS && |fir|::is_borrow_type(base) && |fir|::strip_domains(prog, ir.vals[stored].type_id) == base {
+            true -> {
+                let lid: u64 = cs.val_loan_id[stored] as u64;
+                transition {
+                    lid == (recorded as u64) -> recorded,
+                    lid > 0 && lid < 32 && cs.loan_val[lid] as u64 == stored && cs.loan_active[lid] == |cst|::LOAN_ACTIVE -> lid as u8,
+                    _ -> 0
+                }
+            },
+            _ -> recorded
+        }
+    }
+
     machine copy_bounds(
         prog: @|pops|::ProgramArena,
         ins: |fir|::Inst,

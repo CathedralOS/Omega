@@ -1304,3 +1304,35 @@ public machine soundness_projected_slice_windows(
         }
     );
 }
+
+public machine soundness_write_only_descriptor_store(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accepted: bool = |drv|::check_source(
+        "data Cell { value: i64; } data Held<'view> { target: @'view Cell; stamp: i64; } machine main() crashes? Trap { let left: Cell = Cell { value: 11 }; let right: Cell = Cell { value: 85 }; mutable held: Held = Held { target: @left, stamp: 17 }; let slot: @write Held = @write held; slot.target = @right; transition held.target.value == 85 && held.stamp == 17 && left.value == 11 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let rejected: bool = !|drv|::check_source(
+        "data Cell { value: i64; } data Held<'view> { target: @'view Cell; stamp: i64; } machine main() crashes? Trap { let left: Cell = Cell { value: 11 }; let right: Cell = Cell { value: 85 }; mutable held: Held = Held { target: @left, stamp: 17 }; let slot: @write Held = @write held; slot.target = slot.target; transition held.target.value == 85 && held.stamp == 17 && left.value == 11 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_WRITE_ONLY_READ;
+    require_zero(
+        match accepted && rejected {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
