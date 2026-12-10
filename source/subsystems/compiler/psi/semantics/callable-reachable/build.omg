@@ -1,0 +1,8 @@
+use callable_reachable_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "callable_reachable" };
+    _ = builder.tests.group::<|test|::CallableReachableTests::run>();
+}

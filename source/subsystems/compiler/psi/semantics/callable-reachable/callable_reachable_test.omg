@@ -1,0 +1,153 @@
+use callable_reachable.omg as cr;
+
+public trait CallableReachableTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_direct_dynamic_and_registrar_reachability()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    // Machines:
+    //   0: entry root -> calls 1 directly, passing constructed descriptor {2}
+    //   1: dispatcher -> calls its formal parameter dynamically
+    //   2: callback target -> boundary registrar activates root {3}
+    //   3: registered handler (no calls)
+    //   4: unreachable dead machine -> calls 5 (must stay unreached)
+    let sites: [|cr|::CallSiteDesc; 4] = [
+        |cr|::CallSiteDesc {
+            caller: 0u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 1u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_CONSTRUCTED,
+            actual_mask: |cr|::bit_u64(2u64),
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 1u64,
+            target_kind: |cr|::TARGET_DYNAMIC_FORMAL,
+            direct_callee: 0u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 2u64,
+            target_kind: |cr|::TARGET_OPAQUE,
+            direct_callee: 0u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: |cr|::bit_u64(3u64)
+        },
+        |cr|::CallSiteDesc {
+            caller: 4u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 5u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        }
+    ];
+    mutable selected: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable unresolved: [bool; 4] = [false, false, false, false];
+
+    let summary: |cr|::ReachSummary = |cr|::solve_reachable_callables(6u64, @sites[..], |cr|::bit_u64(0u64), @mutable selected[..], @mutable unresolved[..]);
+
+    let expected_reached: u64 = |cr|::bit_u64(0u64) | |cr|::bit_u64(1u64) | |cr|::bit_u64(2u64) | |cr|::bit_u64(3u64);
+    let expected_roots: u64 = |cr|::bit_u64(0u64) | |cr|::bit_u64(3u64);
+    require_true(summary.reached_mask == expected_reached);
+    require_true(summary.roots_mask == expected_roots);
+    require_true(summary.formal_ceiling_mask == 0u64);
+    require_true(selected[0] == |cr|::bit_u64(1u64));
+    require_true(selected[1] == |cr|::bit_u64(2u64));
+    require_true(selected[2] == 0u64);
+    require_true(selected[3] == 0u64);
+    require_true(!unresolved[1]);
+}
+
+public machine test_root_formal_and_cyclic_bottom_ceilings()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    // Part A: root machine 0 invokes its own formal parameter -> retains root input -> unresolved ceiling.
+    let open_sites: [|cr|::CallSiteDesc; 1] = [|cr|::CallSiteDesc { caller: 0u64, target_kind: |cr|::TARGET_DYNAMIC_FORMAL, direct_callee: 0u64, constructed_mask: 0u64, actual_kind: |cr|::ACTUAL_NONE, actual_mask: 0u64, registrar_roots_mask: 0u64 }];
+    mutable open_sel: [u64; 1] = [0u64];
+    mutable open_unres: [bool; 1] = [false];
+    let s1: |cr|::ReachSummary = |cr|::solve_reachable_callables(1u64, @open_sites[..], |cr|::bit_u64(0u64), @mutable open_sel[..], @mutable open_unres[..]);
+    require_true(s1.reached_mask == |cr|::bit_u64(0u64));
+    require_true(open_sel[0] == 0u64);
+    require_true(open_unres[0]);
+
+    // Part B: cyclic formal-parameter chain (0 -> calls 1 with no descriptor, 1 <-> 2 pass formals,
+    // and 1 invokes its formal) -> starts bottom -> promoted to formal ceiling!
+    let cyc_sites: [|cr|::CallSiteDesc; 4] = [
+        |cr|::CallSiteDesc {
+            caller: 0u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 1u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 1u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 2u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_FORMAL,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 2u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 1u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_FORMAL,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 1u64,
+            target_kind: |cr|::TARGET_DYNAMIC_FORMAL,
+            direct_callee: 0u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        }
+    ];
+    mutable cyc_sel: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cyc_unres: [bool; 4] = [false, false, false, false];
+    let s2: |cr|::ReachSummary = |cr|::solve_reachable_callables(3u64, @cyc_sites[..], |cr|::bit_u64(0u64), @mutable cyc_sel[..], @mutable cyc_unres[..]);
+    require_true(s2.reached_mask == (|cr|::bit_u64(0u64) | |cr|::bit_u64(1u64) | |cr|::bit_u64(2u64)));
+    require_true((s2.formal_ceiling_mask & |cr|::bit_u64(1u64)) != 0u64);
+    require_true(cyc_unres[3]);
+}

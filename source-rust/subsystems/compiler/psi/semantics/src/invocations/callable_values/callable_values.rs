@@ -51,7 +51,7 @@ fn insert_ordered<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
 
 pub type CallableValueResult<T> = Result<T, &'static str>;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CallableValueQuery {
     Scalar {
         machine: MachineId,

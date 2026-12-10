@@ -1,0 +1,732 @@
+// 1:1 Omega port of `invocations/callable_values/reachable.rs`:
+// - `reachable_callable_invocations` worklist fixpoint solver over dense machine tables
+// - Direct calls, dynamic callable descriptor/formal-input calls, and bound registrar roots
+// - Deduplicated incoming-edge tracking (`selected_machines` bitmask, no separate edge set)
+// - Bottom-promotion pass for cyclic formal-parameter chains and final unresolved ceilings
+
+public const MAX_MACHINES: u64 = 32u64;
+public const MAX_SITES: u64 = 32u64;
+
+public const TARGET_DIRECT: u32 = 0u32;
+public const TARGET_DYNAMIC_CONSTRUCTED: u32 = 1u32;
+public const TARGET_DYNAMIC_FORMAL: u32 = 2u32;
+public const TARGET_OPAQUE: u32 = 3u32;
+
+public const ACTUAL_NONE: u32 = 0u32;
+public const ACTUAL_CONSTRUCTED: u32 = 1u32;
+public const ACTUAL_FORMAL: u32 = 2u32;
+public const ACTUAL_CEILING: u32 = 3u32;
+
+public data CallSiteDesc [copy] {
+    caller: u64;
+    target_kind: u32;
+    direct_callee: u64;
+    constructed_mask: u64;
+    actual_kind: u32;
+    actual_mask: u64;
+    registrar_roots_mask: u64;
+}
+
+public data ReachSummary [copy] {
+    reached_mask: u64;
+    roots_mask: u64;
+    formal_ceiling_mask: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `reachable_callable_invocations_with_roots` over a compact machine
+/// and call-site graph (each machine `m in 0..num_machines` carries one callable
+/// formal input slot `m`, and each descriptor `m` selects machine `m`).
+///
+/// Writes per-site `out_selected[site_idx]` (bitmask of selected callee machines)
+/// and `out_unresolved[site_idx]` (whether the dynamic call site retains an
+/// unresolved callable ceiling), and returns `ReachSummary`.
+public machine solve_reachable_callables(
+    num_machines: u64,
+    sites: @[CallSiteDesc],
+    initial_roots_mask: u64,
+    out_selected: @mutable [u64],
+    out_unresolved: @mutable [bool]
+) -> ReachSummary
+    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length
+{
+    mutable formal_desc: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable formal_inputs: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable formal_active: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable formal_ceiling: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    clear_outputs(sites.length, out_selected, out_unresolved, 0u64);
+    let summary: ReachSummary = fixpoint(
+        num_machines,
+        sites,
+        initial_roots_mask,
+        initial_roots_mask,
+        @mutable formal_desc[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceiling[..],
+        out_selected,
+        64u64
+    );
+    finalize_sites(sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
+    summary
+
+    machine clear_outputs(
+        n: u64,
+        out_selected: @mutable [u64],
+        out_unresolved: @mutable [bool],
+        idx: u64
+    )
+        requires n <= out_selected.length && n <= out_unresolved.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            true -> {
+                out_selected[idx] = 0u64;
+                out_unresolved[idx] = false;
+                clear_outputs(n, out_selected, out_unresolved, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine machine_mask_limit(
+        num_machines: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES
+    {
+        (1u64 << num_machines) - 1u64
+    }
+
+    machine eval_sites(
+        num_machines: u64,
+        sites: @[CallSiteDesc],
+        reached_mask: u64,
+        roots_mask: u64,
+        formal_desc: @[u64],
+        formal_active: @mutable [bool],
+        out_selected: @mutable [u64],
+        idx: u64,
+        next_reached: u64,
+        next_roots: u64,
+        changed: bool
+    ) -> ReachSummary
+        requires num_machines <= MAX_MACHINES
+            && sites.length <= out_selected.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && idx <= sites.length
+        terminates by sites.length - idx
+    {
+        transition idx < sites.length {
+            false ->
+                ReachSummary {
+                    reached_mask: next_reached,
+                    roots_mask: next_roots,
+                    formal_ceiling_mask: match changed {
+                        true -> 1u64,
+                        _ -> 0u64
+                    }
+                },
+            true -> {
+                let s: CallSiteDesc = sites[idx];
+                let caller_bit: u64 = bit_u64(s.caller);
+                match s.caller < num_machines && (reached_mask & caller_bit) != 0u64 {
+                    false ->
+                        eval_sites(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            roots_mask,
+                            formal_desc,
+                            formal_active,
+                            out_selected,
+                            idx + 1u64,
+                            next_reached,
+                            next_roots,
+                            changed
+                        ),
+                    _ -> {
+                        let valid_mask: u64 = machine_mask_limit(num_machines);
+                        let sel_add: u64 = match s.target_kind == TARGET_DIRECT {
+                            true -> bit_u64(s.direct_callee) & valid_mask,
+                            _ ->
+                                match s.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
+                                    true -> s.constructed_mask & valid_mask,
+                                    _ ->
+                                        match s.target_kind == TARGET_DYNAMIC_FORMAL {
+                                            true -> {
+                                                let was_active: bool = formal_active[s.caller];
+                                                formal_active[s.caller] = true;
+                                                let _unused: bool = was_active;
+                                                formal_desc[s.caller] & valid_mask
+                                            },
+                                            _ -> 0u64
+                                        }
+                                }
+                        };
+                        let prev_sel: u64 = out_selected[idx];
+                        let merged_sel: u64 = prev_sel | sel_add;
+                        out_selected[idx] = merged_sel;
+                        let reg: u64 = s.registrar_roots_mask & valid_mask;
+                        let new_reached: u64 = next_reached | merged_sel | reg;
+                        let new_roots: u64 = next_roots | reg;
+                        let site_changed: bool = changed || merged_sel != prev_sel || new_reached != next_reached || new_roots != next_roots;
+                        eval_sites(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            roots_mask,
+                            formal_desc,
+                            formal_active,
+                            out_selected,
+                            idx + 1u64,
+                            new_reached,
+                            new_roots,
+                            site_changed
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine update_formals_from_sites(
+        num_machines: u64,
+        sites: @[CallSiteDesc],
+        reached_mask: u64,
+        out_selected: @[u64],
+        formal_desc: @mutable [u64],
+        formal_inputs: @mutable [u64],
+        formal_active: @mutable [bool],
+        formal_ceiling: @mutable [bool],
+        callee: u64,
+        site_idx: u64,
+        changed: bool
+    ) -> bool
+        requires num_machines <= MAX_MACHINES
+            && callee < num_machines
+            && sites.length <= out_selected.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+            && site_idx <= sites.length
+        terminates by sites.length - site_idx
+    {
+        transition site_idx < sites.length {
+            false -> changed,
+            true -> {
+                let s: CallSiteDesc = sites[site_idx];
+                let callee_bit: u64 = bit_u64(callee);
+                match s.caller < num_machines && (reached_mask & bit_u64(s.caller)) != 0u64 && (out_selected[site_idx] & callee_bit) != 0u64 {
+                    false ->
+                        update_formals_from_sites(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            out_selected,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            callee,
+                            site_idx + 1u64,
+                            changed
+                        ),
+                    _ -> {
+                        let valid_mask: u64 = machine_mask_limit(num_machines);
+                        let prev_d: u64 = formal_desc[callee];
+                        let prev_i: u64 = formal_inputs[callee];
+                        let prev_c: bool = formal_ceiling[callee];
+                        match s.actual_kind == ACTUAL_CONSTRUCTED {
+                            true -> {
+                                formal_desc[callee] = prev_d | (s.actual_mask & valid_mask);
+                            },
+                            _ ->
+                                match s.actual_kind == ACTUAL_FORMAL {
+                                    true -> {
+                                        let was_act: bool = formal_active[s.caller];
+                                        formal_active[s.caller] = true;
+                                        let _unused: bool = was_act;
+                                        formal_desc[callee] = prev_d | formal_desc[s.caller];
+                                        formal_inputs[callee] = prev_i | formal_inputs[s.caller];
+                                        formal_ceiling[callee] = prev_c || formal_ceiling[s.caller];
+                                    },
+                                    _ ->
+                                        match s.actual_kind == ACTUAL_CEILING {
+                                            true -> {
+                                                formal_ceiling[callee] = true;
+                                            },
+                                            _ -> {
+                                            }
+                                        }
+                                }
+                        };
+                        let now_changed: bool = changed || formal_desc[callee] != prev_d || formal_inputs[callee] != prev_i || formal_ceiling[callee] != prev_c;
+                        update_formals_from_sites(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            out_selected,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            callee,
+                            site_idx + 1u64,
+                            now_changed
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine update_all_formals(
+        num_machines: u64,
+        sites: @[CallSiteDesc],
+        reached_mask: u64,
+        roots_mask: u64,
+        out_selected: @[u64],
+        formal_desc: @mutable [u64],
+        formal_inputs: @mutable [u64],
+        formal_active: @mutable [bool],
+        formal_ceiling: @mutable [bool],
+        callee: u64,
+        changed: bool
+    ) -> bool
+        requires num_machines <= MAX_MACHINES
+            && sites.length <= out_selected.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+            && callee <= num_machines
+        terminates by num_machines - callee
+    {
+        transition callee < num_machines {
+            false -> changed,
+            true ->
+                match formal_active[callee] {
+                    false ->
+                        update_all_formals(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            roots_mask,
+                            out_selected,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            callee + 1u64,
+                            changed
+                        ),
+                    _ -> {
+                        let cbit: u64 = bit_u64(callee);
+                        let prev_i: u64 = formal_inputs[callee];
+                        let root_add: u64 = match (roots_mask & cbit) != 0u64 {
+                            true -> cbit,
+                            _ -> 0u64
+                        };
+                        formal_inputs[callee] = prev_i | root_add;
+                        let c1: bool = changed || formal_inputs[callee] != prev_i;
+                        let c2: bool = update_formals_from_sites(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            out_selected,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            callee,
+                            0u64,
+                            c1
+                        );
+                        update_all_formals(
+                            num_machines,
+                            sites,
+                            reached_mask,
+                            roots_mask,
+                            out_selected,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            callee + 1u64,
+                            c2
+                        )
+                    }
+                }
+        }
+    }
+
+    machine promote_bottoms(
+        num_machines: u64,
+        formal_desc: @[u64],
+        formal_inputs: @[u64],
+        formal_active: @[bool],
+        formal_ceiling: @mutable [bool],
+        idx: u64,
+        promoted: bool
+    ) -> bool
+        requires num_machines <= MAX_MACHINES
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+            && idx <= num_machines
+        terminates by num_machines - idx
+    {
+        transition idx < num_machines {
+            false -> promoted,
+            true ->
+                match formal_active[idx] && formal_desc[idx] == 0u64 && formal_inputs[idx] == 0u64 && !formal_ceiling[idx] {
+                    true -> {
+                        formal_ceiling[idx] = true;
+                        promote_bottoms(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, idx + 1u64, true)
+                    },
+                    _ -> promote_bottoms(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, idx + 1u64, promoted)
+                }
+        }
+    }
+
+    machine collect_ceiling_mask(
+        num_machines: u64,
+        formal_ceiling: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES && formal_ceiling.length == MAX_MACHINES && idx <= num_machines
+        terminates by num_machines - idx
+    {
+        transition idx < num_machines {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match formal_ceiling[idx] {
+                    true -> acc | bit_u64(idx),
+                    _ -> acc
+                };
+                collect_ceiling_mask(num_machines, formal_ceiling, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine count_active(
+        num_machines: u64,
+        formal_active: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES && formal_active.length == MAX_MACHINES && idx <= num_machines && acc <= idx
+        terminates by num_machines - idx
+    {
+        transition idx < num_machines {
+            false -> acc,
+            true -> {
+                let inc: u64 = match formal_active[idx] {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                count_active(num_machines, formal_active, idx + 1u64, acc + inc)
+            }
+        }
+    }
+
+    machine fixpoint(
+        num_machines: u64,
+        sites: @[CallSiteDesc],
+        reached_mask: u64,
+        roots_mask: u64,
+        formal_desc: @mutable [u64],
+        formal_inputs: @mutable [u64],
+        formal_active: @mutable [bool],
+        formal_ceiling: @mutable [bool],
+        out_selected: @mutable [u64],
+        fuel: u64
+    ) -> ReachSummary
+        requires num_machines <= MAX_MACHINES
+            && sites.length <= out_selected.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_active.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            false ->
+                ReachSummary {
+                    reached_mask: reached_mask,
+                    roots_mask: roots_mask,
+                    formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
+                },
+            true -> {
+                let active_before: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
+                let step: ReachSummary = eval_sites(
+                    num_machines,
+                    sites,
+                    reached_mask,
+                    roots_mask,
+                    @formal_desc[..],
+                    formal_active,
+                    out_selected,
+                    0u64,
+                    reached_mask,
+                    roots_mask,
+                    false
+                );
+                let c_sites: bool = step.formal_ceiling_mask != 0u64;
+                let c_formals: bool = update_all_formals(
+                    num_machines,
+                    sites,
+                    step.reached_mask,
+                    step.roots_mask,
+                    @out_selected[..],
+                    formal_desc,
+                    formal_inputs,
+                    formal_active,
+                    formal_ceiling,
+                    0u64,
+                    c_sites
+                );
+                let active_after: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
+                match c_formals || active_after != active_before {
+                    true ->
+                        fixpoint(
+                            num_machines,
+                            sites,
+                            step.reached_mask,
+                            step.roots_mask,
+                            formal_desc,
+                            formal_inputs,
+                            formal_active,
+                            formal_ceiling,
+                            out_selected,
+                            fuel - 1u64
+                        ),
+                    _ -> {
+                        let promoted: bool = promote_bottoms(
+                            num_machines,
+                            @formal_desc[..],
+                            @formal_inputs[..],
+                            @formal_active[..],
+                            formal_ceiling,
+                            0u64,
+                            false
+                        );
+                        match promoted {
+                            true ->
+                                fixpoint(
+                                    num_machines,
+                                    sites,
+                                    step.reached_mask,
+                                    step.roots_mask,
+                                    formal_desc,
+                                    formal_inputs,
+                                    formal_active,
+                                    formal_ceiling,
+                                    out_selected,
+                                    fuel - 1u64
+                                ),
+                            _ ->
+                                ReachSummary {
+                                    reached_mask: step.reached_mask,
+                                    roots_mask: step.roots_mask,
+                                    formal_ceiling_mask: collect_ceiling_mask(num_machines, @formal_ceiling[..], 0u64, 0u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_sites(
+        sites: @[CallSiteDesc],
+        reached_mask: u64,
+        formal_desc: @[u64],
+        formal_inputs: @[u64],
+        formal_ceiling: @[bool],
+        out_unresolved: @mutable [bool],
+        idx: u64
+    )
+        requires sites.length <= out_unresolved.length
+            && formal_desc.length == MAX_MACHINES
+            && formal_inputs.length == MAX_MACHINES
+            && formal_ceiling.length == MAX_MACHINES
+            && idx <= sites.length
+        terminates by sites.length - idx
+    {
+        transition idx < sites.length {
+            false -> {
+            },
+            true -> {
+                let s: CallSiteDesc = sites[idx];
+                match s.caller < MAX_MACHINES && (reached_mask & bit_u64(s.caller)) != 0u64 {
+                    true ->
+                        match s.target_kind == TARGET_DYNAMIC_FORMAL {
+                            true -> {
+                                let d: u64 = formal_desc[s.caller];
+                                let inp: u64 = formal_inputs[s.caller];
+                                let ceil: bool = formal_ceiling[s.caller];
+                                out_unresolved[idx] = ceil || inp != 0u64 || d == 0u64;
+                            },
+                            _ ->
+                                match s.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
+                                    true -> {
+                                        out_unresolved[idx] = s.constructed_mask == 0u64;
+                                    },
+                                    _ -> {
+                                    }
+                                }
+                        },
+                    _ -> {
+                    }
+                };
+                finalize_sites(sites, reached_mask, formal_desc, formal_inputs, formal_ceiling, out_unresolved, idx + 1u64)
+            }
+        }
+    }
+}
