@@ -1,0 +1,391 @@
+// Machine-slot indexing ported 1:1 from
+// `source-rust/subsystems/compiler/psi/semantics/src/supply/module_analyses/module_analyses.rs`
+// (`MachineSlots`).
+
+public const BUILD_OK: u8 = 0u8;
+public const BUILD_DUPLICATE: u8 = 1u8;
+public const BUILD_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public data MachineSlotEntry [copy] {
+    id: u64;
+    slot: u64;
+}
+
+public data SlotLookup [copy] {
+    found: bool;
+    slot: u64;
+}
+
+public data MachineSlotsBuildResult [copy] {
+    status: u8;
+    count: u64;
+    uses_dense: bool;
+    max_id: u64;
+    duplicate_id: u64;
+}
+
+public machine empty_entry(
+) -> MachineSlotEntry
+    terminates?
+{
+    MachineSlotEntry { id: 0u64, slot: 0u64 }
+}
+
+machine step_sorted(
+    idx: u64,
+    sorted_so_far: bool,
+    prev_id: u64,
+    id: u64
+) -> bool
+    terminates?
+{
+    transition idx == 0u64 {
+        true -> true,
+        false -> {
+            sorted_so_far && prev_id <= id
+        }
+    }
+}
+
+machine copy_ids_loop(
+    machine_ids: @[u64],
+    idx: u64,
+    out: @mutable [MachineSlotEntry],
+    sorted_so_far: bool,
+    prev_id: u64
+) -> bool
+    requires idx <= machine_ids.length
+    requires machine_ids.length <= out.length
+    terminates?
+{
+    transition idx < machine_ids.length {
+        true -> {
+            let id: u64 = machine_ids[idx];
+            out[idx] = MachineSlotEntry { id: id, slot: idx };
+            let next_sorted: bool = step_sorted(idx, sorted_so_far, prev_id, id);
+            copy_ids_loop(machine_ids, idx + 1u64, out, next_sorted, id)
+        },
+        false -> sorted_so_far
+    }
+}
+
+machine insert_entry_loop(
+    entries: @mutable [MachineSlotEntry],
+    pos: u64,
+    key: MachineSlotEntry
+)
+    requires pos < entries.length
+    terminates?
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: MachineSlotEntry = entries[prev_idx];
+            transition prev.id > key.id {
+                true -> {
+                    entries[pos] = prev;
+                    insert_entry_loop(entries, prev_idx, key)
+                },
+                false -> {
+                    entries[pos] = key;
+                }
+            }
+        },
+        false -> {
+            entries[0u64] = key;
+        }
+    }
+}
+
+machine sort_entries_loop(
+    entries: @mutable [MachineSlotEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= entries.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let key: MachineSlotEntry = entries[idx];
+            insert_entry_loop(entries, idx, key);
+            sort_entries_loop(entries, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine find_duplicate_loop(
+    entries: @[MachineSlotEntry],
+    count: u64,
+    idx: u64
+) -> SlotLookup
+    requires count <= entries.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    let prev: MachineSlotEntry = entries[idx - 1u64];
+                    let curr: MachineSlotEntry = entries[idx];
+                    transition prev.id == curr.id {
+                        true -> SlotLookup { found: true, slot: curr.id },
+                        false -> find_duplicate_loop(entries, count, idx + 1u64)
+                    }
+                },
+                false -> find_duplicate_loop(entries, count, idx + 1u64)
+            }
+        },
+        false -> SlotLookup { found: false, slot: 0u64 }
+    }
+}
+
+machine clear_dense_loop(
+    dense_present: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= dense_present.length
+    requires idx <= limit
+    terminates?
+{
+    transition idx < limit {
+        true -> {
+            dense_present[idx] = false;
+            clear_dense_loop(dense_present, limit, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine fill_dense_loop(
+    entries: @[MachineSlotEntry],
+    count: u64,
+    idx: u64,
+    dense_present: @mutable [bool],
+    dense_slot: @mutable [u64]
+)
+    requires count <= entries.length
+    requires idx <= count
+    requires dense_present.length == dense_slot.length
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let e: MachineSlotEntry = entries[idx];
+            transition e.id < dense_present.length {
+                true -> {
+                    dense_present[e.id] = true;
+                    dense_slot[e.id] = e.slot;
+                    fill_dense_loop(entries, count, idx + 1u64, dense_present, dense_slot)
+                },
+                false -> fill_dense_loop(entries, count, idx + 1u64, dense_present, dense_slot)
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+machine dense_limit_for(
+    count: u64
+) -> u64
+    terminates?
+{
+    transition count <= 4611686018427387887u64 {
+        true -> {
+            count * 4u64 + 64u64
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
+// Builds `MachineSlots` with already-sorted skip, duplicate rejection, and
+// optional O(1) dense lookup table when `!empty && max_id <= count * 4 + 64`.
+machine sort_entries_if_needed(
+    by_id: @mutable [MachineSlotEntry],
+    count: u64,
+    already_sorted: bool
+)
+    requires count <= by_id.length
+    terminates?
+{
+    transition count > 1u64 {
+        true -> {
+            transition already_sorted {
+                true -> {
+                },
+                false -> {
+                    sort_entries_loop(by_id, count, 1u64);
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+public machine build_machine_slots(
+    machine_ids: @[u64],
+    by_id: @mutable [MachineSlotEntry],
+    dense_present: @mutable [bool],
+    dense_slot: @mutable [u64]
+) -> MachineSlotsBuildResult
+    requires dense_present.length == dense_slot.length
+    ensures result.count <= by_id.length
+    terminates?
+{
+    let count: u64 = machine_ids.length;
+    transition count > by_id.length {
+        true -> MachineSlotsBuildResult {
+                status: BUILD_CAPACITY_EXCEEDED,
+                count: 0u64,
+                uses_dense: false,
+                max_id: 0u64,
+                duplicate_id: 0u64
+            },
+        false -> {
+            let already_sorted: bool = copy_ids_loop(machine_ids, 0u64, by_id, true, 0u64);
+            sort_entries_if_needed(by_id, count, already_sorted);
+            let dup: SlotLookup = find_duplicate_loop(@by_id[..], count, 0u64);
+            transition dup.found {
+                true -> MachineSlotsBuildResult {
+                        status: BUILD_DUPLICATE,
+                        count: count,
+                        uses_dense: false,
+                        max_id: 0u64,
+                        duplicate_id: dup.slot
+                    },
+                false -> {
+                    transition count == 0u64 {
+                        true -> MachineSlotsBuildResult {
+                                status: BUILD_OK,
+                                count: 0u64,
+                                uses_dense: false,
+                                max_id: 0u64,
+                                duplicate_id: 0u64
+                            },
+                        false -> {
+                            let max_id: u64 = by_id[count - 1u64].id;
+                            let limit: u64 = dense_limit_for(count);
+                            transition max_id <= limit {
+                                true -> {
+                                    transition max_id <= 18446744073709551614u64 {
+                                        true -> {
+                                            transition max_id < dense_present.length {
+                                                true -> {
+                                                    let dense_len: u64 = max_id + 1u64;
+                                                    clear_dense_loop(dense_present, dense_len, 0u64);
+                                                    fill_dense_loop(@by_id[..], count, 0u64, dense_present, dense_slot);
+                                                    MachineSlotsBuildResult {
+                                                        status: BUILD_OK,
+                                                        count: count,
+                                                        uses_dense: true,
+                                                        max_id: max_id,
+                                                        duplicate_id: 0u64
+                                                    }
+                                                },
+                                                false ->
+                                                    MachineSlotsBuildResult {
+                                                        status: BUILD_OK,
+                                                        count: count,
+                                                        uses_dense: false,
+                                                        max_id: max_id,
+                                                        duplicate_id: 0u64
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            MachineSlotsBuildResult {
+                                                status: BUILD_OK,
+                                                count: count,
+                                                uses_dense: false,
+                                                max_id: max_id,
+                                                duplicate_id: 0u64
+                                            }
+                                    }
+                                },
+                                false -> MachineSlotsBuildResult {
+                                        status: BUILD_OK,
+                                        count: count,
+                                        uses_dense: false,
+                                        max_id: max_id,
+                                        duplicate_id: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_slot_loop(
+    by_id: @[MachineSlotEntry],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> SlotLookup
+    requires lo <= hi
+    requires hi <= by_id.length
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let entry: MachineSlotEntry = by_id[mid];
+            transition entry.id == target {
+                true -> SlotLookup { found: true, slot: entry.slot },
+                false -> {
+                    transition entry.id < target {
+                        true -> binary_search_slot_loop(by_id, target, mid + 1u64, hi),
+                        false -> binary_search_slot_loop(by_id, target, lo, mid)
+                    }
+                }
+            }
+        },
+        false -> SlotLookup { found: false, slot: 0u64 }
+    }
+}
+
+// Looks up a machine's slot via the O(1) dense table when active, or binary
+// search over sorted `by_id[0..count]` otherwise.
+public machine lookup_machine_slot(
+    target: u64,
+    by_id: @[MachineSlotEntry],
+    count: u64,
+    uses_dense: bool,
+    max_id: u64,
+    dense_present: @[bool],
+    dense_slot: @[u64]
+) -> SlotLookup
+    requires count <= by_id.length
+    requires dense_present.length == dense_slot.length
+    terminates?
+{
+    transition uses_dense {
+        true -> {
+            transition target <= max_id {
+                true -> {
+                    transition target < dense_present.length {
+                        true -> {
+                            transition dense_present[target] {
+                                true -> SlotLookup { found: true, slot: dense_slot[target] },
+                                false -> SlotLookup { found: false, slot: 0u64 }
+                            }
+                        },
+                        false -> SlotLookup { found: false, slot: 0u64 }
+                    }
+                },
+                false -> SlotLookup { found: false, slot: 0u64 }
+            }
+        },
+        false -> binary_search_slot_loop(by_id, target, 0u64, count)
+    }
+}

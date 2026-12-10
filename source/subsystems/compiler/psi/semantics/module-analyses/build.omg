@@ -1,0 +1,8 @@
+use module_analyses_test.omg as matest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_module_analyses" };
+    _ = builder.tests.group::<|matest|::PsiSemanticsModuleAnalysesTests::run>();
+}
