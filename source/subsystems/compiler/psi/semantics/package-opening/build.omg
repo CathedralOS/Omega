@@ -1,0 +1,8 @@
+use package_opening_test.omg as potest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_package_opening" };
+    _ = builder.tests.group::<|potest|::PsiSemanticsPackageOpeningTests::run>();
+}

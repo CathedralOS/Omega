@@ -1,0 +1,168 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/opening.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const PROJ_OP_SCALAR_READ: u8 = 0u8;
+public const PROJ_OP_LEAF_COPY: u8 = 1u8;
+public const PROJ_OP_MOVE: u8 = 2u8;
+public const PROJ_OP_OTHER: u8 = 3u8;
+
+public const PROJ_KIND_NONE: u8 = 0u8;
+public const PROJ_KIND_DESCRIPTOR: u8 = 1u8;
+public const PROJ_KIND_REFERENCE: u8 = 2u8;
+public const PROJ_KIND_OWNER: u8 = 3u8;
+
+public const FIELD_MATCH_STORED_REF: u8 = 0u8;
+public const FIELD_MATCH_WITNESS: u8 = 1u8;
+
+public const ARG_ROLE_NONE: u8 = 0u8;
+public const ARG_ROLE_OWNED_OWNER: u8 = 1u8;
+public const ARG_ROLE_BORROWED_OWNER: u8 = 2u8;
+public const ARG_ROLE_WITNESS_REF: u8 = 3u8;
+
+public data ProjectionCheckInput [copy] {
+    op_kind: u8;
+    move_source_is_owned: bool;
+    tail_identity_matches: bool;
+    same_storage_at_parent: bool;
+    result_is_callable_scalar: bool;
+    result_is_shared_ref: bool;
+    public_uses_witness: bool;
+    has_structural_result: bool;
+    substitution_admits: bool;
+}
+
+public data ProjectionCheckResult [copy] {
+    ok: bool;
+    projected_kind: u8;
+}
+
+public data OpenedInvocationArg [copy] {
+    formal_nominal_uses_witness: bool;
+    formal_is_direct_witness: bool;
+    formal_access: u8;
+    arg_access: u8;
+    arg_path_empty: bool;
+    arg_place_type_matches: bool;
+    owner_origin_matches: bool;
+    parent_same_storage: bool;
+    field_substitution_admits: bool;
+    subject_ref_found: bool;
+    subject_ref_matches_witness: bool;
+    subject_ref_access: u8;
+}
+
+public data InvocationArgResult [copy] {
+    ok: bool;
+    role: u8;
+}
+
+public machine structural_access_covers(
+    available: u8,
+    requested: u8
+) -> bool
+    terminates?
+{
+    available == requested || (available == ACCESS_OWNED) || (available == ACCESS_MUTABLE_BORROW && requested == ACCESS_SHARED_BORROW)
+}
+
+// 1:1 with `opening::projection`.
+public machine validate_package_projection(
+    inp: ProjectionCheckInput
+) -> ProjectionCheckResult
+    terminates?
+{
+    transition inp.tail_identity_matches && inp.same_storage_at_parent && inp.substitution_admits {
+        false -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE },
+        true -> {
+            transition inp.op_kind {
+                0u8 -> {
+                    transition inp.result_is_callable_scalar {
+                        true -> ProjectionCheckResult { ok: true, projected_kind: PROJ_KIND_DESCRIPTOR },
+                        false -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE }
+                    }
+                },
+                1u8 -> {
+                    transition inp.has_structural_result && inp.result_is_shared_ref {
+                        true -> ProjectionCheckResult { ok: true, projected_kind: PROJ_KIND_REFERENCE },
+                        false -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE }
+                    }
+                },
+                2u8 -> {
+                    transition inp.move_source_is_owned && inp.public_uses_witness && inp.has_structural_result {
+                        true -> ProjectionCheckResult { ok: true, projected_kind: PROJ_KIND_OWNER },
+                        false -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE }
+                    }
+                },
+                _ -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE }
+            }
+        }
+    }
+}
+
+// 1:1 with `opening::subject_reference` prefix match predicate.
+public machine subject_reference_prefix_matches(
+    required_match: u8,
+    arg_access: u8,
+    same_storage: bool,
+    copies_value: bool
+) -> bool
+    terminates?
+{
+    same_storage || (required_match == FIELD_MATCH_WITNESS && arg_access == ACCESS_SHARED_BORROW && copies_value)
+}
+
+// 1:1 with `opening::invocation` per-argument witness & owner validation.
+public machine validate_opened_invocation_arg(
+    row: OpenedInvocationArg
+) -> InvocationArgResult
+    terminates?
+{
+    transition row.formal_nominal_uses_witness {
+        true -> {
+            transition row.formal_access == ACCESS_OWNED {
+                true -> {
+                    transition row.arg_access == ACCESS_OWNED && row.arg_path_empty && row.arg_place_type_matches && row.owner_origin_matches {
+                        true -> InvocationArgResult { ok: true, role: ARG_ROLE_OWNED_OWNER },
+                        false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE }
+                    }
+                },
+                false -> {
+                    transition row.arg_access == row.formal_access {
+                        false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE },
+                        true -> {
+                            transition row.arg_path_empty && row.arg_place_type_matches {
+                                true -> {
+                                    transition row.owner_origin_matches {
+                                        true -> InvocationArgResult { ok: true, role: ARG_ROLE_BORROWED_OWNER },
+                                        false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE }
+                                    }
+                                },
+                                false -> {
+                                    transition row.parent_same_storage && row.field_substitution_admits {
+                                        true -> InvocationArgResult { ok: true, role: ARG_ROLE_BORROWED_OWNER },
+                                        false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition row.formal_is_direct_witness {
+                false -> InvocationArgResult { ok: true, role: ARG_ROLE_NONE },
+                true -> {
+                    transition row.subject_ref_found && row.subject_ref_matches_witness && structural_access_covers(row.subject_ref_access, row.arg_access)
+                            && row.arg_access == row.formal_access {
+                        true -> InvocationArgResult { ok: true, role: ARG_ROLE_WITNESS_REF },
+                        false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE }
+                    }
+                }
+            }
+        }
+    }
+}

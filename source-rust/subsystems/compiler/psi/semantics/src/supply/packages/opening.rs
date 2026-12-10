@@ -233,8 +233,8 @@ pub(super) fn invocation(
         .callables
         .contract(*contract)
         .ok_or("package invocation lacks a callable contract")?;
-    if scalar_type(machine, *callee) != Some(ScalarType::Callable(*contract))
-        || interface.structural_parameters.len() != structural_arguments.len()
+    if interface.structural_parameters.len() != structural_arguments.len()
+        || scalar_type(machine, *callee) != Some(ScalarType::Callable(*contract))
     {
         return Err("package call differs from its projected callable");
     }
