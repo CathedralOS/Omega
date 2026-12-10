@@ -11,7 +11,7 @@ use machine_code::{
 };
 use selected_instructions::SelectedBlockId;
 use semantic_vocabulary::MachineId;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use target_vocabulary::CallSiteOwner;
 
 /// Static weight for loop back-edges and intra-loop hot body edges.
@@ -42,10 +42,31 @@ impl std::fmt::Display for PgoProfileParseError {
 
 impl std::error::Error for PgoProfileParseError {}
 
+/// Sorts key/value entries stably by key and keeps the last entry for any
+/// duplicate key, matching `BTreeMap::insert` precedence without tree nodes.
+fn finalize_sorted_last_wins<K: Ord, V>(entries: &mut Vec<(K, V)>) {
+    if entries.len() <= 1 {
+        return;
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut write = 0usize;
+    let len = entries.len();
+    for read in 0..len {
+        if read + 1 < len && entries[read].0 == entries[read + 1].0 {
+            continue;
+        }
+        if write != read {
+            entries.swap(write, read);
+        }
+        write += 1;
+    }
+    entries.truncate(write);
+}
+
 /// Empirical basic-block edge execution counts keyed by `(machine_id, src_block, dst_block)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PgoBlockProfile {
-    edges: BTreeMap<(u64, u32, u32), u64>,
+    edges: Vec<((u64, u32, u32), u64)>,
 }
 
 /// Alias for [`PgoBlockProfile`].
@@ -69,7 +90,14 @@ impl PgoBlockProfile {
         dst: SelectedBlockId,
         count: u64,
     ) {
-        self.edges.insert((machine.get(), src.0, dst.0), count);
+        let key = (machine.get(), src.0, dst.0);
+        match self
+            .edges
+            .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
+        {
+            Ok(pos) => self.edges[pos].1 = count,
+            Err(pos) => self.edges.insert(pos, (key, count)),
+        }
     }
 
     pub(crate) fn edge_count(
@@ -78,9 +106,14 @@ impl PgoBlockProfile {
         src: SelectedBlockId,
         dst: SelectedBlockId,
     ) -> Option<u64> {
+        if self.edges.is_empty() {
+            return None;
+        }
+        let key = (machine.get(), src.0, dst.0);
         self.edges
-            .get(&(machine.get(), src.0, dst.0))
-            .copied()
+            .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
+            .ok()
+            .map(|pos| self.edges[pos].1)
     }
 
     /// Load an empirical PGO profile from `OMEGA_PGO_PROFILE` when set.
@@ -126,8 +159,9 @@ impl PgoBlockProfile {
                 continue;
             }
             let (machine, src, dst, count) = parse_text_record(line, line_no)?;
-            profile.edges.insert((machine, src, dst), count);
+            profile.edges.push(((machine, src, dst), count));
         }
+        finalize_sorted_last_wins(&mut profile.edges);
         Ok(profile)
     }
 }
@@ -186,10 +220,18 @@ fn parse_text_record(
                 .ok_or_else(|| err("expected key=value token"))?;
             match key.trim() {
                 "machine" | "machine_id" => {
-                    machine = Some(val.trim().parse::<u64>().map_err(|_| err("invalid machine id"))?);
+                    machine = Some(
+                        val.trim()
+                            .parse::<u64>()
+                            .map_err(|_| err("invalid machine id"))?,
+                    );
                 }
                 "src" | "src_block" => {
-                    src = Some(val.trim().parse::<u32>().map_err(|_| err("invalid source block id"))?);
+                    src = Some(
+                        val.trim()
+                            .parse::<u32>()
+                            .map_err(|_| err("invalid source block id"))?,
+                    );
                 }
                 "dst" | "dst_block" => {
                     dst = Some(
@@ -199,7 +241,11 @@ fn parse_text_record(
                     );
                 }
                 "count" | "weight" => {
-                    count = Some(val.trim().parse::<u64>().map_err(|_| err("invalid edge count"))?);
+                    count = Some(
+                        val.trim()
+                            .parse::<u64>()
+                            .map_err(|_| err("invalid edge count"))?,
+                    );
                 }
                 _ => return Err(err("unknown key in profile record")),
             }
@@ -312,10 +358,14 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
                     match key {
                         "machine" | "machine_id" => machine = Some(val),
                         "src" | "src_block" => {
-                            src = Some(u32::try_from(val).map_err(|_| err("src block id out of range"))?);
+                            src = Some(
+                                u32::try_from(val).map_err(|_| err("src block id out of range"))?,
+                            );
                         }
                         "dst" | "dst_block" => {
-                            dst = Some(u32::try_from(val).map_err(|_| err("dst block id out of range"))?);
+                            dst = Some(
+                                u32::try_from(val).map_err(|_| err("dst block id out of range"))?,
+                            );
                         }
                         "count" | "weight" => count = Some(val),
                         _ => return Err(err("unknown JSON field in edge object")),
@@ -333,7 +383,7 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
             let s = src.ok_or_else(|| err("missing \"src\" field"))?;
             let d = dst.ok_or_else(|| err("missing \"dst\" field"))?;
             let c = count.ok_or_else(|| err("missing \"count\" field"))?;
-            profile.edges.insert((m, s, d), c);
+            profile.edges.push(((m, s, d), c));
             skip_ws(&mut pos);
             if bytes.get(pos) == Some(&b',') {
                 pos += 1;
@@ -350,6 +400,7 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
     if pos != bytes.len() {
         return Err(err("trailing characters after JSON profile"));
     }
+    finalize_sorted_last_wins(&mut profile.edges);
     Ok(profile)
 }
 
@@ -358,16 +409,16 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
 pub(crate) struct FunctionBranchWeights {
     pub(crate) is_cold: Vec<bool>,
     pub(crate) in_loop: Vec<bool>,
-    /// Directed CFG edges `(src_idx, dst_idx) -> weight`.
-    edge_weights: BTreeMap<(usize, usize), u64>,
+    /// Directed CFG edges `(src_idx, dst_idx) -> weight`, sorted by key.
+    edge_weights: Vec<((usize, usize), u64)>,
 }
 
 impl FunctionBranchWeights {
     pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
         self.edge_weights
-            .get(&(src, dst))
-            .copied()
-            .unwrap_or(WEIGHT_WARM)
+            .binary_search_by_key(&(src, dst), |&(edge, _)| edge)
+            .ok()
+            .map_or(WEIGHT_WARM, |pos| self.edge_weights[pos].1)
     }
 
     pub(crate) fn analyze(fragment: &FunctionFragment, profile: &PgoProfile) -> Self {
@@ -465,9 +516,7 @@ impl FunctionBranchWeights {
         loop {
             let mut changed = false;
             for blk in 1..count {
-                if !is_cold[blk]
-                    && !succs[blk].is_empty()
-                    && succs[blk].iter().all(|&s| is_cold[s])
+                if !is_cold[blk] && !succs[blk].is_empty() && succs[blk].iter().all(|&s| is_cold[s])
                 {
                     is_cold[blk] = true;
                     changed = true;
@@ -523,7 +572,7 @@ impl FunctionBranchWeights {
         }
 
         // Assign edge weights (empirical profile overrides static priors).
-        let mut edge_weights = BTreeMap::new();
+        let mut edge_weights = Vec::with_capacity(count * 2);
         let mut empirical_in_sum: Vec<Option<u64>> = vec![None; count];
         for (src, dsts) in succs.iter().enumerate() {
             let src_id = fragment.blocks[src].block;
@@ -541,9 +590,10 @@ impl FunctionBranchWeights {
                 } else {
                     WEIGHT_WARM
                 };
-                edge_weights.insert((src, dst), weight);
+                edge_weights.push(((src, dst), weight));
             }
         }
+        finalize_sorted_last_wins(&mut edge_weights);
 
         // Empirical profile overrides static coldness when edge counts cover a branch.
         for blk in 1..count {

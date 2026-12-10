@@ -1,0 +1,8 @@
+use pgo_layout_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pgo_layout" };
+    _ = builder.tests.group::<|test|::PgoLayoutTests::run>();
+}
