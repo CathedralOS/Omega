@@ -96,6 +96,45 @@ def check_deployment(plan, packet, manifest):
             raise ValueError(f'evaluated source bytes differ from the deployment: {path}')
 
 
+def selected_product_packet(plan, packet, manifest):
+    """Reframe the observed Product selection for comparison after Build evaluation."""
+    packages = manifest['packages']
+    arena_size = int.from_bytes(packet[32:36], 'little')
+    arena = memoryview(packet)[len(packet) - arena_size:]
+    units = manifest['units']
+    # Unowned Product instances in the ordinary planner belong to the implicit
+    # core installation. A physical path alone cannot establish its requester.
+    captured = {(row['path'], '-' if packages[row['package']]['role'] == 1
+                 else packages[row['package']]['name']): row for row in units}
+    selected = set()
+    for row in plan:
+        if row[0] != 'source' or row[3] != 'Product':
+            continue
+        path, owner = row[1:3]
+        if path.startswith('installed/'):
+            path = 'source/library/' + path.removeprefix('installed/')
+        unit = captured.get((path, owner))
+        if unit is None or unit['id'] in selected:
+            raise ValueError(f'absent or duplicate Product instance: {owner} {path}')
+        if construct.digest(arena[unit['start']:unit['end']]) != row[-1]:
+            raise ValueError(f'selected Product bytes differ: {owner} {path}')
+        selected.add(unit['id'])
+    ordinals = sorted(selected)
+    if manifest['entry_unit'] not in selected:
+        raise ValueError('Product selection omits the construction entry unit')
+    kept = [units[i] for i in ordinals]
+    edges = [(owner, supplier, bytes(arena[lo:hi]).decode('ascii'))
+             for owner, supplier, lo, hi in manifest['edges']]
+    builds = [(row['supplier'], row['path'], arena[row['source_start']:row['source_end']])
+              for row in manifest['build_units']]
+    bodies = [(row['package'], arena[row['start']:row['end']]) for row in kept]
+    paths = [bytes(arena[row['path_start']:row['path_end']]).decode() for row in kept]
+    result, _, _, _ = construct.encode(
+        [(p['name'], p['role']) for p in packages], edges, bodies, ordinals.index(manifest['entry_unit']),
+        manifest['entry_name'].encode('ascii'), paths=paths, build_sources=builds, build_entries=manifest['build_entries'])
+    return result, len(bodies), sum(len(body) for _, body in bodies)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('revision', help='immutable Git commit')
@@ -129,12 +168,16 @@ def main():
         raise ValueError(f'Build handoffs differ; compare {work / "reference.tsv"} and {work / "frozen.tsv"}')
     installed_tree = deployment_origins.git_object(construct.ROOT, 'rev-parse',
                                                   args.revision + ':source/library').decode().strip()
+    selected, product_count, product_bytes = selected_product_packet(frozen_plan, packet, manifest)
+    (work / 'selected-product.bin').write_bytes(selected)
     report = {'revision': args.revision, 'installed_library_tree': installed_tree,
               'packet_sha256': manifest['input_sha256'],
               'packet_bytes': len(packet), 'product_units': len(manifest['units']),
               'build_files': len(manifest['build_units']), 'runner_sha256': construct.digest(runner.read_bytes()),
               'plan_sha256': construct.digest((work / 'frozen.tsv').read_bytes()),
               'selected_source_count': sum(row[0] == 'source' for row in frozen_plan),
+              'selected_product_packet_sha256': construct.digest(selected), 'selected_product_packet_bytes': len(selected),
+              'selected_product_units': product_count, 'selected_product_body_bytes': product_bytes,
               'product_edges': len(manifest['edges']),
               'optimization_mask': next(int(row[1]) for row in frozen_plan if row[0] == 'optimization-mask'),
               'optimization_selections': [row[1] for row in frozen_plan if row[0] == 'optimization']}

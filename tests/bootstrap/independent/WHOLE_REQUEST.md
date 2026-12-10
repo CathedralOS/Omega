@@ -116,6 +116,29 @@ optimizer mask unchanged. The Build-scope instance of
 remained because `product.omg` registered that supplier separately and
 used a deferred service designator.
 
+The comparison also emits `selected-product.bin` using captured ordinal order.
+For each Product instance it checks the requester, path and source digest,
+remaps the entry ordinal, and keeps all 12 packages, 17 edges, 13 Build
+sources and requester-local Build selections. The Build observations use the complete
+Git checkout and the complete frozen deployment, respectively. The projected packet describes their
+**output** and supplies a source-capacity comparison only.
+
+| Frozen handoff at `f1d28572a87d` | Source instances | Bytes |
+| --- | ---: | ---: |
+| Selected Product bodies | 425 | 17,087,498 |
+| Selected Build bodies, including the nine compiler-supplied modules | 32 | 271,493 |
+| Selected Product packet, including Build rows, bodies and metadata | 425 Product + 13 Build rows | 17,253,593 |
+| Complete pre-Build deployment | 643 Product + 13 Build rows | 20,566,032 |
+
+The selected packet's SHA-256 is
+`4764dce15bec2773ccc86a35388e83a9fa47d5aa0502650717a399db5ba4f04a`.
+The largest selected Product package, `compiler_source_to_psi`, contains
+6,637,496 bytes in 64 sources. All selected Product bodies together exceed
+the 16,777,212-byte Alpha tape payload by 310,286 bytes before any code or
+metadata. The Alpha VM has a separate 128 GiB address space. An
+independently supplied deployment can therefore serve as sealed input for
+an interpreter or native stage without embedding all source in one tape.
+
 The planner here came from the Rust compiler. The seed-origin route must
 still emit and run the hosted CLI using its platform providers, then use
 that executable to reproduce the selected optimized Product.
@@ -136,9 +159,25 @@ admits 8 MiB. Here the constructor's source contains an independently approved
 copy of the complete deployment. The compiled route stops at this input bound
 before it can check the constructor source.
 
-Farther along the route, the bootstrap compiler's input header admits at most
-512 Product units and an 8 MiB arena. Both bounds are exceeded before source checking can
-begin. The CLI also binds its entry to hosted targets and uses filesystem,
+The Epsilon constructor borrows the source arena from its sealed stdin.
+Unapproved inputs and v1 retain an 8 MiB bound. A v2 request byte-matched
+against an independent deployment can use the approved extent. The header
+must account for every remaining table and arena byte. The seed-built
+64 MiB evaluator exercised this payload check on the entire original and
+selected packets, including truncated and trailing views, an undersized
+approval, and the 8 MiB boundary. These are observations of the payload
+check. The complete constructor still has 512 Product source slots and
+separately retained per-unit syntax. The raw 643-unit deployment exceeds
+that capacity. A seed-derived Build selection or a representation that
+separates the complete source inventory from parsed Product units is
+required to process it.
+
+The Omega construction application has separate limits of 4 MiB of streamed
+input, 192 KiB of retained source, and 64 authored sources. Both its native
+executable and stamped second generation returned status 252 with empty
+stdout and stderr on the 20,566,032-byte original and 17,253,593-byte
+selected packet.
+The CLI also binds its entry to hosted targets and uses filesystem,
 argument and clock services. Executing a CLI built through the bootstrap chain
 requires an appropriate target and providers. The source inventory check alone
 establishes neither build admission nor a hosted compiler executable.
@@ -594,7 +633,9 @@ and support bundle. It then selects the application's input limit from the
 [64 MiB Epsilon deployment profile](../../../bootstrap/delta/interpreter/epsilon_deployment.gamma).
 The original and selected Gamma and executable hashes are in
 `evaluator-profile/result.json`. Both executables run the deployment
-input/identity controls when supplied a prepared v2 packet.
+input/identity controls when supplied a prepared v2 directory. An additional
+`--deployment-controls /tmp/omega-hosted-plan/selected-product.bin` checks
+the same constructor payload predicate on the post-Build packet.
 
 ```sh
 python3 tests/bootstrap/independent/epsilon/deployment_evaluator.py \

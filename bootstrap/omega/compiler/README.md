@@ -394,8 +394,10 @@ invocation's designated bundled package by identity.
 [Build value evaluation](construction/dependencies.epsilon)
 
 The construction application is [construct_omega.epsilon](../construct_omega.epsilon).
-It reads package, direct-alias and unit rows followed by a shared 8 MiB arena
-for source bytes, logical paths and names. Package roles distinguish ordinary packages from the explicitly
+It reads package, direct-alias and unit rows followed by a borrowed arena
+for source bytes, logical paths and names. The arena must exactly fill the
+input after the tables. It can exceed 8 MiB only for a v2 input that matches
+the complete independently supplied deployment byte for byte. Package roles distinguish ordinary packages from the explicitly
 trusted core and standard library; spelling alone grants no such role. The
 selected entry is a source-unit ordinal and name span. This internal input
 context is separate from OCREQ package acquisition and admission. A successful

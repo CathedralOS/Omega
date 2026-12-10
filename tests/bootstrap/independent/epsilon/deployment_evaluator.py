@@ -12,15 +12,15 @@ from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
 from conformance.vectors import epsilon_literal_index_cases
 from independent.construct import digest
 from independent.epsilon.wide_output import replace_member
-from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases
+from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases, source_payload_case
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stages", type=Path, help="offline Linux bootstrap directory with Delta and Gamma compilers")
     parser.add_argument("output", type=Path, help="fresh directory for the source, executables and receipt")
-    parser.add_argument("--deployment-controls", type=Path, metavar="PREPARED",
-                        help="verify both executables on a prepared whole_request.py v2 deployment")
+    parser.add_argument("--deployment-controls", type=Path, metavar="PREPARED_OR_PACKET", action="append",
+                        help="verify both executables on a prepared v2 deployment or its packet bytes (repeatable)")
     args = parser.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True)
@@ -50,8 +50,9 @@ def main():
               "evaluator_sha256": digest(stock.read_bytes()), "deployed_evaluator_sha256": digest(wide.read_bytes())}
     if args.deployment_controls:
         controls = []
-        cases = chain(evaluator_deployment_cases(closure, args.deployment_controls),
-                      epsilon_literal_index_cases(closure, 586))
+        deployments = (evaluator_deployment_cases(closure, path) if path.is_dir() else
+                       [source_payload_case(closure, path.read_bytes())] for path in args.deployment_controls)
+        cases = chain(chain.from_iterable(deployments), epsilon_literal_index_cases(closure, 586))
         for label, envelope, expected in cases:
             if len(envelope) > int(limits[0]):
                 raise ValueError(f"{label}: request exceeds the selected deployment input budget")

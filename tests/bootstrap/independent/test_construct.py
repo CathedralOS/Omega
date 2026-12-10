@@ -7,6 +7,7 @@ import struct
 import unittest
 
 import construct
+from replay_hosted_build import selected_product_packet
 
 
 class ConstructionInputTests(unittest.TestCase):
@@ -51,6 +52,25 @@ class ConstructionInputTests(unittest.TestCase):
                         (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
                     self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
                                     (supplier['role'] == 1 and path == 'defaults/build.omg'))
+
+    def test_selected_product_preserves_source_identity_and_remaps_entry(self):
+        packet, manifest = construct.compiler_input(True, product_cli=True)
+        entry = manifest['units'][manifest['entry_unit']]
+        self.assertGreater(entry['id'], 0)
+        package = manifest['packages'][entry['package']]['name']
+        source = ('source', entry['path'], package, 'Product', entry['sha256'])
+        selected, count, length = selected_product_packet([source], packet, manifest)
+        header = struct.unpack_from('<10I', selected)
+        self.assertEqual((header[4], header[5], count, length), (1, 0, 1, entry['end'] - entry['start']))
+        self.assertEqual(header[9], len(manifest['build_units']))
+        arena = selected[-header[8]:]
+        owner, start, end, lo, hi = struct.unpack_from('<5I', selected, 40 + header[2]*12 + header[3]*16)
+        self.assertEqual((owner, arena[lo:hi]), (entry['package'], b'main.omg'))
+        self.assertEqual(hashlib.sha256(arena[start:end]).hexdigest(), source[-1])
+        for plan in ([], [source, source], [(*source[:2], 'foreign', *source[3:])],
+                     [(*source[:-1], '0' * 64)]):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                selected_product_packet(plan, packet, manifest)
 
     def test_named_import_reaches_one_file_below_an_independent_build(self):
         from pathlib import PurePosixPath
