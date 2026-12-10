@@ -1,0 +1,8 @@
+use frame_and_cleanup_test.omg as fctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_frame_and_cleanup" };
+    _ = builder.tests.group::<|fctest|::InterpreterFrameAndCleanupTests::run>();
+}

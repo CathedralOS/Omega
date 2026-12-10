@@ -1,0 +1,186 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/terminators/cleanup_delta.rs.
+// Delta overlay over a base affine frontier supporting single-lookup `add`,
+// `discard`, `contains_entry`, and structural vs packed-array home retirement.
+
+public const DELTA_ABSENT: u8 = 0u8;
+public const DELTA_ADDED: u8 = 1u8;
+public const DELTA_REMOVED: u8 = 2u8;
+
+public const RETIRE_ERR: u8 = 0u8;
+public const RETIRE_STRUCTURAL: u8 = 1u8;
+public const RETIRE_PACKED_ARRAY: u8 = 2u8;
+
+public data CleanupDeltaState [copy] {
+    base_mask: u64;
+    added_mask: u64;
+    removed_mask: u64;
+}
+
+public data DeltaEditResult [copy] {
+    changed: bool;
+    state: CleanupDeltaState;
+}
+
+machine bit_for_id(
+    id: u64,
+    acc: u64
+) -> u64
+    requires id <= 62u64
+    terminates?
+{
+    transition (id == 0u64) {
+        true -> acc,
+        false -> {
+            transition (acc > 9223372036854775807u64) {
+                true -> 0u64,
+                false -> bit_for_id(id - 1u64, acc + acc)
+            }
+        }
+    }
+}
+
+machine mask_has(
+    mask: u64,
+    bit: u64
+) -> bool {
+    transition (bit == 0u64) {
+        true -> false,
+        false -> {
+            (mask / bit) % 2u64 == 1u64
+        }
+    }
+}
+
+machine mask_set(
+    mask: u64,
+    bit: u64
+) -> u64 {
+    transition (bit == 0u64 || mask_has(mask, bit) || mask > 18446744073709551615u64 - bit) {
+        true -> mask,
+        false -> {
+            mask + bit
+        }
+    }
+}
+
+machine mask_clear(
+    mask: u64,
+    bit: u64
+) -> u64 {
+    transition (bit == 0u64 || !mask_has(mask, bit) || mask < bit) {
+        true -> mask,
+        false -> {
+            mask - bit
+        }
+    }
+}
+
+// Mirrors `CleanupFrontier::contains_entry`.
+public machine delta_contains(
+    st: CleanupDeltaState,
+    id: u64
+) -> bool
+    requires id <= 62u64
+    terminates?
+{
+    let bit: u64 = bit_for_id(id, 1u64);
+    transition (mask_has(st.added_mask, bit)) {
+        true -> true,
+        false -> {
+            transition (mask_has(st.removed_mask, bit)) {
+                true -> false,
+                false -> mask_has(st.base_mask, bit)
+            }
+        }
+    }
+}
+
+// Mirrors our single-lookup `CleanupFrontier::add`:
+// - Some(true) -> false (already added)
+// - Some(false) -> remove tombstone, return true (re-exposed from base)
+// - None -> if in base return false; else insert added, return true.
+public machine delta_add(
+    st: CleanupDeltaState,
+    id: u64
+) -> DeltaEditResult
+    requires id <= 62u64
+    terminates?
+{
+    let bit: u64 = bit_for_id(id, 1u64);
+    transition (mask_has(st.added_mask, bit)) {
+        true -> DeltaEditResult { changed: false, state: st },
+        false -> {
+            transition (mask_has(st.removed_mask, bit)) {
+                true ->
+                    DeltaEditResult {
+                        changed: true,
+                        state: CleanupDeltaState {
+                            base_mask: st.base_mask,
+                            added_mask: st.added_mask,
+                            removed_mask: mask_clear(st.removed_mask, bit)
+                        }
+                    },
+                false -> {
+                    transition (mask_has(st.base_mask, bit)) {
+                        true -> DeltaEditResult { changed: false, state: st },
+                        false ->
+                            DeltaEditResult {
+                                changed: true,
+                                state: CleanupDeltaState {
+                                    base_mask: st.base_mask,
+                                    added_mask: mask_set(st.added_mask, bit),
+                                    removed_mask: st.removed_mask
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CleanupFrontier::discard`.
+public machine delta_discard(
+    st: CleanupDeltaState,
+    id: u64
+) -> CleanupDeltaState
+    requires id <= 62u64
+    terminates?
+{
+    let bit: u64 = bit_for_id(id, 1u64);
+    transition (mask_has(st.added_mask, bit)) {
+        true -> CleanupDeltaState {
+                base_mask: st.base_mask,
+                added_mask: mask_clear(st.added_mask, bit),
+                removed_mask: st.removed_mask
+            },
+        false -> {
+            transition (mask_has(st.base_mask, bit)) {
+                true -> CleanupDeltaState {
+                        base_mask: st.base_mask,
+                        added_mask: st.added_mask,
+                        removed_mask: mask_set(st.removed_mask, bit)
+                    },
+                false -> st
+            }
+        }
+    }
+}
+
+// Mirrors `CleanupHomes::retire` + `retiring_structural_home`:
+// a retiring place must exist in exactly one of structural or packed-array storage.
+public machine classify_home_retirement(
+    has_structural: bool,
+    has_packed_array: bool
+) -> u8 {
+    transition (has_structural && !has_packed_array) {
+        true -> RETIRE_STRUCTURAL,
+        false -> {
+            transition (!has_structural && has_packed_array) {
+                true -> RETIRE_PACKED_ARRAY,
+                false -> RETIRE_ERR
+            }
+        }
+    }
+}

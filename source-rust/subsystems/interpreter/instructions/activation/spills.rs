@@ -82,17 +82,20 @@ impl ScalarSpills {
                     );
                 }
             }
-            live.sort_unstable();
-            live.dedup();
+            if live.len() > 1 {
+                live.sort_unstable();
+                live.dedup();
+            }
             for id in live {
-                let value = execution
-                    .call_stack
-                    .get(frame)
-                    .and_then(|f| f.values.get(&id))
-                    .cloned()
-                    .ok_or(malformed())?;
-                let ty = value.scalar_type();
-                let Some((bytes, width)) = encode(execution, value)? else {
+                let (ty, encoded) = {
+                    let value = execution
+                        .call_stack
+                        .get(frame)
+                        .and_then(|f| f.values.get(&id))
+                        .ok_or(malformed())?;
+                    (value.scalar_type(), encode(execution, value)?)
+                };
+                let Some((bytes, width)) = encoded else {
                     continue;
                 };
                 backing.write_storage(execution, offset, &bytes[..usize::from(width)])?;
@@ -166,9 +169,9 @@ impl ScalarSpills {
 
 fn encode(
     execution: &TerminalExecution<'_>,
-    value: TerminalScalarValue,
+    value: &TerminalScalarValue,
 ) -> Result<Option<([u8; 16], u8)>, TerminalInterpretError> {
-    let (bits, width) = match value {
+    let (bits, width) = match *value {
         TerminalScalarValue::Boolean(value) => (u128::from(value), 1),
         TerminalScalarValue::Integer {
             scalar_type: ty,
@@ -190,15 +193,13 @@ fn encode(
 
 fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, TerminalInterpretError> {
     let mut bytes = [0; 16];
+    let head = bytes.get_mut(..encoded.len()).ok_or(malformed())?;
+    head.copy_from_slice(encoded);
     if matches!(ty, ScalarType::Integer(ty) if ty.sign() == IntegerSign::Signed)
         && encoded.last().is_some_and(|byte| byte & 0x80 != 0)
     {
-        bytes.fill(0xff);
+        bytes[encoded.len()..].fill(0xff);
     }
-    bytes
-        .get_mut(..encoded.len())
-        .ok_or(malformed())?
-        .copy_from_slice(encoded);
     let bits = u128::from_le_bytes(bytes);
     Ok(match ty {
         ScalarType::Boolean if bits <= 1 => TerminalScalarValue::Boolean(bits != 0),

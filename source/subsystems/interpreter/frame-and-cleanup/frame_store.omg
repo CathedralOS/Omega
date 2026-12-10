@@ -1,0 +1,301 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/frame_store.rs.
+// Intrusive free-list frame store where active and parked frames share storage
+// and switching execution owners re-links caller indices without relocating homes.
+
+public const MAX_FRAMES: u64 = 8u64;
+public const NO_SLOT: u64 = 8u64;
+
+public data FrameSlot [copy] {
+    caller: u64;
+    has_saved: bool;
+    saved_tag: u64;
+}
+
+public data ParkedFrames [copy] {
+    root: u64;
+    leaf: u64;
+}
+
+public data FrameStore [copy] {
+    len: u64;
+    current: u64;
+    vacant: u64;
+    slots: [FrameSlot; 8];
+}
+
+public data PopResult [copy] {
+    ok: bool;
+    saved_tag: u64;
+    store: FrameStore;
+}
+
+public data ParkResult [copy] {
+    ok: bool;
+    outer_tag: u64;
+    parked: ParkedFrames;
+    store: FrameStore;
+}
+
+public machine empty_slot(
+) -> FrameSlot {
+    FrameSlot { caller: NO_SLOT, has_saved: false, saved_tag: 0u64 }
+}
+
+public machine get_frame_slot(
+    st: FrameStore,
+    home: u64
+) -> FrameSlot {
+    transition (home >= MAX_FRAMES) {
+        true -> empty_slot(),
+        false -> st.slots[home]
+    }
+}
+
+public machine new_frame_store(
+) -> FrameStore {
+    let e: FrameSlot = empty_slot();
+    FrameStore {
+        len: 0u64,
+        current: 0u64,
+        vacant: NO_SLOT,
+        slots: [e, e, e, e, e, e, e, e]
+    }
+}
+
+machine pick_slot(
+    cond: bool,
+    a: FrameSlot,
+    b: FrameSlot
+) -> FrameSlot {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_slot(
+    slots: [FrameSlot; 8],
+    idx: u64,
+    val: FrameSlot
+) -> [FrameSlot; 8]
+    requires idx < MAX_FRAMES
+{
+    [
+        pick_slot(idx == 0u64, val, slots[0u64]),
+        pick_slot(idx == 1u64, val, slots[1u64]),
+        pick_slot(idx == 2u64, val, slots[2u64]),
+        pick_slot(idx == 3u64, val, slots[3u64]),
+        pick_slot(idx == 4u64, val, slots[4u64]),
+        pick_slot(idx == 5u64, val, slots[5u64]),
+        pick_slot(idx == 6u64, val, slots[6u64]),
+        pick_slot(idx == 7u64, val, slots[7u64])
+    ]
+}
+
+machine nonzero_len(
+    cur_len: u64
+) -> u64 {
+    transition (cur_len == 0u64) {
+        true -> 1u64,
+        false -> cur_len
+    }
+}
+
+// Mirrors `Frames::push`: saves `caller_tag` into `current` and allocates the
+// next active frame from the intrusive `vacant` list or by extending `len`.
+public machine push_frame(
+    st: FrameStore,
+    caller_tag: u64
+) -> FrameStore {
+    let cur: u64 = st.current;
+    let cur_len: u64 = st.len;
+    transition (cur >= MAX_FRAMES || cur_len > MAX_FRAMES) {
+        true -> st,
+        false -> {
+            let init_len: u64 = nonzero_len(cur_len);
+            let saved_cur: FrameSlot = FrameSlot {
+                caller: st.slots[cur].caller,
+                has_saved: true,
+                saved_tag: caller_tag
+            };
+            let slots1: [FrameSlot; 8] = set_slot(st.slots, cur, saved_cur);
+            let next_slot: FrameSlot = FrameSlot { caller: cur, has_saved: false, saved_tag: 0u64 };
+            let vac: u64 = st.vacant;
+            transition (vac < MAX_FRAMES) {
+                true -> {
+                    let next_vac: u64 = slots1[vac].caller;
+                    let slots2: [FrameSlot; 8] = set_slot(slots1, vac, next_slot);
+                    FrameStore { len: init_len, current: vac, vacant: next_vac, slots: slots2 }
+                },
+                false -> {
+                    transition (init_len >= MAX_FRAMES) {
+                        true -> st,
+                        false -> {
+                            let slots2: [FrameSlot; 8] = set_slot(slots1, init_len, next_slot);
+                            FrameStore {
+                                len: init_len + 1u64,
+                                current: init_len,
+                                vacant: NO_SLOT,
+                                slots: slots2
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Frames::pop`: pushes finished slot onto `vacant` free-list and restores caller.
+public machine pop_frame(
+    st: FrameStore
+) -> PopResult {
+    let cur: u64 = st.current;
+    let len: u64 = st.len;
+    transition (cur >= len || len > MAX_FRAMES) {
+        true -> PopResult { ok: false, saved_tag: 0u64, store: st },
+        false -> {
+            let caller: u64 = st.slots[cur].caller;
+            transition (caller >= len) {
+                true -> PopResult { ok: false, saved_tag: 0u64, store: st },
+                false -> {
+                    let cslot: FrameSlot = st.slots[caller];
+                    transition (!cslot.has_saved) {
+                        true -> PopResult { ok: false, saved_tag: 0u64, store: st },
+                        false -> {
+                            let freed: FrameSlot = FrameSlot { caller: st.vacant, has_saved: false, saved_tag: 0u64 };
+                            let restored_caller: FrameSlot = FrameSlot { caller: cslot.caller, has_saved: false, saved_tag: 0u64 };
+                            let s1: [FrameSlot; 8] = set_slot(st.slots, cur, freed);
+                            let s2: [FrameSlot; 8] = set_slot(s1, caller, restored_caller);
+                            PopResult {
+                                ok: true,
+                                saved_tag: cslot.saved_tag,
+                                store: FrameStore { len: len, current: caller, vacant: cur, slots: s2 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine chain_contains_loop(
+    slots: [FrameSlot; 8],
+    len: u64,
+    cursor: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires len <= MAX_FRAMES
+    terminates?
+{
+    transition (fuel == 0u64 || cursor >= len) {
+        true -> false,
+        false -> {
+            transition (cursor == target) {
+                true -> true,
+                false -> chain_contains_loop(slots, len, slots[cursor].caller, target, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Frames::park`: detaches active chain `[root..=current]` without relocating slots.
+public machine park_frames(
+    st: FrameStore,
+    root: u64,
+    leaf_tag: u64
+) -> ParkResult
+    terminates?
+{
+    let len: u64 = st.len;
+    let cur: u64 = st.current;
+    transition (len > MAX_FRAMES || root >= len || cur >= len) {
+        true -> ParkResult {
+                ok: false,
+                outer_tag: 0u64,
+                parked: ParkedFrames { root: NO_SLOT, leaf: NO_SLOT },
+                store: st
+            },
+        false -> {
+            let caller: u64 = st.slots[root].caller;
+            transition (caller >= len || !chain_contains_loop(st.slots, len, cur, root, MAX_FRAMES)) {
+                true -> ParkResult {
+                        ok: false,
+                        outer_tag: 0u64,
+                        parked: ParkedFrames { root: NO_SLOT, leaf: NO_SLOT },
+                        store: st
+                    },
+                false -> {
+                    let outer_slot: FrameSlot = st.slots[caller];
+                    transition (!outer_slot.has_saved) {
+                        true -> ParkResult {
+                                ok: false,
+                                outer_tag: 0u64,
+                                parked: ParkedFrames { root: NO_SLOT, leaf: NO_SLOT },
+                                store: st
+                            },
+                        false -> {
+                            let s1: [FrameSlot; 8] = set_slot(st.slots, caller, FrameSlot { caller: outer_slot.caller, has_saved: false, saved_tag: 0u64 });
+                            let cur_after_s1: FrameSlot = s1[cur];
+                            let s2: [FrameSlot; 8] = set_slot(s1, cur, FrameSlot { caller: cur_after_s1.caller, has_saved: true, saved_tag: leaf_tag });
+                            let root_after_s2: FrameSlot = s2[root];
+                            let s3: [FrameSlot; 8] = set_slot(
+                                s2,
+                                root,
+                                FrameSlot {
+                                    caller: NO_SLOT,
+                                    has_saved: root_after_s2.has_saved,
+                                    saved_tag: root_after_s2.saved_tag
+                                }
+                            );
+                            ParkResult {
+                                ok: true,
+                                outer_tag: outer_slot.saved_tag,
+                                parked: ParkedFrames { root: root, leaf: cur },
+                                store: FrameStore { len: len, current: caller, vacant: st.vacant, slots: s3 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Frames::enter_parked`: re-attaches parked chain onto `current`.
+public machine enter_parked_frames(
+    st: FrameStore,
+    caller_tag: u64,
+    parked: ParkedFrames
+) -> PopResult {
+    let len: u64 = st.len;
+    let cur: u64 = st.current;
+    let root: u64 = parked.root;
+    let leaf: u64 = parked.leaf;
+    transition (len > MAX_FRAMES || cur >= len || root >= len || leaf >= len) {
+        true -> PopResult { ok: false, saved_tag: 0u64, store: st },
+        false -> {
+            let rslot: FrameSlot = st.slots[root];
+            let lslot: FrameSlot = st.slots[leaf];
+            transition (rslot.caller != NO_SLOT || !lslot.has_saved) {
+                true -> PopResult { ok: false, saved_tag: 0u64, store: st },
+                false -> {
+                    let worker_tag: u64 = lslot.saved_tag;
+                    let s1: [FrameSlot; 8] = set_slot(st.slots, leaf, FrameSlot { caller: lslot.caller, has_saved: false, saved_tag: 0u64 });
+                    let cur_s1: FrameSlot = s1[cur];
+                    let s2: [FrameSlot; 8] = set_slot(s1, cur, FrameSlot { caller: cur_s1.caller, has_saved: true, saved_tag: caller_tag });
+                    let root_s2: FrameSlot = s2[root];
+                    let s3: [FrameSlot; 8] = set_slot(s2, root, FrameSlot { caller: cur, has_saved: root_s2.has_saved, saved_tag: root_s2.saved_tag });
+                    PopResult {
+                        ok: true,
+                        saved_tag: worker_tag,
+                        store: FrameStore { len: len, current: leaf, vacant: st.vacant, slots: s3 }
+                    }
+                }
+            }
+        }
+    }
+}
