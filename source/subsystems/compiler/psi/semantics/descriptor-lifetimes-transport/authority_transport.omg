@@ -1,0 +1,305 @@
+// 1:1 port of transport_authority (may/must) and backward liveness reachability
+// from descriptors/descriptor_lifetimes/{transport,live_positions}.rs
+
+use loc_set_and_arrivals.omg as lsa;
+
+// Root-bit bloom filter (mirrors lifetimes::root_bit).
+public machine root_bit(
+    place_id: u64
+) -> u64 {
+    1u64 << (place_id & 63u64)
+}
+
+// Occurrence key/hash (mirrors live_positions::{occ_key, occ_hash}).
+public machine occ_key(
+    pos_idx: u64,
+    loc_idx: u64
+) -> u64
+    requires pos_idx < 4294967296u64
+    requires loc_idx < 4294967296u64
+{
+    (loc_idx << 32u64) | pos_idx
+}
+
+// Compact 2-level location identity: root place + optional single field segment (0 = whole).
+public data SimpleLoc [copy] {
+    root: u64;
+    field: u64;
+}
+
+public machine loc_eq(
+    a: SimpleLoc,
+    b: SimpleLoc
+) -> bool {
+    a.root == b.root && a.field == b.field
+}
+
+// `a` contains `b` iff same root and either `a` is whole (field == 0) or equal field.
+public machine loc_contains(
+    a: SimpleLoc,
+    b: SimpleLoc
+) -> bool {
+    a.root == b.root && (a.field == 0u64 || a.field == b.field)
+}
+
+public machine loc_conflicts_def(
+    location: SimpleLoc,
+    definition: SimpleLoc,
+    invalidate_containers: bool
+) -> bool {
+    loc_contains(definition, location) || (invalidate_containers && loc_contains(location, definition))
+}
+
+public data LocTable4 [copy] {
+    len: u64;
+    l0: SimpleLoc;
+    l1: SimpleLoc;
+    l2: SimpleLoc;
+    l3: SimpleLoc;
+}
+
+public data DerivEdge [copy] {
+    src_id: u64;
+    dst_id: u64;
+}
+
+public data DerivTable4 [copy] {
+    len: u64;
+    d0: DerivEdge;
+    d1: DerivEdge;
+    d2: DerivEdge;
+    d3: DerivEdge;
+}
+
+machine loc_at(
+    table: LocTable4,
+    idx: u64
+) -> SimpleLoc
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> table.l0,
+        1u64 -> table.l1,
+        2u64 -> table.l2,
+        _ -> table.l3
+    }
+}
+
+machine deriv_at(
+    derivs: DerivTable4,
+    idx: u64
+) -> DerivEdge
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> derivs.d0,
+        1u64 -> derivs.d1,
+        2u64 -> derivs.d2,
+        _ -> derivs.d3
+    }
+}
+
+machine filter_defs_loop(
+    locs: LocTable4,
+    before: |lsa|::LocSet128,
+    def_loc: SimpleLoc,
+    has_def: bool,
+    invalidate_containers: bool,
+    idx: u64,
+    acc: |lsa|::LocSet128
+) -> |lsa|::LocSet128
+    requires locs.len <= 4u64
+    requires idx <= locs.len
+    terminates by locs.len - idx
+{
+    transition (idx >= locs.len) {
+        true -> acc,
+        false -> {
+            transition (!|lsa|::loc_set_contains(before, idx)) {
+                true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, idx + 1u64, acc),
+                false -> {
+                    let loc: SimpleLoc = loc_at(locs, idx);
+                    let killed: bool = has_def && loc_conflicts_def(loc, def_loc, invalidate_containers);
+                    transition (killed) {
+                        true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, idx + 1u64, acc),
+                        false -> {
+                            let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(acc, idx);
+                            filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, idx + 1u64, next.set)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Existential (`may == true`) derivation pass: every derivation whose src is in `before`
+// immediately establishes `dst` without re-scanning derivations.
+machine apply_may_derivs_loop(
+    before: |lsa|::LocSet128,
+    derivs: DerivTable4,
+    idx: u64,
+    acc: |lsa|::LocSet128
+) -> |lsa|::LocSet128
+    requires derivs.len <= 4u64
+    requires idx <= derivs.len
+    terminates by derivs.len - idx
+{
+    transition (idx >= derivs.len) {
+        true -> acc,
+        false -> {
+            let edge: DerivEdge = deriv_at(derivs, idx);
+            transition (edge.src_id < 128u64 && edge.dst_id < 128u64 && |lsa|::loc_set_contains(before, edge.src_id)) {
+                true -> {
+                    let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(acc, edge.dst_id);
+                    apply_may_derivs_loop(before, derivs, idx + 1u64, next.set)
+                },
+                false -> apply_may_derivs_loop(before, derivs, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+// Universal (`may == false`) source verification for a single candidate `dst_id`
+// without allocating a sources list.
+machine all_sources_present_loop(
+    before: |lsa|::LocSet128,
+    derivs: DerivTable4,
+    dst_id: u64,
+    idx: u64,
+    any_source: bool
+) -> bool
+    requires derivs.len <= 4u64
+    requires idx <= derivs.len
+    terminates by derivs.len - idx
+{
+    transition (idx >= derivs.len) {
+        true -> any_source,
+        false -> {
+            let edge: DerivEdge = deriv_at(derivs, idx);
+            transition (edge.dst_id == dst_id) {
+                true -> {
+                    transition (edge.src_id < 128u64 && |lsa|::loc_set_contains(before, edge.src_id)) {
+                        true -> all_sources_present_loop(before, derivs, dst_id, idx + 1u64, true),
+                        false -> false
+                    }
+                },
+                false -> all_sources_present_loop(before, derivs, dst_id, idx + 1u64, any_source)
+            }
+        }
+    }
+}
+
+machine apply_must_derivs_loop(
+    before: |lsa|::LocSet128,
+    derivs: DerivTable4,
+    idx: u64,
+    acc: |lsa|::LocSet128
+) -> |lsa|::LocSet128
+    requires derivs.len <= 4u64
+    requires idx <= derivs.len
+    terminates by derivs.len - idx
+{
+    transition (idx >= derivs.len) {
+        true -> acc,
+        false -> {
+            let edge: DerivEdge = deriv_at(derivs, idx);
+            transition (edge.dst_id < 128u64 && all_sources_present_loop(before, derivs, edge.dst_id, 0u64, false)) {
+                true -> {
+                    let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(acc, edge.dst_id);
+                    apply_must_derivs_loop(before, derivs, idx + 1u64, next.set)
+                },
+                false -> apply_must_derivs_loop(before, derivs, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+public machine transport_authority_step(
+    locs: LocTable4,
+    before: |lsa|::LocSet128,
+    def_loc: SimpleLoc,
+    has_def: bool,
+    derivs: DerivTable4,
+    invalidate_containers: bool,
+    may: bool
+) -> |lsa|::LocSet128
+    requires locs.len <= 4u64
+    requires derivs.len <= 4u64
+{
+    let after_defs: |lsa|::LocSet128 = filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, 0u64, |lsa|::loc_set_empty());
+    transition (may) {
+        true -> apply_may_derivs_loop(before, derivs, 0u64, after_defs),
+        false -> apply_must_derivs_loop(before, derivs, 0u64, after_defs)
+    }
+}
+
+// Backward liveness propagation over a 4-node predecessor bitmask graph
+// (mirrors live_positions backward walk from observed occurrences).
+public data PredGraph4 [copy] {
+    p0_preds: u64;
+    p1_preds: u64;
+    p2_preds: u64;
+    p3_preds: u64;
+}
+
+machine preds_of(
+    g: PredGraph4,
+    node: u64
+) -> u64
+    requires node < 4u64
+{
+    transition (node) {
+        0u64 -> g.p0_preds,
+        1u64 -> g.p1_preds,
+        2u64 -> g.p2_preds,
+        _ -> g.p3_preds
+    }
+}
+
+machine expand_preds_once(
+    g: PredGraph4,
+    frontier: u64,
+    node: u64,
+    acc: u64
+) -> u64
+    requires node <= 4u64
+    terminates by 4u64 - node
+{
+    transition (node >= 4u64) {
+        true -> acc,
+        false -> {
+            let bit: u64 = 1u64 << node;
+            transition ((frontier & bit) != 0u64) {
+                true -> expand_preds_once(g, frontier, node + 1u64, acc | preds_of(g, node)),
+                false -> expand_preds_once(g, frontier, node + 1u64, acc)
+            }
+        }
+    }
+}
+
+machine backward_liveness_fixpoint(
+    g: PredGraph4,
+    live: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> live,
+        false -> {
+            let expanded: u64 = live | expand_preds_once(g, live, 0u64, 0u64);
+            transition (expanded == live) {
+                true -> live,
+                false -> backward_liveness_fixpoint(g, expanded, fuel - 1u64)
+            }
+        }
+    }
+}
+
+public machine backward_mark_live(
+    g: PredGraph4,
+    observed_mask: u64
+) -> u64 {
+    backward_liveness_fixpoint(g, observed_mask, 4u64)
+}

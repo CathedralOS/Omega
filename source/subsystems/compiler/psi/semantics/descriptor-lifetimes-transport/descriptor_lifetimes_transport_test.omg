@@ -1,0 +1,160 @@
+use loc_set_and_arrivals.omg as lsa;
+use authority_transport.omg as at;
+
+public trait DescriptorLifetimesTransportTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_loc_set_and_arrivals()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+    terminates?
+{
+    let e: |lsa|::LocSet128 = |lsa|::loc_set_empty();
+    let r1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 3u64);
+    let r2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(r1.set, 3u64);
+    let r3: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(r2.set, 70u64);
+    let b1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 70u64);
+    let b2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(b1.set, 99u64);
+
+    let un: |lsa|::LocSetInsertResult = |lsa|::loc_set_union(r3.set, b2.set);
+    let inter: |lsa|::LocSet128 = |lsa|::loc_set_intersect(r3.set, b2.set);
+
+    assert_true(|lsa|::loc_set_is_empty(e));
+    assert_true(r1.changed);
+    assert_true(!r2.changed);
+    assert_true(r3.changed);
+    assert_true(|lsa|::loc_set_contains(r3.set, 3u64));
+    assert_true(|lsa|::loc_set_contains(r3.set, 70u64));
+    assert_true(un.changed);
+    assert_true(|lsa|::loc_set_contains(un.set, 99u64));
+    assert_true(!|lsa|::loc_set_contains(inter, 3u64));
+    assert_true(|lsa|::loc_set_contains(inter, 70u64));
+    assert_true(!|lsa|::loc_set_contains(inter, 99u64));
+
+    // DescriptorContentsStep::may_match: Element matches FixedIndex, not Field
+    let elem_ty7: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 5u64, payload: 7u64 };
+    let fixed_2: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 2u64, payload: 2u64 };
+    let field_1: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 1u64, payload: 1u64 };
+    assert_true(|lsa|::contents_step_may_match(elem_ty7, fixed_2));
+    assert_true(|lsa|::contents_step_may_match(fixed_2, elem_ty7));
+    assert_true(!|lsa|::contents_step_may_match(elem_ty7, field_1));
+
+    // DescriptorFlowBinding::indexed_borrow_source
+    let borrow_elem: |lsa|::FlowBindingSpec = |lsa|::FlowBindingSpec {
+        source_kind: 1u64,
+        access: 1u64,
+        source_access: 1u64,
+        has_captured_storage: true,
+        captured_is_element: true,
+        captured_descriptor_id: 42u64,
+        parameter_id: 9u64
+    };
+    let owned_elem: |lsa|::FlowBindingSpec = |lsa|::FlowBindingSpec {
+        source_kind: 1u64,
+        access: 0u64,
+        source_access: 0u64,
+        has_captured_storage: true,
+        captured_is_element: true,
+        captured_descriptor_id: 42u64,
+        parameter_id: 9u64
+    };
+    assert_true(|lsa|::indexed_borrow_source(borrow_elem) == 42u64);
+    assert_true(|lsa|::indexed_borrow_source(owned_elem) == 0u64);
+
+    // DeadTailCutoff::stops_after
+    let no_stop: |lsa|::DeadTailStop = |lsa|::DeadTailStop { has_stop: false, block: 0u64, stop_ordinal: 0u64 };
+    let stop_b2_5: |lsa|::DeadTailStop = |lsa|::DeadTailStop { has_stop: true, block: 2u64, stop_ordinal: 5u64 };
+    let cutoff: |lsa|::DeadTailCutoffTable = |lsa|::DeadTailCutoffTable {
+        acyclic: true,
+        len: 2u64,
+        p0: no_stop,
+        p1: stop_b2_5,
+        p2: no_stop,
+        p3: no_stop
+    };
+    assert_true(!|lsa|::dead_tail_stops_after(cutoff, 2u64, 2u64, 4u64));
+    assert_true(|lsa|::dead_tail_stops_after(cutoff, 2u64, 2u64, 5u64));
+    assert_true(!|lsa|::dead_tail_stops_after(cutoff, 2u64, 3u64, 9u64));
+}
+
+public machine test_authority_transport_may_vs_must()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+    terminates?
+{
+    // Locations: 0 = (p1, whole), 1 = (p1, field 1), 2 = (p2, whole), 3 = (p3, whole)
+    let locs: |at|::LocTable4 = |at|::LocTable4 {
+        len: 4u64,
+        l0: |at|::SimpleLoc { root: 1u64, field: 0u64 },
+        l1: |at|::SimpleLoc { root: 1u64, field: 1u64 },
+        l2: |at|::SimpleLoc { root: 2u64, field: 0u64 },
+        l3: |at|::SimpleLoc { root: 3u64, field: 0u64 }
+    };
+    // Derivations: 0 -> 3 AND 2 -> 3 (two sources feeding dst 3)
+    let derivs: |at|::DerivTable4 = |at|::DerivTable4 {
+        len: 2u64,
+        d0: |at|::DerivEdge { src_id: 0u64, dst_id: 3u64 },
+        d1: |at|::DerivEdge { src_id: 2u64, dst_id: 3u64 },
+        d2: |at|::DerivEdge { src_id: 0u64, dst_id: 0u64 },
+        d3: |at|::DerivEdge { src_id: 0u64, dst_id: 0u64 }
+    };
+    let s0: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(|lsa|::loc_set_empty(), 0u64);
+    let before_only_0: |lsa|::LocSet128 = s0.set;
+    let s02: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(before_only_0, 2u64);
+    let before_0_and_2: |lsa|::LocSet128 = s02.set;
+    let def_field1: |at|::SimpleLoc = |at|::SimpleLoc { root: 1u64, field: 1u64 };
+
+    // With invalidate_containers = true, def of (p1, field 1) kills (p1, whole) (id 0)
+    // In may mode, dst 3 is still derived because src 0 was in `before`.
+    let may_res: |lsa|::LocSet128 = |at|::transport_authority_step(locs, before_only_0, def_field1, true, derivs, true, true);
+    // In must mode with only src 0 in `before`, dst 3 is NOT derived (src 2 missing).
+    let must_missing: |lsa|::LocSet128 = |at|::transport_authority_step(locs, before_only_0, def_field1, true, derivs, false, false);
+    // In must mode with BOTH src 0 and src 2 in `before`, dst 3 IS derived!
+    let must_both: |lsa|::LocSet128 = |at|::transport_authority_step(locs, before_0_and_2, def_field1, false, derivs, false, false);
+
+    assert_true(!|lsa|::loc_set_contains(may_res, 0u64));
+    assert_true(|lsa|::loc_set_contains(may_res, 3u64));
+    // With invalidate_containers = false, def of (p1, field 1) does NOT kill (p1, whole)
+    assert_true(|lsa|::loc_set_contains(must_missing, 0u64));
+    assert_true(!|lsa|::loc_set_contains(must_missing, 3u64));
+    assert_true(|lsa|::loc_set_contains(must_both, 3u64));
+}
+
+public machine test_occurrence_key_and_backward_liveness()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+    terminates?
+{
+    let k: u64 = |at|::occ_key(12u64, 5u64);
+    assert_true((k & 4294967295u64) == 12u64);
+    assert_true((k >> 32u64) == 5u64);
+    assert_true(|at|::root_bit(65u64) == 2u64);
+
+    // Chain: 0 -> 1 -> 2, and isolated node 3.
+    // Observing node 2 marks {0, 1, 2} = 0b0111 = 7 live, leaving node 3 dead.
+    let g: |at|::PredGraph4 = |at|::PredGraph4 {
+        p0_preds: 0u64,
+        p1_preds: 1u64,
+        p2_preds: 2u64,
+        p3_preds: 0u64
+    };
+    let live: u64 = |at|::backward_mark_live(g, 4u64);
+    assert_true(live == 7u64);
+}

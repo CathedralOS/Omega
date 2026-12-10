@@ -328,7 +328,7 @@ fn intern_transport_loc(
         }
         let id = locs.len() as u32;
         loc_root_bits.push(root_bit(loc.root));
-        locs.push(loc.clone());
+        locs.push(loc);
         if locs.len() > 8 {
             for (i, existing) in locs.iter().enumerate() {
                 loc_ids.insert(existing.clone(), i as u32);
@@ -578,7 +578,9 @@ fn snapshot_compact_loc_sets(
             by_pos.push((pos_idx, set.clone()));
         }
     }
-    by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    if by_pos.len() > 1 {
+        by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    }
     let mut ov = Vec::with_capacity(overflow.len());
     for (&pos, set) in overflow {
         if !set.is_empty() {
@@ -603,7 +605,9 @@ fn take_compact_loc_sets(
             by_pos.push((pos_idx, set));
         }
     }
-    by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    if by_pos.len() > 1 {
+        by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
+    }
     let mut ov = Vec::with_capacity(overflow.len());
     for (pos, set) in overflow {
         if !set.is_empty() {
@@ -1201,6 +1205,18 @@ pub(super) fn transport_authority<'locations>(
         })
         .cloned()
         .collect::<BTreeSet<_>>();
+    if may {
+        // Every candidate derived from `before` already has at least one source
+        // in `before`, so insert directly without re-scanning `derivations`.
+        for location in before {
+            for (source, destination) in derivations.clone() {
+                if let Some(candidate) = location.transported(source, destination) {
+                    after.insert(candidate);
+                }
+            }
+        }
+        return after;
+    }
     let candidates = before
         .iter()
         .flat_map(|location| {
@@ -1210,17 +1226,18 @@ pub(super) fn transport_authority<'locations>(
         })
         .collect::<BTreeSet<_>>();
     for candidate in candidates {
-        let sources = derivations
-            .clone()
-            .filter_map(|(source, destination)| candidate.transported(destination, source))
-            .collect::<Vec<_>>();
-        if !sources.is_empty()
-            && if may {
-                sources.iter().any(|source| before.contains(source))
-            } else {
-                sources.iter().all(|source| before.contains(source))
+        let mut any_source = false;
+        let mut all_present = true;
+        for (source, destination) in derivations.clone() {
+            if let Some(src) = candidate.transported(destination, source) {
+                any_source = true;
+                if !before.contains(&src) {
+                    all_present = false;
+                    break;
+                }
             }
-        {
+        }
+        if any_source && all_present {
             after.insert(candidate);
         }
     }
