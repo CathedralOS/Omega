@@ -438,33 +438,36 @@ impl<'a> Printer<'a> {
         }
 
         // Find parameter list `(` or header end (`{` / `;`).
-        let mut header_cursor = machine_keyword_index + 1;
+        let mut header_token_index = machine_keyword_index + 1;
         // Scan name, optional operator, path, and optional `<generics>` until `(` or clause or `{`/`;`.
-        let name_end_index = self.scan_machine_name_and_generics(header_cursor, end_token_index);
-        for token_index in header_cursor..name_end_index {
+        let first_token_after_name =
+            self.scan_machine_name_and_generics(header_token_index, end_token_index);
+        for token_index in header_token_index..first_token_after_name {
             self.emit_token_in_expression(token_index, previous_token_index, indent, false);
             previous_token_index = Some(token_index);
         }
-        header_cursor = name_end_index;
+        header_token_index = first_token_after_name;
 
         // Locate matching `(` ... `)` for parameters if present.
-        let parameter_range = if header_cursor < end_token_index
-            && self.tokens[header_cursor].kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
+        let parameter_delimiter_indices = if header_token_index < end_token_index
+            && self.tokens[header_token_index].kind
+                == TokenKind::Punctuation(PunctuationKind::LeftParen)
         {
-            self.find_matching_closing_delimiter(header_cursor, end_token_index)
-                .map(|close| (header_cursor, close))
+            self.find_matching_closing_delimiter(header_token_index, end_token_index)
+                .map(|close| (header_token_index, close))
         } else {
             None
         };
 
         // Peek past params to check if a `-> ReturnType` immediately follows `)`.
-        let after_parameters_index = parameter_range.map_or(header_cursor, |(_, close)| close + 1);
-        let has_immediate_return = after_parameters_index < end_token_index
+        let after_parameters_index =
+            parameter_delimiter_indices.map_or(header_token_index, |(_, close)| close + 1);
+        let has_immediate_return_type = after_parameters_index < end_token_index
             && self.tokens[after_parameters_index].kind
                 == TokenKind::Punctuation(PunctuationKind::Arrow);
 
         let mut last_header_token_index = previous_token_index;
-        if let Some((open_paren_index, close_paren_index)) = parameter_range {
+        if let Some((open_paren_index, close_paren_index)) = parameter_delimiter_indices {
             if let Some(previous_index) = previous_token_index
                 && (self.tokens[previous_index].has_trailing_comment()
                     || self.tokens[open_paren_index].has_leading_comments())
@@ -475,41 +478,42 @@ impl<'a> Printer<'a> {
                 open_paren_index,
                 close_paren_index,
                 indent,
-                has_immediate_return,
+                has_immediate_return_type,
             );
             last_header_token_index = Some(close_paren_index);
-            header_cursor = close_paren_index + 1;
+            header_token_index = close_paren_index + 1;
         }
 
         // Locate the body `{` or terminating `;`.
         let body_or_semicolon_index =
-            self.find_declaration_body_or_semicolon(header_cursor, end_token_index);
+            self.find_declaration_body_or_semicolon(header_token_index, end_token_index);
         let header_end_index = body_or_semicolon_index.unwrap_or(end_token_index);
 
-        // Split `header_cursor..header_end_index` into optional immediate `-> RetType` + clauses.
-        let mut clauses_start = header_cursor;
-        if header_cursor < header_end_index
-            && self.tokens[header_cursor].kind == TokenKind::Punctuation(PunctuationKind::Arrow)
+        // Split `header_token_index..header_end_index` into optional immediate `-> RetType` + clauses.
+        let mut clauses_start = header_token_index;
+        if header_token_index < header_end_index
+            && self.tokens[header_token_index].kind
+                == TokenKind::Punctuation(PunctuationKind::Arrow)
         {
             let return_type_end_index =
-                self.scan_to_machine_clause_or_header_end(header_cursor + 1, header_end_index);
-            self.emit_token_gap(last_header_token_index, header_cursor, indent, false);
-            self.emit_token_text(header_cursor);
-            if header_cursor + 1 < return_type_end_index {
+                self.scan_to_machine_clause_or_header_end(header_token_index + 1, header_end_index);
+            self.emit_token_gap(last_header_token_index, header_token_index, indent, false);
+            self.emit_token_text(header_token_index);
+            if header_token_index + 1 < return_type_end_index {
                 self.emit_token_gap(
-                    Some(header_cursor),
-                    header_cursor + 1,
+                    Some(header_token_index),
+                    header_token_index + 1,
                     indent + self.rules.indent_width,
                     false,
                 );
                 self.format_inline_tokens(
-                    header_cursor + 1,
+                    header_token_index + 1,
                     return_type_end_index,
                     indent + self.rules.indent_width,
                 );
                 last_header_token_index = Some(return_type_end_index - 1);
             } else {
-                last_header_token_index = Some(header_cursor);
+                last_header_token_index = Some(header_token_index);
             }
             clauses_start = return_type_end_index;
         }
@@ -2360,11 +2364,11 @@ impl<'a> Printer<'a> {
 
     fn scan_machine_name_and_generics(
         &self,
-        name_start_index: usize,
-        end_token_index: usize,
+        name_start_token_index: usize,
+        declaration_limit_token_index: usize,
     ) -> usize {
-        let mut token_index = name_start_index;
-        while token_index < end_token_index {
+        let mut token_index = name_start_token_index;
+        while token_index < declaration_limit_token_index {
             match self.tokens[token_index].kind {
                 TokenKind::Punctuation(
                     PunctuationKind::LeftParen
@@ -2373,9 +2377,10 @@ impl<'a> Printer<'a> {
                     | PunctuationKind::Arrow,
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
-                    let after_generics_index = self.matching_generic_bracket_indexes[token_index];
-                    if after_generics_index != 0 {
-                        token_index = after_generics_index as usize;
+                    let one_based_generic_close_index =
+                        self.matching_generic_bracket_indexes[token_index];
+                    if one_based_generic_close_index != 0 {
+                        token_index = one_based_generic_close_index as usize;
                         continue;
                     }
                     token_index += 1;
