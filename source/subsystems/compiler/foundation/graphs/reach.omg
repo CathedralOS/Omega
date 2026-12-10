@@ -1,0 +1,922 @@
+// Finite set-union reach resolution over explicit dependency rows using flat
+// Compressed Sparse Row (CSR) parent adjacency and a flat topological worklist.
+// Mirrors `source-rust/subsystems/compiler/foundation/graphs/src/reach.rs` 1:1
+// in the self-host Omega subset with zero heap allocations.
+
+public const REACH_MAX_ROWS: u64 = 64u64;
+public const REACH_MAX_EDGES: u64 = 256u64;
+public const REACH_MAX_ITEMS: u64 = 512u64;
+
+public const REACH_DEP_NONE: u32 = 4294967295u32; // Sentinel representing `None` dependency.
+
+public const REACH_OK: u8 = 0u8;
+public const REACH_ERR_INVALID_DEP: u8 = 1u8;
+public const REACH_ERR_UNRESOLVED: u8 = 2u8;
+public const REACH_ERR_CAPACITY: u8 = 3u8;
+
+public data ReachResult [copy] {
+    status: u8;
+    err_row: u64;
+    err_dep: u64;
+    unresolved_count: u64;
+}
+
+public data ReachWorkspace {
+    row_count: u64;
+
+    // Input fixed items per row stored in a flat pool (`row_fixed_start..row_fixed_end`).
+    in_fixed: [u32; 512];
+    in_fixed_len: u64;
+    row_fixed_start: [u32; 64];
+    row_fixed_end: [u32; 64];
+
+    // Input dependencies per row (`REACH_DEP_NONE` = unresolved `None` slot).
+    in_deps: [u32; 256];
+    in_deps_len: u64;
+    row_dep_start: [u32; 64];
+    row_dep_end: [u32; 64];
+
+    // Flat CSR parent adjacency (`parent_offsets[r]..parent_offsets[r+1]` in `parent_edges`).
+    parent_offsets: [u32; 65];
+    parent_cursor: [u32; 64];
+    parent_edges: [u32; 256];
+
+    // Topological worklist & unresolved counters.
+    remaining: [u32; 64];
+    ready: [u32; 64];
+    ready_len: u64;
+
+    // Resolved per-row sorted & deduplicated sets in a flat output pool + scratch accumulator.
+    row_acc: [u32; 512];
+    row_acc_len: [u32; 64];
+    out_items: [u32; 512];
+    out_items_len: u64;
+    out_start: [u32; 64];
+    out_end: [u32; 64];
+
+    // Unresolved rows reported on `REACH_ERR_UNRESOLVED`.
+    unresolved_rows: [u32; 64];
+    unresolved_rem: [u32; 64];
+}
+
+public machine reach_init(
+    ws: @mutable ReachWorkspace
+) {
+    ws.row_count = 0;
+    ws.in_fixed_len = 0;
+    ws.in_deps_len = 0;
+    ws.ready_len = 0;
+    ws.out_items_len = 0;
+}
+
+// Add one row with `fixed` items and `deps` (`REACH_DEP_NONE` for `None`).
+public machine reach_add_row(
+    ws: @mutable ReachWorkspace,
+    fixed: @[u32],
+    deps: @[u32]
+) -> bool
+    terminates?
+{
+    match ws.row_count < REACH_MAX_ROWS && ws.in_fixed_len <= REACH_MAX_ITEMS && fixed.length <= REACH_MAX_ITEMS - ws.in_fixed_len && ws.in_deps_len <= REACH_MAX_EDGES
+            && deps.length <= REACH_MAX_EDGES - ws.in_deps_len {
+        true -> append_row(ws, fixed, deps),
+        _ -> false
+    }
+
+    machine append_row(
+        ws: @mutable ReachWorkspace,
+        fixed: @[u32],
+        deps: @[u32]
+    ) -> bool
+        requires ws.row_count < 64
+        requires ws.in_fixed_len <= 512 && fixed.length <= 512 - ws.in_fixed_len
+        requires ws.in_deps_len <= 256 && deps.length <= 256 - ws.in_deps_len
+        terminates?
+    {
+        let r: u64 = ws.row_count;
+        let f_start: u64 = ws.in_fixed_len;
+        copy_fixed(ws, fixed, f_start, 0);
+        let f_end: u64 = f_start + fixed.length;
+        ws.in_fixed_len = f_end;
+        ws.row_fixed_start[r] = f_start as u32;
+        ws.row_fixed_end[r] = f_end as u32;
+
+        let d_start: u64 = ws.in_deps_len;
+        copy_deps(ws, deps, d_start, 0);
+        let d_end: u64 = d_start + deps.length;
+        ws.in_deps_len = d_end;
+        ws.row_dep_start[r] = d_start as u32;
+        ws.row_dep_end[r] = d_end as u32;
+
+        ws.row_count = r + 1;
+        true
+    }
+
+    machine copy_fixed(
+        ws: @mutable ReachWorkspace,
+        src: @[u32],
+        base: u64,
+        i: u64
+    )
+        requires base <= 512 && src.length <= 512 - base && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                ws.in_fixed[base + i] = src[i];
+                copy_fixed(ws, src, base, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_deps(
+        ws: @mutable ReachWorkspace,
+        src: @[u32],
+        base: u64,
+        i: u64
+    )
+        requires base <= 256 && src.length <= 256 - base && i <= src.length
+        terminates?
+    {
+        transition i < src.length {
+            true -> {
+                ws.in_deps[base + i] = src[i];
+                copy_deps(ws, src, base, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Insertion sort a slice `arr[start..end]` ascending (small per-row slices).
+machine sort_u32_range(
+    arr: @mutable [u32; 256],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= 256
+    terminates?
+{
+    outer(arr, start, end, start)
+
+    machine outer(
+        arr: @mutable [u32; 256],
+        start: u64,
+        end: u64,
+        i: u64
+    )
+        requires start <= i && i <= end && end <= 256
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let key: u32 = arr[i];
+                shift(arr, start, i, key);
+                outer(arr, start, end, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        arr: @mutable [u32; 256],
+        start: u64,
+        j: u64,
+        key: u32
+    )
+        requires start <= j && j < 256
+        terminates?
+    {
+        transition j > start {
+            true -> {
+                let prev: u32 = arr[j - 1];
+                match prev > key {
+                    true -> {
+                        arr[j] = prev;
+                        shift(arr, start, j - 1, key)
+                    },
+                    _ -> {
+                        arr[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                arr[j] = key;
+            }
+        }
+    }
+}
+
+machine sort_u32_512(
+    arr: @mutable [u32; 512],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= 512
+    terminates?
+{
+    outer(arr, start, end, start)
+
+    machine outer(
+        arr: @mutable [u32; 512],
+        start: u64,
+        end: u64,
+        i: u64
+    )
+        requires start <= i && i <= end && end <= 512
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let key: u32 = arr[i];
+                shift(arr, start, i, key);
+                outer(arr, start, end, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        arr: @mutable [u32; 512],
+        start: u64,
+        j: u64,
+        key: u32
+    )
+        requires start <= j && j < 512
+        terminates?
+    {
+        transition j > start {
+            true -> {
+                let prev: u32 = arr[j - 1];
+                match prev > key {
+                    true -> {
+                        arr[j] = prev;
+                        shift(arr, start, j - 1, key)
+                    },
+                    _ -> {
+                        arr[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                arr[j] = key;
+            }
+        }
+    }
+}
+
+// Sort and deduplicate `Some(dep)` entries in `in_deps[start..end]`, keeping all
+// `REACH_DEP_NONE` entries intact (matching Rust `dedup_by(left.is_some() && left == right)`).
+machine dedup_row_deps(
+    arr: @mutable [u32; 256],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= 256
+    terminates?
+{
+    sort_u32_range(arr, start, end);
+    match start == end {
+        true -> end,
+        _ -> scan(arr, start, end, start + 1, start + 1)
+    }
+
+    machine scan(
+        arr: @mutable [u32; 256],
+        start: u64,
+        end: u64,
+        read_i: u64,
+        write_i: u64
+    ) -> u64
+        requires start < write_i && write_i <= read_i && read_i <= end && end <= 256
+        terminates?
+    {
+        transition read_i < end {
+            true -> {
+                let cur: u32 = arr[read_i];
+                let prev: u32 = arr[write_i - 1];
+                let is_dup: bool = cur != REACH_DEP_NONE && cur == prev;
+                match is_dup {
+                    true -> scan(arr, start, end, read_i + 1, write_i),
+                    _ -> {
+                        arr[write_i] = cur;
+                        scan(arr, start, end, read_i + 1, write_i + 1)
+                    }
+                }
+            },
+            _ -> write_i
+        }
+    }
+}
+
+// Resolve all rows in topological order, writing canonical sorted/deduped results
+// to `ws.out_items[ws.out_start[r]..ws.out_end[r]]`.
+public machine reach_resolve(
+    ws: @mutable ReachWorkspace
+) -> ReachResult
+    terminates?
+{
+    let count: u64 = match ws.row_count <= REACH_MAX_ROWS {
+        true -> ws.row_count,
+        _ -> REACH_MAX_ROWS
+    };
+    zero_counts(ws, count, 0);
+    ws.ready_len = 0;
+    ws.out_items_len = 0;
+
+    let pass1: ReachResult = prepare_rows(ws, count, 0);
+    match pass1.status != REACH_OK {
+        true -> pass1,
+        _ -> build_csr_and_run(ws, count)
+    }
+
+    machine zero_counts(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        i: u64
+    )
+        requires count <= 64 && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                ws.parent_offsets[i] = 0u32;
+                ws.parent_cursor[i] = 0u32;
+                ws.remaining[i] = 0u32;
+                ws.out_start[i] = 0u32;
+                ws.out_end[i] = 0u32;
+                ws.row_acc_len[i] = 0u32;
+                zero_counts(ws, count, i + 1)
+            },
+            _ -> {
+                ws.parent_offsets[count] = 0u32;
+            }
+        }
+    }
+
+    machine prepare_rows(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        r: u64
+    ) -> ReachResult
+        requires count <= 64 && r <= count
+        terminates?
+    {
+        transition r < count {
+            true -> prep_one(ws, count, r),
+            _ -> ReachResult {
+                    status: REACH_OK,
+                    err_row: 0,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine prep_one(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        r: u64
+    ) -> ReachResult
+        requires count <= 64 && r < count
+        terminates?
+    {
+        let ds: u64 = ws.row_dep_start[r] as u64;
+        let de: u64 = ws.row_dep_end[r] as u64;
+        match ds <= de && de <= 256 {
+            true -> {
+                let new_end: u64 = dedup_row_deps(@mutable ws.in_deps, ds, de);
+                let safe_end: u64 = match new_end >= ds && new_end <= de {
+                    true -> new_end,
+                    _ -> ds
+                };
+                ws.row_dep_end[r] = safe_end as u32;
+                let deg_res: ReachResult = count_deps(ws, count, r, ds, safe_end);
+                match deg_res.status != REACH_OK {
+                    true -> deg_res,
+                    _ -> {
+                        let rem: u64 = safe_end - ds;
+                        ws.remaining[r] = rem as u32;
+                        match rem == 0 && ws.ready_len < 64 {
+                            true -> {
+                                let q: u64 = ws.ready_len;
+                                ws.ready[q] = r as u32;
+                                ws.ready_len = q + 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                        prepare_rows(ws, count, r + 1)
+                    }
+                }
+            },
+            _ -> ReachResult {
+                    status: REACH_ERR_CAPACITY,
+                    err_row: r,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine count_deps(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        r: u64,
+        i: u64,
+        end: u64
+    ) -> ReachResult
+        requires count <= 64 && i <= end && end <= 256
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let dep: u32 = ws.in_deps[i];
+                match dep == REACH_DEP_NONE {
+                    true -> count_deps(ws, count, r, i + 1, end),
+                    _ ->
+                        match (dep as u64) < count {
+                            true -> {
+                                let d: u64 = dep as u64;
+                                match ws.parent_cursor[d] < 256u32 {
+                                    true -> {
+                                        ws.parent_cursor[d] = ws.parent_cursor[d] + 1u32;
+                                        count_deps(ws, count, r, i + 1, end)
+                                    },
+                                    _ -> ReachResult {
+                                            status: REACH_ERR_CAPACITY,
+                                            err_row: r,
+                                            err_dep: d,
+                                            unresolved_count: 0
+                                        }
+                                }
+                            },
+                            _ -> ReachResult {
+                                    status: REACH_ERR_INVALID_DEP,
+                                    err_row: r,
+                                    err_dep: dep as u64,
+                                    unresolved_count: 0
+                                }
+                        }
+                }
+            },
+            _ -> ReachResult {
+                    status: REACH_OK,
+                    err_row: 0,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine build_csr_and_run(
+        ws: @mutable ReachWorkspace,
+        count: u64
+    ) -> ReachResult
+        requires count <= 64
+        terminates?
+    {
+        // Prefix-sum degrees into `parent_offsets[0..=count]` and copy starts into `parent_cursor`.
+        let total_ok: bool = prefix_sum(ws, count, 0, 0);
+        match total_ok {
+            true -> {
+                let fill_ok: bool = fill_csr_rows(ws, count, 0);
+                match fill_ok {
+                    true -> run_worklist(ws, count, 0),
+                    _ -> ReachResult {
+                            status: REACH_ERR_CAPACITY,
+                            err_row: 0,
+                            err_dep: 0,
+                            unresolved_count: 0
+                        }
+                }
+            },
+            _ -> ReachResult {
+                    status: REACH_ERR_CAPACITY,
+                    err_row: 0,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine prefix_sum(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        i: u64,
+        acc: u64
+    ) -> bool
+        requires count <= 64 && i <= count && acc <= 256
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let deg: u64 = ws.parent_cursor[i] as u64;
+                ws.parent_offsets[i] = acc as u32;
+                ws.parent_cursor[i] = acc as u32;
+                match deg <= 256 - acc {
+                    true -> prefix_sum(ws, count, i + 1, acc + deg),
+                    _ -> false
+                }
+            },
+            _ -> {
+                ws.parent_offsets[count] = acc as u32;
+                true
+            }
+        }
+    }
+
+    machine fill_csr_rows(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        r: u64
+    ) -> bool
+        requires count <= 64 && r <= count
+        terminates?
+    {
+        transition r < count {
+            true -> {
+                let ds: u64 = ws.row_dep_start[r] as u64;
+                let de: u64 = ws.row_dep_end[r] as u64;
+                match ds <= de && de <= 256 {
+                    true ->
+                        match fill_csr_deps(ws, count, r, ds, de) {
+                            true -> fill_csr_rows(ws, count, r + 1),
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine fill_csr_deps(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        r: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        requires count <= 64 && r < count && i <= end && end <= 256
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let dep: u32 = ws.in_deps[i];
+                match dep == REACH_DEP_NONE {
+                    true -> fill_csr_deps(ws, count, r, i + 1, end),
+                    _ ->
+                        match (dep as u64) < count {
+                            true -> {
+                                let d: u64 = dep as u64;
+                                let slot: u64 = ws.parent_cursor[d] as u64;
+                                match slot < 256 {
+                                    true -> {
+                                        ws.parent_edges[slot] = r as u32;
+                                        ws.parent_cursor[d] = (slot + 1) as u32;
+                                        fill_csr_deps(ws, count, r, i + 1, end)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    // Because `row_acc` holds unsorted items temporarily for the active row being
+    // canonicalized, each row's resolved items are gathered directly from its
+    // own `in_fixed` plus all already-completed `in_deps` (which are guaranteed
+    // resolved by the time `remaining[r] == 0`!).
+    // This eliminates per-parent intermediate buffer duplication completely!
+    machine run_worklist(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        head: u64
+    ) -> ReachResult
+        requires count <= 64 && head <= 64
+        terminates?
+    {
+        transition head < ws.ready_len && head < 64 {
+            true -> {
+                let pos: u64 = ws.ready[head] as u64;
+                match pos < count {
+                    true -> process_ready(ws, count, head, pos),
+                    _ -> ReachResult {
+                            status: REACH_ERR_CAPACITY,
+                            err_row: pos,
+                            err_dep: 0,
+                            unresolved_count: 0
+                        }
+                }
+            },
+            _ -> finish_check(ws, count, head)
+        }
+    }
+
+    machine process_ready(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        head: u64,
+        pos: u64
+    ) -> ReachResult
+        requires count <= 64 && head < 64 && pos < count
+        terminates?
+    {
+        // Gather `pos`'s own fixed items + its completed children's resolved sets into `ws.row_acc`.
+        let fs: u64 = ws.row_fixed_start[pos] as u64;
+        let fe: u64 = ws.row_fixed_end[pos] as u64;
+        match fs <= fe && fe <= 512 {
+            true -> {
+                let n1: u64 = append_fixed_to_acc(ws, fs, fe, 0);
+                let ds: u64 = ws.row_dep_start[pos] as u64;
+                let de: u64 = ws.row_dep_end[pos] as u64;
+                match ds <= de && de <= 256 && n1 <= 512 {
+                    true -> {
+                        let n2: u64 = append_children_to_acc(ws, count, ds, de, n1);
+                        match n2 <= 512 {
+                            true -> publish_and_notify(ws, count, head, pos, n2),
+                            _ -> ReachResult {
+                                    status: REACH_ERR_CAPACITY,
+                                    err_row: pos,
+                                    err_dep: 0,
+                                    unresolved_count: 0
+                                }
+                        }
+                    },
+                    _ -> ReachResult {
+                            status: REACH_ERR_CAPACITY,
+                            err_row: pos,
+                            err_dep: 0,
+                            unresolved_count: 0
+                        }
+                }
+            },
+            _ -> ReachResult {
+                    status: REACH_ERR_CAPACITY,
+                    err_row: pos,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine append_fixed_to_acc(
+        ws: @mutable ReachWorkspace,
+        i: u64,
+        end: u64,
+        acc_len: u64
+    ) -> u64
+        requires i <= end && end <= 512 && acc_len <= 512
+        terminates?
+    {
+        transition i < end {
+            true ->
+                match acc_len < 512 {
+                    true -> {
+                        ws.row_acc[acc_len] = ws.in_fixed[i];
+                        append_fixed_to_acc(ws, i + 1, end, acc_len + 1)
+                    },
+                    _ -> 513
+                },
+            _ -> acc_len
+        }
+    }
+
+    machine append_children_to_acc(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        di: u64,
+        dend: u64,
+        acc_len: u64
+    ) -> u64
+        requires count <= 64 && di <= dend && dend <= 256 && acc_len <= 512
+        terminates?
+    {
+        transition di < dend {
+            true -> {
+                let dep: u32 = ws.in_deps[di];
+                match dep != REACH_DEP_NONE && (dep as u64) < count {
+                    true -> {
+                        let d: u64 = dep as u64;
+                        let cs: u64 = ws.out_start[d] as u64;
+                        let ce: u64 = ws.out_end[d] as u64;
+                        match cs <= ce && ce <= 512 {
+                            true -> {
+                                let next_len: u64 = copy_out_to_acc(ws, cs, ce, acc_len);
+                                match next_len <= 512 {
+                                    true -> append_children_to_acc(ws, count, di + 1, dend, next_len),
+                                    _ -> 513
+                                }
+                            },
+                            _ -> 513
+                        }
+                    },
+                    _ -> append_children_to_acc(ws, count, di + 1, dend, acc_len)
+                }
+            },
+            _ -> acc_len
+        }
+    }
+
+    machine copy_out_to_acc(
+        ws: @mutable ReachWorkspace,
+        i: u64,
+        end: u64,
+        acc_len: u64
+    ) -> u64
+        requires i <= end && end <= 512 && acc_len <= 512
+        terminates?
+    {
+        transition i < end {
+            true ->
+                match acc_len < 512 {
+                    true -> {
+                        ws.row_acc[acc_len] = ws.out_items[i];
+                        copy_out_to_acc(ws, i + 1, end, acc_len + 1)
+                    },
+                    _ -> 513
+                },
+            _ -> acc_len
+        }
+    }
+
+    machine publish_and_notify(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        head: u64,
+        pos: u64,
+        raw_len: u64
+    ) -> ReachResult
+        requires count <= 64 && head < 64 && pos < count && raw_len <= 512
+        terminates?
+    {
+        sort_u32_512(@mutable ws.row_acc, 0, raw_len);
+        let out_base: u64 = ws.out_items_len;
+        match out_base <= 512 {
+            true -> {
+                let end_pos: u64 = emit_dedup(ws, raw_len, 0, out_base, false, 0u32);
+                match end_pos <= 512 {
+                    true -> {
+                        ws.out_start[pos] = out_base as u32;
+                        ws.out_end[pos] = end_pos as u32;
+                        ws.out_items_len = end_pos;
+                        let ps: u64 = ws.parent_offsets[pos] as u64;
+                        let pe: u64 = ws.parent_offsets[pos + 1] as u64;
+                        match ps <= pe && pe <= 256 {
+                            true -> {
+                                notify_parents(ws, count, ps, pe);
+                                run_worklist(ws, count, head + 1)
+                            },
+                            _ -> ReachResult {
+                                    status: REACH_ERR_CAPACITY,
+                                    err_row: pos,
+                                    err_dep: 0,
+                                    unresolved_count: 0
+                                }
+                        }
+                    },
+                    _ -> ReachResult {
+                            status: REACH_ERR_CAPACITY,
+                            err_row: pos,
+                            err_dep: 0,
+                            unresolved_count: 0
+                        }
+                }
+            },
+            _ -> ReachResult {
+                    status: REACH_ERR_CAPACITY,
+                    err_row: pos,
+                    err_dep: 0,
+                    unresolved_count: 0
+                }
+        }
+    }
+
+    machine emit_dedup(
+        ws: @mutable ReachWorkspace,
+        raw_len: u64,
+        i: u64,
+        out_pos: u64,
+        has_prev: bool,
+        prev: u32
+    ) -> u64
+        requires raw_len <= 512 && i <= raw_len && out_pos <= 512
+        terminates?
+    {
+        transition i < raw_len {
+            true -> {
+                let cur: u32 = ws.row_acc[i];
+                match has_prev && cur == prev {
+                    true -> emit_dedup(ws, raw_len, i + 1, out_pos, true, prev),
+                    _ ->
+                        match out_pos < 512 {
+                            true -> {
+                                ws.out_items[out_pos] = cur;
+                                emit_dedup(ws, raw_len, i + 1, out_pos + 1, true, cur)
+                            },
+                            _ -> 513
+                        }
+                }
+            },
+            _ -> out_pos
+        }
+    }
+
+    machine notify_parents(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        i: u64,
+        end: u64
+    )
+        requires count <= 64 && i <= end && end <= 256
+        terminates?
+    {
+        transition i < end {
+            true -> {
+                let p: u64 = ws.parent_edges[i] as u64;
+                match p < count && ws.remaining[p] > 0u32 {
+                    true -> {
+                        let next_rem: u32 = ws.remaining[p] - 1u32;
+                        ws.remaining[p] = next_rem;
+                        match next_rem == 0u32 && ws.ready_len < 64 {
+                            true -> {
+                                let q: u64 = ws.ready_len;
+                                ws.ready[q] = p as u32;
+                                ws.ready_len = q + 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                notify_parents(ws, count, i + 1, end)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine finish_check(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        completed: u64
+    ) -> ReachResult
+        requires count <= 64
+        terminates?
+    {
+        match completed == count {
+            true -> ReachResult {
+                    status: REACH_OK,
+                    err_row: 0,
+                    err_dep: 0,
+                    unresolved_count: 0
+                },
+            _ -> {
+                let ucnt: u64 = collect_unresolved(ws, count, 0, 0);
+                ReachResult {
+                    status: REACH_ERR_UNRESOLVED,
+                    err_row: 0,
+                    err_dep: 0,
+                    unresolved_count: ucnt
+                }
+            }
+        }
+    }
+
+    machine collect_unresolved(
+        ws: @mutable ReachWorkspace,
+        count: u64,
+        i: u64,
+        out_i: u64
+    ) -> u64
+        requires count <= 64 && i <= count && out_i <= i
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let rem: u32 = ws.remaining[i];
+                match rem != 0u32 {
+                    true -> {
+                        ws.unresolved_rows[out_i] = i as u32;
+                        ws.unresolved_rem[out_i] = rem;
+                        collect_unresolved(ws, count, i + 1, out_i + 1)
+                    },
+                    _ -> collect_unresolved(ws, count, i + 1, out_i)
+                }
+            },
+            _ -> out_i
+        }
+    }
+}

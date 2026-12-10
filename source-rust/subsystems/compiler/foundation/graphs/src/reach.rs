@@ -19,43 +19,69 @@ pub fn resolve<T: Ord + Clone>(
     mut rows: Vec<ReachRow<T>>,
 ) -> Result<Vec<Vec<T>>, ReachResolutionError> {
     let count = rows.len();
-    let mut parents = vec![Vec::new(); count];
+    let mut parent_counts = vec![0usize; count];
     let mut remaining = Vec::with_capacity(count);
-    let mut ready = std::collections::VecDeque::with_capacity(count);
+    let mut ready = Vec::with_capacity(count);
+    let mut total_edges = 0usize;
+
     for (position, row) in rows.iter_mut().enumerate() {
         row.dependencies.sort_unstable();
         row.dependencies
             .dedup_by(|left, right| left.is_some() && left == right);
         for dependency in row.dependencies.iter().flatten().copied() {
-            let Some(parent_rows) = parents.get_mut(dependency) else {
+            let Some(degree) = parent_counts.get_mut(dependency) else {
                 return Err(ReachResolutionError::InvalidDependency {
                     row: position,
                     dependency,
                 });
             };
-            parent_rows.push(position);
+            *degree += 1;
+            total_edges += 1;
         }
         remaining.push(row.dependencies.len());
         if row.dependencies.is_empty() {
-            ready.push_back(position);
+            ready.push(position);
         }
     }
-    let mut completed = 0;
-    while let Some(position) = ready.pop_front() {
+
+    // Build a flat CSR parent adjacency table (2 allocations total instead of `count` Vecs).
+    let mut parent_offsets = Vec::with_capacity(count + 1);
+    let mut offset = 0usize;
+    parent_offsets.push(0);
+    for degree in &mut parent_counts {
+        let start = offset;
+        offset += *degree;
+        *degree = start;
+        parent_offsets.push(offset);
+    }
+    let mut parent_edges = vec![0usize; total_edges];
+    for (position, row) in rows.iter().enumerate() {
+        for dependency in row.dependencies.iter().flatten().copied() {
+            let slot = parent_counts[dependency];
+            parent_edges[slot] = position;
+            parent_counts[dependency] = slot + 1;
+        }
+    }
+
+    let mut head = 0usize;
+    while head < ready.len() {
+        let position = ready[head];
+        head += 1;
         let mut resolved = std::mem::take(&mut rows[position].fixed);
         resolved.sort_unstable();
         resolved.dedup();
-        for &parent in &parents[position] {
+        let edge_start = parent_offsets[position];
+        let edge_end = parent_offsets[position + 1];
+        for &parent in &parent_edges[edge_start..edge_end] {
             rows[parent].fixed.extend(resolved.iter().cloned());
             remaining[parent] -= 1;
             if remaining[parent] == 0 {
-                ready.push_back(parent);
+                ready.push(parent);
             }
         }
         rows[position].fixed = resolved;
-        completed += 1;
     }
-    if completed != count {
+    if head != count {
         return Err(ReachResolutionError::Unresolved(
             remaining
                 .iter()
