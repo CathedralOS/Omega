@@ -16,6 +16,12 @@ fn service_memberships(
         return Ok(Vec::new());
     }
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    let dense_domains = module
+        .types
+        .structural_domains
+        .iter()
+        .enumerate()
+        .all(|(index, row)| row.id.get() == (index + 1) as u64);
     validate_roster(None, &boundary.membership_ensures).map_err(|error| error.detail)?;
     let binding = boundary_binding(None, boundary).map_err(|error| error.detail)?;
     let identity = |index| {
@@ -90,10 +96,15 @@ fn service_memberships(
                 (path, identity(domain.identity)?)
             }
             RuntimeDomainMembership::Structural { path, domain, .. } => {
-                let domain = crate::exactly_one::exactly_one(
-                    module.types.structural_domains.iter(),
-                    |row| row.id == *domain,
-                )
+                let domain = if dense_domains {
+                    usize::try_from(domain.get().saturating_sub(1))
+                        .ok()
+                        .and_then(|index| module.types.structural_domains.get(index))
+                } else {
+                    crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |row| {
+                        row.id == *domain
+                    })
+                }
                 .ok_or("boundary membership names no unique structural domain")?;
                 let carrier = type_index
                     .unique(domain.carrier)
@@ -191,18 +202,25 @@ pub fn validate_boundary_memberships(
 /// domain family identity so service-surface checks compare the same domain
 /// name for plain records, authored-layout records, and byte-view carriers.
 fn strip_carrier_qualified_identity<'a>(qualified: &'a str, carrier: &str) -> Option<&'a str> {
-    let expected_suffix = format!("@{}:{carrier}", carrier.len());
-    let prefixed_family = qualified.strip_suffix(&expected_suffix)?;
+    let without_carrier = qualified.strip_suffix(carrier)?;
+    let before_colon = without_carrier.strip_suffix(':')?;
+    let (prefixed_family, carrier_len_text) = before_colon.rsplit_once('@')?;
+    if !is_canonical_usize(carrier_len_text, carrier.len()) {
+        return None;
+    }
     let (len_text, family) = prefixed_family.split_once(':')?;
-    if !family.is_empty()
-        && !len_text.starts_with('0')
-        && len_text.bytes().all(|byte| byte.is_ascii_digit())
-        && len_text.parse::<usize>().ok() == Some(family.len())
-    {
+    if !family.is_empty() && is_canonical_usize(len_text, family.len()) {
         Some(family)
     } else {
         None
     }
+}
+
+fn is_canonical_usize(text: &str, expected: usize) -> bool {
+    !text.is_empty()
+        && (text == "0" || !text.starts_with('0'))
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.parse::<usize>().ok() == Some(expected)
 }
 
 #[cfg(test)]
