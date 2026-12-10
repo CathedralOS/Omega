@@ -8,6 +8,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
@@ -2513,48 +2514,52 @@ machine cp_find_sat_plan_impl(
 machine cp_find_prov_for_trait(
     prog: @|pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
-    want_did: u64,
-    k: u64
+    want_did: u64
 ) -> u64
     terminates?
 {
-    transition k <= prov.count && k < |ptab|::MAX_PROVIDERS {
-        true -> step_f(prog, prov, want_did, k),
-        _ -> 0
+    let exact: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, want_did, 0);
+    transition {
+        exact.found && exact.prov_kind == |ptab|::PROV_CHECKED -> exact.prov_decl,
+        exact.found || exact.ambiguous -> 0,
+        _ -> find_inherited(prog, prov, want_did, 1, 0)
     }
-    machine has_parent(
-        prog: @|pops|::ProgramArena,
-        child: u64,
-        par: u64,
-        pi: u64
-    ) -> bool
-        terminates?
-    {
-        transition pi <= prog.trait_parent_count && pi < |arena|::MAX_TRAIT_PARENTS {
-            true ->
-                match prog.trait_parents[pi].child_trait == child && prog.trait_parents[pi].parent_trait == par {
-                    true -> true,
-                    _ -> has_parent(prog, child, par, pi + 1)
-                },
-            _ -> false
-        }
-    }
-    machine step_f(
+
+    machine find_inherited(
         prog: @|pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
         want_did: u64,
-        k: u64
+        i: u64,
+        selected: u64
     ) -> u64
-        requires k < |ptab|::MAX_PROVIDERS
         terminates?
     {
-        let s_did: u64 = prov.slot_decl[k];
-        let t_id: u8 = prov.target_id[k];
-        let active: bool = t_id == 0 || prov.active_target == 0 || t_id == prov.active_target;
-        let hit: bool = active && prov.prov_kind[k] == |ptab|::PROV_CHECKED && (s_did == want_did || has_parent(prog, s_did, want_did, 1));
-        transition hit {
-            true -> prov.prov_decl[k],
-            _ -> cp_find_prov_for_trait(prog, prov, want_did, k + 1)
+        transition i <= prog.trait_parent_count && i < |arena|::MAX_TRAIT_PARENTS {
+            true -> consider_child(prog, prov, want_did, i, selected),
+            _ -> selected
+        }
+    }
+
+    machine consider_child(
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        want_did: u64,
+        i: u64,
+        selected: u64
+    ) -> u64
+        requires i < |arena|::MAX_TRAIT_PARENTS
+        terminates?
+    {
+        let relation: |ptab|::TraitParent = prog.trait_parents[i];
+        let candidate: |ptab|::ProviderLookupRes = match relation.parent_trait == want_did {
+            true -> |arena|::lookup_provider(prov, relation.child_trait, 0),
+            _ -> |ptab|::ProviderLookupRes { found: false, ambiguous: false, prov_kind: 0, prov_decl: 0 }
+        };
+        let checked: bool = candidate.found && candidate.prov_kind == |ptab|::PROV_CHECKED;
+        transition {
+            candidate.ambiguous || (checked && selected > 0 && selected != candidate.prov_decl) -> 0,
+            checked -> find_inherited(prog, prov, want_did, i + 1, candidate.prov_decl),
+            _ -> find_inherited(prog, prov, want_did, i + 1, selected)
         }
     }
 }
@@ -2869,19 +2874,16 @@ machine cp_check_one(
     {
         let s1: u64 = cp_trim_l(psrc, ps0, pe0);
         let e1: u64 = cp_trim_r(psrc, s1, pe0);
-        let p_pipe: u64 = match s1 < e1 && psrc[s1] == 124 {
-            true -> cp_find_byte(psrc, s1 + 1, e1, 124),
-            _ -> s1
+        let lt: u64 = cp_find_byte(psrc, s1, e1, 60);
+        let nm_e: u64 = cp_trim_r(psrc, s1, lt);
+        let name: |index_core|::NameArgsSpan = match nm_e > s1 {
+            true -> |index_core|::strip_qual_span(psrc, s1, nm_e - s1),
+            _ -> |index_core|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
         };
-        let s2: u64 = match p_pipe > s1 && e1 >= 3 && p_pipe <= e1 - 3 && psrc[p_pipe + 1] == 58 && psrc[p_pipe + 2] == 58 {
-            true -> p_pipe + 3,
-            _ -> s1
-        };
-        let lt: u64 = cp_find_byte(psrc, s2, e1, 60);
-        let nm_e: u64 = cp_trim_r(psrc, s2, lt);
-        let sat_did: u64 = match nm_e > s2 {
-            true -> |arena|::lookup_decl_scoped(psrc, prog, 0, 0, |arena|::DECL_SATISFIES, false, s2, nm_e - s2),
-            _ -> 0
+        let file: u64 = prog.decls[bnd_did].file_id;
+        let sat_did: u64 = match name.args_l > 0 {
+            true -> |arena|::lookup_qualified_decl_in_file(psrc, prog, file, name.args_s, name.args_l, name.name_s, name.name_l, |arena|::DECL_SATISFIES),
+            _ -> |arena|::lookup_decl_scoped(psrc, prog, 0, file, |arena|::DECL_SATISFIES, false, name.name_s, name.name_l)
         };
         let plan_impl: u64 = match sat_did > 0 {
             true -> cp_find_sat_plan_impl(psrc, prog, sat_did, 1),
@@ -2907,7 +2909,7 @@ machine cp_check_one(
         let pd: |ptab|::Decl = prog.decls[plan_impl];
         let helper_bt: u64 = cp_find_called_bnd(psrc, prog, pd.file_id, pd.body_start, pd.body_len);
         let helper_sat: u64 = match helper_bt > 0 {
-            true -> cp_find_prov_for_trait(prog, prov, helper_bt, 1),
+            true -> cp_find_prov_for_trait(prog, prov, helper_bt),
             _ -> 0
         };
         let helper_impl: u64 = match helper_sat > 0 {

@@ -2078,6 +2078,63 @@ public machine resolve_receiver_record(
     requires entry < |arena|::MAX_DECLS
     terminates?
 {
+    let d: |ptab|::Decl = prog.decls[entry];
+    let formal: u64 = d.first_param;
+    transition formal > 0 && formal < |arena|::MAX_PARAMS {
+        true -> resolve_formal(src, prog, entry, prog.params[formal]),
+        _ -> BuildReceiverRecord::InvalidSource
+    }
+}
+
+machine resolve_formal(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    entry: u64,
+    parameter: |ptab|::Param
+) -> BuildReceiverRecord
+    requires entry < |arena|::MAX_DECLS
+    terminates?
+{
+    let start: u64 = parameter.type_start;
+    let len: u64 = parameter.type_len;
+    transition start < src.length && len > 0 && len <= src.length - start {
+        true -> resolve_owner(src, prog, entry, start, start + len),
+        _ -> BuildReceiverRecord::InvalidSource
+    }
+
+    machine resolve_owner(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        entry: u64,
+        start: u64,
+        end: u64
+    ) -> BuildReceiverRecord
+        requires entry < |arena|::MAX_DECLS, start < end, end <= src.length
+        terminates?
+    {
+        let inner: u64 = |index_types|::strip_ref_prefix(src, start, end);
+        let name: |index_core|::NameArgsSpan = match inner <= end {
+            true -> |index_core|::split_name_and_args(src, inner, end - inner),
+            _ -> |index_core|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
+        };
+        // A direct authored record has a declaration identity before its layout
+        // or generic arguments are available. Qualified names keep their full span.
+        let owner: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.decls[entry].file_id, |arena|::DECL_DATA, false, name.name_s, name.name_l);
+        transition {
+            owner > 0 -> BuildReceiverRecord::Authored,
+            _ -> resolve_with_prelude(src, prog, entry)
+        }
+    }
+}
+
+machine resolve_with_prelude(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    entry: u64
+) -> BuildReceiverRecord
+    requires entry < |arena|::MAX_DECLS
+    terminates?
+{
     // The index uses byte offsets into a single source view. Keep authored offsets
     // intact and append the virtual source without reducing the project's source window.
     mutable image: [u8; 263168];
