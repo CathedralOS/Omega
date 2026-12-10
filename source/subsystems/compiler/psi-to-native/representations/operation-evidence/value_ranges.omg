@@ -1,0 +1,679 @@
+// Additive zero-copy SSA `ValueRange` side-table over Stage-03-checked contracts.
+// Uses exact 128-bit signed arithmetic (`I128`) so full `u64` and `i64` ranges
+// match Rust `i128` intervals bit-for-bit without precision loss.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/src/value_ranges.rs` 1:1.
+
+public const VR_MAX_PARAMS: u64 = 32u64;
+public const VR_MAX_MACHINES: u64 = 32u64;
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_UINT: u8 = 1u8;
+public const SCALAR_SINT: u8 = 2u8;
+public const SCALAR_OTHER: u8 = 3u8;
+
+public const CMP_LT: u8 = 0u8;
+public const CMP_LE: u8 = 1u8;
+public const CMP_EQ: u8 = 2u8;
+
+// Exact two's-complement 128-bit signed integer (`value = hi * 2^64 + lo`).
+public data I128 [copy] {
+    hi: i64;
+    lo: u64;
+}
+
+public data ValueRange [copy] {
+    min: I128;
+    max: I128;
+}
+
+public data OptValueRange [copy] {
+    some: bool;
+    value: ValueRange;
+}
+
+public data OptWidth [copy] {
+    some: bool;
+    bits: u8;
+}
+
+public data ParamRangeEntry [copy] {
+    value_id: u64;
+    has_range: bool;
+    range: ValueRange;
+}
+
+public data MachineValueRanges [copy] {
+    param_count: u64;
+    params: [ParamRangeEntry; 32];
+    has_return_range: bool;
+    return_range: ValueRange;
+}
+
+public data MachineRangesRow [copy] {
+    machine_id: u64;
+    ranges: MachineValueRanges;
+}
+
+public data ProvedValueRanges {
+    count: u64;
+    rows: [MachineRangesRow; 32];
+}
+
+// One atomic comparison constraint tightening an SSA value against a constant:
+// - `lhs_is_val == true`:  val <op> cst (or negated if `negated == true`)
+// - `lhs_is_val == false`: cst <op> val (or negated if `negated == true`)
+public data RangeConstraint [copy] {
+    op: u8;
+    negated: bool;
+    lhs_is_val: bool;
+    value_id: u64;
+    constant: I128;
+}
+
+public machine i128_from_u64(
+    v: u64
+) -> I128 {
+    I128 { hi: 0i64, lo: v }
+}
+
+public machine i128_from_i64(
+    v: i64
+) -> I128 {
+    match v < 0i64 {
+        true -> {
+            let neg_m1: i64 = -(v + 1i64);
+            let mag_m1: u64 = neg_m1 as u64;
+            I128 { hi: -1i64, lo: 18446744073709551615u64 - mag_m1 }
+        },
+        _ -> I128 { hi: 0i64, lo: v as u64 }
+    }
+}
+
+public machine i128_min_val(
+) -> I128 {
+    I128 { hi: -9223372036854775807i64 -% 1i64, lo: 0u64 }
+}
+
+public machine i128_max_val(
+) -> I128 {
+    I128 { hi: 9223372036854775807i64, lo: 18446744073709551615u64 }
+}
+
+public machine i128_eq(
+    a: I128,
+    b: I128
+) -> bool {
+    a.hi == b.hi && a.lo == b.lo
+}
+
+public machine i128_lt(
+    a: I128,
+    b: I128
+) -> bool {
+    a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo)
+}
+
+public machine i128_le(
+    a: I128,
+    b: I128
+) -> bool {
+    a.hi < b.hi || (a.hi == b.hi && a.lo <= b.lo)
+}
+
+public machine i128_gt(
+    a: I128,
+    b: I128
+) -> bool {
+    i128_lt(b, a)
+}
+
+machine i128_checked_add1(
+    a: I128
+) -> I128 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match a.lo == max_u64 {
+        true -> I128 { hi: a.hi +% 1i64, lo: 0u64 },
+        _ -> I128 { hi: a.hi, lo: a.lo + 1u64 }
+    }
+}
+
+machine i128_checked_sub1(
+    a: I128
+) -> I128 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match a.lo == 0u64 {
+        true -> I128 { hi: a.hi -% 1i64, lo: max_u64 },
+        _ -> I128 { hi: a.hi, lo: a.lo - 1u64 }
+    }
+}
+
+machine vr_none(
+) -> OptValueRange {
+    OptValueRange {
+        some: false,
+        value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
+    }
+}
+
+public machine value_range_new(
+    min: I128,
+    max: I128
+) -> OptValueRange {
+    match i128_le(min, max) {
+        true -> OptValueRange { some: true, value: ValueRange { min: min, max: max } },
+        _ -> vr_none()
+    }
+}
+
+public machine value_range_from_scalar_type(
+    kind: u8,
+    bits: u8
+) -> OptValueRange {
+    match kind {
+        0u8 -> OptValueRange {
+                some: true,
+                value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(1u64) }
+            },
+        1u8 ->
+            match bits >= 1u8 && bits <= 64u8 {
+                true -> {
+                    let max_v: u64 = match bits == 64u8 {
+                        true -> 18446744073709551615u64,
+                        _ -> (1u64 <<% (bits as u64)) -% 1u64
+                    };
+                    OptValueRange {
+                        some: true,
+                        value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(max_v) }
+                    }
+                },
+                _ -> vr_none()
+            },
+        2u8 ->
+            match bits >= 1u8 && bits <= 64u8 {
+                true -> {
+                    let sh: u64 = (bits - 1u8) as u64;
+                    let half: u64 = 1u64 <<% sh;
+                    OptValueRange {
+                        some: true,
+                        value: ValueRange {
+                            min: I128 { hi: -1i64, lo: 0u64 -% half },
+                            max: I128 { hi: 0i64, lo: half -% 1u64 }
+                        }
+                    }
+                },
+                _ -> vr_none()
+            },
+        _ -> vr_none()
+    }
+}
+
+public machine value_range_intersect(
+    a: ValueRange,
+    b: ValueRange
+) -> OptValueRange {
+    let lo: I128 = match i128_gt(a.min, b.min) {
+        true -> a.min,
+        _ -> b.min
+    };
+    let hi: I128 = match i128_lt(a.max, b.max) {
+        true -> a.max,
+        _ -> b.max
+    };
+    value_range_new(lo, hi)
+}
+
+machine u64_bit_width(
+    v: u64
+) -> u8
+    terminates?
+{
+    count(v, 0u8)
+
+    machine count(
+        rem: u64,
+        bits: u8
+    ) -> u8
+        requires bits <= 64u8
+        terminates?
+    {
+        transition rem != 0u64 && bits < 64u8 {
+            true -> count(rem >> 1u64, bits + 1u8),
+            _ -> bits
+        }
+    }
+}
+
+// Minimum unsigned bit width k in 0..=64 such that 0 <= min <= max < 2^k (k = 0 for [0, 0]).
+public machine value_range_unsigned_bit_width(
+    r: ValueRange
+) -> OptWidth
+    terminates?
+{
+    let zero: I128 = i128_from_u64(0u64);
+    let umax: I128 = i128_from_u64(18446744073709551615u64);
+    match i128_lt(r.min, zero) || i128_gt(r.max, umax) {
+        true -> OptWidth { some: false, bits: 0u8 },
+        _ -> OptWidth { some: true, bits: u64_bit_width(r.max.lo) }
+    }
+}
+
+machine signed_bits_of_i128(
+    x: I128
+) -> u8
+    terminates?
+{
+    match x.hi < 0i64 {
+        true -> {
+            let inv: u64 = x.lo ^ 18446744073709551615u64;
+            let b: u8 = u64_bit_width(inv);
+            match b < 64u8 {
+                true -> b + 1u8,
+                _ -> 64u8
+            }
+        },
+        _ ->
+            match x.lo == 0u64 {
+                true -> 1u8,
+                _ -> {
+                    let b: u8 = u64_bit_width(x.lo);
+                    match b < 64u8 {
+                        true -> b + 1u8,
+                        _ -> 64u8
+                    }
+                }
+            }
+    }
+}
+
+// Minimum signed two's-complement bit width sb in 1..=64 such that [min, max] fits in i{sb}.
+public machine value_range_signed_bit_width(
+    r: ValueRange
+) -> OptWidth
+    terminates?
+{
+    let imin: I128 = i128_from_i64(-9223372036854775807i64 -% 1i64);
+    let imax: I128 = i128_from_i64(9223372036854775807i64);
+    match i128_lt(r.min, imin) || i128_gt(r.max, imax) {
+        true -> OptWidth { some: false, bits: 0u8 },
+        _ -> {
+            let lo_b: u8 = signed_bits_of_i128(r.min);
+            let hi_b: u8 = signed_bits_of_i128(r.max);
+            let mx: u8 = match lo_b > hi_b {
+                true -> lo_b,
+                _ -> hi_b
+            };
+            OptWidth { some: true, bits: mx }
+        }
+    }
+}
+
+public machine machine_ranges_init(
+    m: @mutable MachineValueRanges
+) {
+    m.param_count = 0u64;
+    m.has_return_range = false;
+    m.return_range = ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) };
+}
+
+public machine machine_ranges_is_empty(
+    m: @MachineValueRanges
+) -> bool {
+    m.param_count == 0u64 && !m.has_return_range
+}
+
+public machine machine_ranges_push_param(
+    m: @mutable MachineValueRanges,
+    value_id: u64,
+    range: ValueRange
+) -> bool {
+    let n: u64 = m.param_count;
+    match n < VR_MAX_PARAMS {
+        true -> {
+            m.params[n] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
+            m.param_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine machine_ranges_sort_params(
+    m: @mutable MachineValueRanges
+)
+    terminates?
+{
+    let n: u64 = m.param_count;
+    match n > 1u64 && n <= VR_MAX_PARAMS {
+        true -> sort_p(m, n, 1u64),
+        _ -> {
+        }
+    };
+
+    machine sort_p(
+        m: @mutable MachineValueRanges,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= VR_MAX_PARAMS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: ParamRangeEntry = m.params[i];
+                ins_p(m, i, key);
+                sort_p(m, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine ins_p(
+        m: @mutable MachineValueRanges,
+        j: u64,
+        key: ParamRangeEntry
+    )
+        requires j < VR_MAX_PARAMS
+        terminates?
+    {
+        transition j > 0u64 && m.params[j - 1u64].value_id > key.value_id {
+            true -> {
+                m.params[j] = m.params[j - 1u64];
+                ins_p(m, j - 1u64, key)
+            },
+            _ -> {
+                m.params[j] = key;
+            }
+        }
+    }
+}
+
+public machine machine_ranges_parameter(
+    m: @MachineValueRanges,
+    value_id: u64
+) -> OptValueRange
+    terminates?
+{
+    let n: u64 = m.param_count;
+    match n <= VR_MAX_PARAMS {
+        true -> search(m, value_id, 0u64, n),
+        _ -> vr_none()
+    }
+
+    machine search(
+        m: @MachineValueRanges,
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> OptValueRange
+        requires lo <= hi && hi <= VR_MAX_PARAMS
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row: ParamRangeEntry = m.params[mid];
+                match row.value_id == target {
+                    true ->
+                        match row.has_range {
+                            true -> OptValueRange { some: true, value: row.range },
+                            _ -> vr_none()
+                        },
+                    _ ->
+                        match row.value_id < target {
+                            true -> search(m, target, mid + 1u64, hi),
+                            _ -> search(m, target, lo, mid)
+                        }
+                }
+            },
+            _ -> vr_none()
+        }
+    }
+}
+
+machine tighten_param(
+    m: @mutable MachineValueRanges,
+    value_id: u64,
+    bound: ValueRange
+)
+    terminates?
+{
+    let n: u64 = m.param_count;
+    match n <= VR_MAX_PARAMS {
+        true -> find_and_tighten(m, value_id, bound, 0u64, n),
+        _ -> {
+        }
+    };
+
+    machine find_and_tighten(
+        m: @mutable MachineValueRanges,
+        target: u64,
+        bound: ValueRange,
+        lo: u64,
+        hi: u64
+    )
+        requires lo <= hi && hi <= VR_MAX_PARAMS
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let vid: u64 = m.params[mid].value_id;
+                match vid == target {
+                    true ->
+                        match m.params[mid].has_range {
+                            true -> {
+                                let res: OptValueRange = value_range_intersect(m.params[mid].range, bound);
+                                m.params[mid].has_range = res.some;
+                                m.params[mid].range = res.value;
+                            },
+                            _ -> {
+                            }
+                        },
+                    _ ->
+                        match vid < target {
+                            true -> find_and_tighten(m, target, bound, mid + 1u64, hi),
+                            _ -> find_and_tighten(m, target, bound, lo, mid)
+                        }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Apply a slice of comparison constraints to sorted `m.params`.
+// Handles `<`, `<=`, `==` and negated `<` (`>=`) and negated `<=` (`>`).
+public machine apply_constraints(
+    m: @mutable MachineValueRanges,
+    constraints: @[RangeConstraint]
+)
+    terminates?
+{
+    loop_c(m, constraints, 0u64)
+
+    machine apply_one(
+        m: @mutable MachineValueRanges,
+        c: RangeConstraint
+    )
+        terminates?
+    {
+        let eff_op: u8 = match c.negated {
+            true ->
+                match c.op {
+                    0u8 -> CMP_LE,
+                    1u8 -> CMP_LT,
+                    _ -> 99u8
+                },
+            _ -> c.op
+        };
+        let eff_lhs_is_val: bool = match c.negated {
+            true -> !c.lhs_is_val,
+            _ -> c.lhs_is_val
+        };
+        match eff_op {
+            0u8 ->
+                match eff_lhs_is_val {
+                    true ->
+                        match !i128_eq(c.constant, i128_min_val()) {
+                            true -> tighten_param(m, c.value_id, ValueRange { min: i128_min_val(), max: i128_checked_sub1(c.constant) }),
+                            _ -> {
+                            }
+                        },
+                    _ ->
+                        match !i128_eq(c.constant, i128_max_val()) {
+                            true -> tighten_param(m, c.value_id, ValueRange { min: i128_checked_add1(c.constant), max: i128_max_val() }),
+                            _ -> {
+                            }
+                        }
+                },
+            1u8 ->
+                match eff_lhs_is_val {
+                    true -> tighten_param(m, c.value_id, ValueRange { min: i128_min_val(), max: c.constant }),
+                    _ -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: i128_max_val() })
+                },
+            2u8 -> tighten_param(m, c.value_id, ValueRange { min: c.constant, max: c.constant }),
+            _ -> {
+            }
+        }
+    }
+
+    machine loop_c(
+        m: @mutable MachineValueRanges,
+        constraints: @[RangeConstraint],
+        i: u64
+    )
+        requires i <= constraints.length
+        terminates?
+    {
+        transition i < constraints.length {
+            true -> {
+                apply_one(m, constraints[i]);
+                loop_c(m, constraints, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine proved_ranges_from_entries(
+    entries: @[MachineRangesRow],
+    out: @mutable ProvedValueRanges
+)
+    terminates?
+{
+    out.count = 0u64;
+    retain_nonempty(entries, out, 0u64);
+    let n: u64 = out.count;
+    match n > 1u64 && n <= VR_MAX_MACHINES {
+        true -> sort_m(out, n, 1u64),
+        _ -> {
+        }
+    };
+
+    machine retain_nonempty(
+        entries: @[MachineRangesRow],
+        out: @mutable ProvedValueRanges,
+        i: u64
+    )
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true -> {
+                let row: MachineRangesRow = entries[i];
+                let c: u64 = out.count;
+                match !machine_ranges_is_empty(@row.ranges) && c < VR_MAX_MACHINES {
+                    true -> {
+                        out.rows[c] = row;
+                        out.count = c + 1u64;
+                    },
+                    _ -> {
+                    }
+                };
+                retain_nonempty(entries, out, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine sort_m(
+        out: @mutable ProvedValueRanges,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= VR_MAX_MACHINES
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: MachineRangesRow = out.rows[i];
+                ins_m(out, i, key);
+                sort_m(out, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine ins_m(
+        out: @mutable ProvedValueRanges,
+        j: u64,
+        key: MachineRangesRow
+    )
+        requires j < VR_MAX_MACHINES
+        terminates?
+    {
+        transition j > 0u64 && out.rows[j - 1u64].machine_id > key.machine_id {
+            true -> {
+                out.rows[j] = out.rows[j - 1u64];
+                ins_m(out, j - 1u64, key)
+            },
+            _ -> {
+                out.rows[j] = key;
+            }
+        }
+    }
+}
+
+public machine proved_ranges_find_machine_idx(
+    p: @ProvedValueRanges,
+    machine_id: u64
+) -> u64
+    terminates?
+{
+    let n: u64 = p.count;
+    match n <= VR_MAX_MACHINES {
+        true -> search(p, machine_id, 0u64, n),
+        _ -> VR_MAX_MACHINES
+    }
+
+    machine search(
+        p: @ProvedValueRanges,
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= VR_MAX_MACHINES
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid_id: u64 = p.rows[mid].machine_id;
+                match mid_id == target {
+                    true -> mid,
+                    _ ->
+                        match mid_id < target {
+                            true -> search(p, target, mid + 1u64, hi),
+                            _ -> search(p, target, lo, mid)
+                        }
+                }
+            },
+            _ -> VR_MAX_MACHINES
+        }
+    }
+}

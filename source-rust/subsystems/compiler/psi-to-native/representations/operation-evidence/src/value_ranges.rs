@@ -222,13 +222,13 @@ impl ProvedValueRanges {
 
     pub fn from_entries(mut entries: Vec<(MachineId, MachineValueRanges)>) -> Self {
         entries.retain(|(_, ranges)| !ranges.is_empty());
-        entries.sort_by_key(|(machine, _)| *machine);
+        if entries.len() > 1 {
+            entries.sort_unstable_by_key(|(machine, _)| *machine);
+        }
         Self(Arc::from(entries))
     }
 
-    pub fn from_machines<'a>(
-        machines: impl IntoIterator<Item = &'a TerminalMachine>,
-    ) -> Self {
+    pub fn from_machines<'a>(machines: impl IntoIterator<Item = &'a TerminalMachine>) -> Self {
         let entries = machines
             .into_iter()
             .filter_map(|machine| {
@@ -257,36 +257,49 @@ impl ProvedValueRanges {
 /// and the scalar return value (from `ensures`) are populated. Mutable places and
 /// branch-local guards are never included.
 pub fn extract_machine_value_ranges(machine: &TerminalMachine) -> MachineValueRanges {
-    let mut param_bounds: Vec<(ValueId, Option<ValueRange>)> = machine
-        .parameters
-        .iter()
-        .filter_map(|param| {
-            ValueRange::from_scalar_type(param.scalar_type).map(|base| (param.id, Some(base)))
-        })
-        .collect();
-    param_bounds.sort_by_key(|(id, _)| *id);
-    for prop in machine
-        .contract
-        .requires
-        .iter()
-        .chain(&machine.contract.source_checked_requires)
-    {
-        apply_proposition(prop, &mut param_bounds);
-    }
-
-    let parameters: Vec<(ValueId, ValueRange)> = param_bounds
-        .into_iter()
-        .filter_map(|(id, range)| range.map(|r| (id, r)))
-        .collect();
+    let parameters = if machine.parameters.is_empty() {
+        Vec::new()
+    } else {
+        let mut param_bounds: Vec<(ValueId, Option<ValueRange>)> =
+            Vec::with_capacity(machine.parameters.len());
+        for param in &machine.parameters {
+            if let Some(base) = ValueRange::from_scalar_type(param.scalar_type) {
+                param_bounds.push((param.id, Some(base)));
+            }
+        }
+        if param_bounds.is_empty() {
+            Vec::new()
+        } else {
+            if param_bounds.len() > 1 {
+                param_bounds.sort_unstable_by_key(|(id, _)| *id);
+            }
+            for prop in machine
+                .contract
+                .requires
+                .iter()
+                .chain(&machine.contract.source_checked_requires)
+            {
+                apply_proposition(prop, &mut param_bounds);
+            }
+            param_bounds
+                .into_iter()
+                .filter_map(|(id, range)| range.map(|r| (id, r)))
+                .collect()
+        }
+    };
 
     let return_range = match &machine.result {
         TerminalMachineResult::Scalar(result) => {
             if let Some(base) = ValueRange::from_scalar_type(result.scalar_type) {
-                let mut ret_bounds = vec![(result.id, Some(base))];
-                for clause in &machine.contract.ensures {
-                    apply_proposition(&clause.proposition, &mut ret_bounds);
+                if machine.contract.ensures.is_empty() {
+                    Some(base)
+                } else {
+                    let mut ret_bounds = [(result.id, Some(base))];
+                    for clause in &machine.contract.ensures {
+                        apply_proposition(&clause.proposition, &mut ret_bounds);
+                    }
+                    ret_bounds[0].1
                 }
-                ret_bounds[0].1
             } else {
                 None
             }
@@ -368,11 +381,25 @@ fn apply_lt(
     if let (Some(id), Some(c)) = (left_val, right_const)
         && let Some(hi) = c.checked_sub(1)
     {
-        tighten(bounds, id, ValueRange { min: i128::MIN, max: hi });
+        tighten(
+            bounds,
+            id,
+            ValueRange {
+                min: i128::MIN,
+                max: hi,
+            },
+        );
     } else if let (Some(c), Some(id)) = (left_const, right_val)
         && let Some(lo) = c.checked_add(1)
     {
-        tighten(bounds, id, ValueRange { min: lo, max: i128::MAX });
+        tighten(
+            bounds,
+            id,
+            ValueRange {
+                min: lo,
+                max: i128::MAX,
+            },
+        );
     }
 }
 
@@ -384,9 +411,23 @@ fn apply_le(
     bounds: &mut [(ValueId, Option<ValueRange>)],
 ) {
     if let (Some(id), Some(c)) = (left_val, right_const) {
-        tighten(bounds, id, ValueRange { min: i128::MIN, max: c });
+        tighten(
+            bounds,
+            id,
+            ValueRange {
+                min: i128::MIN,
+                max: c,
+            },
+        );
     } else if let (Some(c), Some(id)) = (left_const, right_val) {
-        tighten(bounds, id, ValueRange { min: c, max: i128::MAX });
+        tighten(
+            bounds,
+            id,
+            ValueRange {
+                min: c,
+                max: i128::MAX,
+            },
+        );
     }
 }
 
@@ -582,8 +623,14 @@ mod tests {
         let v0 = ValueId::new(1).unwrap();
         let v1 = ValueId::new(2).unwrap();
         let mut bounds = vec![
-            (v0, ValueRange::from_scalar_type(ScalarType::Integer(u64_ty()))),
-            (v1, ValueRange::from_scalar_type(ScalarType::Integer(i64_ty()))),
+            (
+                v0,
+                ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())),
+            ),
+            (
+                v1,
+                ValueRange::from_scalar_type(ScalarType::Integer(i64_ty())),
+            ),
         ];
         bounds.sort_by_key(|(id, _)| *id);
 
@@ -631,7 +678,10 @@ mod tests {
     #[test]
     fn contradictory_requires_drops_interval_safely() {
         let v0 = ValueId::new(1).unwrap();
-        let mut bounds = vec![(v0, ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())))];
+        let mut bounds = vec![(
+            v0,
+            ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())),
+        )];
         let prop = Proposition::Conjunction(vec![
             Proposition::LessThan(
                 ScalarTerm::Value {
