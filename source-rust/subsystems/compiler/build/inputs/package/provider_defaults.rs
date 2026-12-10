@@ -36,18 +36,20 @@ impl<'a> CompletedProviderDefaults<'a> {
         self.supplier.provider_selections()
     }
 
-    pub(crate) fn reached_source_seeds(
+    pub(crate) fn reached_source_seeds_into(
         &self,
         inputs: &PackageCompilationInputs,
         package_sliced: bool,
         selected_paths: Option<&HashSet<&Path>>,
         verified_sources: &mut VerifiedSourceTable,
-    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        inputs.admit_provider_activation(self.supplier)?;
-        let mut paths = Vec::new();
+        needed_sources: &mut Vec<source_text::SourceId>,
+        paths: &mut Vec<PathBuf>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let mut subject_paths = Vec::new();
+        let mut selection_paths = Vec::new();
         for selection in self.selections() {
-            let mut subject_paths = Vec::new();
-            let mut selection_paths = Vec::new();
+            subject_paths.clear();
+            selection_paths.clear();
             for declaration in selection.subject.declarations() {
                 let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
                 if source.resolution_stratum == SourceResolutionStratum::Base {
@@ -68,8 +70,12 @@ impl<'a> CompletedProviderDefaults<'a> {
                 let Some(application) = application else {
                     continue;
                 };
-                for span in application.declaration_spans() {
-                    let file = application.sources.get(span.source_id).ok_or_else(|| {
+                needed_sources.clear();
+                needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
+                needed_sources.sort_unstable_by_key(|id| id.0);
+                needed_sources.dedup();
+                for &source_id in needed_sources.iter() {
+                    let file = application.sources.get(source_id).ok_or_else(|| {
                         vec![
                             Diagnostic::error(
                                 "internal compiler error: saved application references a foreign source location",
@@ -95,21 +101,19 @@ impl<'a> CompletedProviderDefaults<'a> {
                         .any(|path| selected.contains(path.as_path()))
                 });
             if reached {
-                paths.extend(selection_paths);
+                paths.append(&mut selection_paths);
             }
         }
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
+        Ok(())
     }
 
-    pub(super) fn admit(
+    pub(super) fn admit_with_cache(
         &self,
         inputs: &PackageCompilationInputs,
+        verified_sources: &mut VerifiedSourceTable,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         inputs.admit_provider_activation(self.supplier)?;
-        let mut verified_sources = VerifiedSourceTable::default();
-        let mut selections = Vec::new();
+        let mut selections = Vec::with_capacity(self.selections().len());
         for selection in self.selections() {
             let mut selected = selection.clone();
             match &mut selected.subject {
@@ -118,31 +122,27 @@ impl<'a> CompletedProviderDefaults<'a> {
                     application,
                     ..
                 } => {
-                    *declaration =
-                        self.admit_declaration(inputs, declaration, &mut verified_sources)?;
+                    *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
                     if let Some(application) = application {
                         *application = inputs.admit_retained_product_application_indexed(
                             self.supplier,
                             application,
-                            &mut verified_sources,
+                            verified_sources,
                         )?;
                     }
                 }
                 RetainedProviderSubject::OperatorFamily(family) => {
                     let mut members = family.coordinates().to_vec();
                     for member in &mut members {
-                        member.declaration = self.admit_declaration(
-                            inputs,
-                            &member.declaration,
-                            &mut verified_sources,
-                        )?;
+                        member.declaration =
+                            self.admit_declaration(inputs, &member.declaration, verified_sources)?;
                     }
                     *family = RetainedOperatorFamily::new(family.canonical_path.clone(), members)
                         .map_err(|reason| {
-                            vec![Diagnostic::error(reason).with_refusal_kind(
-                                diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                            )]
-                        })?;
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        )]
+                    })?;
                 }
             }
             for declaration in selected
@@ -150,14 +150,13 @@ impl<'a> CompletedProviderDefaults<'a> {
                 .iter_mut()
                 .chain(std::iter::once(&mut selected.provider))
             {
-                *declaration =
-                    self.admit_declaration(inputs, declaration, &mut verified_sources)?;
+                *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
             }
             if let Some(application) = &mut selected.provider_application {
                 *application = inputs.admit_retained_product_application_indexed(
                     self.supplier,
                     application,
-                    &mut verified_sources,
+                    verified_sources,
                 )?;
             }
             selections.push(selected);

@@ -61,6 +61,7 @@ impl PackageCompilationInputs {
         });
         let mut verified_sources = VerifiedSourceTable::default();
         let mut paths = Vec::new();
+        let mut needed = Vec::new();
         for (scope, bundle) in self.dependency_build_handoff_instances() {
             if scope != DependencyPurpose::Product {
                 continue;
@@ -78,21 +79,18 @@ impl PackageCompilationInputs {
                 if source.resolution_stratum == SourceResolutionStratum::Base {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
-                        || selected_index
-                            .as_ref()
-                            .is_none_or(|(_, selected_paths)| {
-                                selected_paths.contains(source.path.as_path())
-                            });
+                        || selected_index.as_ref().is_none_or(|(_, selected_paths)| {
+                            selected_paths.contains(source.path.as_path())
+                        });
                     if reached {
                         paths.push(source.path);
                         if let Some(application) = &declaration.application {
-                            let mut needed = application
-                                .declaration_spans()
-                                .map(|span| span.source_id)
-                                .collect::<Vec<_>>();
+                            needed.clear();
+                            needed
+                                .extend(application.declaration_spans().map(|span| span.source_id));
                             needed.sort_unstable_by_key(|id| id.0);
                             needed.dedup();
-                            for source_id in needed {
+                            for &source_id in &needed {
                                 let file =
                                     application.sources.get(source_id).ok_or_else(|| {
                                         vec![Diagnostic::error(
@@ -121,12 +119,14 @@ impl PackageCompilationInputs {
                 })?
             {
                 let selected_paths = selected_index.as_ref().map(|(_, paths)| paths);
-                paths.extend(defaults.reached_source_seeds(
+                defaults.reached_source_seeds_into(
                     self,
                     package_sliced,
                     selected_paths,
                     &mut verified_sources,
-                )?);
+                    &mut needed,
+                    &mut paths,
+                )?;
             }
         }
         paths.sort();
@@ -139,11 +139,20 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         let mut selections = Vec::new();
+        let mut verified_sources = VerifiedSourceTable::default();
         for (scope, bundle) in self.dependency_build_handoff_instances() {
             if scope != purpose {
                 continue;
             }
-            selections.extend(self.admitted_provider_defaults(bundle)?);
+            if let Some(defaults) =
+                CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                    )]
+                })?
+            {
+                selections.extend(defaults.admit_with_cache(self, &mut verified_sources)?);
+            }
         }
         Ok(selections)
     }
@@ -158,7 +167,10 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         })? {
-            Some(defaults) => defaults.admit(self),
+            Some(defaults) => {
+                let mut verified_sources = VerifiedSourceTable::default();
+                defaults.admit_with_cache(self, &mut verified_sources)
+            }
             None => Ok(Vec::new()),
         }
     }
@@ -225,11 +237,8 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let source = self.admit_retained_product_source_indexed(
-            bundle,
-            anchor.source(),
-            verified_sources,
-        )?;
+        let source =
+            self.admit_retained_product_source_indexed(bundle, anchor.source(), verified_sources)?;
         RetainedDeclaration::from_retained_parts(source, anchor.span(), anchor.kind())
             .map_err(|reason| refuse(reason.into()))
     }

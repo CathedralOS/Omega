@@ -1,0 +1,236 @@
+// Build inputs retained provider source admission cache and reached source-seed collection.
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/{provider_selections,provider_defaults}.rs`
+// AdmitStatus codes: 0 = Admitted (cache miss verified), 1 = CacheHit, 2 = DigestMismatch, 3 = CacheFull
+// Stratum codes: 0 = Base, 1 = CurrentActivationExtension, 2 = DependencyActivationExtension
+public data SourceAdmitKey [copy] {
+    bundle_package: u32;
+    origin: u8;
+    package_identity: u32;
+    stratum: u8;
+    path_id: u32;
+    root_id: u32;
+    content_digest: u64;
+}
+
+public data VerifiedEntry [copy] {
+    key: SourceAdmitKey;
+    admitted_path_id: u32;
+    admitted_stratum: u8;
+}
+
+public data AdmitResult [copy] {
+    status: u8;
+    admitted_path_id: u32;
+    admitted_stratum: u8;
+    new_cache_len: u64;
+}
+
+public data ProviderSeedEntry [copy] {
+    subject_path_id: u32;
+    provider_path_id: u32;
+    subject_is_base: bool;
+    provider_is_base: bool;
+    has_dep_alias: bool;
+}
+
+machine keys_equal(
+    a: SourceAdmitKey,
+    b: SourceAdmitKey
+) -> bool {
+    a.bundle_package == b.bundle_package && a.origin == b.origin && a.package_identity == b.package_identity && a.stratum == b.stratum && a.path_id == b.path_id
+        && a.root_id == b.root_id && a.content_digest == b.content_digest
+}
+
+machine find_cached(
+    cache: @[VerifiedEntry],
+    cache_len: u64,
+    key: SourceAdmitKey
+) -> u64 {
+    let bound: u64 = match cache_len <= cache.length {
+        true -> cache_len,
+        false -> cache.length
+    };
+    walk(cache, bound, key, bound)
+
+    machine walk(
+        cache: @[VerifiedEntry],
+        bound: u64,
+        key: SourceAdmitKey,
+        remaining: u64
+    ) -> u64
+        requires bound <= cache.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> bound,
+            true -> {
+                let idx: u64 = bound - remaining;
+                match keys_equal(cache[idx].key, key) {
+                    true -> idx,
+                    false -> walk(cache, bound, key, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine admit_retained_source_indexed(
+    key: SourceAdmitKey,
+    supplier_digest: u64,
+    cache: @mutable [VerifiedEntry],
+    cache_len: u64
+) -> AdmitResult {
+    let bound: u64 = match cache_len <= cache.length {
+        true -> cache_len,
+        false -> cache.length
+    };
+    let hit: u64 = find_cached(@cache[..], bound, key);
+    match hit < bound {
+        true -> {
+            let e: VerifiedEntry = cache[hit];
+            AdmitResult {
+                status: 1u8,
+                admitted_path_id: e.admitted_path_id,
+                admitted_stratum: e.admitted_stratum,
+                new_cache_len: bound
+            }
+        },
+        false ->
+            match key.content_digest != supplier_digest {
+                true -> AdmitResult {
+                        status: 2u8,
+                        admitted_path_id: 0u32,
+                        admitted_stratum: 0u8,
+                        new_cache_len: bound
+                    },
+                false -> {
+                    let next_stratum: u8 = match key.stratum == 0u8 {
+                        true -> 0u8,
+                        false -> 2u8
+                    };
+                    match bound < cache.length {
+                        false -> AdmitResult {
+                                status: 3u8,
+                                admitted_path_id: key.path_id,
+                                admitted_stratum: next_stratum,
+                                new_cache_len: bound
+                            },
+                        true -> {
+                            cache[bound] = VerifiedEntry {
+                                key: key,
+                                admitted_path_id: key.path_id,
+                                admitted_stratum: next_stratum
+                            };
+                            AdmitResult {
+                                status: 0u8,
+                                admitted_path_id: key.path_id,
+                                admitted_stratum: next_stratum,
+                                new_cache_len: bound + 1u64
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine contains_u32(
+    buf: @[u32],
+    len: u64,
+    target: u32
+) -> bool {
+    let bound: u64 = match len <= buf.length {
+        true -> len,
+        false -> buf.length
+    };
+    walk(buf, bound, target, bound)
+
+    machine walk(
+        buf: @[u32],
+        bound: u64,
+        target: u32,
+        remaining: u64
+    ) -> bool
+        requires bound <= buf.length
+        requires remaining <= bound
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> false,
+            true -> {
+                let idx: u64 = bound - remaining;
+                match buf[idx] == target {
+                    true -> true,
+                    false -> walk(buf, bound, target, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine push_unique_path(
+    out: @mutable [u32],
+    out_len: u64,
+    path_id: u32
+) -> u64 {
+    match contains_u32(@out[..], out_len, path_id) {
+        true -> out_len,
+        false ->
+            match out_len < out.length {
+                true -> {
+                    out[out_len] = path_id;
+                    out_len + 1u64
+                },
+                false -> out_len
+            }
+    }
+}
+
+public machine collect_reached_source_seeds(
+    entries: @[ProviderSeedEntry],
+    package_sliced: bool,
+    selected_paths: @[u32],
+    out_seeds: @mutable [u32]
+) -> u64 {
+    walk(entries, package_sliced, selected_paths, out_seeds, 0u64, entries.length)
+
+    machine walk(
+        entries: @[ProviderSeedEntry],
+        package_sliced: bool,
+        selected_paths: @[u32],
+        out_seeds: @mutable [u32],
+        out_len: u64,
+        remaining: u64
+    ) -> u64
+        requires remaining <= entries.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> out_len,
+            true -> {
+                let idx: u64 = entries.length - remaining;
+                let e: ProviderSeedEntry = entries[idx];
+                let reached: bool = !package_sliced || e.has_dep_alias || (e.subject_is_base && contains_u32(
+                    selected_paths,
+                    selected_paths.length,
+                    e.subject_path_id
+                ));
+                let next_len: u64 = match reached {
+                    false -> out_len,
+                    true -> {
+                        let len1: u64 = match e.subject_is_base {
+                            true -> push_unique_path(out_seeds, out_len, e.subject_path_id),
+                            false -> out_len
+                        };
+                        match e.provider_is_base {
+                            true -> push_unique_path(out_seeds, len1, e.provider_path_id),
+                            false -> len1
+                        }
+                    }
+                };
+                walk(entries, package_sliced, selected_paths, out_seeds, next_len, remaining - 1u64)
+            }
+        }
+    }
+}

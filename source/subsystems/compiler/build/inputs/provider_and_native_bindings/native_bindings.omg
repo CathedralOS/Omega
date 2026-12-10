@@ -1,0 +1,190 @@
+// Build inputs native output validation and target-filtered binding materialization.
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/native_bindings.rs`
+// Validation status codes:
+// 0 = Ok, 1 = InvalidDeclaration, 2 = LostFormationOrEval, 3 = InvalidEval
+// Append status codes:
+// 0 = Ok, 1 = TargetMismatch, 2 = MissingEvaluation, 3 = OutputFull
+public data NativeDeclarationRecord [copy] {
+    producer_package: u32;
+    has_decl_path: bool;
+    has_callable_id: bool;
+    has_req_path: bool;
+    has_req_id: bool;
+    has_service_decl: bool;
+    is_state_kind: bool;
+    is_product_scope: bool;
+    has_empty_alias: bool;
+}
+
+public data NativeIntentRecord [copy] {
+    declaration_idx: u64;
+    target_id: u32;
+    locator_id: u32;
+}
+
+public data MaterializedBinding [copy] {
+    declaration_idx: u64;
+    target_id: u32;
+    supplier_package: u32;
+    locator_id: u32;
+}
+
+public data AppendResult [copy] {
+    status: u8;
+    appended_count: u64;
+}
+
+machine check_declarations(
+    package_id: u32,
+    decls: @[NativeDeclarationRecord]
+) -> bool {
+    walk(package_id, decls, decls.length)
+
+    machine walk(
+        package_id: u32,
+        decls: @[NativeDeclarationRecord],
+        remaining: u64
+    ) -> bool
+        requires remaining <= decls.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = decls.length - remaining;
+                let d: NativeDeclarationRecord = decls[idx];
+                let bad: bool = d.producer_package != package_id || !d.has_decl_path || !d.has_callable_id || !d.has_req_path || !d.has_req_id
+                    || !d.has_service_decl || !d.is_state_kind || !d.is_product_scope || d.has_empty_alias;
+                match bad {
+                    true -> false,
+                    false -> walk(package_id, decls, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine check_intent_bounds(
+    decls_len: u64,
+    intents: @[NativeIntentRecord]
+) -> bool {
+    walk(decls_len, intents, intents.length)
+
+    machine walk(
+        decls_len: u64,
+        intents: @[NativeIntentRecord],
+        remaining: u64
+    ) -> bool
+        requires remaining <= intents.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                let idx: u64 = intents.length - remaining;
+                match intents[idx].declaration_idx >= decls_len {
+                    true -> false,
+                    false -> walk(decls_len, intents, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_native_build_outputs(
+    package_id: u32,
+    decls: @[NativeDeclarationRecord],
+    intents: @[NativeIntentRecord],
+    has_evaluation: bool,
+    eval_valid: bool
+) -> u8 {
+    match check_declarations(package_id, decls) {
+        false -> 1u8,
+        true ->
+            match check_intent_bounds(decls.length, intents) && (intents.length == 0u64 || has_evaluation) {
+                false -> 2u8,
+                true ->
+                    match has_evaluation && !eval_valid {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+public machine append_native_bindings_for_target(
+    handoff_package: u32,
+    handoff_target: u32,
+    profile_target: u32,
+    decls_len: u64,
+    intents: @[NativeIntentRecord],
+    has_evaluation: bool,
+    out: @mutable [MaterializedBinding],
+    out_start: u64
+) -> AppendResult {
+    match handoff_target != profile_target {
+        true -> AppendResult { status: 1u8, appended_count: 0u64 },
+        false ->
+            match intents.length == 0u64 {
+                true -> AppendResult { status: 0u8, appended_count: 0u64 },
+                false -> walk(handoff_package, profile_target, decls_len, intents, has_evaluation, out, out_start, intents.length, 0u64)
+            }
+    }
+
+    machine walk(
+        handoff_package: u32,
+        profile_target: u32,
+        decls_len: u64,
+        intents: @[NativeIntentRecord],
+        has_evaluation: bool,
+        out: @mutable [MaterializedBinding],
+        out_pos: u64,
+        remaining: u64,
+        appended: u64
+    ) -> AppendResult
+        requires remaining <= intents.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> AppendResult { status: 0u8, appended_count: appended },
+            true -> {
+                let idx: u64 = intents.length - remaining;
+                let intent: NativeIntentRecord = intents[idx];
+                match intent.target_id != profile_target {
+                    true -> walk(handoff_package, profile_target, decls_len, intents, has_evaluation, out, out_pos, remaining - 1u64, appended),
+                    false ->
+                        match !has_evaluation || intent.declaration_idx >= decls_len {
+                            true -> AppendResult { status: 2u8, appended_count: appended },
+                            false ->
+                                match out_pos < out.length {
+                                    false -> AppendResult { status: 3u8, appended_count: appended },
+                                    true -> {
+                                        out[out_pos] = MaterializedBinding {
+                                            declaration_idx: intent.declaration_idx,
+                                            target_id: profile_target,
+                                            supplier_package: handoff_package,
+                                            locator_id: intent.locator_id
+                                        };
+                                        let next_appended: u64 = match appended < intents.length {
+                                            true -> appended + 1u64,
+                                            false -> appended
+                                        };
+                                        walk(
+                                            handoff_package,
+                                            profile_target,
+                                            decls_len,
+                                            intents,
+                                            has_evaluation,
+                                            out,
+                                            out_pos + 1u64,
+                                            remaining - 1u64,
+                                            next_appended
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

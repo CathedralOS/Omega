@@ -1,0 +1,142 @@
+use native_bindings.omg as nb;
+use provider_selections.omg as ps;
+
+public trait ProviderAndNativeBindingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_build_outputs_validation_and_target_materialization()
+    satisfies ProviderAndNativeBindingsTests::run
+    crashes? Trap
+{
+    let valid_decl: |nb|::NativeDeclarationRecord = |nb|::NativeDeclarationRecord {
+        producer_package: 7u32,
+        has_decl_path: true,
+        has_callable_id: true,
+        has_req_path: true,
+        has_req_id: true,
+        has_service_decl: true,
+        is_state_kind: true,
+        is_product_scope: true,
+        has_empty_alias: false
+    };
+    let bad_decl: |nb|::NativeDeclarationRecord = |nb|::NativeDeclarationRecord {
+        producer_package: 8u32,
+        has_decl_path: true,
+        has_callable_id: true,
+        has_req_path: true,
+        has_req_id: true,
+        has_service_decl: true,
+        is_state_kind: true,
+        is_product_scope: true,
+        has_empty_alias: false
+    };
+    let decls_ok: [|nb|::NativeDeclarationRecord; 2] = [valid_decl, valid_decl];
+    let decls_bad: [|nb|::NativeDeclarationRecord; 1] = [bad_decl];
+    let intents_ok: [|nb|::NativeIntentRecord; 2] = [
+        |nb|::NativeIntentRecord { declaration_idx: 0u64, target_id: 100u32, locator_id: 501u32 },
+        |nb|::NativeIntentRecord { declaration_idx: 1u64, target_id: 200u32, locator_id: 502u32 }
+    ];
+    let intents_oob: [|nb|::NativeIntentRecord; 1] = [|nb|::NativeIntentRecord { declaration_idx: 9u64, target_id: 100u32, locator_id: 503u32 }];
+
+    require_true(|nb|::validate_native_build_outputs(7u32, @decls_ok[..], @intents_ok[..], true, true) == 0u8);
+    require_true(|nb|::validate_native_build_outputs(7u32, @decls_bad[..], @intents_ok[..], true, true) == 1u8);
+    require_true(|nb|::validate_native_build_outputs(7u32, @decls_ok[..], @intents_oob[..], true, true) == 2u8);
+    require_true(|nb|::validate_native_build_outputs(7u32, @decls_ok[..], @intents_ok[..], false, true) == 2u8);
+    require_true(|nb|::validate_native_build_outputs(7u32, @decls_ok[..], @intents_ok[..], true, false) == 3u8);
+
+    let empty_b: |nb|::MaterializedBinding = |nb|::MaterializedBinding {
+        declaration_idx: 0u64,
+        target_id: 0u32,
+        supplier_package: 0u32,
+        locator_id: 0u32
+    };
+    mutable out: [|nb|::MaterializedBinding; 4] = [empty_b, empty_b, empty_b, empty_b];
+    // Target mismatch fails closed with status 1.
+    let mismatch: |nb|::AppendResult = |nb|::append_native_bindings_for_target(7u32, 100u32, 200u32, 2u64, @intents_ok[..], true, @mutable out[..], 0u64);
+    require_true(mismatch.status == 1u8);
+
+    // Matching target filters intents to target 100 only (1 binding).
+    let app: |nb|::AppendResult = |nb|::append_native_bindings_for_target(7u32, 100u32, 100u32, 2u64, @intents_ok[..], true, @mutable out[..], 0u64);
+    require_true(app.status == 0u8);
+    require_true(app.appended_count == 1u64);
+    require_true(out[0u64].locator_id == 501u32 && out[0u64].supplier_package == 7u32);
+}
+
+public machine test_provider_source_seed_reachability_and_verified_cache()
+    satisfies ProviderAndNativeBindingsTests::run
+    crashes? Trap
+{
+    let key1: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 1u32,
+        origin: 1u8,
+        package_identity: 1u32,
+        stratum: 1u8,
+        path_id: 42u32,
+        root_id: 10u32,
+        content_digest: 9999u64
+    };
+    let empty_e: |ps|::VerifiedEntry = |ps|::VerifiedEntry { key: key1, admitted_path_id: 0u32, admitted_stratum: 0u8 };
+    mutable cache: [|ps|::VerifiedEntry; 4] = [empty_e, empty_e, empty_e, empty_e];
+
+    // Digest mismatch fails closed with status 2.
+    let bad: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 1111u64, @mutable cache[..], 0u64);
+    require_true(bad.status == 2u8 && bad.new_cache_len == 0u64);
+
+    // First valid admission verifies, upgrades generated stratum 1 -> 2, and populates cache.
+    let first: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], 0u64);
+    require_true(first.status == 0u8 && first.admitted_stratum == 2u8 && first.new_cache_len == 1u64);
+
+    // Second lookup hits shared cache (status 1) without re-verifying.
+    let second: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], first.new_cache_len);
+    require_true(second.status == 1u8 && second.admitted_path_id == 42u32 && second.admitted_stratum == 2u8);
+
+    // Reached source seeds with package slicing:
+    // entry 0: subject 10 (selected), provider 20 -> both reached
+    // entry 1: subject 30 (not selected, no dep alias), provider 40 -> skipped
+    // entry 2: subject 50 (not selected, HAS dep alias), provider 20 (duplicate) -> adds 50 only
+    let entries: [|ps|::ProviderSeedEntry; 3] = [
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 10u32,
+            provider_path_id: 20u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: false
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 30u32,
+            provider_path_id: 40u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: false
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 50u32,
+            provider_path_id: 20u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: true
+        }
+    ];
+    let selected: [u32; 1] = [10u32];
+    mutable seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @selected[..], @mutable seeds[..]);
+    require_true(count == 3u64);
+    require_true(seeds[0u64] == 10u32 && seeds[1u64] == 20u32 && seeds[2u64] == 50u32);
+}
