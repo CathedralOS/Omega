@@ -1,0 +1,610 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/atomic/atomic.rs`.
+// Compiler-owned atomic memory-order vocabulary, operation legality, and compare-exchange schemas.
+
+public machine atomic_fence_namespace(
+) -> @[u8]
+    reaches none
+{
+    "Atomic"
+}
+
+public machine atomic_fence_name(
+) -> @[u8]
+    reaches none
+{
+    "fence"
+}
+
+// --- MemoryOrdering ---------------------------------------------------------
+
+public const MEM_NO_ORDERING: u8 = 0u8;
+public const MEM_RECEIVE: u8 = 1u8;
+public const MEM_PUBLISH: u8 = 2u8;
+public const MEM_RECEIVE_PUBLISH: u8 = 3u8;
+public const MEM_GLOBAL_ORDER: u8 = 4u8;
+
+public data MemoryOrderingResult [copy] {
+    found: bool;
+    ordering: u8;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp_at(a, b, 0u64)
+    }
+
+    machine cmp_at(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp_at(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine memory_ordering_from_name(
+    name: @[u8]
+) -> MemoryOrderingResult
+    reaches none
+{
+    transition {
+        bytes_eq(name, "NoOrdering") -> MemoryOrderingResult { found: true, ordering: MEM_NO_ORDERING },
+        bytes_eq(name, "Receive") -> MemoryOrderingResult { found: true, ordering: MEM_RECEIVE },
+        bytes_eq(name, "Publish") -> MemoryOrderingResult { found: true, ordering: MEM_PUBLISH },
+        bytes_eq(name, "ReceivePublish") -> MemoryOrderingResult { found: true, ordering: MEM_RECEIVE_PUBLISH },
+        bytes_eq(name, "GlobalOrder") -> MemoryOrderingResult { found: true, ordering: MEM_GLOBAL_ORDER },
+        _ -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
+    }
+}
+
+public machine memory_ordering_name(
+    ordering: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        ordering == MEM_NO_ORDERING -> "NoOrdering",
+        ordering == MEM_RECEIVE -> "Receive",
+        ordering == MEM_PUBLISH -> "Publish",
+        ordering == MEM_RECEIVE_PUBLISH -> "ReceivePublish",
+        ordering == MEM_GLOBAL_ORDER -> "GlobalOrder",
+        _ -> ""
+    }
+}
+
+public machine memory_ordering_valid_for_load(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == MEM_NO_ORDERING || ordering == MEM_RECEIVE || ordering == MEM_GLOBAL_ORDER
+}
+
+public machine memory_ordering_valid_for_store(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == MEM_NO_ORDERING || ordering == MEM_PUBLISH || ordering == MEM_GLOBAL_ORDER
+}
+
+public machine memory_ordering_valid_compare_exchange_failure(
+    failure: u8,
+    success: u8
+) -> bool
+    reaches none
+{
+    transition {
+        success == MEM_NO_ORDERING -> (failure == MEM_NO_ORDERING),
+        success == MEM_RECEIVE -> (failure == MEM_NO_ORDERING || failure == MEM_RECEIVE),
+        success == MEM_PUBLISH -> (failure == MEM_NO_ORDERING),
+        success == MEM_RECEIVE_PUBLISH -> (failure == MEM_NO_ORDERING || failure == MEM_RECEIVE),
+        success == MEM_GLOBAL_ORDER -> (failure == MEM_NO_ORDERING || failure == MEM_RECEIVE || failure == MEM_GLOBAL_ORDER),
+        _ -> false
+    }
+}
+
+public machine memory_ordering_publishes(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == MEM_PUBLISH || ordering == MEM_RECEIVE_PUBLISH || ordering == MEM_GLOBAL_ORDER
+}
+
+public machine memory_ordering_receives(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == MEM_RECEIVE || ordering == MEM_RECEIVE_PUBLISH || ordering == MEM_GLOBAL_ORDER
+}
+
+// --- FenceOrdering ----------------------------------------------------------
+
+public const FENCE_RECEIVE: u8 = 0u8;
+public const FENCE_PUBLISH: u8 = 1u8;
+public const FENCE_RECEIVE_PUBLISH: u8 = 2u8;
+
+public machine fence_ordering_publishes(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == FENCE_PUBLISH || ordering == FENCE_RECEIVE_PUBLISH
+}
+
+public machine fence_ordering_receives(
+    ordering: u8
+) -> bool
+    reaches none
+{
+    ordering == FENCE_RECEIVE || ordering == FENCE_RECEIVE_PUBLISH
+}
+
+// --- AtomicOrderingPlan -----------------------------------------------------
+
+public const PLAN_LOAD: u8 = 0u8;
+public const PLAN_STORE: u8 = 1u8;
+public const PLAN_READ_MODIFY_WRITE: u8 = 2u8;
+public const PLAN_SWAP: u8 = 3u8;
+public const PLAN_COMPARE_EXCHANGE: u8 = 4u8;
+public const PLAN_COMPARE_EXCHANGE_ONCE: u8 = 5u8;
+
+public data AtomicOrderingPlan [copy] {
+    tag: u8;
+    success: u8;
+    failure: u8;
+}
+
+public machine plan_single(
+    tag: u8,
+    ordering: u8
+) -> AtomicOrderingPlan
+    reaches none
+{
+    AtomicOrderingPlan { tag: tag, success: ordering, failure: MEM_NO_ORDERING }
+}
+
+public machine plan_compare_exchange(
+    success: u8,
+    failure: u8
+) -> AtomicOrderingPlan
+    reaches none
+{
+    AtomicOrderingPlan {
+        tag: PLAN_COMPARE_EXCHANGE,
+        success: success,
+        failure: failure
+    }
+}
+
+public machine plan_compare_exchange_once(
+    success: u8,
+    failure: u8
+) -> AtomicOrderingPlan
+    reaches none
+{
+    AtomicOrderingPlan {
+        tag: PLAN_COMPARE_EXCHANGE_ONCE,
+        success: success,
+        failure: failure
+    }
+}
+
+public machine plan_same(
+    a: AtomicOrderingPlan,
+    b: AtomicOrderingPlan
+) -> bool
+    reaches none
+{
+    a.tag == b.tag && a.success == b.success && a.failure == b.failure
+}
+
+public machine plan_success(
+    plan: AtomicOrderingPlan
+) -> u8
+    reaches none
+{
+    plan.success
+}
+
+public machine plan_failure(
+    plan: AtomicOrderingPlan
+) -> MemoryOrderingResult
+    reaches none
+{
+    transition plan.tag == PLAN_COMPARE_EXCHANGE || plan.tag == PLAN_COMPARE_EXCHANGE_ONCE {
+        true -> MemoryOrderingResult { found: true, ordering: plan.failure },
+        _ -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
+    }
+}
+
+// --- Compare-Exchange Axes, Outcomes, and Schemas ---------------------------
+
+public const ATTEMPT_DECISIVE: u8 = 0u8;
+public const ATTEMPT_SINGLE_ATTEMPT: u8 = 1u8;
+
+public const OBSERVATION_OBSERVING: u8 = 0u8;
+public const OBSERVATION_NON_OBSERVING: u8 = 1u8;
+
+public const OUTCOME_CASE_MISMATCHED: u8 = 0u8;
+public const OUTCOME_CASE_EXCHANGED: u8 = 1u8;
+public const OUTCOME_CASE_UNCOMMITTED: u8 = 2u8;
+
+public machine outcome_case_name(
+    c: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        c == OUTCOME_CASE_MISMATCHED -> "Mismatched",
+        c == OUTCOME_CASE_EXCHANGED -> "Exchanged",
+        c == OUTCOME_CASE_UNCOMMITTED -> "Uncommitted",
+        _ -> ""
+    }
+}
+
+public const OUTCOME_PAYLOAD_NONE: u8 = 0u8;
+public const OUTCOME_PAYLOAD_OBSERVED: u8 = 1u8;
+public const OUTCOME_PAYLOAD_PROPOSED: u8 = 2u8;
+public const OUTCOME_PAYLOAD_DISPLACED: u8 = 3u8;
+
+public machine outcome_payload_field_name(
+    payload: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        payload == OUTCOME_PAYLOAD_OBSERVED -> "observed",
+        payload == OUTCOME_PAYLOAD_PROPOSED -> "proposed",
+        payload == OUTCOME_PAYLOAD_DISPLACED -> "displaced",
+        _ -> ""
+    }
+}
+
+public machine outcome_payload_type_parameter_name(
+    payload: u8
+) -> @[u8]
+    reaches none
+{
+    let _p: u8 = payload;
+    "T"
+}
+
+public data AtomicCompareExchangeOutcomeCaseSchema [copy] {
+    case_kind: u8;
+    tag: u8;
+    payload: u8;
+}
+
+public machine outcome_case_schema_same(
+    a: AtomicCompareExchangeOutcomeCaseSchema,
+    b: AtomicCompareExchangeOutcomeCaseSchema
+) -> bool
+    reaches none
+{
+    a.case_kind == b.case_kind && a.tag == b.tag && a.payload == b.payload
+}
+
+public const OUTCOME_COMPARE_EXCHANGE: u8 = 0u8;
+public const OUTCOME_COMPARE_EXCHANGE_ONCE: u8 = 1u8;
+public const OUTCOME_TRY_EXCHANGE: u8 = 2u8;
+public const OUTCOME_TRY_EXCHANGE_ONCE: u8 = 3u8;
+public const OUTCOME_IDENTITY_COUNT: u64 = 4u64;
+
+public data OutcomeIdentityResult [copy] {
+    found: bool;
+    identity: u8;
+}
+
+public machine outcome_identity_from_member(
+    name: @[u8]
+) -> OutcomeIdentityResult
+    reaches none
+{
+    transition {
+        bytes_eq(name, "compare_exchange") -> OutcomeIdentityResult { found: true, identity: OUTCOME_COMPARE_EXCHANGE },
+        bytes_eq(name, "try_exchange") -> OutcomeIdentityResult { found: true, identity: OUTCOME_TRY_EXCHANGE },
+        bytes_eq(name, "compare_exchange_once") -> OutcomeIdentityResult { found: true, identity: OUTCOME_COMPARE_EXCHANGE_ONCE },
+        bytes_eq(name, "try_exchange_once") -> OutcomeIdentityResult { found: true, identity: OUTCOME_TRY_EXCHANGE_ONCE },
+        _ -> OutcomeIdentityResult { found: false, identity: OUTCOME_COMPARE_EXCHANGE }
+    }
+}
+
+public machine outcome_identity_from_axes(
+    attempt: u8,
+    observation: u8
+) -> u8
+    reaches none
+{
+    transition {
+        attempt == ATTEMPT_DECISIVE && observation == OBSERVATION_OBSERVING -> OUTCOME_COMPARE_EXCHANGE,
+        attempt == ATTEMPT_SINGLE_ATTEMPT && observation == OBSERVATION_OBSERVING -> OUTCOME_COMPARE_EXCHANGE_ONCE,
+        attempt == ATTEMPT_DECISIVE && observation == OBSERVATION_NON_OBSERVING -> OUTCOME_TRY_EXCHANGE,
+        _ -> OUTCOME_TRY_EXCHANGE_ONCE
+    }
+}
+
+public machine outcome_identity_name(
+    id: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        id == OUTCOME_COMPARE_EXCHANGE -> "AtomicCompareExchangeOutcome",
+        id == OUTCOME_COMPARE_EXCHANGE_ONCE -> "AtomicCompareExchangeOnceOutcome",
+        id == OUTCOME_TRY_EXCHANGE -> "AtomicTryExchangeOutcome",
+        id == OUTCOME_TRY_EXCHANGE_ONCE -> "AtomicTryExchangeOnceOutcome",
+        _ -> ""
+    }
+}
+
+public machine outcome_identity_attempt(
+    id: u8
+) -> u8
+    reaches none
+{
+    transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_TRY_EXCHANGE {
+        true -> ATTEMPT_DECISIVE,
+        _ -> ATTEMPT_SINGLE_ATTEMPT
+    }
+}
+
+public machine outcome_identity_observation(
+    id: u8
+) -> u8
+    reaches none
+{
+    transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_COMPARE_EXCHANGE_ONCE {
+        true -> OBSERVATION_OBSERVING,
+        _ -> OBSERVATION_NON_OBSERVING
+    }
+}
+
+public machine outcome_identity_case_count(
+    id: u8
+) -> u64
+    reaches none
+{
+    transition outcome_identity_attempt(id) == ATTEMPT_DECISIVE {
+        true -> 2u64,
+        _ -> 3u64
+    }
+}
+
+public machine outcome_identity_case_at(
+    id: u8,
+    index: u64
+) -> AtomicCompareExchangeOutcomeCaseSchema
+    requires index < 3u64
+    reaches none
+{
+    let observing: bool = outcome_identity_observation(id) == OBSERVATION_OBSERVING;
+    transition {
+        index == 0u64 && observing -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_MISMATCHED,
+                tag: 0u8,
+                payload: OUTCOME_PAYLOAD_OBSERVED
+            },
+        index == 0u64 -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_MISMATCHED,
+                tag: 0u8,
+                payload: OUTCOME_PAYLOAD_PROPOSED
+            },
+        index == 1u64 && observing -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_EXCHANGED,
+                tag: 1u8,
+                payload: OUTCOME_PAYLOAD_NONE
+            },
+        index == 1u64 -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_EXCHANGED,
+                tag: 1u8,
+                payload: OUTCOME_PAYLOAD_DISPLACED
+            },
+        observing -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_UNCOMMITTED,
+                tag: 2u8,
+                payload: OUTCOME_PAYLOAD_OBSERVED
+            },
+        _ -> AtomicCompareExchangeOutcomeCaseSchema {
+                case_kind: OUTCOME_CASE_UNCOMMITTED,
+                tag: 2u8,
+                payload: OUTCOME_PAYLOAD_PROPOSED
+            }
+    }
+}
+
+// --- AtomicCellMember -------------------------------------------------------
+
+public const CELL_MEMBER_LOAD: u8 = 0u8;
+public const CELL_MEMBER_STORE: u8 = 1u8;
+public const CELL_MEMBER_FETCH_ADD: u8 = 2u8;
+public const CELL_MEMBER_FETCH_SUB: u8 = 3u8;
+public const CELL_MEMBER_FETCH_XOR: u8 = 4u8;
+public const CELL_MEMBER_FETCH_OR: u8 = 5u8;
+public const CELL_MEMBER_FETCH_AND: u8 = 6u8;
+public const CELL_MEMBER_SWAP: u8 = 7u8;
+public const CELL_MEMBER_EXCHANGE: u8 = 8u8;
+
+public data AtomicCellMember [copy] {
+    found: bool;
+    tag: u8;
+    exchange_outcome: u8;
+}
+
+public machine cell_member_from_name(
+    name: @[u8]
+) -> AtomicCellMember
+    reaches none
+{
+    transition {
+        bytes_eq(name, "load") -> AtomicCellMember { found: true, tag: CELL_MEMBER_LOAD, exchange_outcome: 0u8 },
+        bytes_eq(name, "store") -> AtomicCellMember { found: true, tag: CELL_MEMBER_STORE, exchange_outcome: 0u8 },
+        bytes_eq(name, "fetch_add") -> AtomicCellMember {
+                found: true,
+                tag: CELL_MEMBER_FETCH_ADD,
+                exchange_outcome: 0u8
+            },
+        bytes_eq(name, "fetch_sub") -> AtomicCellMember {
+                found: true,
+                tag: CELL_MEMBER_FETCH_SUB,
+                exchange_outcome: 0u8
+            },
+        bytes_eq(name, "fetch_xor") -> AtomicCellMember {
+                found: true,
+                tag: CELL_MEMBER_FETCH_XOR,
+                exchange_outcome: 0u8
+            },
+        bytes_eq(name, "fetch_or") -> AtomicCellMember {
+                found: true,
+                tag: CELL_MEMBER_FETCH_OR,
+                exchange_outcome: 0u8
+            },
+        bytes_eq(name, "fetch_and") -> AtomicCellMember {
+                found: true,
+                tag: CELL_MEMBER_FETCH_AND,
+                exchange_outcome: 0u8
+            },
+        bytes_eq(name, "swap") -> AtomicCellMember { found: true, tag: CELL_MEMBER_SWAP, exchange_outcome: 0u8 },
+        _ -> {
+            let ex: OutcomeIdentityResult = outcome_identity_from_member(name);
+            AtomicCellMember {
+                found: ex.found,
+                tag: CELL_MEMBER_EXCHANGE,
+                exchange_outcome: ex.identity
+            }
+        }
+    }
+}
+
+// --- Observing Compare-Exchange Operation & Result Shape --------------------
+
+public const OBSERVING_OP_DECISIVE: u8 = 0u8;
+public const OBSERVING_OP_SINGLE_ATTEMPT: u8 = 1u8;
+
+public const OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED: u8 = 0u8;
+public const OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED: u8 = 1u8;
+
+public machine observing_op_result_shape(
+    op: u8
+) -> u8
+    reaches none
+{
+    transition op == OBSERVING_OP_DECISIVE {
+        true -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED,
+        _ -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED
+    }
+}
+
+public machine observing_op_outcome_identity(
+    op: u8
+) -> u8
+    reaches none
+{
+    transition op == OBSERVING_OP_DECISIVE {
+        true -> OUTCOME_COMPARE_EXCHANGE,
+        _ -> OUTCOME_COMPARE_EXCHANGE_ONCE
+    }
+}
+
+public machine observing_shape_outcome_identity(
+    shape: u8
+) -> u8
+    reaches none
+{
+    transition shape == OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED {
+        true -> OUTCOME_COMPARE_EXCHANGE,
+        _ -> OUTCOME_COMPARE_EXCHANGE_ONCE
+    }
+}
+
+// --- Result Custody ---------------------------------------------------------
+
+public const CUSTODY_SCALAR: u8 = 0u8;
+public const CUSTODY_EXCHANGE: u8 = 1u8;
+
+public data AtomicExpressionResultCustody [copy] {
+    tag: u8;
+    outcome_identity: u8;
+}
+
+public machine custody_scalar(
+) -> AtomicExpressionResultCustody
+    reaches none
+{
+    AtomicExpressionResultCustody { tag: CUSTODY_SCALAR, outcome_identity: 0u8 }
+}
+
+public machine custody_exchange(
+    identity: u8
+) -> AtomicExpressionResultCustody
+    reaches none
+{
+    AtomicExpressionResultCustody { tag: CUSTODY_EXCHANGE, outcome_identity: identity }
+}
+
+public machine custody_is_valid_for(
+    custody: AtomicExpressionResultCustody,
+    ordering: AtomicOrderingPlan
+) -> bool
+    reaches none
+{
+    let is_cx: bool = ordering.tag == PLAN_COMPARE_EXCHANGE;
+    let is_cx_once: bool = ordering.tag == PLAN_COMPARE_EXCHANGE_ONCE;
+    transition {
+        custody.tag == CUSTODY_SCALAR -> (!is_cx && !is_cx_once),
+        is_cx -> (outcome_identity_attempt(custody.outcome_identity) == ATTEMPT_DECISIVE),
+        is_cx_once -> (outcome_identity_attempt(custody.outcome_identity) == ATTEMPT_SINGLE_ATTEMPT),
+        _ -> false
+    }
+}
+
+public machine custody_has_structural_result(
+    custody: AtomicExpressionResultCustody
+) -> bool
+    reaches none
+{
+    custody.tag == CUSTODY_EXCHANGE
+}
+
+public data AtomicCompareExchangeOnceResultCustody [copy] {
+    attempt: u8;
+    observation: u8;
+    outcome_identity: u8;
+}
+
+public machine cx_once_custody_for_observation(
+    observation: u8
+) -> AtomicCompareExchangeOnceResultCustody
+    reaches none
+{
+    AtomicCompareExchangeOnceResultCustody {
+        attempt: ATTEMPT_SINGLE_ATTEMPT,
+        observation: observation,
+        outcome_identity: outcome_identity_from_axes(ATTEMPT_SINGLE_ATTEMPT, observation)
+    }
+}
+
+public machine cx_once_custody_is_canonical(
+    c: AtomicCompareExchangeOnceResultCustody
+) -> bool
+    reaches none
+{
+    c.attempt == ATTEMPT_SINGLE_ATTEMPT && ((c.observation == OBSERVATION_OBSERVING && c.outcome_identity == OUTCOME_COMPARE_EXCHANGE_ONCE) || (c.observation == OBSERVATION_NON_OBSERVING
+        && c.outcome_identity == OUTCOME_TRY_EXCHANGE_ONCE))
+}

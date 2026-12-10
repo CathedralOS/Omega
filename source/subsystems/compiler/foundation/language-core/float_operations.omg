@@ -1,0 +1,467 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/float_operations/float_operations.rs`.
+// Canonical 104-entry float operation catalog with O(1) owner-dispatched lookup and single-pass
+// `::`-boundary extraction in `canonical_float_operation_name`.
+
+public const FLOAT_DECL_FORM_MACHINE: u8 = 0u8;
+public const FLOAT_DECL_FORM_OPERATOR: u8 = 1u8;
+public const CANONICAL_FLOAT_OPERATION_COUNT: u64 = 104u64;
+
+public data FloatOperationEntry [copy] {
+    found: bool;
+    index: u64;
+    form: u8;
+    name_len: u64;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine float_operation_name(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    match index {
+        0u64 -> "Float::add",
+        1u64 -> "Float::subtract",
+        2u64 -> "Float::multiply",
+        3u64 -> "Float::divide",
+        4u64 -> "Float::equal",
+        5u64 -> "Float::not_equal",
+        6u64 -> "Float::less",
+        7u64 -> "Float::less_or_equal",
+        8u64 -> "Float::greater",
+        9u64 -> "Float::greater_or_equal",
+        10u64 -> "F32::negate",
+        11u64 -> "F64::negate",
+        12u64 -> "F32::multiply_then_add",
+        13u64 -> "F64::multiply_then_add",
+        14u64 -> "F32::fused_multiply_add",
+        15u64 -> "F64::fused_multiply_add",
+        16u64 -> "F32::square_root",
+        17u64 -> "F64::square_root",
+        18u64 -> "F32::minimum",
+        19u64 -> "F64::minimum",
+        20u64 -> "F32::maximum",
+        21u64 -> "F64::maximum",
+        22u64 -> "F32::from_f64",
+        23u64 -> "F64::from_f32",
+        24u64 -> "F32::from_i8",
+        25u64 -> "F32::from_i16",
+        26u64 -> "F32::from_i32",
+        27u64 -> "F32::from_i64",
+        28u64 -> "F32::from_u8",
+        29u64 -> "F32::from_u16",
+        30u64 -> "F32::from_u32",
+        31u64 -> "F32::from_u64",
+        32u64 -> "F64::from_i8",
+        33u64 -> "F64::from_i16",
+        34u64 -> "F64::from_i32",
+        35u64 -> "F64::from_i64",
+        36u64 -> "F64::from_u8",
+        37u64 -> "F64::from_u16",
+        38u64 -> "F64::from_u32",
+        39u64 -> "F64::from_u64",
+        40u64 -> "I8::from_f32",
+        41u64 -> "I16::from_f32",
+        42u64 -> "I32::from_f32",
+        43u64 -> "I64::from_f32",
+        44u64 -> "U8::from_f32",
+        45u64 -> "U16::from_f32",
+        46u64 -> "U32::from_f32",
+        47u64 -> "U64::from_f32",
+        48u64 -> "I8::from_f64",
+        49u64 -> "I16::from_f64",
+        50u64 -> "I32::from_f64",
+        51u64 -> "I64::from_f64",
+        52u64 -> "U8::from_f64",
+        53u64 -> "U16::from_f64",
+        54u64 -> "U32::from_f64",
+        55u64 -> "U64::from_f64",
+        56u64 -> "F32::classify",
+        57u64 -> "F64::classify",
+        58u64 -> "F32::is_nan",
+        59u64 -> "F64::is_nan",
+        60u64 -> "F32::is_infinite",
+        61u64 -> "F64::is_infinite",
+        62u64 -> "F32::is_finite",
+        63u64 -> "F64::is_finite",
+        64u64 -> "F32::is_normal",
+        65u64 -> "F64::is_normal",
+        66u64 -> "F32::is_subnormal",
+        67u64 -> "F64::is_subnormal",
+        68u64 -> "F32::add_toward_zero",
+        69u64 -> "F64::add_toward_zero",
+        70u64 -> "F32::add_toward_positive",
+        71u64 -> "F64::add_toward_positive",
+        72u64 -> "F32::add_toward_negative",
+        73u64 -> "F64::add_toward_negative",
+        74u64 -> "F32::subtract_toward_zero",
+        75u64 -> "F64::subtract_toward_zero",
+        76u64 -> "F32::subtract_toward_positive",
+        77u64 -> "F64::subtract_toward_positive",
+        78u64 -> "F32::subtract_toward_negative",
+        79u64 -> "F64::subtract_toward_negative",
+        80u64 -> "F32::multiply_toward_zero",
+        81u64 -> "F64::multiply_toward_zero",
+        82u64 -> "F32::multiply_toward_positive",
+        83u64 -> "F64::multiply_toward_positive",
+        84u64 -> "F32::multiply_toward_negative",
+        85u64 -> "F64::multiply_toward_negative",
+        86u64 -> "F32::divide_toward_zero",
+        87u64 -> "F64::divide_toward_zero",
+        88u64 -> "F32::divide_toward_positive",
+        89u64 -> "F64::divide_toward_positive",
+        90u64 -> "F32::divide_toward_negative",
+        91u64 -> "F64::divide_toward_negative",
+        92u64 -> "F32::square_root_toward_zero",
+        93u64 -> "F64::square_root_toward_zero",
+        94u64 -> "F32::square_root_toward_positive",
+        95u64 -> "F64::square_root_toward_positive",
+        96u64 -> "F32::square_root_toward_negative",
+        97u64 -> "F64::square_root_toward_negative",
+        98u64 -> "F32::fused_multiply_add_toward_zero",
+        99u64 -> "F64::fused_multiply_add_toward_zero",
+        100u64 -> "F32::fused_multiply_add_toward_positive",
+        101u64 -> "F64::fused_multiply_add_toward_positive",
+        102u64 -> "F32::fused_multiply_add_toward_negative",
+        103u64 -> "F64::fused_multiply_add_toward_negative",
+        _ -> ""
+    }
+}
+
+public machine float_operation_at(
+    index: u64
+) -> FloatOperationEntry
+    reaches none
+{
+    transition index >= CANONICAL_FLOAT_OPERATION_COUNT {
+        true -> FloatOperationEntry {
+                found: false,
+                index: 0u64,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: 0u64
+            },
+        _ -> {
+            let n: @[u8] = float_operation_name(index);
+            FloatOperationEntry {
+                found: true,
+                index: index,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: n.length
+            }
+        }
+    }
+}
+
+machine lookup_owner_float(
+    op: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    transition {
+        bytes_eq(op, "add") -> float_operation_at(0u64),
+        bytes_eq(op, "subtract") -> float_operation_at(1u64),
+        bytes_eq(op, "multiply") -> float_operation_at(2u64),
+        bytes_eq(op, "divide") -> float_operation_at(3u64),
+        bytes_eq(op, "equal") -> float_operation_at(4u64),
+        bytes_eq(op, "not_equal") -> float_operation_at(5u64),
+        bytes_eq(op, "less") -> float_operation_at(6u64),
+        bytes_eq(op, "less_or_equal") -> float_operation_at(7u64),
+        bytes_eq(op, "greater") -> float_operation_at(8u64),
+        bytes_eq(op, "greater_or_equal") -> float_operation_at(9u64),
+        _ -> FloatOperationEntry {
+                found: false,
+                index: 0u64,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: 0u64
+            }
+    }
+}
+
+machine lookup_owner_f32_or_f64(
+    is_f64: bool,
+    op: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    let off: u64 = match is_f64 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let from_base: u64 = match is_f64 {
+        true -> 32u64,
+        _ -> 24u64
+    };
+    transition {
+        bytes_eq(op, "negate") -> float_operation_at(10u64 + off),
+        bytes_eq(op, "multiply_then_add") -> float_operation_at(12u64 + off),
+        bytes_eq(op, "fused_multiply_add") -> float_operation_at(14u64 + off),
+        bytes_eq(op, "square_root") -> float_operation_at(16u64 + off),
+        bytes_eq(op, "minimum") -> float_operation_at(18u64 + off),
+        bytes_eq(op, "maximum") -> float_operation_at(20u64 + off),
+        !is_f64 && bytes_eq(op, "from_f64") -> float_operation_at(22u64),
+        is_f64 && bytes_eq(op, "from_f32") -> float_operation_at(23u64),
+        bytes_eq(op, "from_i8") -> float_operation_at(from_base + 0u64),
+        bytes_eq(op, "from_i16") -> float_operation_at(from_base + 1u64),
+        bytes_eq(op, "from_i32") -> float_operation_at(from_base + 2u64),
+        bytes_eq(op, "from_i64") -> float_operation_at(from_base + 3u64),
+        bytes_eq(op, "from_u8") -> float_operation_at(from_base + 4u64),
+        bytes_eq(op, "from_u16") -> float_operation_at(from_base + 5u64),
+        bytes_eq(op, "from_u32") -> float_operation_at(from_base + 6u64),
+        bytes_eq(op, "from_u64") -> float_operation_at(from_base + 7u64),
+        bytes_eq(op, "classify") -> float_operation_at(56u64 + off),
+        bytes_eq(op, "is_nan") -> float_operation_at(58u64 + off),
+        bytes_eq(op, "is_infinite") -> float_operation_at(60u64 + off),
+        bytes_eq(op, "is_finite") -> float_operation_at(62u64 + off),
+        bytes_eq(op, "is_normal") -> float_operation_at(64u64 + off),
+        bytes_eq(op, "is_subnormal") -> float_operation_at(66u64 + off),
+        bytes_eq(op, "add_toward_zero") -> float_operation_at(68u64 + off),
+        bytes_eq(op, "add_toward_positive") -> float_operation_at(70u64 + off),
+        bytes_eq(op, "add_toward_negative") -> float_operation_at(72u64 + off),
+        bytes_eq(op, "subtract_toward_zero") -> float_operation_at(74u64 + off),
+        bytes_eq(op, "subtract_toward_positive") -> float_operation_at(76u64 + off),
+        bytes_eq(op, "subtract_toward_negative") -> float_operation_at(78u64 + off),
+        bytes_eq(op, "multiply_toward_zero") -> float_operation_at(80u64 + off),
+        bytes_eq(op, "multiply_toward_positive") -> float_operation_at(82u64 + off),
+        bytes_eq(op, "multiply_toward_negative") -> float_operation_at(84u64 + off),
+        bytes_eq(op, "divide_toward_zero") -> float_operation_at(86u64 + off),
+        bytes_eq(op, "divide_toward_positive") -> float_operation_at(88u64 + off),
+        bytes_eq(op, "divide_toward_negative") -> float_operation_at(90u64 + off),
+        bytes_eq(op, "square_root_toward_zero") -> float_operation_at(92u64 + off),
+        bytes_eq(op, "square_root_toward_positive") -> float_operation_at(94u64 + off),
+        bytes_eq(op, "square_root_toward_negative") -> float_operation_at(96u64 + off),
+        bytes_eq(op, "fused_multiply_add_toward_zero") -> float_operation_at(98u64 + off),
+        bytes_eq(op, "fused_multiply_add_toward_positive") -> float_operation_at(100u64 + off),
+        bytes_eq(op, "fused_multiply_add_toward_negative") -> float_operation_at(102u64 + off),
+        _ -> FloatOperationEntry {
+                found: false,
+                index: 0u64,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: 0u64
+            }
+    }
+}
+
+machine lookup_owner_int(
+    owner: @[u8],
+    op: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    let base: u64 = match bytes_eq(op, "from_f32") {
+        true -> 40u64,
+        _ ->
+            match bytes_eq(op, "from_f64") {
+                true -> 48u64,
+                _ -> 999u64
+            }
+    };
+    transition base == 999u64 {
+        true -> FloatOperationEntry {
+                found: false,
+                index: 0u64,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: 0u64
+            },
+        _ -> {
+            transition {
+                bytes_eq(owner, "I8") -> float_operation_at(base + 0u64),
+                bytes_eq(owner, "I16") -> float_operation_at(base + 1u64),
+                bytes_eq(owner, "I32") -> float_operation_at(base + 2u64),
+                bytes_eq(owner, "I64") -> float_operation_at(base + 3u64),
+                bytes_eq(owner, "U8") -> float_operation_at(base + 4u64),
+                bytes_eq(owner, "U16") -> float_operation_at(base + 5u64),
+                bytes_eq(owner, "U32") -> float_operation_at(base + 6u64),
+                bytes_eq(owner, "U64") -> float_operation_at(base + 7u64),
+                _ -> FloatOperationEntry {
+                        found: false,
+                        index: 0u64,
+                        form: FLOAT_DECL_FORM_MACHINE,
+                        name_len: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_owner_and_op(
+    owner: @[u8],
+    op: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    transition {
+        bytes_eq(owner, "Float") -> lookup_owner_float(op),
+        bytes_eq(owner, "F32") -> lookup_owner_f32_or_f64(false, op),
+        bytes_eq(owner, "F64") -> lookup_owner_f32_or_f64(true, op),
+        _ -> lookup_owner_int(owner, op)
+    }
+}
+
+public machine float_declaration_lookup(
+    name: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    let sep: u64 = find_sep(name, 0u64);
+    transition sep >= name.length || name.length - sep < 2u64 {
+        true -> FloatOperationEntry {
+                found: false,
+                index: 0u64,
+                form: FLOAT_DECL_FORM_MACHINE,
+                name_len: 0u64
+            },
+        _ -> lookup_owner_and_op(@name[0..sep], @name[sep + 2u64..name.length])
+    }
+
+    machine find_sep(
+        s: @[u8],
+        idx: u64
+    ) -> u64
+        requires idx <= s.length
+        reaches none
+        terminates by s.length - idx
+    {
+        transition idx >= s.length {
+            true -> s.length,
+            _ -> {
+                let next: u64 = idx + 1u64;
+                transition next >= s.length {
+                    true -> s.length,
+                    _ -> {
+                        transition s[idx] == 58u8 && s[next] == 58u8 {
+                            true -> idx,
+                            _ -> find_sep(s, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_ascii_ident_byte(
+    b: u8
+) -> bool
+    reaches none
+{
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+// Single-pass `::`-boundary extraction equivalent to the Rust longest-match + last-catalog-index
+// tie-breaker over all 104 canonical float operations.
+public machine canonical_float_operation_name(
+    requirement: @[u8]
+) -> FloatOperationEntry
+    reaches none
+{
+    let empty: FloatOperationEntry = FloatOperationEntry {
+        found: false,
+        index: 0u64,
+        form: FLOAT_DECL_FORM_MACHINE,
+        name_len: 0u64
+    };
+    scan(requirement, 0u64, empty)
+
+    machine expand_left(
+        s: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= s.length
+        reaches none
+        terminates by pos
+    {
+        transition {
+            pos == 0u64 -> 0u64,
+            is_ascii_ident_byte(s[pos - 1u64]) -> expand_left(s, pos - 1u64),
+            _ -> pos
+        }
+    }
+
+    machine expand_right(
+        s: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= s.length
+        reaches none
+        terminates by s.length - pos
+    {
+        transition {
+            pos >= s.length -> s.length,
+            is_ascii_ident_byte(s[pos]) -> expand_right(s, pos + 1u64),
+            _ -> pos
+        }
+    }
+
+    machine scan(
+        s: @[u8],
+        idx: u64,
+        best: FloatOperationEntry
+    ) -> FloatOperationEntry
+        requires idx <= s.length
+        reaches none
+        terminates by s.length - idx
+    {
+        transition idx >= s.length {
+            true -> best,
+            _ -> {
+                let next: u64 = idx + 1u64;
+                transition next >= s.length {
+                    true -> best,
+                    _ -> {
+                        let after: u64 = next + 1u64;
+                        transition s[idx] == 58u8 && s[next] == 58u8 {
+                            true -> {
+                                let owner_start: u64 = expand_left(s, idx);
+                                let op_end: u64 = expand_right(s, after);
+                                let cand: FloatOperationEntry = match owner_start < idx && after < op_end && op_end <= s.length {
+                                    true -> lookup_owner_and_op(@s[owner_start..idx], @s[after..op_end]),
+                                    _ -> FloatOperationEntry {
+                                            found: false,
+                                            index: 0u64,
+                                            form: FLOAT_DECL_FORM_MACHINE,
+                                            name_len: 0u64
+                                        }
+                                };
+                                let better: bool = cand.found && (!best.found || cand.name_len > best.name_len || (cand.name_len == best.name_len
+                                    && cand.index > best.index));
+                                let next_best: FloatOperationEntry = match better {
+                                    true -> cand,
+                                    _ -> best
+                                };
+                                scan(s, after, next_best)
+                            },
+                            _ -> scan(s, next, best)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

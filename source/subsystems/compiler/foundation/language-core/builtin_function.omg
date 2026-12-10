@@ -1,0 +1,495 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/builtin_function.rs`.
+// Closed 123-slot append-only inventory of compiler-installed builtin functions.
+
+public const BUILTIN_FUNCTION_COUNT: u64 = 123u64;
+
+// Slot ordinals in exact append-only `BuiltinFunction::ALL` order (0..=122).
+public const BF_FLOAT_MAXIMUM: u64 = 0u64;
+public const BF_FLOAT_MINIMUM: u64 = 1u64;
+public const BF_FLOAT_SQUARE_ROOT: u64 = 2u64;
+public const BF_ASM_HLT: u64 = 3u64;
+public const BF_ASM_PORT_OUT: u64 = 4u64;
+public const BF_ASM_PORT_IN: u64 = 5u64;
+public const BF_ASM_LOAD_FENCE: u64 = 6u64;
+public const BF_ASM_STORE_FENCE: u64 = 7u64;
+public const BF_ASM_FULL_FENCE: u64 = 8u64;
+public const BF_ASM_DISABLE_INTERRUPTS: u64 = 9u64;
+public const BF_ASM_ENABLE_INTERRUPTS: u64 = 10u64;
+public const BF_ASM_SNAPSHOT_FLAGS: u64 = 11u64;
+public const BF_ASM_RESTORE_FLAGS: u64 = 12u64;
+public const BF_ASM_READ_MSR: u64 = 13u64;
+public const BF_ASM_WRITE_MSR: u64 = 14u64;
+public const BF_ASM_READ_CR0: u64 = 15u64;
+public const BF_ASM_READ_CR2: u64 = 16u64;
+public const BF_ASM_READ_CR3: u64 = 17u64;
+public const BF_ASM_READ_CR4: u64 = 18u64;
+public const BF_ASM_WRITE_CR0: u64 = 19u64;
+public const BF_ASM_WRITE_CR3: u64 = 20u64;
+public const BF_ASM_WRITE_CR4: u64 = 21u64;
+public const BF_FLOAT_IS_NAN: u64 = 22u64;
+public const BF_FLOAT_MULTIPLY_THEN_ADD_F32: u64 = 23u64;
+public const BF_FLOAT_MULTIPLY_THEN_ADD_F64: u64 = 24u64;
+public const BF_FLOAT_FUSED_MULTIPLY_ADD_F32: u64 = 25u64;
+public const BF_FLOAT_FUSED_MULTIPLY_ADD_F64: u64 = 26u64;
+public const BF_FLOAT_IS_FINITE: u64 = 27u64;
+public const BF_FLOAT_IS_INFINITE: u64 = 28u64;
+public const BF_FLOAT_IS_NORMAL: u64 = 29u64;
+public const BF_FLOAT_IS_SUBNORMAL: u64 = 30u64;
+public const BF_FLOAT_CLASSIFY_F32: u64 = 31u64;
+public const BF_FLOAT_CLASSIFY_F64: u64 = 32u64;
+public const BF_CONTENT_OLD: u64 = 33u64;
+public const BF_CONTENT_SEPARATE: u64 = 34u64;
+public const BF_FLOAT_ADD_TOWARD_ZERO_F32: u64 = 35u64;
+public const BF_FLOAT_ADD_TOWARD_ZERO_F64: u64 = 36u64;
+public const BF_FLOAT_ADD_TOWARD_POSITIVE_F32: u64 = 37u64;
+public const BF_FLOAT_ADD_TOWARD_POSITIVE_F64: u64 = 38u64;
+public const BF_FLOAT_ADD_TOWARD_NEGATIVE_F32: u64 = 39u64;
+public const BF_FLOAT_ADD_TOWARD_NEGATIVE_F64: u64 = 40u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_ZERO_F32: u64 = 41u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_ZERO_F64: u64 = 42u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_POSITIVE_F32: u64 = 43u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_POSITIVE_F64: u64 = 44u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_NEGATIVE_F32: u64 = 45u64;
+public const BF_FLOAT_SUBTRACT_TOWARD_NEGATIVE_F64: u64 = 46u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_ZERO_F32: u64 = 47u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_ZERO_F64: u64 = 48u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_POSITIVE_F32: u64 = 49u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_POSITIVE_F64: u64 = 50u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_NEGATIVE_F32: u64 = 51u64;
+public const BF_FLOAT_MULTIPLY_TOWARD_NEGATIVE_F64: u64 = 52u64;
+public const BF_FLOAT_DIVIDE_TOWARD_ZERO_F32: u64 = 53u64;
+public const BF_FLOAT_DIVIDE_TOWARD_ZERO_F64: u64 = 54u64;
+public const BF_FLOAT_DIVIDE_TOWARD_POSITIVE_F32: u64 = 55u64;
+public const BF_FLOAT_DIVIDE_TOWARD_POSITIVE_F64: u64 = 56u64;
+public const BF_FLOAT_DIVIDE_TOWARD_NEGATIVE_F32: u64 = 57u64;
+public const BF_FLOAT_DIVIDE_TOWARD_NEGATIVE_F64: u64 = 58u64;
+public const BF_FLOAT_SQRT_TOWARD_ZERO_F32: u64 = 59u64;
+public const BF_FLOAT_SQRT_TOWARD_ZERO_F64: u64 = 60u64;
+public const BF_FLOAT_SQRT_TOWARD_POSITIVE_F32: u64 = 61u64;
+public const BF_FLOAT_SQRT_TOWARD_POSITIVE_F64: u64 = 62u64;
+public const BF_FLOAT_SQRT_TOWARD_NEGATIVE_F32: u64 = 63u64;
+public const BF_FLOAT_SQRT_TOWARD_NEGATIVE_F64: u64 = 64u64;
+public const BF_FLOAT_FMA_TOWARD_ZERO_F32: u64 = 65u64;
+public const BF_FLOAT_FMA_TOWARD_ZERO_F64: u64 = 66u64;
+public const BF_FLOAT_FMA_TOWARD_POSITIVE_F32: u64 = 67u64;
+public const BF_FLOAT_FMA_TOWARD_POSITIVE_F64: u64 = 68u64;
+public const BF_FLOAT_FMA_TOWARD_NEGATIVE_F32: u64 = 69u64;
+public const BF_FLOAT_FMA_TOWARD_NEGATIVE_F64: u64 = 70u64;
+public const BF_INTEGER_EMBED: u64 = 71u64;
+public const BF_ASM_SERIALIZE: u64 = 72u64;
+public const BF_ASM_INSTRUCTION_SYNC_BARRIER: u64 = 73u64;
+public const BF_ASM_SPIN_PAUSE: u64 = 74u64;
+public const BF_ASM_YIELD_HINT: u64 = 75u64;
+public const BF_ASM_WRITE_BACK_INVALIDATE: u64 = 76u64;
+public const BF_ASM_INVALIDATE: u64 = 77u64;
+public const BF_ASM_WRITE_BACK_NO_INVALIDATE: u64 = 78u64;
+public const BF_ASM_NOP: u64 = 79u64;
+public const BF_ASM_WAIT_FOR_EVENT: u64 = 80u64;
+public const BF_ASM_WAIT_FOR_INTERRUPT: u64 = 81u64;
+public const BF_ASM_SEND_EVENT: u64 = 82u64;
+public const BF_ASM_SEND_EVENT_LOCAL: u64 = 83u64;
+public const BF_ASM_READ_SCTLR_EL1: u64 = 84u64;
+public const BF_ASM_READ_TCR_EL1: u64 = 85u64;
+public const BF_ASM_READ_TTBR0_EL1: u64 = 86u64;
+public const BF_ASM_READ_TTBR1_EL1: u64 = 87u64;
+public const BF_ASM_READ_MAIR_EL1: u64 = 88u64;
+public const BF_ASM_READ_VBAR_EL1: u64 = 89u64;
+public const BF_ASM_READ_TPIDR_EL1: u64 = 90u64;
+public const BF_ASM_READ_ESR_EL1: u64 = 91u64;
+public const BF_ASM_READ_FAR_EL1: u64 = 92u64;
+public const BF_ASM_WRITE_SCTLR_EL1: u64 = 93u64;
+public const BF_ASM_WRITE_TCR_EL1: u64 = 94u64;
+public const BF_ASM_WRITE_TTBR0_EL1: u64 = 95u64;
+public const BF_ASM_WRITE_TTBR1_EL1: u64 = 96u64;
+public const BF_ASM_WRITE_MAIR_EL1: u64 = 97u64;
+public const BF_ASM_WRITE_VBAR_EL1: u64 = 98u64;
+public const BF_ASM_WRITE_TPIDR_EL1: u64 = 99u64;
+public const BF_ASM_AARCH64_LOAD_FENCE: u64 = 100u64;
+public const BF_ASM_AARCH64_STORE_FENCE: u64 = 101u64;
+public const BF_ASM_AARCH64_FULL_FENCE: u64 = 102u64;
+public const BF_ASM_STORE_GDTR: u64 = 103u64;
+public const BF_ASM_LOAD_GDTR: u64 = 104u64;
+public const BF_ADDRESS_OF: u64 = 105u64;
+public const BF_CODE_LAYOUT: u64 = 106u64;
+public const BF_QUOTIENT_LIFT: u64 = 107u64;
+public const BF_QUOTIENT_DEFINE: u64 = 108u64;
+public const BF_LEVEL_MAXIMUM: u64 = 109u64;
+public const BF_LEVEL_SUCCESSOR: u64 = 110u64;
+public const BF_CONTENT_RESIDUAL: u64 = 111u64;
+public const BF_ASM_INTERRUPT_RETURN: u64 = 112u64;
+public const BF_ASM_SYSTEM_RETURN: u64 = 113u64;
+public const BF_ASM_FX_SAVE_64: u64 = 114u64;
+public const BF_ASM_FX_RSTOR_64: u64 = 115u64;
+public const BF_ASM_SWAP_GS: u64 = 116u64;
+public const BF_ASM_SOFTWARE_INTERRUPT: u64 = 117u64;
+public const BF_ASM_PORT_IN_16: u64 = 118u64;
+public const BF_ASM_PORT_OUT_16: u64 = 119u64;
+public const BF_ASM_PORT_IN_32: u64 = 120u64;
+public const BF_ASM_PORT_OUT_32: u64 = 121u64;
+public const BF_ASM_READ_TSC: u64 = 122u64;
+
+public data BuiltinFunctionResult [copy] {
+    found: bool;
+    ordinal: u64;
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length != b.length {
+        true -> false,
+        _ -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length, idx <= a.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+public machine builtin_fn_from_ordinal(
+    ordinal: u64
+) -> BuiltinFunctionResult
+    reaches none
+{
+    transition ordinal < BUILTIN_FUNCTION_COUNT {
+        true -> BuiltinFunctionResult { found: true, ordinal: ordinal },
+        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+    }
+}
+
+public machine builtin_fn_name(
+    ordinal: u64
+) -> @[u8]
+    reaches none
+{
+    match ordinal {
+        0u64 -> "float#maximum",
+        1u64 -> "float#minimum",
+        2u64 -> "float#square_root",
+        3u64 -> "asm#hlt",
+        4u64 -> "asm#port_out",
+        5u64 -> "asm#port_in",
+        6u64 -> "asm#lfence",
+        7u64 -> "asm#sfence",
+        8u64 -> "asm#mfence",
+        9u64 -> "asm#cli",
+        10u64 -> "asm#sti",
+        11u64 -> "asm#pushfq",
+        12u64 -> "asm#popfq",
+        13u64 -> "asm#rdmsr",
+        14u64 -> "asm#wrmsr",
+        15u64 -> "asm#read_cr0",
+        16u64 -> "asm#read_cr2",
+        17u64 -> "asm#read_cr3",
+        18u64 -> "asm#read_cr4",
+        19u64 -> "asm#write_cr0",
+        20u64 -> "asm#write_cr3",
+        21u64 -> "asm#write_cr4",
+        22u64 -> "float#is_nan",
+        23u64 -> "float#multiply_then_add_f32",
+        24u64 -> "float#multiply_then_add_f64",
+        25u64 -> "float#fused_multiply_add_f32",
+        26u64 -> "float#fused_multiply_add_f64",
+        27u64 -> "float#is_finite",
+        28u64 -> "float#is_infinite",
+        29u64 -> "float#is_normal",
+        30u64 -> "float#is_subnormal",
+        31u64 -> "float#classify_f32",
+        32u64 -> "float#classify_f64",
+        33u64 -> "old",
+        34u64 -> "separate",
+        35u64 -> "float#add_toward_zero_f32",
+        36u64 -> "float#add_toward_zero_f64",
+        37u64 -> "float#add_toward_positive_f32",
+        38u64 -> "float#add_toward_positive_f64",
+        39u64 -> "float#add_toward_negative_f32",
+        40u64 -> "float#add_toward_negative_f64",
+        41u64 -> "float#subtract_toward_zero_f32",
+        42u64 -> "float#subtract_toward_zero_f64",
+        43u64 -> "float#subtract_toward_positive_f32",
+        44u64 -> "float#subtract_toward_positive_f64",
+        45u64 -> "float#subtract_toward_negative_f32",
+        46u64 -> "float#subtract_toward_negative_f64",
+        47u64 -> "float#multiply_toward_zero_f32",
+        48u64 -> "float#multiply_toward_zero_f64",
+        49u64 -> "float#multiply_toward_positive_f32",
+        50u64 -> "float#multiply_toward_positive_f64",
+        51u64 -> "float#multiply_toward_negative_f32",
+        52u64 -> "float#multiply_toward_negative_f64",
+        53u64 -> "float#divide_toward_zero_f32",
+        54u64 -> "float#divide_toward_zero_f64",
+        55u64 -> "float#divide_toward_positive_f32",
+        56u64 -> "float#divide_toward_positive_f64",
+        57u64 -> "float#divide_toward_negative_f32",
+        58u64 -> "float#divide_toward_negative_f64",
+        59u64 -> "float#sqrt_toward_zero_f32",
+        60u64 -> "float#sqrt_toward_zero_f64",
+        61u64 -> "float#sqrt_toward_positive_f32",
+        62u64 -> "float#sqrt_toward_positive_f64",
+        63u64 -> "float#sqrt_toward_negative_f32",
+        64u64 -> "float#sqrt_toward_negative_f64",
+        65u64 -> "float#fused_multiply_add_toward_zero_f32",
+        66u64 -> "float#fused_multiply_add_toward_zero_f64",
+        67u64 -> "float#fused_multiply_add_toward_positive_f32",
+        68u64 -> "float#fused_multiply_add_toward_positive_f64",
+        69u64 -> "float#fused_multiply_add_toward_negative_f32",
+        70u64 -> "float#fused_multiply_add_toward_negative_f64",
+        71u64 -> "embed",
+        72u64 -> "asm#serialize",
+        73u64 -> "asm#isb",
+        74u64 -> "asm#pause",
+        75u64 -> "asm#yield",
+        76u64 -> "asm#wbinvd",
+        77u64 -> "asm#invd",
+        78u64 -> "asm#wbnoinvd",
+        79u64 -> "asm#nop",
+        80u64 -> "asm#wfe",
+        81u64 -> "asm#wfi",
+        82u64 -> "asm#sev",
+        83u64 -> "asm#sevl",
+        84u64 -> "asm#read_sctlr_el1",
+        85u64 -> "asm#read_tcr_el1",
+        86u64 -> "asm#read_ttbr0_el1",
+        87u64 -> "asm#read_ttbr1_el1",
+        88u64 -> "asm#read_mair_el1",
+        89u64 -> "asm#read_vbar_el1",
+        90u64 -> "asm#read_tpidr_el1",
+        91u64 -> "asm#read_esr_el1",
+        92u64 -> "asm#read_far_el1",
+        93u64 -> "asm#write_sctlr_el1",
+        94u64 -> "asm#write_tcr_el1",
+        95u64 -> "asm#write_ttbr0_el1",
+        96u64 -> "asm#write_ttbr1_el1",
+        97u64 -> "asm#write_mair_el1",
+        98u64 -> "asm#write_vbar_el1",
+        99u64 -> "asm#write_tpidr_el1",
+        100u64 -> "asm#dmb_ld",
+        101u64 -> "asm#dmb_st",
+        102u64 -> "asm#dmb_sy",
+        103u64 -> "asm#sgdt",
+        104u64 -> "asm#lgdt",
+        105u64 -> "address_of",
+        106u64 -> "code_layout",
+        107u64 -> "Quotient::lift",
+        108u64 -> "Quotient::define",
+        109u64 -> "level#max",
+        110u64 -> "level#succ",
+        111u64 -> "residual",
+        112u64 -> "asm#iretq",
+        113u64 -> "asm#sysretq",
+        114u64 -> "asm#fxsave64",
+        115u64 -> "asm#fxrstor64",
+        116u64 -> "asm#swapgs",
+        117u64 -> "asm#int",
+        118u64 -> "asm#port_in16",
+        119u64 -> "asm#port_out16",
+        120u64 -> "asm#port_in32",
+        121u64 -> "asm#port_out32",
+        122u64 -> "asm#rdtsc",
+        _ -> ""
+    }
+}
+
+machine lookup_float_suffix(
+    tail: @[u8]
+) -> BuiltinFunctionResult
+    reaches none
+{
+    transition {
+        bytes_eq(tail, "maximum") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MAXIMUM },
+        bytes_eq(tail, "minimum") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MINIMUM },
+        bytes_eq(tail, "square_root") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQUARE_ROOT },
+        bytes_eq(tail, "is_nan") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_IS_NAN },
+        bytes_eq(tail, "multiply_then_add_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_THEN_ADD_F32 },
+        bytes_eq(tail, "multiply_then_add_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_THEN_ADD_F64 },
+        bytes_eq(tail, "fused_multiply_add_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FUSED_MULTIPLY_ADD_F32 },
+        bytes_eq(tail, "fused_multiply_add_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FUSED_MULTIPLY_ADD_F64 },
+        bytes_eq(tail, "is_finite") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_IS_FINITE },
+        bytes_eq(tail, "is_infinite") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_IS_INFINITE },
+        bytes_eq(tail, "is_normal") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_IS_NORMAL },
+        bytes_eq(tail, "is_subnormal") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_IS_SUBNORMAL },
+        bytes_eq(tail, "classify_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_CLASSIFY_F32 },
+        bytes_eq(tail, "classify_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_CLASSIFY_F64 },
+        bytes_eq(tail, "add_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "add_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "add_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "add_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "add_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "add_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_ADD_TOWARD_NEGATIVE_F64 },
+        bytes_eq(tail, "subtract_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "subtract_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "subtract_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "subtract_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "subtract_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "subtract_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SUBTRACT_TOWARD_NEGATIVE_F64 },
+        bytes_eq(tail, "multiply_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "multiply_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "multiply_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "multiply_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "multiply_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "multiply_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_MULTIPLY_TOWARD_NEGATIVE_F64 },
+        bytes_eq(tail, "divide_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "divide_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "divide_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "divide_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "divide_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "divide_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_DIVIDE_TOWARD_NEGATIVE_F64 },
+        bytes_eq(tail, "sqrt_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "sqrt_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "sqrt_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "sqrt_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "sqrt_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "sqrt_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_SQRT_TOWARD_NEGATIVE_F64 },
+        bytes_eq(tail, "fused_multiply_add_toward_zero_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_ZERO_F32 },
+        bytes_eq(tail, "fused_multiply_add_toward_zero_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_ZERO_F64 },
+        bytes_eq(tail, "fused_multiply_add_toward_positive_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_POSITIVE_F32 },
+        bytes_eq(tail, "fused_multiply_add_toward_positive_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_POSITIVE_F64 },
+        bytes_eq(tail, "fused_multiply_add_toward_negative_f32") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_NEGATIVE_F32 },
+        bytes_eq(tail, "fused_multiply_add_toward_negative_f64") -> BuiltinFunctionResult { found: true, ordinal: BF_FLOAT_FMA_TOWARD_NEGATIVE_F64 },
+        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+    }
+}
+
+machine lookup_asm_suffix(
+    tail: @[u8]
+) -> BuiltinFunctionResult
+    reaches none
+{
+    transition {
+        bytes_eq(tail, "hlt") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_HLT },
+        bytes_eq(tail, "port_out") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_OUT },
+        bytes_eq(tail, "port_in") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_IN },
+        bytes_eq(tail, "lfence") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_LOAD_FENCE },
+        bytes_eq(tail, "sfence") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_STORE_FENCE },
+        bytes_eq(tail, "mfence") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_FULL_FENCE },
+        bytes_eq(tail, "cli") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_DISABLE_INTERRUPTS },
+        bytes_eq(tail, "sti") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_ENABLE_INTERRUPTS },
+        bytes_eq(tail, "pushfq") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SNAPSHOT_FLAGS },
+        bytes_eq(tail, "popfq") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_RESTORE_FLAGS },
+        bytes_eq(tail, "rdmsr") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_MSR },
+        bytes_eq(tail, "wrmsr") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_MSR },
+        bytes_eq(tail, "read_cr0") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_CR0 },
+        bytes_eq(tail, "read_cr2") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_CR2 },
+        bytes_eq(tail, "read_cr3") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_CR3 },
+        bytes_eq(tail, "read_cr4") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_CR4 },
+        bytes_eq(tail, "write_cr0") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_CR0 },
+        bytes_eq(tail, "write_cr3") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_CR3 },
+        bytes_eq(tail, "write_cr4") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_CR4 },
+        bytes_eq(tail, "serialize") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SERIALIZE },
+        bytes_eq(tail, "isb") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_INSTRUCTION_SYNC_BARRIER },
+        bytes_eq(tail, "pause") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SPIN_PAUSE },
+        bytes_eq(tail, "yield") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_YIELD_HINT },
+        bytes_eq(tail, "wbinvd") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_BACK_INVALIDATE },
+        bytes_eq(tail, "invd") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_INVALIDATE },
+        bytes_eq(tail, "wbnoinvd") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_BACK_NO_INVALIDATE },
+        bytes_eq(tail, "nop") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_NOP },
+        bytes_eq(tail, "wfe") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WAIT_FOR_EVENT },
+        bytes_eq(tail, "wfi") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WAIT_FOR_INTERRUPT },
+        bytes_eq(tail, "sev") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SEND_EVENT },
+        bytes_eq(tail, "sevl") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SEND_EVENT_LOCAL },
+        bytes_eq(tail, "read_sctlr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_SCTLR_EL1 },
+        bytes_eq(tail, "read_tcr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_TCR_EL1 },
+        bytes_eq(tail, "read_ttbr0_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_TTBR0_EL1 },
+        bytes_eq(tail, "read_ttbr1_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_TTBR1_EL1 },
+        bytes_eq(tail, "read_mair_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_MAIR_EL1 },
+        bytes_eq(tail, "read_vbar_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_VBAR_EL1 },
+        bytes_eq(tail, "read_tpidr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_TPIDR_EL1 },
+        bytes_eq(tail, "read_esr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_ESR_EL1 },
+        bytes_eq(tail, "read_far_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_FAR_EL1 },
+        bytes_eq(tail, "write_sctlr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_SCTLR_EL1 },
+        bytes_eq(tail, "write_tcr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_TCR_EL1 },
+        bytes_eq(tail, "write_ttbr0_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_TTBR0_EL1 },
+        bytes_eq(tail, "write_ttbr1_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_TTBR1_EL1 },
+        bytes_eq(tail, "write_mair_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_MAIR_EL1 },
+        bytes_eq(tail, "write_vbar_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_VBAR_EL1 },
+        bytes_eq(tail, "write_tpidr_el1") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_WRITE_TPIDR_EL1 },
+        bytes_eq(tail, "dmb_ld") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_AARCH64_LOAD_FENCE },
+        bytes_eq(tail, "dmb_st") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_AARCH64_STORE_FENCE },
+        bytes_eq(tail, "dmb_sy") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_AARCH64_FULL_FENCE },
+        bytes_eq(tail, "sgdt") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_STORE_GDTR },
+        bytes_eq(tail, "lgdt") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_LOAD_GDTR },
+        bytes_eq(tail, "iretq") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_INTERRUPT_RETURN },
+        bytes_eq(tail, "sysretq") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SYSTEM_RETURN },
+        bytes_eq(tail, "fxsave64") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_FX_SAVE_64 },
+        bytes_eq(tail, "fxrstor64") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_FX_RSTOR_64 },
+        bytes_eq(tail, "swapgs") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SWAP_GS },
+        bytes_eq(tail, "int") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_SOFTWARE_INTERRUPT },
+        bytes_eq(tail, "port_in16") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_IN_16 },
+        bytes_eq(tail, "port_out16") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_OUT_16 },
+        bytes_eq(tail, "port_in32") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_IN_32 },
+        bytes_eq(tail, "port_out32") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_PORT_OUT_32 },
+        bytes_eq(tail, "rdtsc") -> BuiltinFunctionResult { found: true, ordinal: BF_ASM_READ_TSC },
+        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+    }
+}
+
+public machine builtin_fn_from_name(
+    name: @[u8]
+) -> BuiltinFunctionResult
+    reaches none
+{
+    transition {
+        name.length >= 6u64 && bytes_eq(@name[0..6], "float#") -> lookup_float_suffix(@name[6..name.length]),
+        name.length >= 4u64 && bytes_eq(@name[0..4], "asm#") -> lookup_asm_suffix(@name[4..name.length]),
+        bytes_eq(name, "old") -> BuiltinFunctionResult { found: true, ordinal: BF_CONTENT_OLD },
+        bytes_eq(name, "separate") -> BuiltinFunctionResult { found: true, ordinal: BF_CONTENT_SEPARATE },
+        bytes_eq(name, "embed") -> BuiltinFunctionResult { found: true, ordinal: BF_INTEGER_EMBED },
+        bytes_eq(name, "address_of") -> BuiltinFunctionResult { found: true, ordinal: BF_ADDRESS_OF },
+        bytes_eq(name, "code_layout") -> BuiltinFunctionResult { found: true, ordinal: BF_CODE_LAYOUT },
+        bytes_eq(name, "Quotient::lift") -> BuiltinFunctionResult { found: true, ordinal: BF_QUOTIENT_LIFT },
+        bytes_eq(name, "Quotient::define") -> BuiltinFunctionResult { found: true, ordinal: BF_QUOTIENT_DEFINE },
+        bytes_eq(name, "level#max") -> BuiltinFunctionResult { found: true, ordinal: BF_LEVEL_MAXIMUM },
+        bytes_eq(name, "level#succ") -> BuiltinFunctionResult { found: true, ordinal: BF_LEVEL_SUCCESSOR },
+        bytes_eq(name, "residual") -> BuiltinFunctionResult { found: true, ordinal: BF_CONTENT_RESIDUAL },
+        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+    }
+}
+
+public machine builtin_fn_is_source_special_form(
+    ordinal: u64
+) -> bool
+    reaches none
+{
+    ordinal == BF_ADDRESS_OF || ordinal == BF_CODE_LAYOUT || ordinal == BF_QUOTIENT_LIFT || ordinal == BF_QUOTIENT_DEFINE || ordinal == BF_LEVEL_MAXIMUM
+        || ordinal == BF_LEVEL_SUCCESSOR
+}
+
+public machine builtin_fn_is_value_position_asm_intrinsic(
+    ordinal: u64
+) -> bool
+    reaches none
+{
+    ordinal == BF_ASM_PORT_IN || ordinal == BF_ASM_PORT_IN_16 || ordinal == BF_ASM_PORT_IN_32 || ordinal == BF_ASM_SNAPSHOT_FLAGS || ordinal == BF_ASM_READ_MSR
+        || ordinal == BF_ASM_READ_TSC
+}
+
+public machine builtin_fn_is_float_family(
+    ordinal: u64
+) -> bool
+    reaches none
+{
+    ordinal <= 2u64 || (ordinal >= 22u64 && ordinal <= 32u64) || (ordinal >= 35u64 && ordinal <= 70u64)
+}
+
+public machine builtin_fn_is_asm_intrinsic(
+    ordinal: u64
+) -> bool
+    reaches none
+{
+    (ordinal >= 3u64 && ordinal <= 21u64) || (ordinal >= 72u64 && ordinal <= 104u64) || (ordinal >= 112u64 && ordinal <= 122u64)
+}
