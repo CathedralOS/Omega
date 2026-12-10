@@ -295,7 +295,7 @@ fn build_domain<'a>(
 ) -> Result<(LiveRangePoint, DomainCandidates), RegisterHomeError> {
     if !extra.is_empty() {
         extra.push(*leader);
-        extra.sort_by_key(|member| member.virtual_register);
+        extra.sort_unstable_by_key(|member| member.virtual_register);
         *leader = extra.remove(0);
     }
     let mut first_point = None;

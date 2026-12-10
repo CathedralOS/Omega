@@ -1,5 +1,4 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualRegisterId};
@@ -79,8 +78,7 @@ pub(crate) fn compute_function_with_avoided_views(
         selected,
         &conflicts,
     );
-    let preference =
-        PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
+    let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
     if conflicts.uses_bitmasks() {
         return compute_function_bitmask(
             function,
@@ -233,7 +231,7 @@ fn preferred_view(
     };
     let domain_affinities = affinities.get_domain_affinities(domain_index);
     let outlooks = if domain_affinities.is_empty() {
-        BTreeMap::new()
+        Vec::new()
     } else {
         partner_outlooks(domain_index, viable, active, homes, affinities, conflicts)
     };
@@ -273,7 +271,7 @@ fn preferred_view(
             }
         }
         let mut votes = 0usize;
-        for (&partner_domain, outlook) in &outlooks {
+        for &(partner_domain, ref outlook) in &outlooks {
             if viable[partner_domain].binary_search(&view).is_ok() {
                 votes +=
                     (outlook.assigned_count(view) + outlook.pending).saturating_sub(outlook.peak);
@@ -368,8 +366,8 @@ fn partner_outlooks(
     homes: &[Option<RegisterViewId>],
     affinities: &PreparedAffinities,
     conflicts: &PreparedConflicts,
-) -> BTreeMap<usize, PartnerOutlook> {
-    let mut outlooks = BTreeMap::<usize, PartnerOutlook>::new();
+) -> Vec<(usize, PartnerOutlook)> {
+    let mut outlooks: Vec<(usize, PartnerOutlook)> = Vec::new();
     for affinity in affinities.get_domain_affinities(domain_index) {
         let Some(partner_domain) = affinity.partner_domain else {
             continue;
@@ -378,11 +376,22 @@ fn partner_outlooks(
             && active[partner_domain]
             && !conflicts.constrained(partner_domain, domain_index)
         {
-            outlooks.entry(partner_domain).or_default().pending += 1;
+            if let Some((_, outlook)) = outlooks.iter_mut().find(|(d, _)| *d == partner_domain) {
+                outlook.pending += 1;
+            } else {
+                outlooks.push((
+                    partner_domain,
+                    PartnerOutlook {
+                        pending: 1,
+                        assigned: Vec::new(),
+                        peak: 0,
+                    },
+                ));
+            }
         }
     }
-    for (&partner_domain, outlook) in &mut outlooks {
-        for affinity in affinities.get_domain_affinities(partner_domain) {
+    for (partner_domain, outlook) in &mut outlooks {
+        for affinity in affinities.get_domain_affinities(*partner_domain) {
             if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
                 outlook.increment_assigned(home);
             }
