@@ -11,7 +11,6 @@
 
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
-    collections::BTreeMap,
     ffi::c_void,
     fs::File,
     io,
@@ -227,13 +226,16 @@ unsafe extern "system" {
     fn RtlNtStatusToDosError(status: i32) -> u32;
 }
 
+const FIRST_GUEST_HANDLE: i64 = 3;
+
 pub struct WindowsFilesystem {
     roots: DirectoryMappings,
-    handles: BTreeMap<i64, HandleState>,
+    handles: Vec<HandleState>,
     last_error: u32,
 }
 
 enum HandleState {
+    Free,
     Open(IssuedHandle),
     /// A failed close may have retired the OS handle; keep the guest number
     /// occupied so reuse never revives a stale guest handle.
@@ -280,9 +282,15 @@ impl WindowsFilesystem {
     pub fn mapped(roots: DirectoryMappings) -> Self {
         Self {
             roots,
-            handles: BTreeMap::new(),
+            handles: Vec::new(),
             last_error: 0,
         }
+    }
+
+    fn handle_slot_index(guest: i64) -> Option<usize> {
+        guest
+            .checked_sub(FIRST_GUEST_HANDLE)
+            .and_then(|offset| usize::try_from(offset).ok())
     }
 
     pub fn last_error(&self) -> u32 {
@@ -313,17 +321,28 @@ impl WindowsFilesystem {
     }
 
     fn issue(&mut self, entry: IssuedHandle) -> Result<i64, u32> {
-        let guest = (3..=i64::MAX)
-            .find(|candidate| !self.handles.contains_key(candidate))
+        if let Some(index) = self
+            .handles
+            .iter()
+            .position(|slot| matches!(slot, HandleState::Free))
+        {
+            self.handles[index] = HandleState::Open(entry);
+            return FIRST_GUEST_HANDLE
+                .checked_add(i64::try_from(index).map_err(|_| ERROR_GEN_FAILURE)?)
+                .ok_or(ERROR_GEN_FAILURE);
+        }
+        let index = self.handles.len();
+        let guest = FIRST_GUEST_HANDLE
+            .checked_add(i64::try_from(index).map_err(|_| ERROR_GEN_FAILURE)?)
             .ok_or(ERROR_GEN_FAILURE)?;
-        self.handles.insert(guest, HandleState::Open(entry));
+        self.handles.push(HandleState::Open(entry));
         Ok(guest)
     }
 
     fn lookup(&self, guest: i64) -> Result<&IssuedHandle, u32> {
-        match self.handles.get(&guest) {
+        match Self::handle_slot_index(guest).and_then(|index| self.handles.get(index)) {
             Some(HandleState::Open(entry)) => Ok(entry),
-            Some(HandleState::Uncertain) | None => Err(ERROR_INVALID_HANDLE),
+            Some(HandleState::Free | HandleState::Uncertain) | None => Err(ERROR_INVALID_HANDLE),
         }
     }
 
@@ -635,25 +654,33 @@ impl WindowsFilesystem {
     }
 
     pub fn close_handle(&mut self, guest: i64) -> i32 {
-        match self.handles.remove(&guest) {
-            Some(HandleState::Open(issued)) => {
+        let Some(index) = Self::handle_slot_index(guest) else {
+            self.record_error(ERROR_INVALID_HANDLE);
+            return 0;
+        };
+        let Some(slot) = self.handles.get_mut(index) else {
+            self.record_error(ERROR_INVALID_HANDLE);
+            return 0;
+        };
+        match std::mem::replace(slot, HandleState::Free) {
+            HandleState::Open(issued) => {
                 let raw = issued.handle.into_raw_handle() as HANDLE;
                 // SAFETY: `raw` was owned exclusively by `issued.handle`.
                 let ok = unsafe { CloseHandle(raw) };
                 if ok == 0 {
                     self.record_os_error();
-                    self.handles.insert(guest, HandleState::Uncertain);
+                    self.handles[index] = HandleState::Uncertain;
                     0
                 } else {
                     1
                 }
             }
-            Some(HandleState::Uncertain) => {
-                self.handles.insert(guest, HandleState::Uncertain);
+            HandleState::Uncertain => {
+                self.handles[index] = HandleState::Uncertain;
                 self.record_error(ERROR_INVALID_HANDLE);
                 0
             }
-            None => {
+            HandleState::Free => {
                 self.record_error(ERROR_INVALID_HANDLE);
                 0
             }
@@ -1574,8 +1601,8 @@ fn duplicate_raw_handle(raw: HANDLE) -> Result<OwnedHandle, u32> {
 }
 
 fn handle_identity(raw: HANDLE) -> io::Result<(u64, u64)> {
-    let duplicated = duplicate_raw_handle(raw)
-        .map_err(|code| io::Error::from_raw_os_error(code as i32))?;
+    let duplicated =
+        duplicate_raw_handle(raw).map_err(|code| io::Error::from_raw_os_error(code as i32))?;
     let file = File::from(duplicated);
     platform_custody::filesystem_handle_identity(&file)
 }

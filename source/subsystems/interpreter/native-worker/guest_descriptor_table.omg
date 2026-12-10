@@ -1,0 +1,230 @@
+// Dense O(1) direct-indexed guest filesystem descriptor/handle table with
+// modeled standard-stream retirement (fds 0..=2), lowest-free fd allocation,
+// `Uncertain` close-failure tombstones, and read-only mount enforcement.
+// Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/{host_filesystem.rs, mapped.rs, darwin_mapped.rs, windows_mapped.rs}`.
+
+public const SLOT_FREE: u8 = 0u8;
+public const SLOT_OPEN: u8 = 1u8;
+public const SLOT_UNCERTAIN: u8 = 2u8;
+
+public const ACCESS_READ_ONLY: u8 = 0u8;
+public const ACCESS_READ_WRITE: u8 = 1u8;
+
+public const FD_OK: u8 = 0u8;
+public const FD_ERR_EXHAUSTED: u8 = 1u8;
+public const FD_ERR_BAD_FD: u8 = 2u8;
+public const FD_ERR_UNCERTAIN: u8 = 3u8;
+public const FD_ERR_MODELED_STANDARD: u8 = 4u8;
+public const FD_ERR_READ_ONLY: u8 = 5u8;
+public const FD_ERR_CLOSE_FAILED: u8 = 6u8;
+
+public data DescriptorSlot [copy] {
+    state: u8;
+    native_fd: i32;
+    access: u8;
+}
+
+public data IssueFdResult [copy] {
+    status: u8;
+    guest_fd: i32;
+}
+
+public data LookupFdResult [copy] {
+    status: u8;
+    native_fd: i32;
+    access: u8;
+}
+
+public machine models_standard(
+    modeled_std: @[bool; 3],
+    guest: i32
+) -> bool {
+    match guest == 0i32 {
+        true -> modeled_std[0u64],
+        false ->
+            match guest == 1i32 {
+                true -> modeled_std[1u64],
+                false ->
+                    match guest == 2i32 {
+                        true -> modeled_std[2u64],
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine find_lowest_free_fd(
+    modeled_std: @[bool; 3],
+    slots: @[DescriptorSlot],
+    cursor: u64
+) -> u64
+    requires cursor <= slots.length
+    terminates by slots.length - cursor
+{
+    match cursor < slots.length {
+        true -> {
+            let is_std: bool = match cursor < 3u64 {
+                true -> modeled_std[cursor],
+                false -> false
+            };
+            match !is_std && slots[cursor].state == SLOT_FREE {
+                true -> cursor,
+                false -> find_lowest_free_fd(modeled_std, slots, cursor + 1u64)
+            }
+        },
+        false -> slots.length
+    }
+}
+
+public machine issue_descriptor(
+    modeled_std: @[bool; 3],
+    slots: @mutable [DescriptorSlot],
+    native_fd: i32,
+    access: u8
+) -> IssueFdResult
+    requires slots.length <= 2147483647u64
+{
+    let cap: u64 = slots.length;
+    let free_idx: u64 = find_lowest_free_fd(modeled_std, @slots[..], 0u64);
+    match free_idx < cap {
+        true -> {
+            slots[free_idx] = DescriptorSlot { state: SLOT_OPEN, native_fd: native_fd, access: access };
+            IssueFdResult { status: FD_OK, guest_fd: free_idx as i32 }
+        },
+        false -> IssueFdResult { status: FD_ERR_EXHAUSTED, guest_fd: -1i32 }
+    }
+}
+
+public machine lookup_descriptor(
+    modeled_std: @[bool; 3],
+    slots: @[DescriptorSlot],
+    guest: i32
+) -> LookupFdResult {
+    match models_standard(modeled_std, guest) {
+        true -> LookupFdResult {
+                status: FD_ERR_MODELED_STANDARD,
+                native_fd: -1i32,
+                access: ACCESS_READ_ONLY
+            },
+        false ->
+            match guest >= 0i32 {
+                true -> {
+                    let idx: u64 = guest as u64;
+                    match idx < slots.length {
+                        true -> {
+                            let slot: DescriptorSlot = slots[idx];
+                            match slot.state == SLOT_OPEN {
+                                true -> LookupFdResult {
+                                        status: FD_OK,
+                                        native_fd: slot.native_fd,
+                                        access: slot.access
+                                    },
+                                false ->
+                                    match slot.state == SLOT_UNCERTAIN {
+                                        true -> LookupFdResult {
+                                                status: FD_ERR_UNCERTAIN,
+                                                native_fd: -1i32,
+                                                access: ACCESS_READ_ONLY
+                                            },
+                                        false -> LookupFdResult {
+                                                status: FD_ERR_BAD_FD,
+                                                native_fd: -1i32,
+                                                access: ACCESS_READ_ONLY
+                                            }
+                                    }
+                            }
+                        },
+                        false -> LookupFdResult {
+                                status: FD_ERR_BAD_FD,
+                                native_fd: -1i32,
+                                access: ACCESS_READ_ONLY
+                            }
+                    }
+                },
+                false -> LookupFdResult {
+                        status: FD_ERR_BAD_FD,
+                        native_fd: -1i32,
+                        access: ACCESS_READ_ONLY
+                    }
+            }
+    }
+}
+
+public machine check_write_allowed(
+    modeled_std: @[bool; 3],
+    slots: @[DescriptorSlot],
+    guest: i32
+) -> u8 {
+    let looked: LookupFdResult = lookup_descriptor(modeled_std, slots, guest);
+    match looked.status != FD_OK {
+        true -> looked.status,
+        false ->
+            match looked.access == ACCESS_READ_WRITE {
+                true -> FD_OK,
+                false -> FD_ERR_READ_ONLY
+            }
+    }
+}
+
+public machine close_descriptor(
+    modeled_std: @mutable [bool; 3],
+    slots: @mutable [DescriptorSlot],
+    guest: i32,
+    os_close_succeeded: bool
+) -> u8 {
+    match guest == 0i32 && modeled_std[0u64] {
+        true -> {
+            modeled_std[0u64] = false;
+            FD_OK
+        },
+        false ->
+            match guest == 1i32 && modeled_std[1u64] {
+                true -> {
+                    modeled_std[1u64] = false;
+                    FD_OK
+                },
+                false ->
+                    match guest == 2i32 && modeled_std[2u64] {
+                        true -> {
+                            modeled_std[2u64] = false;
+                            FD_OK
+                        },
+                        false ->
+                            match guest >= 0i32 {
+                                true -> {
+                                    let idx: u64 = guest as u64;
+                                    match idx < slots.length {
+                                        true -> {
+                                            let cur: u8 = slots[idx].state;
+                                            match cur == SLOT_OPEN {
+                                                true ->
+                                                    match os_close_succeeded {
+                                                        true -> {
+                                                            slots[idx] = DescriptorSlot { state: SLOT_FREE, native_fd: -1i32, access: ACCESS_READ_ONLY };
+                                                            FD_OK
+                                                        },
+                                                        false -> {
+                                                            slots[idx] = DescriptorSlot {
+                                                                state: SLOT_UNCERTAIN,
+                                                                native_fd: -1i32,
+                                                                access: ACCESS_READ_ONLY
+                                                            };
+                                                            FD_ERR_CLOSE_FAILED
+                                                        }
+                                                    },
+                                                false ->
+                                                    match cur == SLOT_UNCERTAIN {
+                                                        true -> FD_ERR_UNCERTAIN,
+                                                        false -> FD_ERR_BAD_FD
+                                                    }
+                                            }
+                                        },
+                                        false -> FD_ERR_BAD_FD
+                                    }
+                                },
+                                false -> FD_ERR_BAD_FD
+                            }
+                    }
+            }
+    }
+}

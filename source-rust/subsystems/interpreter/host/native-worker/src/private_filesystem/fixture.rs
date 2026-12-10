@@ -1,11 +1,13 @@
 //! Install and observe ordinary files in the same namespace used by guest calls.
 use super::{Contents, LINUX_AT_FDCWD, O_CREAT, O_EXCL, O_WRONLY, PrivateLinuxFilesystem};
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{io, sync::Arc};
 
 impl PrivateLinuxFilesystem {
     /// Build creates only regular files and their parent directories. Use the
     /// guest filesystem's ordinary allocation, capacity and permission rules.
-    pub fn with_initial_files(files: &BTreeMap<Vec<u8>, Arc<[u8]>>) -> io::Result<Self> {
+    pub fn with_initial_files<'a>(
+        files: impl IntoIterator<Item = (&'a Vec<u8>, &'a Arc<[u8]>)>,
+    ) -> io::Result<Self> {
         let mut fs = Self::new();
         for (path, bytes) in files {
             if path.contains(&0)

@@ -74,6 +74,13 @@ pub enum KernelResult {
     Descriptor,
 }
 
+#[cfg(target_os = "linux")]
+enum DescriptorSlot {
+    Free,
+    Open(std::os::fd::OwnedFd),
+    Uncertain,
+}
+
 pub struct LinuxFilesystem {
     /// Which of descriptors 0, 1 and 2 still name the modeled standard streams.
     modeled_standard: [bool; 3],
@@ -82,7 +89,7 @@ pub struct LinuxFilesystem {
     #[cfg(target_os = "linux")]
     mapped: Option<mapped::Filesystem>,
     #[cfg(target_os = "linux")]
-    descriptors: std::collections::BTreeMap<i32, Option<std::os::fd::OwnedFd>>,
+    descriptors: Vec<DescriptorSlot>,
 }
 
 impl Default for LinuxFilesystem {
@@ -94,7 +101,7 @@ impl Default for LinuxFilesystem {
             #[cfg(target_os = "linux")]
             mapped: None,
             #[cfg(target_os = "linux")]
-            descriptors: std::collections::BTreeMap::new(),
+            descriptors: Vec::new(),
         }
     }
 }
@@ -233,11 +240,26 @@ impl LinuxFilesystem {
 
     #[cfg(target_os = "linux")]
     fn issue(&mut self, native: std::os::fd::OwnedFd) -> io::Result<i64> {
-        let guest = (0..=i32::MAX)
-            .find(|guest| !self.models_standard(*guest) && !self.descriptors.contains_key(guest))
-            .ok_or_else(|| io::Error::other("guest filesystem descriptor namespace exhausted"))?;
-        self.descriptors.insert(guest, Some(native));
-        Ok(i64::from(guest))
+        let mut guest_index = 0usize;
+        while guest_index <= i32::MAX as usize {
+            if !self.models_standard(guest_index as i32)
+                && matches!(
+                    self.descriptors.get(guest_index),
+                    None | Some(DescriptorSlot::Free)
+                )
+            {
+                if guest_index >= self.descriptors.len() {
+                    self.descriptors
+                        .resize_with(guest_index + 1, || DescriptorSlot::Free);
+                }
+                self.descriptors[guest_index] = DescriptorSlot::Open(native);
+                return Ok(guest_index as i64);
+            }
+            guest_index += 1;
+        }
+        Err(io::Error::other(
+            "guest filesystem descriptor namespace exhausted",
+        ))
     }
 
     pub fn read(&self, descriptor: i32, bytes: &mut [u8]) -> io::Result<i64> {
@@ -283,16 +305,24 @@ impl LinuxFilesystem {
                 mapped.forget(descriptor);
             }
             self.descriptor(descriptor)?;
-            let native = match self.descriptors.remove(&descriptor) {
-                Some(Some(native)) => native.into_raw_fd(),
+            let Ok(index) = usize::try_from(descriptor) else {
+                return kernel_status(unsafe { libc::syscall(libc::SYS_close, -1) });
+            };
+            let Some(slot) = self.descriptors.get_mut(index) else {
+                return kernel_status(unsafe { libc::syscall(libc::SYS_close, -1) });
+            };
+            let native = match std::mem::replace(slot, DescriptorSlot::Free) {
+                DescriptorSlot::Open(native) => native.into_raw_fd(),
                 // An unknown guest closes nothing: the kernel reports EBADF
                 // and no OS descriptor can have been retired.
-                None => return kernel_status(unsafe { libc::syscall(libc::SYS_close, -1) }),
-                Some(None) => unreachable!("descriptor rejected its tombstone"),
+                DescriptorSlot::Free => {
+                    return kernel_status(unsafe { libc::syscall(libc::SYS_close, -1) });
+                }
+                DescriptorSlot::Uncertain => unreachable!("descriptor rejected its tombstone"),
             };
             let status = kernel_status(unsafe { libc::syscall(libc::SYS_close, native) });
             if !matches!(&status, Ok(0)) {
-                self.descriptors.insert(descriptor, None);
+                self.descriptors[index] = DescriptorSlot::Uncertain;
             }
             status
         }
@@ -323,12 +353,15 @@ impl LinuxFilesystem {
                 "filesystem delegation does not supply host standard streams",
             ));
         }
-        match self.descriptors.get(&guest) {
-            Some(Some(native)) => Ok(native.as_raw_fd()),
-            Some(None) => Err(io::Error::other(
+        match usize::try_from(guest)
+            .ok()
+            .and_then(|index| self.descriptors.get(index))
+        {
+            Some(DescriptorSlot::Open(native)) => Ok(native.as_raw_fd()),
+            Some(DescriptorSlot::Uncertain) => Err(io::Error::other(
                 "filesystem descriptor is uncertain after close",
             )),
-            None => Ok(-1),
+            Some(DescriptorSlot::Free) | None => Ok(-1),
         }
     }
 }

@@ -3,7 +3,6 @@
 use super::{KernelOperand as Arg, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
-    collections::BTreeMap,
     ffi::{CStr, CString},
     fs::File,
     io,
@@ -14,7 +13,7 @@ use target::LinuxFilesystemOperation as Op;
 pub(super) struct Filesystem {
     roots: DirectoryMappings,
     fd_directory: std::os::fd::BorrowedFd<'static>,
-    descriptors: BTreeMap<i32, IssuedDescriptor>,
+    descriptors: Vec<Option<IssuedDescriptor>>,
 }
 
 #[derive(Clone)]
@@ -123,12 +122,32 @@ impl Filesystem {
         Ok(Self {
             fd_directory: rustix_linux_procfs::proc_self_fd()?,
             roots,
-            descriptors: BTreeMap::new(),
+            descriptors: Vec::new(),
         })
     }
 
+    fn get_descriptor(&self, descriptor: i32) -> Option<&IssuedDescriptor> {
+        usize::try_from(descriptor)
+            .ok()
+            .and_then(|index| self.descriptors.get(index))
+            .and_then(Option::as_ref)
+    }
+
+    fn set_descriptor(&mut self, descriptor: i32, issued: IssuedDescriptor) {
+        if let Ok(index) = usize::try_from(descriptor) {
+            if index >= self.descriptors.len() {
+                self.descriptors.resize_with(index + 1, || None);
+            }
+            self.descriptors[index] = Some(issued);
+        }
+    }
+
     pub(super) fn forget(&mut self, descriptor: i32) {
-        self.descriptors.remove(&descriptor);
+        if let Ok(index) = usize::try_from(descriptor)
+            && let Some(slot) = self.descriptors.get_mut(index)
+        {
+            *slot = None;
+        }
     }
 
     fn entry(&self, fs: &LinuxFilesystem, dir: i32, path: &CStr) -> io::Result<Entry> {
@@ -167,8 +186,7 @@ impl Filesystem {
     fn entry_beneath(&self, fs: &LinuxFilesystem, dir: i32, name: &[u8]) -> io::Result<Entry> {
         use std::os::unix::fs::MetadataExt;
         let issued = self
-            .descriptors
-            .get(&dir)
+            .get_descriptor(dir)
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
         if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') {
             return Err(io::ErrorKind::Unsupported.into());
@@ -215,7 +233,7 @@ impl Filesystem {
     }
 
     fn write_allowed(&self, fd: i32) -> io::Result<()> {
-        match self.descriptors.get(&fd).map(|issued| issued.access) {
+        match self.get_descriptor(fd).map(|issued| issued.access) {
             Some(DirectoryAccess::ReadWrite) => Ok(()),
             Some(DirectoryAccess::ReadOnly) => Err(io::ErrorKind::PermissionDenied.into()),
             None => Err(io::Error::from_raw_os_error(libc::EBADF)),
@@ -256,7 +274,7 @@ impl Filesystem {
                 }
                 let file = entry.open(self.fd_directory, flags, *mode as libc::mode_t)?;
                 let guest = fs.issue(OwnedFd::from(file))?;
-                self.descriptors.insert(
+                self.set_descriptor(
                     guest as i32,
                     IssuedDescriptor {
                         access: entry.mapping.access(),
@@ -361,13 +379,12 @@ impl Filesystem {
             }
             (Op::Dup, [Descriptor(original)]) => {
                 let grant = self
-                    .descriptors
-                    .get(original)
+                    .get_descriptor(*original)
                     .cloned()
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
                 let guest = fs.raw_call(number, operands, KernelResult::Descriptor)?;
                 if guest >= 0 {
-                    self.descriptors.insert(guest as i32, grant);
+                    self.set_descriptor(guest as i32, grant);
                 }
                 Ok(guest)
             }

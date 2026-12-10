@@ -1,0 +1,8 @@
+use guest_descriptor_table_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_native_worker_descriptors" };
+    _ = builder.tests.group::<|test|::GuestDescriptorTableTests::run>();
+}
