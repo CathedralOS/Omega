@@ -605,6 +605,7 @@ public machine borrow_call_temporary(
         _ -> |lcor|::FieldPathResult {
                 ok: true,
                 owner_did: did,
+                leaf_slot: |fir|::FIELD_WHOLE,
                 type_id: value.type_id,
                 next_tok: value.next_tok,
                 ..
@@ -614,7 +615,7 @@ public machine borrow_call_temporary(
     let tail: u16 = |lcor|::tok_kind(ts, path.next_tok);
     let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN;
     transition value.val_id > 0 && ir.erased_mode == 0 && path.ok && path.owner_did == did && path.type_id == pointee && direct && end_argument
-            && value.type_id == carrier && |fir|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && cleanup > 0 && cleanup != ir.decl_id
+            && (!dot || value.type_id == carrier) && |fir|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && cleanup > 0 && cleanup != ir.decl_id
             && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 {
         true -> materialize(src, prog, value, path, dot, did, pos, ir),
         _ -> |lcor|::err_expr_d(ir, 125, pos)
