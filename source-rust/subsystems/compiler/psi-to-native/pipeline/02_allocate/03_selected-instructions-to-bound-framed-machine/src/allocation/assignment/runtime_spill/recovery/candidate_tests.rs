@@ -779,7 +779,7 @@ fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() 
 
 #[test]
 fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
-    use super::candidates::compute_natural_and_scc_loop_depths;
+    use super::candidates::natural_and_scc_loop_depths;
     use register_environment::baseline_target_register_environment;
     use selected_instructions::{
         SelectedBlock, SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts,
@@ -942,7 +942,13 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
         vec![1],
     ];
     let dom = crate::allocation::BlockDominance::of_function(0, &function).unwrap();
-    let depths = compute_natural_and_scc_loop_depths(6, &adj, &preds, Some(&dom));
+    let mut exits = Vec::new();
+    let depths = natural_and_scc_loop_depths(6, &adj, &preds, Some(&dom), |src, tgt| {
+        exits.push((src, tgt))
+    });
+    exits.sort_unstable();
+    // 3 -> 4 leaves one inner loop and enters its sibling at the same depth.
+    assert_eq!(exits, [(1, 5), (2, 1), (3, 4), (4, 1)]);
     // Block 0 (entry) and Block 5 (exit) are outside all loops.
     // Block 1 (dispatch) dominates 2, 3, 4 -> natural loop {1, 2, 3, 4} (depth 1).
     // Block 2 also dominates 3 -> back-edge 3->2 is a true nested natural loop {2, 3}.
@@ -958,7 +964,7 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
     // Tarjan SCC floor must assign depth 1 (not 0 and not inflated to 2).
     let irred_adj = vec![vec![1, 2], vec![2], vec![1]];
     let irred_preds = vec![vec![], vec![0, 2], vec![0, 1]];
-    let irred_depths = compute_natural_and_scc_loop_depths(3, &irred_adj, &irred_preds, None);
+    let irred_depths = natural_and_scc_loop_depths(3, &irred_adj, &irred_preds, None, |_, _| {});
     assert_eq!(irred_depths, vec![0, 1, 1]);
 }
 
@@ -1054,7 +1060,9 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
         consecutive_tuples: Vec::new(),
         early_clobbers: Vec::new(),
     };
-    let depths = [0u32, 1u32];
+    let mut topology = super::candidates::LoopTopology::default();
+    topology.depths = vec![0, 1];
+    let depths = std::sync::Arc::new(topology);
     let index = BatchFunctionIndex::with_function_and_depths(&ranges, None, Some(&depths));
     let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
     let mut roster = FunctionRoster::new(0, (0..=6).map(|id| (0, VirtualRegisterId(id))).collect());
