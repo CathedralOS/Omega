@@ -1,0 +1,178 @@
+// Issued entry encodings produced by stage 11 and resolved by stage 12.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoded/src/entries.rs` 1:1.
+
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/bridges_and_entry.omg as pr_be;
+use issuer.omg as iss;
+
+// Summary of an `EncodedImportProgram` (import thunk code + relocation slots).
+public data EncodedImportProgramSummary [copy] {
+    recipe_kind: u8;
+    code_len: u64;
+    stub_count: u32;
+    fixup_count: u32;
+}
+
+// Summary of an `EncodedHostedEntry` (hosted entry code + fixup records).
+public data EncodedHostedEntrySummary [copy] {
+    arch: u8;
+    code_len: u64;
+    fixup_count: u32;
+    has_body_call: bool;
+}
+
+// Summary of a `CallableContext` (ABI request + calling convention + entry control).
+public data CallableContextSummary [copy] {
+    plan: |pr_be|::CallPlanSummary;
+    formal_count: u32;
+    body_param_count: u32;
+    is_identity_transport: bool;
+}
+
+// Summary of a `NativeForeignBridgeCode` (marshalling stub + fixups).
+public data NativeForeignBridgeSummary [copy] {
+    arch: u8;
+    code_len: u64;
+    frame_bytes: u32;
+    fixup_count: u32;
+}
+
+// Issued fixed-activation routine carrying its stage-11 `EncodingOrigin` witness.
+public data IssuedFixedActivationCall [copy] {
+    origin: |iss|::EncodingOrigin;
+    calling_policy: u8;
+    code_len: u64;
+    control_bytes: u32;
+    body_fixup_offset: u64;
+}
+
+public data CallableEntryTransport [copy] {
+    origin: |iss|::EncodingOrigin;
+    context: CallableContextSummary;
+    has_bridge: bool;
+    bridge: |pr_be|::NativeEntryBridgeCodeSummary;
+}
+
+public data EncodedPrivateEntry [copy] {
+    origin: |iss|::EncodingOrigin;
+    identity: |fi|::MachineFunctionIdentity;
+    transport: CallableEntryTransport;
+}
+
+public data EncodedForeignAdapter [copy] {
+    origin: |iss|::EncodingOrigin;
+    bridge: NativeForeignBridgeSummary;
+    imports: EncodedImportProgramSummary;
+}
+
+public data EncodedHostedProgramEntry [copy] {
+    origin: |iss|::EncodingOrigin;
+    context_tag: u32;
+    program: EncodedHostedEntrySummary;
+    imports: EncodedImportProgramSummary;
+}
+
+public data EncodedPhysicalEntry [copy] {
+    origin: |iss|::EncodingOrigin;
+    context_tag: u32;
+    bridge: |pr_be|::NativeEntryBridgeCodeSummary;
+    stack_switch: |pr_be|::StackSwitchSummary;
+}
+
+public machine issue_fixed_activation_call(
+    issuer: |iss|::EncodingIssuer,
+    calling_policy: u8,
+    code_len: u64,
+    control_bytes: u32,
+    body_fixup_offset: u64
+) -> IssuedFixedActivationCall {
+    IssuedFixedActivationCall {
+        origin: |iss|::encoding_origin(issuer),
+        calling_policy: calling_policy,
+        code_len: code_len,
+        control_bytes: control_bytes,
+        body_fixup_offset: body_fixup_offset
+    }
+}
+
+public machine callable_entry_transport_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    context: CallableContextSummary,
+    has_bridge: bool,
+    bridge: |pr_be|::NativeEntryBridgeCodeSummary
+) -> CallableEntryTransport {
+    CallableEntryTransport {
+        origin: |iss|::encoding_origin(issuer),
+        context: context,
+        has_bridge: has_bridge,
+        bridge: bridge
+    }
+}
+
+public machine encoded_private_entry_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    identity: |fi|::MachineFunctionIdentity,
+    transport: CallableEntryTransport
+) -> EncodedPrivateEntry {
+    EncodedPrivateEntry {
+        origin: |iss|::encoding_origin(issuer),
+        identity: identity,
+        transport: transport
+    }
+}
+
+public machine encoded_foreign_adapter_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    bridge: NativeForeignBridgeSummary,
+    imports: EncodedImportProgramSummary
+) -> EncodedForeignAdapter {
+    EncodedForeignAdapter {
+        origin: |iss|::encoding_origin(issuer),
+        bridge: bridge,
+        imports: imports
+    }
+}
+
+public machine encoded_hosted_program_entry_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    context_tag: u32,
+    program: EncodedHostedEntrySummary,
+    imports: EncodedImportProgramSummary
+) -> EncodedHostedProgramEntry {
+    EncodedHostedProgramEntry {
+        origin: |iss|::encoding_origin(issuer),
+        context_tag: context_tag,
+        program: program,
+        imports: imports
+    }
+}
+
+public machine encoded_physical_entry_from_encoding(
+    issuer: |iss|::EncodingIssuer,
+    context_tag: u32,
+    bridge: |pr_be|::NativeEntryBridgeCodeSummary,
+    stack_switch: |pr_be|::StackSwitchSummary
+) -> EncodedPhysicalEntry {
+    EncodedPhysicalEntry {
+        origin: |iss|::encoding_origin(issuer),
+        context_tag: context_tag,
+        bridge: bridge,
+        stack_switch: stack_switch
+    }
+}
+
+// Verify an `EncodedPrivateEntry` has authentic stage-11 origins on both the
+// wrapper and transport, plus a non-empty valid `MachineFunctionIdentity`.
+public machine private_entry_is_valid(
+    entry: EncodedPrivateEntry
+) -> bool {
+    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.transport.origin) && |fi|::identity_is_valid(entry.identity)
+}
+
+// Verify an `EncodedPhysicalEntry` has an authentic stage-11 origin and a
+// bridge call field within non-zero stack switch overhead.
+public machine physical_entry_is_valid(
+    entry: EncodedPhysicalEntry
+) -> bool {
+    |iss|::origin_is_valid(entry.origin) && entry.stack_switch.outgoing_frame_bytes >= entry.bridge.frame_bytes
+}

@@ -1,0 +1,207 @@
+use {function_identity}/function_identity.omg as fi;
+use {physical_recipes}/bridges_and_entry.omg as pr_be;
+use {physical_recipes}/fixed_activation.omg as pr_fa;
+use {physical_recipes}/frame_and_imports.omg as pr_fi;
+use issuer.omg as iss;
+use entries.omg as ent;
+use encoded.omg as enc;
+
+public trait EncodedBodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_fingerprint(
+) -> [u8; 32] {
+    [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ]
+}
+
+public machine test_issuer_and_encoded_function_body()
+    satisfies EncodedBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let issuer: |iss|::EncodingIssuer = |iss|::encoder();
+    require_true(|iss|::issuer_is_valid(issuer));
+    let origin: |iss|::EncodingOrigin = |iss|::encoding_origin(issuer);
+    require_true(|iss|::origin_is_valid(origin));
+
+    let forged_issuer: |iss|::EncodingIssuer = |iss|::EncodingIssuer { stage: 0u8 };
+    require_true(!|iss|::issuer_is_valid(forged_issuer));
+    require_true(!|iss|::origin_is_valid(|iss|::encoding_origin(forged_issuer)));
+
+    let fa0: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |pr_fa|::POLICY_SYSV_AMD64, 128u64, |pr_fa|::CONTROL_BYTES, 40u64);
+    let fa1: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |pr_fa|::POLICY_DARWIN_AAPCS64, 96u64, |pr_fa|::CONTROL_BYTES, 32u64);
+    let fas: [|ent|::IssuedFixedActivationCall; 2] = [fa0, fa1];
+
+    let prog: |enc|::EncodedMachineProgramSummary = |enc|::EncodedMachineProgramSummary {
+        arch: 0u8,
+        code_len: 512u64,
+        rodata_len: 64u64,
+        function_count: 3u32,
+        fixup_count: 5u32
+    };
+    let contracts: |enc|::EncodedBodyContractsSummary = |enc|::EncodedBodyContractsSummary {
+        contract_count: 3u32,
+        frame_count: 3u32,
+        max_frame_bytes: 128u32,
+        has_stack_demand: true
+    };
+    let body: |enc|::EncodedFunctionBody = |enc|::encoded_function_body_from_encoding(issuer, prog, contracts, @fas[..]);
+    require_true(|enc|::encoded_function_body_current(body).code_len == 512u64);
+    require_true(|enc|::encoded_function_body_contracts(body).max_frame_bytes == 128u32);
+    require_true(body.fixed_activation_count == 2u64);
+    require_true(|enc|::encoded_function_body_is_valid(body, @fas[..]));
+
+    // Forged activation or mismatched count fails validation.
+    let bad_fa: [|ent|::IssuedFixedActivationCall; 1] = [|ent|::issue_fixed_activation_call(forged_issuer, |pr_fa|::POLICY_SYSV_AMD64, 64u64, |pr_fa|::CONTROL_BYTES, 16u64)];
+    let bad_body: |enc|::EncodedFunctionBody = |enc|::encoded_function_body_from_encoding(issuer, prog, contracts, @bad_fa[..]);
+    require_true(!|enc|::encoded_function_body_is_valid(bad_body, @bad_fa[..]));
+    require_true(!|enc|::encoded_function_body_is_valid(body, @bad_fa[..]));
+}
+
+public machine test_encoded_entries()
+    satisfies EncodedBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let issuer: |iss|::EncodingIssuer = |iss|::encoder();
+    let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+        policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
+        entry_control: 0u8,
+        result_kind: 1u8,
+        result_reg: 0u32,
+        callback_materialization_hash: 0u64,
+        stack_alignment: 16u32,
+        shadow_bytes: 0u32,
+        ordinary_clobbers_mask: 0u64
+    };
+    let ctx: |ent|::CallableContextSummary = |ent|::CallableContextSummary {
+        plan: plan,
+        formal_count: 2u32,
+        body_param_count: 2u32,
+        is_identity_transport: true
+    };
+    let effects: |pr_be|::StateEffectsMask = |pr_be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 1u8 };
+    let ceiling: |pr_be|::StateCeilingMask = |pr_be|::StateCeilingMask { permitted_use_mask: 3u8, saved_state_mask: 2u8 };
+    let bridge: |pr_be|::NativeEntryBridgeCodeSummary = |pr_be|::NativeEntryBridgeCodeSummary {
+        arch: 0u8,
+        frame_bytes: 32u32,
+        call_field_offset: 12u64,
+        has_body_footprint: true,
+        body_footprint: effects,
+        inbound_ceiling: ceiling
+    };
+    let transport: |ent|::CallableEntryTransport = |ent|::callable_entry_transport_from_encoding(issuer, ctx, true, bridge);
+    require_true(transport.has_bridge);
+    require_true(transport.context.formal_count == 2u32);
+
+    let fn_id: |fi|::MachineFunctionIdentity = |fi|::MachineFunctionIdentity {
+        caller: |fi|::TerminalPsiIdentity {
+            vocabulary_marker: |fi|::VOCABULARY_MARKER_CURRENT,
+            program_fingerprint: sample_fingerprint()
+        },
+        placement_index: 4u64
+    };
+    let priv_entry: |ent|::EncodedPrivateEntry = |ent|::encoded_private_entry_from_encoding(issuer, fn_id, transport);
+    require_true(|ent|::private_entry_is_valid(priv_entry));
+
+    let absent_priv: |ent|::EncodedPrivateEntry = |ent|::encoded_private_entry_from_encoding(issuer, |fi|::identity_absent(), transport);
+    require_true(!|ent|::private_entry_is_valid(absent_priv));
+
+    let imports: |ent|::EncodedImportProgramSummary = |ent|::EncodedImportProgramSummary {
+        recipe_kind: |pr_fi|::IMPORT_RECIPE_AARCH64_INDIRECT,
+        code_len: 32u64,
+        stub_count: 2u32,
+        fixup_count: 2u32
+    };
+    let foreign_bridge: |ent|::NativeForeignBridgeSummary = |ent|::NativeForeignBridgeSummary {
+        arch: 0u8,
+        code_len: 48u64,
+        frame_bytes: 32u32,
+        fixup_count: 1u32
+    };
+    let adapter: |ent|::EncodedForeignAdapter = |ent|::encoded_foreign_adapter_from_encoding(issuer, foreign_bridge, imports);
+    require_true(|iss|::origin_is_valid(adapter.origin));
+    require_true(adapter.imports.stub_count == 2u32);
+
+    let hosted_prog: |ent|::EncodedHostedEntrySummary = |ent|::EncodedHostedEntrySummary {
+        arch: 0u8,
+        code_len: 64u64,
+        fixup_count: 2u32,
+        has_body_call: true
+    };
+    let hosted: |ent|::EncodedHostedProgramEntry = |ent|::encoded_hosted_program_entry_from_encoding(issuer, 7u32, hosted_prog, imports);
+    require_true(|iss|::origin_is_valid(hosted.origin));
+    require_true(hosted.context_tag == 7u32);
+    require_true(hosted.program.has_body_call);
+
+    let sw: |pr_be|::StackSwitchSummary = |pr_be|::StackSwitchSummary {
+        outgoing_frame_bytes: 64u32,
+        incoming: |pr_be|::PhysicalIncomingStackRequirement {
+            bytes_below_entry_rsp: 128u64,
+            readable_bytes_from_entry_rsp: 16u64,
+            caller_alignment: 16u64,
+            caller_rsp_bias: 8u64
+        },
+        effects: effects,
+        body_call: 24u32,
+        complete_effects: effects
+    };
+    let phys: |ent|::EncodedPhysicalEntry = |ent|::encoded_physical_entry_from_encoding(issuer, 9u32, bridge, sw);
+    require_true(|ent|::physical_entry_is_valid(phys));
+}

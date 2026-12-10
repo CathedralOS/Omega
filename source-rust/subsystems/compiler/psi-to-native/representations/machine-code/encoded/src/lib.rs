@@ -33,7 +33,7 @@ pub struct EncodedFunctionBody<Contracts> {
 }
 
 impl<Contracts> EncodedFunctionBody<Contracts> {
-    pub fn from_encoding(
+    pub const fn from_encoding(
         _issuer: EncodingIssuer,
         current: machine_code::EncodedMachineProgram,
         contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
@@ -56,7 +56,27 @@ impl<Contracts> EncodedFunctionBody<Contracts> {
         (self.current, self.contracts, self.fixed_activations)
     }
 
-    pub fn current(&self) -> &machine_code::EncodedMachineProgram {
+    pub const fn current(&self) -> &machine_code::EncodedMachineProgram {
         &self.current
+    }
+
+    pub const fn contracts(&self) -> &machine_code::layout::EncodedBodyContracts<Contracts> {
+        &self.contracts
+    }
+
+    pub fn fixed_activations(&self) -> &[entries::IssuedFixedActivationCall] {
+        &self.fixed_activations
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoding_origin_is_copy_and_equal() {
+        let a = entries::encoding_origin(issuer::ENCODER);
+        let b = a;
+        assert_eq!(a, b);
     }
 }
