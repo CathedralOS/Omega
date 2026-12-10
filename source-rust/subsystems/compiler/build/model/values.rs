@@ -98,95 +98,209 @@ impl BuildTimeValue {
         }
     }
 
-    /// Computes `(retained_cell_count, retained_text_byte_count)` in a single
-    /// iterative pass over the value tree without recursion stack growth.
+    /// Computes `(retained_cell_count, retained_text_byte_count)` without heap
+    /// allocation for trees up to depth 32, falling back to an explicit stack
+    /// for deeper trees.
+    #[inline]
     pub fn retained_counts(&self) -> Option<(u64, u64)> {
-        let Some(mut stack) = self.seed_children() else {
-            return Some((1, self.leaf_text_bytes()?));
-        };
-        let mut cells = 1u64;
-        let mut text_bytes = 0u64;
-        while let Some(value) = stack.pop() {
-            cells = cells.checked_add(1)?;
-            match value {
-                Self::Struct { fields, .. }
-                | Self::Case {
-                    payload: fields, ..
-                } => {
-                    stack.reserve(fields.len());
-                    for (_, child) in fields {
-                        stack.push(child);
+        const INLINE_VALUE_DEPTH: u8 = 32;
+
+        #[cold]
+        fn counts_iterative(root: &BuildTimeValue) -> Option<(u64, u64)> {
+            let Some(mut stack) = root.seed_children() else {
+                return Some((1, root.leaf_text_bytes()?));
+            };
+            let mut cells = 1u64;
+            let mut text_bytes = 0u64;
+            while let Some(value) = stack.pop() {
+                cells = cells.checked_add(1)?;
+                match value {
+                    BuildTimeValue::Struct { fields, .. }
+                    | BuildTimeValue::Case {
+                        payload: fields, ..
+                    } => {
+                        stack.reserve(fields.len());
+                        for (_, child) in fields {
+                            stack.push(child);
+                        }
+                    }
+                    BuildTimeValue::Array(elements) => {
+                        stack.extend(elements.iter());
+                    }
+                    leaf => {
+                        text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
                     }
                 }
-                Self::Array(elements) => {
-                    stack.extend(elements.iter());
+            }
+            Some((cells, text_bytes))
+        }
+
+        fn counts_bounded(value: &BuildTimeValue, depth: u8) -> Option<(u64, u64)> {
+            if depth == 0 {
+                return counts_iterative(value);
+            }
+            let next_depth = depth - 1;
+            match value {
+                BuildTimeValue::Struct { fields, .. }
+                | BuildTimeValue::Case {
+                    payload: fields, ..
+                } => {
+                    let mut cells = 1u64;
+                    let mut text_bytes = 0u64;
+                    for (_, child) in fields {
+                        let (child_cells, child_bytes) = counts_bounded(child, next_depth)?;
+                        cells = cells.checked_add(child_cells)?;
+                        text_bytes = text_bytes.checked_add(child_bytes)?;
+                    }
+                    Some((cells, text_bytes))
                 }
-                leaf => {
-                    text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
+                BuildTimeValue::Array(elements) => {
+                    let mut cells = 1u64;
+                    let mut text_bytes = 0u64;
+                    for child in elements {
+                        let (child_cells, child_bytes) = counts_bounded(child, next_depth)?;
+                        cells = cells.checked_add(child_cells)?;
+                        text_bytes = text_bytes.checked_add(child_bytes)?;
+                    }
+                    Some((cells, text_bytes))
                 }
+                leaf => Some((1, leaf.leaf_text_bytes()?)),
             }
         }
-        Some((cells, text_bytes))
+
+        counts_bounded(self, INLINE_VALUE_DEPTH)
     }
 
+    #[inline]
     pub fn retained_cell_count(&self) -> Option<u64> {
-        let Some(mut stack) = self.seed_children() else {
-            return Some(1);
-        };
-        let mut cells = 1u64;
-        while let Some(value) = stack.pop() {
-            cells = cells.checked_add(1)?;
+        const INLINE_VALUE_DEPTH: u8 = 32;
+
+        #[cold]
+        fn cells_iterative(root: &BuildTimeValue) -> Option<u64> {
+            let Some(mut stack) = root.seed_children() else {
+                return Some(1);
+            };
+            let mut cells = 1u64;
+            while let Some(value) = stack.pop() {
+                cells = cells.checked_add(1)?;
+                match value {
+                    BuildTimeValue::Struct { fields, .. }
+                    | BuildTimeValue::Case {
+                        payload: fields, ..
+                    } => {
+                        stack.reserve(fields.len());
+                        for (_, child) in fields {
+                            stack.push(child);
+                        }
+                    }
+                    BuildTimeValue::Array(elements) => {
+                        stack.extend(elements.iter());
+                    }
+                    BuildTimeValue::LayoutTarget(_)
+                    | BuildTimeValue::Unit
+                    | BuildTimeValue::Int(_)
+                    | BuildTimeValue::Bool(_)
+                    | BuildTimeValue::Float(_)
+                    | BuildTimeValue::UndeterminedNaN(_)
+                    | BuildTimeValue::Text(_)
+                    | BuildTimeValue::StaticCallable { .. } => {}
+                }
+            }
+            Some(cells)
+        }
+
+        fn cells_bounded(value: &BuildTimeValue, depth: u8) -> Option<u64> {
+            if depth == 0 {
+                return cells_iterative(value);
+            }
+            let next_depth = depth - 1;
             match value {
-                Self::Struct { fields, .. }
-                | Self::Case {
+                BuildTimeValue::Struct { fields, .. }
+                | BuildTimeValue::Case {
                     payload: fields, ..
                 } => {
-                    stack.reserve(fields.len());
+                    let mut cells = 1u64;
                     for (_, child) in fields {
-                        stack.push(child);
+                        cells = cells.checked_add(cells_bounded(child, next_depth)?)?;
                     }
+                    Some(cells)
                 }
-                Self::Array(elements) => {
-                    stack.extend(elements.iter());
+                BuildTimeValue::Array(elements) => {
+                    let mut cells = 1u64;
+                    for child in elements {
+                        cells = cells.checked_add(cells_bounded(child, next_depth)?)?;
+                    }
+                    Some(cells)
                 }
-                Self::LayoutTarget(_)
-                | Self::Unit
-                | Self::Int(_)
-                | Self::Bool(_)
-                | Self::Float(_)
-                | Self::UndeterminedNaN(_)
-                | Self::Text(_)
-                | Self::StaticCallable { .. } => {}
+                _ => Some(1),
             }
         }
-        Some(cells)
+
+        cells_bounded(self, INLINE_VALUE_DEPTH)
     }
 
+    #[inline]
     pub fn retained_text_byte_count(&self) -> Option<u64> {
-        let Some(mut stack) = self.seed_children() else {
-            return self.leaf_text_bytes();
-        };
-        let mut text_bytes = 0u64;
-        while let Some(value) = stack.pop() {
-            match value {
-                Self::Struct { fields, .. }
-                | Self::Case {
-                    payload: fields, ..
-                } => {
-                    stack.reserve(fields.len());
-                    for (_, child) in fields {
-                        stack.push(child);
+        const INLINE_VALUE_DEPTH: u8 = 32;
+
+        #[cold]
+        fn text_bytes_iterative(root: &BuildTimeValue) -> Option<u64> {
+            let Some(mut stack) = root.seed_children() else {
+                return root.leaf_text_bytes();
+            };
+            let mut text_bytes = 0u64;
+            while let Some(value) = stack.pop() {
+                match value {
+                    BuildTimeValue::Struct { fields, .. }
+                    | BuildTimeValue::Case {
+                        payload: fields, ..
+                    } => {
+                        stack.reserve(fields.len());
+                        for (_, child) in fields {
+                            stack.push(child);
+                        }
+                    }
+                    BuildTimeValue::Array(elements) => {
+                        stack.extend(elements.iter());
+                    }
+                    leaf => {
+                        text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
                     }
                 }
-                Self::Array(elements) => {
-                    stack.extend(elements.iter());
+            }
+            Some(text_bytes)
+        }
+
+        fn text_bytes_bounded(value: &BuildTimeValue, depth: u8) -> Option<u64> {
+            if depth == 0 {
+                return text_bytes_iterative(value);
+            }
+            let next_depth = depth - 1;
+            match value {
+                BuildTimeValue::Struct { fields, .. }
+                | BuildTimeValue::Case {
+                    payload: fields, ..
+                } => {
+                    let mut text_bytes = 0u64;
+                    for (_, child) in fields {
+                        text_bytes =
+                            text_bytes.checked_add(text_bytes_bounded(child, next_depth)?)?;
+                    }
+                    Some(text_bytes)
                 }
-                leaf => {
-                    text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
+                BuildTimeValue::Array(elements) => {
+                    let mut text_bytes = 0u64;
+                    for child in elements {
+                        text_bytes =
+                            text_bytes.checked_add(text_bytes_bounded(child, next_depth)?)?;
+                    }
+                    Some(text_bytes)
                 }
+                leaf => leaf.leaf_text_bytes(),
             }
         }
-        Some(text_bytes)
+
+        text_bytes_bounded(self, INLINE_VALUE_DEPTH)
     }
 }
 
@@ -221,5 +335,25 @@ mod tests {
         assert_eq!(restored.retained_cell_count(), Some(5));
         assert_eq!(restored.retained_text_byte_count(), Some(9));
         assert_eq!(restored.retained_counts(), Some((5, 9)));
+    }
+
+    #[test]
+    fn deep_nested_build_time_values_count_cells_and_bytes_across_inline_and_iterative_paths() {
+        let mut value = BuildTimeValue::Text(b"leaf".to_vec());
+        for depth in 0..80 {
+            value = if depth % 2 == 0 {
+                BuildTimeValue::Array(vec![value, BuildTimeValue::Text(b"ab".to_vec())])
+            } else {
+                BuildTimeValue::Struct {
+                    type_name: "Node".into(),
+                    fields: vec![("child".into(), value)],
+                }
+            };
+        }
+        // 1 root leaf + 80 wrappers + 40 sibling Text("ab") leaves = 121 cells.
+        // 4 bytes ("leaf") + 40 * 2 bytes ("ab") = 84 bytes.
+        assert_eq!(value.retained_cell_count(), Some(121));
+        assert_eq!(value.retained_text_byte_count(), Some(84));
+        assert_eq!(value.retained_counts(), Some((121, 84)));
     }
 }
