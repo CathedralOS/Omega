@@ -1,0 +1,263 @@
+// Retained native Build bindings digest, uniqueness, contract admission, and
+// structural result erasure checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/native-bindings/bindings.rs`
+// and `result_erasure.rs` 1:1.
+
+use {wire}/digest_encoder.omg as de;
+
+public const SUPPLIER_PHYSICAL_ENTRY: u8 = 1;
+public const SUPPLIER_FOREIGN_EXPORT: u8 = 2;
+
+public const ADMIT_OK: u8 = 0;
+public const ADMIT_TARGET_MISMATCH: u8 = 1;
+public const ADMIT_SCHEMA_COMMITMENT_INVALID: u8 = 2;
+public const ADMIT_SPECIALIZATION_INVALID: u8 = 3;
+public const ADMIT_COMPLETION_MISMATCH: u8 = 4;
+public const ADMIT_TERMINATION_MISMATCH: u8 = 5;
+public const ADMIT_EFFECT_BEHAVIOR_MISMATCH: u8 = 6;
+public const ADMIT_PARAM_ROSTER_MISMATCH: u8 = 7;
+public const ADMIT_OMITTED_RESULT_NOT_UNIT: u8 = 8;
+public const ADMIT_SIGNATURE_MISSING: u8 = 9;
+
+public data RetainedBindingDigestRow [copy] {
+    boundary_id: u64;
+    receipt_digest: [u8; 32];
+    schema_digest: [u8; 32];
+}
+
+public data EntryTableSupplier [copy] {
+    kind: u8;
+    machine_id: u64;
+    boundary_id: u64; // 0 = None
+}
+
+public data BindingContractCheck [copy] {
+    target_matches: bool;
+    schema_commitment_nonzero: bool;
+    schema_commitment_matches: bool;
+    is_specialized: bool;
+    has_capture: bool;
+    template_matches_entry: bool;
+    method_arg_count: u64;
+    completion_matches: bool;
+    boundary_unconditional_termination: bool;
+    method_terminates_guarantee: bool;
+    method_termination_premises_empty: bool;
+    may_suspend_matches: bool;
+    may_block_matches: bool;
+    method_param_count: u64;
+    declared_param_count: u64;
+    method_has_result: bool;
+    result_is_unit: bool;
+    method_result_type_valid: bool;
+    signature_nonzero: bool;
+    signature_matches: bool;
+}
+
+machine bindings_digest_domain(
+) -> [u8; 31]
+    terminates?
+{
+    // "omega.native-build-bindings.v1\0"
+    [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        45u8,
+        98u8,
+        105u8,
+        110u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8,
+        115u8,
+        46u8,
+        118u8,
+        49u8,
+        0u8
+    ]
+}
+
+// Mirrors `RetainedNativeBindings::identity_digest` byte-for-byte.
+public machine identity_digest(
+    rows: @[RetainedBindingDigestRow],
+    suppliers: @[EntryTableSupplier]
+) -> [u8; 32]
+    terminates?
+{
+    mutable enc: |de|::DomainDigestEncoder;
+    let domain: [u8; 31] = bindings_digest_domain();
+    |de|::dde_init(@mutable enc, @domain[..]);
+    |de|::dde_u64(@mutable enc, rows.length);
+    hash_rows(@mutable enc, rows, 0);
+    |de|::dde_u64(@mutable enc, suppliers.length);
+    hash_suppliers(@mutable enc, suppliers, 0);
+    |de|::dde_finish(@enc)
+
+    machine hash_rows(
+        e: @mutable |de|::DomainDigestEncoder,
+        rs: @[RetainedBindingDigestRow],
+        i: u64
+    )
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true -> {
+                let r: RetainedBindingDigestRow = rs[i];
+                |de|::dde_u64(e, r.boundary_id);
+                |de|::dde_raw(e, @r.receipt_digest[..]);
+                |de|::dde_raw(e, @r.schema_digest[..]);
+                hash_rows(e, rs, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine hash_suppliers(
+        e: @mutable |de|::DomainDigestEncoder,
+        ss: @[EntryTableSupplier],
+        i: u64
+    )
+        requires i <= ss.length
+        terminates?
+    {
+        transition i < ss.length {
+            true -> {
+                let s: EntryTableSupplier = ss[i];
+                match s.kind == SUPPLIER_PHYSICAL_ENTRY {
+                    true -> {
+                        |de|::dde_byte(e, 1u8);
+                        |de|::dde_u64(e, s.machine_id);
+                        |de|::dde_u64(e, s.boundary_id);
+                    },
+                    _ -> {
+                        |de|::dde_byte(e, 2u8);
+                        |de|::dde_u64(e, s.machine_id);
+                    }
+                };
+                hash_suppliers(e, ss, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine check_unique_boundaries(
+    boundary_ids: @[u64]
+) -> bool
+    terminates?
+{
+    outer(boundary_ids, 0)
+
+    machine outer(
+        ids: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= ids.length
+        terminates?
+    {
+        transition i < ids.length {
+            true ->
+                match has_dup(ids, ids[i], i + 1) {
+                    true -> false,
+                    _ -> outer(ids, i + 1)
+                },
+            _ -> true
+        }
+    }
+
+    machine has_dup(
+        ids: @[u64],
+        val: u64,
+        j: u64
+    ) -> bool
+        requires j <= ids.length
+        terminates?
+    {
+        transition j < ids.length {
+            true ->
+                match ids[j] == val {
+                    true -> true,
+                    _ -> has_dup(ids, val, j + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_binding_contract(
+    c: BindingContractCheck
+) -> u8
+    terminates?
+{
+    match !c.target_matches {
+        true -> ADMIT_TARGET_MISMATCH,
+        _ ->
+            match !c.schema_commitment_nonzero || !c.schema_commitment_matches {
+                true -> ADMIT_SCHEMA_COMMITMENT_INVALID,
+                _ -> {
+                    let spec_ok: bool = match c.is_specialized {
+                        true -> !c.has_capture && c.template_matches_entry && c.method_arg_count > 0,
+                        _ -> c.method_arg_count == 0
+                    };
+                    match !spec_ok {
+                        true -> ADMIT_SPECIALIZATION_INVALID,
+                        _ ->
+                            match !c.completion_matches {
+                                true -> ADMIT_COMPLETION_MISMATCH,
+                                _ ->
+                                    match c.boundary_unconditional_termination != (c.method_terminates_guarantee && c.method_termination_premises_empty) {
+                                        true -> ADMIT_TERMINATION_MISMATCH,
+                                        _ ->
+                                            match !c.may_suspend_matches || !c.may_block_matches {
+                                                true -> ADMIT_EFFECT_BEHAVIOR_MISMATCH,
+                                                _ ->
+                                                    match c.method_param_count != c.declared_param_count {
+                                                        true -> ADMIT_PARAM_ROSTER_MISMATCH,
+                                                        _ ->
+                                                            match !c.method_has_result && (!c.result_is_unit || c.method_result_type_valid) {
+                                                                true -> ADMIT_OMITTED_RESULT_NOT_UNIT,
+                                                                _ ->
+                                                                    match !c.signature_nonzero || (!c.is_specialized && !c.signature_matches) {
+                                                                        true -> ADMIT_SIGNATURE_MISSING,
+                                                                        _ -> ADMIT_OK
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `result_erasure::validate_erased_structural_result`.
+public machine validate_erased_structural_result(
+    erased_by_external: bool,
+    proved_empty: bool
+) -> bool
+    terminates?
+{
+    erased_by_external || proved_empty
+}

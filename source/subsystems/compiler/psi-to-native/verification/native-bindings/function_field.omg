@@ -1,0 +1,97 @@
+// Function-pointer field resolution checks for record & access-view tables.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/native-bindings/function_field.rs` 1:1.
+
+public const FF_OK: u8 = 0;
+public const FF_OWNER_MISMATCH: u8 = 1;
+public const FF_MEMBER_MISSING: u8 = 2;
+public const FF_MEMBER_NOT_UNIQUE: u8 = 3;
+public const FF_NOT_LIVE_ADDRESS: u8 = 4;
+public const FF_NOT_READABLE: u8 = 5;
+public const FF_REPEATED_STORAGE: u8 = 6;
+public const FF_POINTER_WIDTH_MISMATCH: u8 = 7;
+public const FF_OFFSET_OVERFLOW: u8 = 8;
+
+const U32_MAX_AS_U64: u64 = 4294967295;
+
+public data FunctionFieldCandidate [copy] {
+    member_hash: u64;
+    is_address: bool;
+    is_erased: bool;
+    is_repeated: bool;
+    readable: bool;
+    byte_offset: u64;
+    byte_length: u64;
+}
+
+public data FunctionFieldResult [copy] {
+    status: u8;
+    byte_offset: u32;
+}
+
+public machine resolve_function_field_candidate(
+    owner_matches: bool,
+    target_member_hash: u64,
+    pointer_bytes: u64,
+    require_readable: bool,
+    candidates: @[FunctionFieldCandidate]
+) -> FunctionFieldResult
+    terminates?
+{
+    match !owner_matches {
+        true -> FunctionFieldResult { status: FF_OWNER_MISMATCH, byte_offset: 0u32 },
+        _ -> scan(candidates, target_member_hash, pointer_bytes, require_readable, 0, 0, 0)
+    }
+
+    machine scan(
+        cs: @[FunctionFieldCandidate],
+        target: u64,
+        ptr_bytes: u64,
+        req_read: bool,
+        i: u64,
+        matches: u64,
+        matched_idx: u64
+    ) -> FunctionFieldResult
+        requires i <= cs.length
+        requires matched_idx <= cs.length
+        terminates?
+    {
+        transition i < cs.length {
+            true ->
+                match cs[i].member_hash == target {
+                    true ->
+                        match matches == 0 {
+                            true -> scan(cs, target, ptr_bytes, req_read, i + 1, 1, i),
+                            _ -> FunctionFieldResult { status: FF_MEMBER_NOT_UNIQUE, byte_offset: 0u32 }
+                        },
+                    _ -> scan(cs, target, ptr_bytes, req_read, i + 1, matches, matched_idx)
+                },
+            _ ->
+                match matches == 1 && matched_idx < cs.length {
+                    true -> {
+                        let f: FunctionFieldCandidate = cs[matched_idx];
+                        match !f.is_address || f.is_erased {
+                            true -> FunctionFieldResult { status: FF_NOT_LIVE_ADDRESS, byte_offset: 0u32 },
+                            _ ->
+                                match req_read && !f.readable {
+                                    true -> FunctionFieldResult { status: FF_NOT_READABLE, byte_offset: 0u32 },
+                                    _ ->
+                                        match f.is_repeated {
+                                            true -> FunctionFieldResult { status: FF_REPEATED_STORAGE, byte_offset: 0u32 },
+                                            _ ->
+                                                match f.byte_length != ptr_bytes {
+                                                    true -> FunctionFieldResult { status: FF_POINTER_WIDTH_MISMATCH, byte_offset: 0u32 },
+                                                    _ ->
+                                                        match f.byte_offset <= U32_MAX_AS_U64 {
+                                                            true -> FunctionFieldResult { status: FF_OK, byte_offset: f.byte_offset as u32 },
+                                                            _ -> FunctionFieldResult { status: FF_OFFSET_OVERFLOW, byte_offset: 0u32 }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    },
+                    _ -> FunctionFieldResult { status: FF_MEMBER_MISSING, byte_offset: 0u32 }
+                }
+        }
+    }
+}
