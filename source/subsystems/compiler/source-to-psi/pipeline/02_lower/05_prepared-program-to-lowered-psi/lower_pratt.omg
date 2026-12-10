@@ -3414,6 +3414,22 @@ machine lower_tf_chained_sat_call(
     }
 }
 
+data LayoutInitializer [copy] {
+    found: bool;
+    value: |mcor|::ConstEvalRes;
+}
+
+data LayoutReference [copy] {
+    decl: u64;
+    call: bool;
+    next: u64;
+}
+
+data LayoutFrame [copy] {
+    reference: LayoutReference;
+    resume: u64;
+}
+
 // Keep the overflow check at each operation, including when a later term
 // would bring the mathematical result back into range.
 machine fold_layout_sum(
@@ -6031,7 +6047,7 @@ public machine lower_simple_atom(
         let d: |ptab|::Decl = prog.decls[cid];
         let start: u64 = d.alias_type_start;
         let extent: u64 = d.alias_type_len;
-        transition extent >= 7 && start <= src.length && extent <= src.length - start {
+        transition extent > 0 && start <= src.length && extent <= src.length - start {
             true -> lower_layout_initializer(src, prog, mono, prov, d, start, extent, i, pos, len, expected_ty, ir),
             _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
         }
@@ -6056,23 +6072,357 @@ public machine lower_simple_atom(
     {
         mutable tokens: |lex|::TokenStream;
         let lex_ok: bool = |lex|::lex_slice(@src[start..start + extent], @mutable tokens);
+        transition lex_ok {
+            true -> materialize_layout_initializer(src, prog, mono, prov, d, @tokens, start, i, pos, len, expected_ty, ir),
+            _ -> |lcor|::err_expr_d(ir, 164, pos)
+        }
+    }
+
+    machine materialize_layout_initializer(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        d: |ptab|::Decl,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64,
+        pos: u64,
+        len: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires i < |lex|::TOK_LAST
+        terminates?
+    {
+        let saved: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = d.file_id;
+        let folded: LayoutInitializer = evaluate_layout_initializer(src, prog, mono, prov, tokens, base);
+        prog.mods.active_fid = saved;
+        let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
         transition {
-            !lex_ok -> |lcor|::err_expr_d(ir, 164, pos),
-            has_layout_query(src, prog, d.file_id, @tokens, start, 1) -> {
-                let saved: u64 = prog.mods.active_fid;
-                prog.mods.active_fid = d.file_id;
-                let folded: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, @tokens, start, 1, |lex|::TOK_PLUS, 0);
-                prog.mods.active_fid = saved;
-                let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
-                transition folded.ok && ty == |fir|::TY_U64 && (expected_ty == |fir|::TY_NONE || expected_ty == ty) {
-                    true -> {
-                        let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, folded.val, pos, ir);
-                        |lcor|::ExprResult { val_id: v, type_id: ty, next_tok: i + 1 }
-                    },
-                    _ -> |lcor|::err_expr_d(ir, 164, pos)
+            !folded.found -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir),
+            folded.value.ok && ty == |fir|::TY_U64 && (expected_ty == |fir|::TY_NONE || expected_ty == ty) -> {
+                let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, folded.value.val, pos, ir);
+                |lcor|::ExprResult { val_id: v, type_id: ty, next_tok: i + 1 }
+            },
+            _ -> |lcor|::err_expr_d(ir, 164, pos)
+        }
+    }
+
+    machine evaluate_layout_initializer(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        tokens: @|lex|::TokenStream,
+        base: u64
+    ) -> LayoutInitializer
+        terminates?
+    {
+        transition has_layout_query(src, prog, prog.mods.active_fid, tokens, base, 1) {
+            true ->
+                LayoutInitializer {
+                    found: true,
+                    value: fold_layout_initializer(src, prog, mono, prov, tokens, base, 1, |lex|::TOK_PLUS, 0, |lex|::TOK_EOF)
+                },
+            _ -> {
+                let reference: LayoutReference = read_layout_reference(src, prog, prog.mods.active_fid, tokens, base, 1);
+                mutable frames: [LayoutFrame; 8];
+                let resolved: LayoutInitializer = descend_layout_reference(src, prog, mono, prov, reference, 0, @mutable frames);
+                transition resolved.found && resolved.value.ok {
+                    true ->
+                        LayoutInitializer {
+                            found: true,
+                            value: next_layout_term(src, prog, mono, prov, tokens, base, reference.next, resolved.value, |lex|::TOK_EOF)
+                        },
+                    _ -> resolved
+                }
+            }
+        }
+    }
+
+    machine read_layout_reference(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        first: u64
+    ) -> LayoutReference
+        requires first < 4088
+        terminates?
+    {
+        let name: u64 = |lcor|::tok_abs_start(tokens, first, base);
+        let len: u64 = |lcor|::tok_len(tokens, first);
+        let call: bool = |lcor|::tok_kind(tokens, first + 1) == |lex|::TOK_LPAREN && |lcor|::tok_kind(tokens, first + 2) == |lex|::TOK_RPAREN;
+        let kind: u8 = match call {
+            true -> |arena|::DECL_MACHINE,
+            _ -> |arena|::DECL_CONST
+        };
+        let did: u64 = match |lcor|::tok_kind(tokens, first) == |lex|::TOK_IDENT {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, file, kind, false, name, len),
+            _ -> 0
+        };
+        let next: u64 = match call {
+            true -> first + 3,
+            _ -> first + 1
+        };
+        LayoutReference { decl: did, call: call, next: next }
+    }
+
+    machine descend_layout_reference(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        reference: LayoutReference,
+        depth: u64,
+        frames: @mutable [LayoutFrame; 8]
+    ) -> LayoutInitializer
+        terminates?
+    {
+        transition depth < 8 && reference.decl > 0 && reference.decl < |arena|::MAX_DECLS {
+            true -> visit_layout_reference(src, prog, mono, prov, reference, depth, frames),
+            _ -> LayoutInitializer {
+                    found: false,
+                    value: |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
+        }
+    }
+
+    machine visit_layout_reference(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        reference: LayoutReference,
+        depth: u64,
+        frames: @mutable [LayoutFrame; 8]
+    ) -> LayoutInitializer
+        requires reference.decl < |arena|::MAX_DECLS, depth < 8
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[reference.decl];
+        let start: u64 = match reference.call {
+            true -> d.body_start,
+            _ -> d.alias_type_start
+        };
+        let len: u64 = match reference.call {
+            true -> d.body_len,
+            _ -> d.alias_type_len
+        };
+        transition len > 0 && start <= src.length && len <= src.length - start {
+            true -> {
+                mutable tokens: |lex|::TokenStream;
+                let lexed: bool = |lex|::lex_slice(@src[start..start + len], @mutable tokens);
+                transition lexed {
+                    true -> inspect_layout_reference(src, prog, mono, prov, reference, depth, frames, @tokens, start),
+                    _ -> LayoutInitializer {
+                            found: false,
+                            value: |mcor|::ConstEvalRes { ok: false, val: 0 }
+                        }
                 }
             },
-            _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+            _ -> LayoutInitializer {
+                    found: false,
+                    value: |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
+        }
+    }
+
+    machine inspect_layout_reference(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        reference: LayoutReference,
+        depth: u64,
+        frames: @mutable [LayoutFrame; 8],
+        tokens: @|lex|::TokenStream,
+        base: u64
+    ) -> LayoutInitializer
+        requires reference.decl < |arena|::MAX_DECLS, depth < 8
+        terminates?
+    {
+        let file: u64 = prog.decls[reference.decl].file_id;
+        let first: u64 = match reference.call {
+            true -> 2,
+            _ -> 1
+        };
+        let end: u16 = match reference.call {
+            true -> |lex|::TOK_RBRACE,
+            _ -> |lex|::TOK_EOF
+        };
+        transition has_layout_query(src, prog, file, tokens, base, first) {
+            true -> {
+                let saved: u64 = prog.mods.active_fid;
+                prog.mods.active_fid = file;
+                let value: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, tokens, base, first, |lex|::TOK_PLUS, 0, end);
+                let verified: |mcor|::ConstEvalRes = verify_layout_reference(src, prog, mono, prov, reference, tokens, value);
+                prog.mods.active_fid = saved;
+                resume_layout_reference(src, prog, mono, prov, depth, frames, verified)
+            },
+            _ -> {
+                let next: LayoutReference = read_layout_reference(src, prog, file, tokens, base, first);
+                frames[depth] = LayoutFrame { reference: reference, resume: next.next };
+                descend_layout_reference(src, prog, mono, prov, next, depth + 1, frames)
+            }
+        }
+    }
+
+    machine resume_layout_reference(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        depth: u64,
+        frames: @mutable [LayoutFrame; 8],
+        value: |mcor|::ConstEvalRes
+    ) -> LayoutInitializer
+        terminates?
+    {
+        transition value.ok && depth > 0 && depth <= 8 {
+            true -> {
+                let frame: LayoutFrame = frames[depth - 1];
+                let updated: |mcor|::ConstEvalRes = fold_layout_reference_suffix(src, prog, mono, prov, frame, value);
+                transition {
+                    _ -> resume_layout_reference(src, prog, mono, prov, depth - 1, frames, updated)
+                }
+            },
+            _ -> LayoutInitializer { found: true, value: value }
+        }
+    }
+
+    machine fold_layout_reference_suffix(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        frame: LayoutFrame,
+        value: |mcor|::ConstEvalRes
+    ) -> |mcor|::ConstEvalRes
+        terminates?
+    {
+        let reference: LayoutReference = frame.reference;
+        transition reference.decl < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[reference.decl];
+                let start: u64 = match reference.call {
+                    true -> d.body_start,
+                    _ -> d.alias_type_start
+                };
+                let len: u64 = match reference.call {
+                    true -> d.body_len,
+                    _ -> d.alias_type_len
+                };
+                transition start <= src.length && len <= src.length - start {
+                    true -> {
+                        mutable tokens: |lex|::TokenStream;
+                        let lexed: bool = |lex|::lex_slice(@src[start..start + len], @mutable tokens);
+                        let end: u16 = match reference.call {
+                            true -> |lex|::TOK_RBRACE,
+                            _ -> |lex|::TOK_EOF
+                        };
+                        let saved: u64 = prog.mods.active_fid;
+                        prog.mods.active_fid = d.file_id;
+                        let folded: |mcor|::ConstEvalRes = match lexed {
+                            true -> next_layout_term(src, prog, mono, prov, @tokens, start, frame.resume, value, end),
+                            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                        };
+                        let verified: |mcor|::ConstEvalRes = verify_layout_reference(src, prog, mono, prov, reference, @tokens, folded);
+                        prog.mods.active_fid = saved;
+                        verified
+                    },
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
+            },
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+
+    machine verify_layout_reference(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        reference: LayoutReference,
+        tokens: @|lex|::TokenStream,
+        value: |mcor|::ConstEvalRes
+    ) -> |mcor|::ConstEvalRes
+        requires reference.decl < |arena|::MAX_DECLS
+        terminates?
+    {
+        let did: u64 = reference.decl;
+        let d: |ptab|::Decl = prog.decls[did];
+        let clean_call: bool = !reference.call || (d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.param_count == 0 && d.gparam_count == 0
+            && d.req_count == 0 && (prog.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) == 0 && prog.effects.decl_reaches[did] == 0 && prog.effects.decl_crashes[did] == 0
+            && (prog.effects.decl_op_flags[did] & (~|arena|::EFF_HAS_REACHES)) == 0 && (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0
+            && |lcor|::tok_kind(tokens, 1) == |lex|::TOK_LBRACE);
+        let u64_result: bool = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len) == |fir|::TY_U64;
+        let valid: bool = value.ok && clean_call && u64_result && (!reference.call || verify_layout_helper_contract(src, prog, mono, prov, d, value.val));
+        |mcor|::ConstEvalRes { ok: valid, val: value.val }
+    }
+
+    // A helper's postcondition must be proved from the selected target value.
+    machine verify_layout_helper_contract(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        d: |ptab|::Decl,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            d.contract_count == 0 -> true,
+            d.contract_count == 1 && d.first_contract > 0 && d.first_contract < |arena|::MAX_CONTRACTS -> {
+                let contract: |ptab|::ContractSpan = prog.contracts[d.first_contract];
+                verify_layout_equality(src, prog, mono, prov, contract, value)
+            },
+            _ -> false
+        }
+    }
+
+    machine verify_layout_equality(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        contract: |ptab|::ContractSpan,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = contract.start;
+        let len: u64 = contract.len;
+        transition contract.kind == |arena|::CONTRACT_ENSURES && len > 0 && start <= src.length && len <= src.length - start {
+            true -> {
+                mutable tokens: |lex|::TokenStream;
+                let lexed: bool = |lex|::lex_slice(@src[start..start + len], @mutable tokens);
+                let name: u64 = |lcor|::tok_abs_start(@tokens, 1, start);
+                let name_len: u64 = |lcor|::tok_len(@tokens, 1);
+                transition lexed && |lcor|::span_eq(src, name, name_len, "result") && |lcor|::tok_kind(@tokens, 2) == |lex|::TOK_EQ2 {
+                    true -> {
+                        let expected: |mcor|::ConstEvalRes = fold_layout_initializer(
+                            src,
+                            prog,
+                            mono,
+                            prov,
+                            @tokens,
+                            start,
+                            3,
+                            |lex|::TOK_PLUS,
+                            0,
+                            |lex|::TOK_EOF
+                        );
+                        expected.ok && expected.val == value
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 
@@ -6131,12 +6481,13 @@ public machine lower_simple_atom(
         base: u64,
         i: u64,
         op: u16,
-        total: u64
+        total: u64,
+        end: u16
     ) -> |mcor|::ConstEvalRes
         terminates?
     {
         transition i < 4088 {
-            true -> read_term(src, prog, mono, prov, tokens, base, i, op, total),
+            true -> read_term(src, prog, mono, prov, tokens, base, i, op, total, end),
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
@@ -6150,7 +6501,8 @@ public machine lower_simple_atom(
         base: u64,
         i: u64,
         op: u16,
-        total: u64
+        total: u64,
+        end: u16
     ) -> |mcor|::ConstEvalRes
         requires i < 4088
         terminates?
@@ -6163,7 +6515,7 @@ public machine lower_simple_atom(
             |lcor|::tok_kind(tokens, i) == |lex|::TOK_INT -> {
                 let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, start, len);
                 transition literal.ok && (literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64) {
-                    true -> next_layout_term(src, prog, mono, prov, tokens, base, i + 1, fold_layout_sum(op, total, literal.val)),
+                    true -> next_layout_term(src, prog, mono, prov, tokens, base, i + 1, fold_layout_sum(op, total, literal.val), end),
                     _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
@@ -6176,7 +6528,7 @@ public machine lower_simple_atom(
                     true -> {
                         let geometry: |mcor|::ConstEvalRes = layout_geometry(src, prog, mono, prov, arg, close.end_byte - arg, size, true);
                         transition geometry.ok {
-                            true -> next_layout_term(src, prog, mono, prov, tokens, base, close.next_tok + 2, fold_layout_sum(op, total, geometry.val)),
+                            true -> next_layout_term(src, prog, mono, prov, tokens, base, close.next_tok + 2, fold_layout_sum(op, total, geometry.val), end),
                             _ -> geometry
                         }
                     },
@@ -6195,15 +6547,16 @@ public machine lower_simple_atom(
         tokens: @|lex|::TokenStream,
         base: u64,
         i: u64,
-        sum: |mcor|::ConstEvalRes
+        sum: |mcor|::ConstEvalRes,
+        end: u16
     ) -> |mcor|::ConstEvalRes
         terminates?
     {
         let op: u16 = |lcor|::tok_kind(tokens, i);
         transition {
-            sum.ok && op == |lex|::TOK_EOF -> sum,
+            sum.ok && op == end && (end == |lex|::TOK_EOF || (i < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, i + 1) == |lex|::TOK_EOF)) -> sum,
             sum.ok && i < 4087 && (op == |lex|::TOK_PLUS || op == |lex|::TOK_MINUS) ->
-                fold_layout_initializer(src, prog, mono, prov, tokens, base, i + 1, op, sum.val),
+                fold_layout_initializer(src, prog, mono, prov, tokens, base, i + 1, op, sum.val, end),
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
