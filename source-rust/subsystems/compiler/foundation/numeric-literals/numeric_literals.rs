@@ -55,7 +55,15 @@ impl LandedIntegerType {
 
     /* Membership of a host integer in the landed range, exact at every width. */
     pub fn admits_i128(self, value: i128) -> bool {
-        self.admits(&bignum::BigInt::from_i128(value))
+        match self {
+            Self::Unbounded(IntegerSign::Signed) => true,
+            Self::Unbounded(IntegerSign::Unsigned) => value >= 0,
+            Self::Addr => value >= 0 && value <= i128::from(u64::MAX),
+            Self::Fixed(carrier) => match carrier.bounds_i128() {
+                Some((low, high)) => value >= low && value <= high,
+                None => carrier.is_signed() || value >= 0,
+            },
+        }
     }
 
     /// Whether the exact value belongs to this literal's original carrier.
@@ -168,12 +176,20 @@ impl FloatLiteral {
 
     pub fn parse(source: &str) -> Option<Self> {
         let (body, landing) = strip_float_literal_suffix(source);
-        let body = if body.contains('_') {
-            Cow::Owned(body.replace('_', ""))
+        let body = if body.as_bytes().contains(&b'_') {
+            let mut stripped = String::with_capacity(body.len());
+            for ch in body.chars() {
+                if ch != '_' {
+                    stripped.push(ch);
+                }
+            }
+            Cow::Owned(stripped)
         } else {
             Cow::Borrowed(body)
         };
-        bignum::ExactFloat::from_decimal_str(&body)?;
+        if !bignum::ExactFloat::accepts_decimal_str(&body) {
+            return None;
+        }
         Some(Self {
             text: Arc::from(body.as_ref()),
             landing,
@@ -460,21 +476,16 @@ impl IntegerLiteral {
         radix: IntegerRadix,
         digits: &str,
     ) -> Result<Self, &'static str> {
+        let base = u64::from(radix.base());
         let mut magnitude = Some(0u64);
         let mut saw_digit = false;
-        for character in digits.chars() {
-            if character == '_' {
+        for &byte in digits.as_bytes() {
+            if byte == b'_' {
                 continue;
             }
-            let digit = character
-                .to_digit(radix.base())
-                .ok_or("invalid integer literal")?;
+            let digit = ascii_radix_digit(byte, radix.base()).ok_or("invalid integer literal")?;
             saw_digit = true;
-            magnitude = magnitude.and_then(|value| {
-                value
-                    .checked_mul(u64::from(radix.base()))?
-                    .checked_add(u64::from(digit))
-            });
+            magnitude = magnitude.and_then(|value| value.checked_mul(base)?.checked_add(digit));
         }
         if !saw_digit {
             return Err("invalid integer literal");
@@ -501,10 +512,10 @@ impl IntegerLiteral {
         }
         text.push_str(radix.prefix());
         let mut significant = false;
-        for character in digits.chars().filter(|character| *character != '_') {
-            significant |= character != '0';
+        for byte in digits.bytes().filter(|byte| *byte != b'_') {
+            significant |= byte != b'0';
             if significant {
-                text.push(character.to_ascii_lowercase());
+                text.push(char::from(byte.to_ascii_lowercase()));
             }
         }
         Ok(Self {
@@ -636,7 +647,12 @@ impl IntegerLiteral {
     pub fn magnitude_u128(&self) -> Option<u128> {
         match &self.representation {
             IntegerRepresentation::Small { magnitude, .. } => Some(u128::from(*magnitude)),
-            IntegerRepresentation::Computed { value, .. } => value.abs().to_u128(),
+            IntegerRepresentation::Computed { value, .. } => match value.magnitude_words() {
+                [] => Some(0),
+                [lo] => Some(u128::from(*lo)),
+                [lo, hi] => Some(u128::from(*lo) | (u128::from(*hi) << 64)),
+                _ => None,
+            },
             IntegerRepresentation::Large { text, .. } => {
                 let (radix, digits) = split_radix(text.strip_prefix('-').unwrap_or(text));
                 u128::from_str_radix(digits, radix).ok()
@@ -761,6 +777,17 @@ impl std::fmt::Display for IntegerLiteral {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.canonical_spelling().as_str())
     }
+}
+
+#[inline]
+fn ascii_radix_digit(byte: u8, base: u32) -> Option<u64> {
+    let digit = match byte {
+        b'0'..=b'9' => u32::from(byte - b'0'),
+        b'a'..=b'f' => u32::from(byte - b'a') + 10,
+        b'A'..=b'F' => u32::from(byte - b'A') + 10,
+        _ => return None,
+    };
+    (digit < base).then_some(u64::from(digit))
 }
 
 fn split_radix(unsigned: &str) -> (u32, &str) {
@@ -1089,6 +1116,49 @@ mod tests {
             assert_eq!(negative.value_u64(), None);
             assert_ne!(positive, negative);
             assert_eq!(negative.negated(), positive);
+        }
+    }
+
+    #[test]
+    fn admits_i128_agrees_with_bignum_across_edge_widths_and_values() {
+        use numerics::integer_carrier::IntegerSign;
+        let carriers = [
+            LandedIntegerType::Addr,
+            LandedIntegerType::Unbounded(IntegerSign::Signed),
+            LandedIntegerType::Unbounded(IntegerSign::Unsigned),
+            LandedIntegerType::Fixed(FixedInteger::unsigned(1)),
+            LandedIntegerType::Fixed(FixedInteger::signed(1)),
+            LandedIntegerType::Fixed(FixedInteger::unsigned(64)),
+            LandedIntegerType::Fixed(FixedInteger::signed(64)),
+            LandedIntegerType::Fixed(FixedInteger::unsigned(127)),
+            LandedIntegerType::Fixed(FixedInteger::signed(128)),
+            LandedIntegerType::Fixed(FixedInteger::unsigned(128)),
+            LandedIntegerType::Fixed(FixedInteger::signed(129)),
+            LandedIntegerType::Fixed(FixedInteger::unsigned(257)),
+        ];
+        let values = [
+            i128::MIN,
+            i128::MIN + 1,
+            i128::from(i64::MIN),
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            i128::from(i64::MAX),
+            i128::from(u64::MAX),
+            i128::from(u64::MAX) + 1,
+            i128::MAX - 1,
+            i128::MAX,
+        ];
+        for carrier in carriers {
+            for value in values {
+                assert_eq!(
+                    carrier.admits_i128(value),
+                    carrier.admits(&bignum::BigInt::from_i128(value)),
+                    "carrier={carrier} value={value}"
+                );
+            }
         }
     }
 }

@@ -1,0 +1,200 @@
+// Unit tests for `source/subsystems/compiler/foundation/numeric-literals/`.
+
+use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg as arith;
+use numeric-literals/numeric_literals.omg as nl;
+
+public data NumLitTestBufs {
+    large_buf: [u8; 256];
+    spell_buf: [u8; 128];
+    float_buf: [u8; 128];
+    neg_buf: [u8; 128];
+}
+
+public trait NumericLiteralsTests {
+    machine run(
+        bufs: @mutable NumLitTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data NumLitTestFn = machine(bufs: @mutable NumLitTestBufs) crashes? Trap terminates?;
+
+public machine with_numlit_bufs<const Test: NumLitTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NumLitTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> loop_eq(a, b, 0u64),
+        _ -> false
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_integer_literals_and_landed_types(
+    bufs: @mutable NumLitTestBufs
+)
+    satisfies NumericLiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // LandedIntegerType parsing and membership.
+    let n_addr: [u8; 7] = "address";
+    let n_u: [u8; 1] = "u";
+    let n_i: [u8; 1] = "i";
+    let n_u64: [u8; 3] = "u64";
+    let n_bad: [u8; 4] = "addr";
+    let lt_addr: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_addr[..]);
+    let lt_u: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_u[..]);
+    let lt_i: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_i[..]);
+    let lt_u64: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_u64[..]);
+    require_true(lt_addr.kind == |nl|::LANDED_ADDR && !|nl|::landed_is_signed(lt_addr));
+    require_true(|nl|::landed_bit_width(lt_addr).some && |nl|::landed_bit_width(lt_addr).value == 64u64);
+    require_true(lt_u.kind == |nl|::LANDED_UNBOUNDED_UNSIGNED && !|nl|::landed_admits_i64(lt_u, -1i64));
+    require_true(lt_i.kind == |nl|::LANDED_UNBOUNDED_SIGNED && |nl|::landed_admits_i64(lt_i, -9223372036854775808i64));
+    require_true(lt_u64.kind == |nl|::LANDED_FIXED && |nl|::landed_admits_u64(lt_u64, 18446744073709551615u64));
+    require_true(|nl|::landed_from_name(@n_bad[..]).kind == |nl|::LANDED_NONE);
+
+    // Spelling insensitivity within hex radix.
+    let h1: [u8; 2] = "FF";
+    let h2: [u8; 5] = "0_0fF";
+    let p1: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h1[..], @mutable bufs.large_buf[..]);
+    let p2: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h2[..], @mutable bufs.large_buf[..]);
+    require_true(p1.ok && p2.ok && |nl|::int_lit_small_eq(p1.literal, p2.literal));
+    let sp1: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(p1.literal, @mutable bufs.spell_buf[..]);
+    let exp_hex: [u8; 4] = "0xff";
+    require_true(sp1.ok && sp1.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_hex[..]));
+
+    // i64::MIN via negation of 9223372036854775808.
+    let min_mag: [u8; 19] = "9223372036854775808";
+    let pm: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_DECIMAL, @min_mag[..], @mutable bufs.large_buf[..]);
+    require_true(pm.ok && !|nl|::int_lit_value_i64(pm.literal).some);
+    let neg_min: |nl|::IntegerLiteral = |nl|::int_lit_negated(pm.literal);
+    let vi_min: |nl|::OptI64 = |nl|::int_lit_value_i64(neg_min);
+    require_true(vi_min.some && vi_min.value == -9223372036854775808i64);
+
+    // Two's complement bits_u64 for -1 and u64::MAX.
+    let neg1: |nl|::IntegerLiteral = |nl|::int_lit_from_value(-1i64);
+    require_true(!|nl|::int_lit_value_u64(neg1).some);
+    let b_neg1: |nl|::OptU64 = |nl|::int_lit_bits_u64(neg1);
+    require_true(b_neg1.some && b_neg1.value == 18446744073709551615u64);
+
+    // Oversized decimal > u64::MAX formats canonically into large_buf and still rejects invalid trailing digits.
+    let over: [u8; 20] = "18446744073709551616";
+    let po: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_DECIMAL, @over[..], @mutable bufs.large_buf[..]);
+    require_true(po.ok && po.literal.is_large && po.large_len == 20u64);
+    require_true(bytes_eq(@bufs.large_buf[..20u64], @over[..]));
+    let bad_bin: [u8; 3] = "102";
+    require_true(!|nl|::int_lit_from_parts(false, |nl|::RADIX_BINARY, @bad_bin[..], @mutable bufs.large_buf[..]).ok);
+
+    // Landing rides with_landing & negation, not equality.
+    let five: |nl|::IntegerLiteral = |nl|::int_lit_from_value(5i64);
+    let landed: |nl|::IntegerLiteral = |nl|::int_lit_with_landing(five, |nl|::IntegerLanding { landed_type: lt_u64, domain: |arith|::ARITH_WRAPPING });
+    require_true(|nl|::int_lit_small_eq(five, landed) && landed.has_landing && !five.has_landing);
+    let neg_landed: |nl|::IntegerLiteral = |nl|::int_lit_negated(landed);
+    require_true(neg_landed.has_landing && |nl|::int_lit_value_i64(neg_landed).value == -5i64);
+
+    // Non-decimal zero negation preserves spelling identity (-0x0 != 0x0).
+    let zhex: [u8; 4] = "00_0";
+    let pz: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, |nl|::RADIX_HEXADECIMAL, @zhex[..], @mutable bufs.large_buf[..]);
+    require_true(pz.ok && !pz.literal.negative);
+    let nz: |nl|::IntegerLiteral = |nl|::int_lit_negated(pz.literal);
+    require_true(nz.negative && !|nl|::int_lit_small_eq(pz.literal, nz));
+    let nzs: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(nz, @mutable bufs.spell_buf[..]);
+    let exp_nz: [u8; 4] = "-0x0";
+    require_true(nzs.ok && nzs.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_nz[..]));
+}
+
+public machine test_float_literals_and_evaluated_constants(
+    bufs: @mutable NumLitTestBufs
+)
+    satisfies NumericLiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Float parsing with suffix & underscore stripping.
+    let f1: [u8; 12] = "+1_2.5e-1f32";
+    let r1: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);
+    let exp1: [u8; 8] = "+12.5e-1";
+    require_true(r1.ok && r1.landing == |nl|::FLOAT_FMT_F32 && r1.text_len == 8u64);
+    require_true(bytes_eq(@bufs.float_buf[..8u64], @exp1[..]));
+
+    // Negation strips leading '+' and prepends '-'; double negation restores magnitude.
+    let nr1: |cb|::WriteResult = |nl|::negated_float_spelling(@bufs.float_buf[..8u64], @mutable bufs.neg_buf[..]);
+    let exp_neg: [u8; 8] = "-12.5e-1";
+    require_true(nr1.ok && nr1.next_pos == 8u64 && bytes_eq(@bufs.neg_buf[..8u64], @exp_neg[..]));
+
+    // Specials ("inf", "-inf", "NaNf32") accepted; invalid ("wrong", "1e+") rejected.
+    let f_inf: [u8; 4] = "-inf";
+    let r_inf: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_inf[..], @mutable bufs.float_buf[..]);
+    require_true(r_inf.ok && r_inf.landing == |nl|::FLOAT_FMT_NONE && r_inf.text_len == 4u64);
+
+    let f_nan: [u8; 6] = "NaNf32";
+    let r_nan: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f_nan[..], @mutable bufs.float_buf[..]);
+    require_true(r_nan.ok && r_nan.landing == |nl|::FLOAT_FMT_F32 && r_nan.text_len == 3u64);
+
+    let f_bad1: [u8; 5] = "wrong";
+    let f_bad2: [u8; 6] = "1e+f32";
+    require_true(!|nl|::float_lit_parse_normalize(@f_bad1[..], @mutable bufs.float_buf[..]).ok);
+    require_true(!|nl|::float_lit_parse_normalize(@f_bad2[..], @mutable bufs.float_buf[..]).ok);
+
+    // EvaluatedConstant: semantic NaN never supplies an encoding.
+    let ec_nan: |nl|::EvaluatedConstantHeader = |nl|::EvaluatedConstantHeader {
+        kind: |nl|::EVAL_CONST_UNDETERMINED_NAN,
+        float_format: |nl|::FLOAT_FMT_F64,
+        encoding_len: 0u64
+    };
+    let ec_ok: |nl|::EvaluatedConstantHeader = |nl|::EvaluatedConstantHeader {
+        kind: |nl|::EVAL_CONST_ENCODED,
+        float_format: |nl|::FLOAT_FMT_NONE,
+        encoding_len: 13u64
+    };
+    require_true(!|nl|::evaluated_constant_has_encoding(ec_nan));
+    require_true(|nl|::evaluated_constant_has_encoding(ec_ok));
+}
