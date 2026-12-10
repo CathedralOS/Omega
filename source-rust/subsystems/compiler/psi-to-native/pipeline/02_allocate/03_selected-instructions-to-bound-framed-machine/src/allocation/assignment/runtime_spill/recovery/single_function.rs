@@ -336,7 +336,7 @@ fn recover_single_function_pass(
     // and loop block depths stay invariant across every iteration of this
     // function's recovery loop.
     let mut dominance = None;
-    let mut cached_loop_depths: Option<Vec<u32>> = None;
+    let mut cached_topology: Option<std::sync::Arc<candidates::LoopTopology>> = None;
     let mut round_had_single_failure = pending_pressure.is_empty();
     let mut batch_spills = 0usize;
     let mut pending_spills: Vec<(
@@ -396,8 +396,8 @@ fn recover_single_function_pass(
             && let Some(func_ranges) = current_facts.range_functions().get(f)
         {
             let func_body = selected.plan().functions.get(f);
-            let depths = cached_loop_depths.get_or_insert_with(|| {
-                candidates::compute_loop_block_depths(func_ranges, func_body)
+            let topology = cached_topology.get_or_insert_with(|| {
+                std::sync::Arc::new(candidates::compute_loop_topology(func_ranges, func_body))
             });
             let mut focus = Vec::with_capacity(pending_pressure.len() + 1);
             let push_failure = |err: &crate::allocation::RegisterHomeError,
@@ -429,7 +429,7 @@ fn recover_single_function_pass(
             batch_indices[f] = Some(BatchFunctionIndex::with_function_depths_and_focus(
                 func_ranges,
                 func_body,
-                Some(depths),
+                Some(topology),
                 Some(&focus),
             ));
         }

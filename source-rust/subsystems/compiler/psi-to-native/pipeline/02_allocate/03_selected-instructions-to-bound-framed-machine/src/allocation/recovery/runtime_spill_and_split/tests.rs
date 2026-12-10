@@ -7042,3 +7042,177 @@ fn check_packed_pressure(zeros: bool) {
         .unwrap();
     }
 }
+
+#[test]
+fn loop_pressure_spills_the_vector_used_only_after_exit() {
+    use crate::allocation::assignment::runtime_spill::recovery::recover_single_function;
+    use crate::allocation::home_assignment::compute::compute_function;
+    use selected_instruction_analyses::UnsealedRecoveryFacts;
+
+    let (env, mut selected) = seventeen_live_vectors(unsigned(128));
+    let keys = env.selected_keys();
+    let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+    let entry = &mut function.blocks[0];
+    let mut stores = entry.instructions.split_off((VECTORS + 1) as usize);
+    let pointer = entry.instructions.pop().unwrap();
+    let load = |id: u32| {
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::PackedLoad128 {
+                byte_offset: 16 * id,
+            },
+            env.constraint(keys.packed_load_128.unwrap()).unwrap(),
+            &[VirtualRegisterId(VECTORS), VirtualRegisterId(id)],
+        )
+    };
+    let local_vector = load(entry.instructions.pop().unwrap().id.0);
+    for row in &mut entry.instructions {
+        *row = load(row.id.0);
+    }
+    entry.instructions.insert(0, pointer);
+    let exit_use = stores.pop().unwrap();
+    let successor = |id: u32, edge: u64| SelectedSuccessor {
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: Some(EdgeId::new(edge).unwrap()),
+        block: SelectedBlockId(id),
+        source_target: BlockId::new(u64::from(id) + 1).unwrap(),
+        bindings: vec![],
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
+    };
+    let instruction = |id, kind, key, regs: &[VirtualRegisterId]| {
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            kind,
+            env.constraint(key).unwrap(),
+            regs,
+        )
+    };
+    let ret = std::mem::replace(
+        &mut entry.terminator,
+        SelectedTerminator::Jump {
+            instruction: instruction(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+            successor: successor(1, 2),
+        },
+    );
+    let branch = |id, block, edge| SelectedTerminator::ConditionalBranchZero {
+        instruction: instruction(
+            id,
+            SelectedInstructionKind::ConditionalBranchZero,
+            keys.conditional_branch,
+            &[],
+        ),
+        when_nonzero: successor(block, edge),
+        when_zero: successor(block + 1, edge + 1),
+    };
+    let compare = |id| {
+        instruction(
+            id,
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[VirtualRegisterId(VECTORS)],
+        )
+    };
+    let mut body = vec![local_vector];
+    body.extend(stores);
+    body.push(compare(101));
+    // Several uses in a subsequent loop make v0 expensive under the old
+    // whole-function frequency heuristic, although none execute here.
+    let mut later = vec![exit_use.clone()];
+    for id in 103..111 {
+        let mut row = exit_use.clone();
+        row.id = SelectedInstructionId(id);
+        later.push(row);
+    }
+    later.push(compare(111));
+    for (id, instructions, terminator) in [
+        (1, body, branch(102, 1, 3)),
+        (2, later, branch(112, 2, 5)),
+        (3, vec![], ret),
+    ] {
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(id),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+            instructions,
+            terminator,
+        });
+    }
+    let liveness = analyze_liveness(&selected).unwrap();
+    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+    let availability = materialize_allocator_availability(
+        env.identity(),
+        env.target(),
+        env.physical(),
+        env.constraints(),
+        env.reservations(),
+        &env.allocation_constraint_keys(),
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        env.identity(),
+        env.physical(),
+        env.constraints(),
+        env.reservations(),
+        &env.allocation_constraint_keys(),
+    )
+    .unwrap();
+    let mut pressure = vec![];
+    let failure = compute_function(
+        0,
+        &legality.plan().functions[0],
+        &ranges.plan().functions[0],
+        Some(&selected.plan.functions[0]),
+        env.physical(),
+        Some(&mut pressure),
+    )
+    .unwrap_err();
+    pressure.reverse();
+    pressure.pop();
+    let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+    let recovered = recover_single_function(
+        0,
+        selected.clone(),
+        facts,
+        failure,
+        pressure,
+        &env,
+        &availability,
+        budget(),
+    )
+    .unwrap();
+    let traffic: Vec<_> = recovered
+        .function
+        .blocks
+        .iter()
+        .map(|block| {
+            block
+                .instructions
+                .iter()
+                .filter_map(|row| match row.kind {
+                    SelectedInstructionKind::PackedLoad128Frame {
+                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                        ..
+                    } => Some(("reload", register.0)),
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                        ..
+                    } => Some(("store", register.0)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    assert_eq!(
+        traffic,
+        [vec![("store", 0)], vec![], vec![("reload", 0)], vec![]]
+    );
+    Arc::make_mut(&mut selected.plan)
+        .functions
+        .replace_shared(0, recovered.function);
+    assign(&env, &selected).expect("the rewritten program assigns all 17 vector homes");
+}

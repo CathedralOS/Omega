@@ -92,6 +92,7 @@ pub(crate) struct BatchFunctionIndex {
     pub(super) occurrence_counts: Vec<u32>,
     pub(super) zero_relief: Vec<bool>,
     loop_use_index: LoopUseIndex,
+    pub(super) topology: std::sync::Arc<LoopTopology>,
 }
 
 /// On-demand per-register loop-use scorer. Spill recovery queries only the
@@ -298,6 +299,23 @@ fn loop_depth_weight(depth: u32) -> u64 {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct LoopTopology {
+    pub(super) depths: Vec<u32>,
+    // One row per exited natural loop. SCC-only exits have at least one row.
+    exits: Vec<(SelectedBlockId, SelectedBlockId)>,
+}
+
+impl LoopTopology {
+    pub(super) fn exits_on(&self, edge: (SelectedBlockId, SelectedBlockId)) -> u32 {
+        let start = self.exits.partition_point(|e| *e < edge);
+        self.exits[start..]
+            .iter()
+            .take_while(|&&e| e == edge)
+            .count() as u32
+    }
+}
+
 /// Computes per-`SelectedBlockId` loop nesting depths.
 ///
 /// When the full `SelectedFunction` CFG is available, counts exact dominator
@@ -310,14 +328,14 @@ fn loop_depth_weight(depth: u32) -> u64 {
 /// When only `FunctionLiveRanges` is available (synthetic tests without a
 /// `SelectedFunction`), falls back to merging backward-branch intervals
 /// `[target..=max_latch]`.
-pub(super) fn compute_loop_block_depths(
+pub(super) fn compute_loop_topology(
     ranges: &FunctionLiveRanges,
     body: Option<&SelectedFunction>,
-) -> Vec<u32> {
+) -> LoopTopology {
     if let Some(body) = body {
         let block_count = body.blocks.len();
         if block_count == 0 {
-            return Vec::new();
+            return LoopTopology::default();
         }
         let position = |id: SelectedBlockId| -> Option<usize> {
             if body
@@ -345,13 +363,22 @@ pub(super) fn compute_loop_block_depths(
             adj.push(succs);
         }
         let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
-        let mut depths_by_pos =
-            compute_natural_and_scc_loop_depths(block_count, &adj, &preds, dominance.as_ref());
+        let mut exits = Vec::new();
+        let mut depths_by_pos = natural_and_scc_loop_depths(
+            block_count,
+            &adj,
+            &preds,
+            dominance.as_ref(),
+            |src, tgt| {
+                exits.push((body.blocks[src].id, body.blocks[tgt].id));
+            },
+        );
+        exits.sort_unstable();
         if let Some(dom) = dominance.as_ref() {
             discount_conditional_cold_call_blocks(body, &adj, dom, &mut depths_by_pos);
         }
         if depths_by_pos.iter().all(|&d| d == 0) {
-            return Vec::new();
+            return LoopTopology::default();
         }
         let max_block_id = (0..block_count)
             .map(|pos| body.blocks[pos].id.0 as usize)
@@ -363,7 +390,7 @@ pub(super) fn compute_loop_block_depths(
                 depths[body.blocks[pos].id.0 as usize] = depth;
             }
         }
-        return depths;
+        return LoopTopology { depths, exits };
     }
 
     // Fallback when only `FunctionLiveRanges` is available: infer back-edges
@@ -389,7 +416,7 @@ pub(super) fn compute_loop_block_depths(
         }
     }
     let Some(max_id) = max_block_id else {
-        return Vec::new();
+        return LoopTopology::default();
     };
     let mut max_latch = vec![u32::MAX; max_id + 1];
     let mut record = |source: SelectedBlockId, target: SelectedBlockId| {
@@ -428,7 +455,10 @@ pub(super) fn compute_loop_block_depths(
             depths[id] = active as u32;
         }
     }
-    depths
+    LoopTopology {
+        depths,
+        exits: Vec::new(),
+    }
 }
 
 /// Discounts the loop depth of conditional call blocks inside loops (such as
@@ -479,11 +509,12 @@ fn discount_conditional_cold_call_blocks(
     }
 }
 
-pub(super) fn compute_natural_and_scc_loop_depths(
+pub(super) fn natural_and_scc_loop_depths(
     block_count: usize,
     adj: &[Vec<usize>],
     preds: &[Vec<usize>],
     dominance: Option<&crate::allocation::BlockDominance>,
+    mut record_exit: impl FnMut(usize, usize),
 ) -> Vec<u32> {
     let mut depths = vec![0u32; block_count];
 
@@ -505,6 +536,7 @@ pub(super) fn compute_natural_and_scc_loop_depths(
             if latches.is_empty() {
                 continue;
             }
+            let mut members = vec![header];
             stamp += 1;
             seen_stamp[header] = stamp;
             depths[header] += 1;
@@ -516,11 +548,19 @@ pub(super) fn compute_natural_and_scc_loop_depths(
                 }
             }
             while let Some(node) = stack.pop() {
+                members.push(node);
                 for &pred in &preds[node] {
                     if seen_stamp[pred] != stamp {
                         seen_stamp[pred] = stamp;
                         depths[pred] += 1;
                         stack.push(pred);
+                    }
+                }
+            }
+            for node in members {
+                for &succ in &adj[node] {
+                    if seen_stamp[succ] != stamp {
+                        record_exit(node, succ);
                     }
                 }
             }
@@ -532,6 +572,7 @@ pub(super) fn compute_natural_and_scc_loop_depths(
     let mut index_of = vec![u32::MAX; block_count];
     let mut lowlink = vec![0u32; block_count];
     let mut on_stack = vec![false; block_count];
+    let mut component = vec![usize::MAX; block_count];
     let mut tarjan_stack: Vec<usize> = Vec::new();
     let mut call_stack: Vec<(usize, usize)> = Vec::new();
     let mut next_idx = 0u32;
@@ -569,6 +610,7 @@ pub(super) fn compute_natural_and_scc_loop_depths(
                     let mut scc = Vec::new();
                     while let Some(w) = tarjan_stack.pop() {
                         on_stack[w] = false;
+                        component[w] = u;
                         scc.push(w);
                         if w == u {
                             break;
@@ -577,6 +619,13 @@ pub(super) fn compute_natural_and_scc_loop_depths(
                     let is_loop = scc.len() > 1 || adj[scc[0]].contains(&scc[0]);
                     if is_loop {
                         for &node in &scc {
+                            if depths[node] == 0 {
+                                for &succ in &adj[node] {
+                                    if component[succ] != u {
+                                        record_exit(node, succ);
+                                    }
+                                }
+                            }
                             depths[node] = depths[node].max(1);
                         }
                     }
@@ -594,7 +643,7 @@ pub(super) fn compute_loop_uses(
     body: Option<&SelectedFunction>,
     max_reg_id: usize,
 ) -> Vec<u64> {
-    let depths = compute_loop_block_depths(ranges, body);
+    let depths = compute_loop_topology(ranges, body).depths;
     if depths.is_empty() {
         return Vec::new();
     }
@@ -743,15 +792,15 @@ impl BatchFunctionIndex {
     pub(crate) fn with_function_and_depths(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
-        cached_depths: Option<&[u32]>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
     ) -> Self {
-        Self::with_function_depths_and_focus(ranges, body, cached_depths, None)
+        Self::with_function_depths_and_focus(ranges, body, cached_topology, None)
     }
 
     pub(crate) fn with_function_depths_and_focus(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
-        cached_depths: Option<&[u32]>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
         focus: Option<&[VirtualRegisterId]>,
     ) -> Self {
         let components =
@@ -872,10 +921,10 @@ impl BatchFunctionIndex {
                 }
             }
         }
-        let depths = match cached_depths {
-            Some(depths) => depths.to_vec(),
-            None => compute_loop_block_depths(ranges, body),
-        };
+        let topology = cached_topology
+            .cloned()
+            .unwrap_or_else(|| std::sync::Arc::new(compute_loop_topology(ranges, body)));
+        let depths = &topology.depths;
         let mut live_points = vec![0u64; max_reg_id + 1];
         let mut occurrence_counts = vec![0u32; max_reg_id + 1];
         let mut zero_relief = vec![false; max_reg_id + 1];
@@ -912,7 +961,7 @@ impl BatchFunctionIndex {
                 reg_to_range[reg_idx] = range_idx as u32;
             }
         }
-        let loop_use_index = LoopUseIndex::new(ranges, depths, max_reg_id, reg_to_range);
+        let loop_use_index = LoopUseIndex::new(ranges, depths.clone(), max_reg_id, reg_to_range);
         Self {
             components,
             degrees,
@@ -924,14 +973,11 @@ impl BatchFunctionIndex {
             occurrence_counts,
             zero_relief,
             loop_use_index,
+            topology,
         }
     }
 
     #[inline]
-    pub(super) fn loop_depths(&self) -> &[u32] {
-        &self.loop_use_index.depths
-    }
-
     pub(super) fn loop_uses_of(
         &self,
         ranges: &FunctionLiveRanges,

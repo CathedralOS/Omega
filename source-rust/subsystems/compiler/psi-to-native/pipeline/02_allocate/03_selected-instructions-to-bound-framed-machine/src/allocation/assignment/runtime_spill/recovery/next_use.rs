@@ -8,7 +8,7 @@ use selected_instructions::{
 
 pub(super) struct PressureSite<'a> {
     ranges: &'a FunctionLiveRanges,
-    depths: &'a [u32],
+    topology: &'a super::candidates::LoopTopology,
     block: BlockPointDomain,
     point: LiveRangePoint,
 }
@@ -16,7 +16,7 @@ pub(super) struct PressureSite<'a> {
 impl<'a> PressureSite<'a> {
     pub(super) fn at_definition(
         ranges: &'a FunctionLiveRanges,
-        depths: &'a [u32],
+        topology: &'a super::candidates::LoopTopology,
         failed: &VirtualLiveRange,
     ) -> Option<Self> {
         // A home failure identifies a range, not a dynamic instruction. Use
@@ -31,14 +31,14 @@ impl<'a> PressureSite<'a> {
                     .block_domains
                     .iter()
                     .find(|b| b.start <= occ.point && occ.point < b.end)?;
-                let depth = depths.get(block.block.0 as usize).copied()?;
+                let depth = topology.depths.get(block.block.0 as usize).copied()?;
                 (depth > 0).then_some((depth, Reverse(occ.point), block))
             })
             .max_by_key(|&(depth, point, _)| (depth, point))
             .map(|(_, point, block)| (*block, point.0))?;
         Some(Self {
             ranges,
-            depths,
+            topology,
             block,
             point,
         })
@@ -90,29 +90,35 @@ impl<'a> PressureSite<'a> {
                 continue;
             }
             let end = steps + u64::from(domain.end.0 - start.0);
-            if self
+            for transfer in self
                 .ranges
                 .edge_transfers
                 .iter()
-                .any(|t| t.source == block && t.argument == range.virtual_register)
+                .filter(|t| t.source == block && t.argument == range.virtual_register)
             {
-                best = best.min((exits, end));
+                best = best.min((
+                    exits + self.topology.exits_on((block, transfer.target)),
+                    end,
+                ));
             }
             for edge in range.edge_connectors.iter().filter(|e| e.source == block) {
                 let Some((idx, target)) = self
                     .ranges
                     .block_domains
-                    .iter()
-                    .enumerate()
-                    .find(|(_, d)| d.block == edge.target)
+                    .get(edge.target.0 as usize)
+                    .filter(|d| d.block == edge.target)
+                    .map(|d| (edge.target.0 as usize, d))
+                    .or_else(|| {
+                        self.ranges
+                            .block_domains
+                            .iter()
+                            .enumerate()
+                            .find(|(_, d)| d.block == edge.target)
+                    })
                 else {
                     continue;
                 };
-                let depth = |b: usize| self.depths.get(b).copied().unwrap_or(0);
-                let cost = (
-                    exits + depth(block.0 as usize).saturating_sub(depth(target.block.0 as usize)),
-                    end,
-                );
+                let cost = (exits + self.topology.exits_on((block, target.block)), end);
                 if entries[idx].is_none_or(|prior| cost < prior) {
                     entries[idx] = Some(cost);
                     queue.push(Reverse((cost.0, cost.1, target.block, target.start)));
@@ -137,4 +143,77 @@ pub(super) fn range_for(
                 .iter()
                 .find(|r| r.virtual_register == reg)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterOperandAccess};
+    use selected_instructions::{
+        LiveRangeEdgeConnector, LiveRangeFragment, LivenessPosition, SelectedBlockId,
+        SelectedInstructionId, VirtualOccurrence,
+    };
+    use semantic_vocabulary::{BlockId, MachineId};
+
+    #[test]
+    fn back_edge_reaches_an_earlier_read_but_a_redefinition_kills_that_path() {
+        let block = SelectedBlockId(0);
+        let domain = BlockPointDomain {
+            block,
+            source_block: BlockId::new(1).unwrap(),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(20),
+        };
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: vec![domain],
+            virtual_registers: vec![],
+            tied_pairs: vec![],
+            edge_transfers: vec![],
+            copy_affinities: vec![],
+            consecutive_tuples: vec![],
+            early_clobbers: vec![],
+            architectural_units: vec![],
+            interference: vec![].into(),
+        };
+        let topology = super::super::candidates::LoopTopology::default();
+        let site = PressureSite {
+            ranges: &ranges,
+            topology: &topology,
+            block: domain,
+            point: LiveRangePoint(12),
+        };
+        let occurrence = |point, access| VirtualOccurrence {
+            point: LiveRangePoint(point),
+            position: LivenessPosition(point),
+            instruction: SelectedInstructionId(point),
+            operand: 0,
+            access,
+        };
+        let mut range = VirtualLiveRange {
+            virtual_register: VirtualRegisterId(1),
+            class: RegisterClassId(0),
+            occurrences: vec![occurrence(3, RegisterOperandAccess::Use)],
+            fixed_constraints: vec![],
+            fragments: vec![LiveRangeFragment {
+                block,
+                start: domain.start,
+                end: domain.end,
+            }],
+            edge_connectors: vec![LiveRangeEdgeConnector {
+                source: block,
+                target: block,
+                terminator: SelectedInstructionId(19),
+                polarity_ordinal: 0,
+                psi_edge: None,
+            }],
+        };
+        assert_eq!(site.distance(&range), Some((0, 11)));
+        range
+            .occurrences
+            .push(occurrence(16, RegisterOperandAccess::UseDef));
+        assert_eq!(site.distance(&range), Some((0, 4)));
+        range.occurrences[1].access = RegisterOperandAccess::Def;
+        assert_eq!(site.distance(&range), Some((u32::MAX, u64::MAX)));
+    }
 }

@@ -1060,8 +1060,10 @@ pub(super) fn select_roster_candidate(
     roster: &FunctionRoster,
     domain: Option<&FailedDomain<'_>>,
 ) -> Option<(usize, VirtualRegisterId)> {
-    match failure {
-        crate::allocation::RegisterHomeError::NoCompatibleHome { .. } => {}
+    let failed = match failure {
+        crate::allocation::RegisterHomeError::NoCompatibleHome { register, .. } => {
+            VirtualRegisterId(*register)
+        }
         crate::allocation::RegisterHomeError::NoCommonCandidate { function, register }
         | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
             function,
@@ -1080,25 +1082,17 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
-    let fallback;
-    let depths = if let Some(index) = domain.index {
-        index.loop_depths()
-    } else {
-        fallback = super::candidates::compute_loop_block_depths(domain.ranges, None);
-        &fallback
-    };
-    let site = match failure {
-        crate::allocation::RegisterHomeError::NoCompatibleHome { register, .. }
-            if !depths.is_empty() =>
-        {
-            super::next_use::range_for(domain.ranges, VirtualRegisterId(*register)).and_then(
-                |failed| {
-                    super::next_use::PressureSite::at_definition(domain.ranges, depths, failed)
-                },
-            )
+    let site = domain.index.and_then(|index| {
+        let topology = &index.topology;
+        if topology.depths.is_empty() {
+            return None;
         }
-        _ => None,
-    };
+        super::next_use::PressureSite::at_definition(
+            domain.ranges,
+            topology,
+            super::next_use::range_for(domain.ranges, failed)?,
+        )
+    });
     let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
