@@ -1,0 +1,236 @@
+// Budget-leased byte sequence storage: reserve, direct copy, direct
+// concatenation, and transactional replace (grow/shrink).
+// Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/{storage.rs, concatenation.rs}`.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const BS_OK: u8 = 0u8;
+public const BS_ERR_BUDGET_EXCEEDED: u8 = 1u8;
+public const BS_ERR_CAPACITY: u8 = 2u8;
+public const BS_ERR_BOUNDS: u8 = 3u8;
+public const BS_ERR_MALFORMED: u8 = 4u8;
+
+public data BudgetLedger [copy] {
+    live_bytes: u64;
+    peak_bytes: u64;
+    limit_bytes: u64;
+}
+
+public data BudgetOpResult [copy] {
+    status: u8;
+    ledger: BudgetLedger;
+}
+
+public data StorageCopyResult [copy] {
+    status: u8;
+    new_len: u64;
+    ledger: BudgetLedger;
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine budget_grow(
+    ledger: BudgetLedger,
+    delta: u64
+) -> BudgetOpResult {
+    transition (delta > U64_MAX_VALUE - ledger.live_bytes) {
+        true -> BudgetOpResult { status: BS_ERR_BUDGET_EXCEEDED, ledger: ledger },
+        false -> {
+            let next_live: u64 = ledger.live_bytes + delta;
+            transition (next_live > ledger.limit_bytes) {
+                true -> BudgetOpResult { status: BS_ERR_BUDGET_EXCEEDED, ledger: ledger },
+                false ->
+                    BudgetOpResult {
+                        status: BS_OK,
+                        ledger: BudgetLedger {
+                            live_bytes: next_live,
+                            peak_bytes: max_u64(ledger.peak_bytes, next_live),
+                            limit_bytes: ledger.limit_bytes
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine budget_shrink(
+    ledger: BudgetLedger,
+    delta: u64
+) -> BudgetOpResult {
+    transition (delta > ledger.live_bytes) {
+        true -> BudgetOpResult { status: BS_ERR_MALFORMED, ledger: ledger },
+        false ->
+            BudgetOpResult {
+                status: BS_OK,
+                ledger: BudgetLedger {
+                    live_bytes: ledger.live_bytes - delta,
+                    peak_bytes: ledger.peak_bytes,
+                    limit_bytes: ledger.limit_bytes
+                }
+            }
+    }
+}
+
+public machine copy_bytes_loop(
+    src: @[u8],
+    src_start: u64,
+    dst: @mutable [u8],
+    dst_start: u64,
+    count: u64,
+    idx: u64
+)
+    terminates?
+{
+    transition (idx >= count) {
+        true -> {
+        },
+        false -> {
+            transition (src_start > U64_MAX_VALUE - idx || dst_start > U64_MAX_VALUE - idx) {
+                true -> {
+                },
+                false -> {
+                    let sp: u64 = src_start + idx;
+                    let dp: u64 = dst_start + idx;
+                    transition (sp >= src.length || dp >= dst.length) {
+                        true -> {
+                        },
+                        false -> {
+                            dst[dp] = src[sp];
+                            copy_bytes_loop(src, src_start, dst, dst_start, count, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteSequenceStorage::copy`: reserves budget and copies directly
+// without pre-zeroing.
+public machine storage_copy_into(
+    ledger: BudgetLedger,
+    src: @[u8],
+    src_len: u64,
+    dst: @mutable [u8]
+) -> StorageCopyResult
+    requires src_len <= src.length
+    ensures result.new_len <= dst.length
+    terminates?
+{
+    transition (src_len > dst.length) {
+        true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
+        false -> {
+            let grown: BudgetOpResult = budget_grow(ledger, src_len);
+            transition (grown.status != BS_OK) {
+                true -> StorageCopyResult { status: grown.status, new_len: 0u64, ledger: ledger },
+                false -> {
+                    copy_bytes_loop(src, 0u64, dst, 0u64, src_len, 0u64);
+                    StorageCopyResult { status: BS_OK, new_len: src_len, ledger: grown.ledger }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteSequenceStorage::concat` / `execute_byte_sequence_concatenation`:
+// reserves total length once and copies left + right directly without zero-fill.
+public machine storage_concat_into(
+    ledger: BudgetLedger,
+    capacity: u64,
+    left: @[u8],
+    left_len: u64,
+    right: @[u8],
+    right_len: u64,
+    dst: @mutable [u8]
+) -> StorageCopyResult
+    requires left_len <= left.length && right_len <= right.length
+    ensures result.new_len <= dst.length
+    terminates?
+{
+    transition (left_len > U64_MAX_VALUE - right_len) {
+        true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
+        false -> {
+            let total: u64 = left_len + right_len;
+            transition (total > capacity || total > dst.length) {
+                true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
+                false -> {
+                    let grown: BudgetOpResult = budget_grow(ledger, total);
+                    transition (grown.status != BS_OK) {
+                        true -> StorageCopyResult { status: grown.status, new_len: 0u64, ledger: ledger },
+                        false -> {
+                            copy_bytes_loop(left, 0u64, dst, 0u64, left_len, 0u64);
+                            copy_bytes_loop(right, 0u64, dst, left_len, right_len, 0u64);
+                            StorageCopyResult { status: BS_OK, new_len: total, ledger: grown.ledger }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ByteSequenceStorage::replace`: stages growth against budget before
+// overwriting contents, and shrinks budget when replacing with shorter payload.
+public machine storage_replace_into(
+    ledger: BudgetLedger,
+    current_len: u64,
+    replacement: @[u8],
+    replacement_len: u64,
+    buf: @mutable [u8]
+) -> StorageCopyResult
+    requires current_len <= buf.length && replacement_len <= replacement.length
+    ensures result.new_len <= buf.length
+    terminates?
+{
+    transition (replacement_len > buf.length) {
+        true -> StorageCopyResult {
+                status: BS_ERR_CAPACITY,
+                new_len: current_len,
+                ledger: ledger
+            },
+        false -> {
+            transition (replacement_len > current_len) {
+                true -> {
+                    let added: u64 = replacement_len - current_len;
+                    let grown: BudgetOpResult = budget_grow(ledger, added);
+                    transition (grown.status != BS_OK) {
+                        true -> StorageCopyResult { status: grown.status, new_len: current_len, ledger: ledger },
+                        false -> {
+                            copy_bytes_loop(replacement, 0u64, buf, 0u64, replacement_len, 0u64);
+                            StorageCopyResult {
+                                status: BS_OK,
+                                new_len: replacement_len,
+                                ledger: grown.ledger
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    copy_bytes_loop(replacement, 0u64, buf, 0u64, replacement_len, 0u64);
+                    let freed: u64 = current_len - replacement_len;
+                    let shrunk: BudgetOpResult = budget_shrink(ledger, freed);
+                    transition (shrunk.status != BS_OK) {
+                        true -> StorageCopyResult {
+                                status: shrunk.status,
+                                new_len: replacement_len,
+                                ledger: ledger
+                            },
+                        false -> StorageCopyResult {
+                                status: BS_OK,
+                                new_len: replacement_len,
+                                ledger: shrunk.ledger
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

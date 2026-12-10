@@ -1,0 +1,184 @@
+// Borrowed byte reads over contiguous byte slices and scalar byte cells,
+// whole-window validation, equality, and copy-out.
+// Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/read.rs`
+// and `source-rust/subsystems/interpreter/memory/component_byte_loans.rs`.
+
+use storage.omg as st;
+
+public data ScalarByteCell [copy] {
+    is_unsigned_u8: bool;
+    value: u64;
+}
+
+public data ByteGetResult [copy] {
+    ok: bool;
+    byte: u8;
+}
+
+// Validates that every cell in `cells[start..end]` holds a well-formed u8 scalar.
+// Mirrors `TerminalByteRead::cells`.
+machine validate_cells_loop(
+    cells: @[ScalarByteCell],
+    idx: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= end || idx >= cells.length) {
+        true -> true,
+        false -> {
+            let cell: ScalarByteCell = cells[idx];
+            transition (!cell.is_unsigned_u8 || cell.value > 255u64) {
+                true -> false,
+                false -> validate_cells_loop(cells, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine validate_cells_window(
+    cells: @[ScalarByteCell],
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    transition (start > end || end > cells.length) {
+        true -> false,
+        false -> validate_cells_loop(cells, start, end)
+    }
+}
+
+public machine contiguous_bytes_equal_loop(
+    left: @[u8],
+    left_start: u64,
+    right: @[u8],
+    right_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (left_start > |st|::U64_MAX_VALUE - idx || right_start > |st|::U64_MAX_VALUE - idx) {
+                true -> false,
+                false -> {
+                    let lp: u64 = left_start + idx;
+                    let rp: u64 = right_start + idx;
+                    transition (lp >= left.length || rp >= right.length) {
+                        true -> false,
+                        false -> {
+                            transition (left[lp] != right[rp]) {
+                                true -> false,
+                                false -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalByteRead::eq` comparing a contiguous slice against scalar cells.
+public machine contiguous_equals_cells_loop(
+    bytes: @[u8],
+    bytes_start: u64,
+    cells: @[ScalarByteCell],
+    cells_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (bytes_start > |st|::U64_MAX_VALUE - idx || cells_start > |st|::U64_MAX_VALUE - idx) {
+                true -> false,
+                false -> {
+                    let bp: u64 = bytes_start + idx;
+                    let cp: u64 = cells_start + idx;
+                    transition (bp >= bytes.length || cp >= cells.length) {
+                        true -> false,
+                        false -> {
+                            let cell: ScalarByteCell = cells[cp];
+                            transition (!cell.is_unsigned_u8 || cell.value > 255u64 || (bytes[bp] as u64) != cell.value) {
+                                true -> false,
+                                false -> contiguous_equals_cells_loop(bytes, bytes_start, cells, cells_start, len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalByteRead::copy_to` for `ByteStorage::Cells` (direct zip loop).
+machine copy_cells_loop(
+    cells: @[ScalarByteCell],
+    start: u64,
+    dst: @mutable [u8],
+    len: u64,
+    idx: u64
+) -> u8
+    terminates?
+{
+    transition (idx >= len) {
+        true -> |st|::BS_OK,
+        false -> {
+            transition (start > |st|::U64_MAX_VALUE - idx) {
+                true -> |st|::BS_ERR_BOUNDS,
+                false -> {
+                    let cp: u64 = start + idx;
+                    transition (cp >= cells.length || idx >= dst.length) {
+                        true -> |st|::BS_ERR_BOUNDS,
+                        false -> {
+                            let cell: ScalarByteCell = cells[cp];
+                            transition (!cell.is_unsigned_u8 || cell.value > 255u64) {
+                                true -> |st|::BS_ERR_MALFORMED,
+                                false -> {
+                                    dst[idx] = (cell.value % 256u64) as u8;
+                                    copy_cells_loop(cells, start, dst, len, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_cells_to(
+    cells: @[ScalarByteCell],
+    start: u64,
+    len: u64,
+    dst: @mutable [u8]
+) -> u8
+    terminates?
+{
+    transition (dst.length != len || start > |st|::U64_MAX_VALUE - len || start + len > cells.length) {
+        true -> |st|::BS_ERR_MALFORMED,
+        false -> copy_cells_loop(cells, start, dst, len, 0u64)
+    }
+}
+
+// Validates a component byte array loan window once before lending cells.
+public machine validate_component_loan_window(
+    backing_len: u64,
+    base: u64,
+    offset: u64,
+    length: u64
+) -> bool {
+    transition (base > |st|::U64_MAX_VALUE - offset) {
+        true -> false,
+        false -> {
+            let start: u64 = base + offset;
+            start <= |st|::U64_MAX_VALUE - length && start + length <= backing_len
+        }
+    }
+}

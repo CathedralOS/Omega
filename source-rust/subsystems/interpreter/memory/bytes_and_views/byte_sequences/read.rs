@@ -57,10 +57,14 @@ impl std::fmt::Debug for TerminalByteRead<'_> {
 
 impl PartialEq for TerminalByteRead<'_> {
     fn eq(&self, other: &Self) -> bool {
-        if let (ByteStorage::Cells(left), ByteStorage::Cells(right)) = (self.storage, other.storage)
-            && left == right
-        {
-            return true;
+        match (self.storage, other.storage) {
+            (ByteStorage::Contiguous(left), ByteStorage::Contiguous(right)) => {
+                return left == right;
+            }
+            (ByteStorage::Cells(left), ByteStorage::Cells(right)) if left == right => {
+                return true;
+            }
+            _ => {}
         }
         self.len() == other.len()
             && (0..self.len()).all(|byte_index| {
@@ -130,9 +134,16 @@ impl<'storage> TerminalByteRead<'storage> {
         }
         match self.storage {
             ByteStorage::Contiguous(bytes) => destination.copy_from_slice(bytes),
-            ByteStorage::Cells(_) | ByteStorage::Representation { .. } => {
+            ByteStorage::Cells(values) => {
+                for (cell, byte) in values.iter().zip(destination) {
+                    *byte = crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte(
+                        &cell.read()?,
+                    )?;
+                }
+            }
+            ByteStorage::Representation { reader, view } => {
                 for (byte_index, byte) in destination.iter_mut().enumerate() {
-                    *byte = self.read(byte_index)?;
+                    *byte = reader.read_representation_byte(view, byte_index)?;
                 }
             }
         }

@@ -1,0 +1,8 @@
+use byte_sequences_test.omg as bstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_byte_sequences" };
+    _ = builder.tests.group::<|bstest|::InterpreterByteSequencesTests::run>();
+}

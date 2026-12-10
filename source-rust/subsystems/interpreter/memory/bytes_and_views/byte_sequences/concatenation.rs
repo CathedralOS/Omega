@@ -22,9 +22,11 @@ impl TerminalExecution<'_> {
         if u64::try_from(length).map_err(|_| malformed())? > capacity {
             return Err(malformed());
         }
-        let mut bytes = super::storage::ByteSequenceStorage::zeroed(length, self.account.as_ref())?;
-        bytes.bytes_mut()[..left.len()].copy_from_slice(left.bytes());
-        bytes.bytes_mut()[left.len()..].copy_from_slice(right.bytes());
+        let bytes = super::storage::ByteSequenceStorage::concat(
+            left.bytes(),
+            right.bytes(),
+            self.account.as_ref(),
+        )?;
         let value = TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
             result.structural_type,
