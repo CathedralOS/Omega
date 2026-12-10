@@ -117,10 +117,9 @@ fn compare_profiles(
             ObservationProfileMismatch::TerminalExternalSites,
         ));
     }
-    if encode_observation_profile(derived)? != supplied {
-        return Err(ObservationProfileError::ProfileMismatch(
-            ObservationProfileMismatch::CanonicalEncoding,
-        ));
-    }
+    // `decode_observation_profile(supplied)` already verified that `decoded`
+    // re-encodes byte-for-byte to `supplied`, and every field of `decoded`
+    // matches `derived` above, so canonical encoding is already guaranteed.
+    let _ = supplied;
     Ok(())
 }

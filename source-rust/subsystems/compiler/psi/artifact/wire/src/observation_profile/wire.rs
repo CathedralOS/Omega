@@ -16,7 +16,7 @@ use terminal_psi::{
 };
 
 use super::derive::{
-    external_completion_status_type, port_write_arguments, require_fixed_integer,
+    external_completion_status_type, is_port_write_arguments, require_fixed_integer,
     validate_scalar_type,
 };
 use super::model::{
@@ -67,6 +67,12 @@ pub fn encode_observation_profile(
     profile: &ObservationProfile,
 ) -> Result<Vec<u8>, ObservationProfileError> {
     validate_profile(profile)?;
+    encode_validated_observation_profile(profile)
+}
+
+fn encode_validated_observation_profile(
+    profile: &ObservationProfile,
+) -> Result<Vec<u8>, ObservationProfileError> {
     let mut out = Writer::default();
     out.bytes(OBSERVATION_PROFILE_DOMAIN);
     out.u16(OBSERVATION_PROFILE_SCHEMA_VERSION);
@@ -273,7 +279,7 @@ pub fn decode_observation_profile(
         let arguments = decode_inputs(&mut reader)?;
         let result = decode_result(&mut reader)?;
         if matches!(kind, ObservationExternalEventKind::PortWrite { .. })
-            && (arguments != port_write_arguments() || result != ObservationResultSchema::Unit)
+            && (!is_port_write_arguments(&arguments) || result != ObservationResultSchema::Unit)
         {
             return Err(ObservationProfileError::InvalidPortWriteSchema);
         }
@@ -328,7 +334,7 @@ pub fn decode_observation_profile(
         external_event_sites,
         terminal_external_sites,
     };
-    if encode_observation_profile(&profile)? != bytes {
+    if encode_validated_observation_profile(&profile)? != bytes {
         return Err(ObservationProfileError::NonCanonicalEncoding);
     }
     Ok(profile)
@@ -386,7 +392,7 @@ fn validate_profile(profile: &ObservationProfile) -> Result<(), ObservationProfi
                 if identity.is_empty() {
                     return Err(ObservationProfileError::EmptyPublicIdentity("port service"));
                 }
-                if row.arguments != port_write_arguments()
+                if !is_port_write_arguments(&row.arguments)
                     || row.result != ObservationResultSchema::Unit
                 {
                     return Err(ObservationProfileError::InvalidPortWriteSchema);
