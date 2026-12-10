@@ -1,0 +1,151 @@
+// 1:1 Omega port of range-scoped `stage_constructor_operand` and
+// `validate_transferred_affine_complement` from
+// source-rust/subsystems/interpreter/memory/records_and_arrays/record/operands.rs.
+
+public const MAX_OP_FRONTIER: u64 = 8u64;
+
+public const OP_STAGE_OK: u64 = 0u64;
+public const OP_STAGE_AFFINE_MISMATCH: u64 = 1u64;
+public const OP_STAGE_CLAIM_MISMATCH: u64 = 2u64;
+
+public data OperandFrontierRow [copy] {
+    place_id: u64;
+    overlaps_arg: bool;
+}
+
+public data OperandStageResult [copy] {
+    status: u64;
+    transfers_custody: bool;
+    rows_inspected: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a
+    ensures result <= b
+{
+    transition (a < b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine sat_inc_8(
+    n: u64
+) -> u64
+    requires n <= MAX_OP_FRONTIER
+    ensures result <= MAX_OP_FRONTIER
+{
+    transition (n < MAX_OP_FRONTIER) {
+        true -> {
+            n + 1u64
+        },
+        false -> MAX_OP_FRONTIER
+    }
+}
+
+machine lower_bound_op_place(
+    rows: [OperandFrontierRow; 8],
+    lo: u64,
+    hi: u64,
+    place_id: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= MAX_OP_FRONTIER
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (rows[mid].place_id < place_id) {
+                true -> lower_bound_op_place(rows, mid + 1u64, hi, place_id, fuel - 1u64),
+                false -> lower_bound_op_place(rows, lo, mid, place_id, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors range-scoped `stage_constructor_operand`:
+// 1. Binary-searches `frontier` for `arg_place` and scans only that place's slice.
+// 2. Rejects duplicate claimed-operand consumption when not affine.
+// 3. Rejects non-empty path operands that carry neither affine nor claimed custody.
+public machine stage_constructor_operand_check(
+    frontier: [OperandFrontierRow; 8],
+    frontier_len: u64,
+    arg_place: u64,
+    arg_path_empty: bool,
+    is_claimed: bool,
+    overlaps_prior_consumed: bool
+) -> OperandStageResult {
+    let clamped: u64 = min_u64(frontier_len, MAX_OP_FRONTIER);
+    let raw_start: u64 = lower_bound_op_place(frontier, 0u64, clamped, arg_place, MAX_OP_FRONTIER);
+    let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
+    let scan: OperandStageResult = scan_op_affine(frontier, start, clamped, arg_place, 0u64);
+    let is_affine: bool = scan.transfers_custody;
+    transition (is_claimed && overlaps_prior_consumed && !is_affine) {
+        true -> OperandStageResult {
+                status: OP_STAGE_CLAIM_MISMATCH,
+                transfers_custody: false,
+                rows_inspected: scan.rows_inspected
+            },
+        false -> {
+            transition (!is_claimed && !is_affine && !arg_path_empty) {
+                true -> OperandStageResult {
+                        status: OP_STAGE_AFFINE_MISMATCH,
+                        transfers_custody: false,
+                        rows_inspected: scan.rows_inspected
+                    },
+                false -> OperandStageResult {
+                        status: OP_STAGE_OK,
+                        transfers_custody: is_affine || is_claimed,
+                        rows_inspected: scan.rows_inspected
+                    }
+            }
+        }
+    }
+}
+
+machine scan_op_affine(
+    frontier: [OperandFrontierRow; 8],
+    pos: u64,
+    len: u64,
+    arg_place: u64,
+    inspected: u64
+) -> OperandStageResult
+    requires pos <= MAX_OP_FRONTIER
+    requires inspected <= MAX_OP_FRONTIER
+    terminates by MAX_OP_FRONTIER - pos
+{
+    transition (pos >= len || pos >= MAX_OP_FRONTIER) {
+        true -> OperandStageResult {
+                status: OP_STAGE_OK,
+                transfers_custody: false,
+                rows_inspected: inspected
+            },
+        false -> {
+            let row: OperandFrontierRow = frontier[pos];
+            let next_insp: u64 = sat_inc_8(inspected);
+            transition (row.place_id != arg_place) {
+                true -> OperandStageResult {
+                        status: OP_STAGE_OK,
+                        transfers_custody: false,
+                        rows_inspected: next_insp
+                    },
+                false -> {
+                    transition (row.overlaps_arg) {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: true,
+                                rows_inspected: next_insp
+                            },
+                        false -> scan_op_affine(frontier, pos + 1u64, len, arg_place, next_insp)
+                    }
+                }
+            }
+        }
+    }
+}

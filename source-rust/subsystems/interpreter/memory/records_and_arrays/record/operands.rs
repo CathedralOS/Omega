@@ -6,12 +6,20 @@ use crate::engine::custody::{
 };
 use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::scalar_array::initialization::ArrayRetirement;
-use semantic_vocabulary::StructuralCaseId;
+use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralTypeId};
 use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
     StructuralPathSegment,
 };
+
+fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
+    StructuralAffineDiscard {
+        place,
+        path: Vec::new(),
+        structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultClaimOrigin {
@@ -54,9 +62,11 @@ fn bind_constructor_claims(
     if origin == ResultClaimOrigin::Transfer && nominal_root.is_some() {
         return Err(invalid());
     }
-    transported.sort_unstable_by_key(|(id, _)| *id);
-    if transported.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(invalid());
+    if transported.len() > 1 {
+        transported.sort_unstable_by_key(|(id, _)| *id);
+        if transported.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(invalid());
+        }
     }
     let mut bound = Vec::with_capacity(result.claims.len());
     for binding in &result.claims {
@@ -86,9 +96,11 @@ fn bind_constructor_claims(
     if !transported.is_empty() {
         return Err(invalid());
     }
-    bound.sort_unstable_by_key(|(id, _)| *id);
-    if bound.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(invalid());
+    if bound.len() > 1 {
+        bound.sort_unstable_by_key(|(id, _)| *id);
+        if bound.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(invalid());
+        }
     }
     Ok(bound)
 }
@@ -129,15 +141,16 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
         }
-        let mut actual = self.live_affine_frontier.clone();
+        let mut actual: BTreeSet<StructuralAffineDiscard> = self
+            .live_affine_frontier
+            .range(frontier_place_start(source.place)..)
+            .take_while(|entry| entry.place == source.place)
+            .cloned()
+            .collect();
         let source_case = |current: &StructuralAffineDiscard| self.stored_case_at(current);
         if let Some(containing) = actual
             .iter()
-            .find(|entry| {
-                entry.place == source.place
-                    && source.path.starts_with(&entry.path)
-                    && entry.path != source.path
-            })
+            .find(|entry| source.path.starts_with(&entry.path) && entry.path != source.path)
             .cloned()
         {
             actual.remove(&containing);
@@ -157,31 +170,35 @@ impl TerminalExecution<'_> {
         // A separately owned component may still hold a linear claim.
         // Compare cleanup regions after those claims take their own
         // regions out, as when forming the destination frontier.
-        let covered_claims = self
-            .live_claims
-            .values()
-            .filter_map(|claim| {
-                (claim.place == Some(source.place)
-                    && actual.iter().any(|entry| {
-                        entry.place == source.place && claim.path.starts_with(&entry.path)
-                    }))
-                .then_some((source.place, claim.path.as_slice()))
-            })
-            .collect::<Vec<_>>();
-        crate::engine::custody::exclude_linear_regions(
-            &types,
-            &mut actual,
-            covered_claims,
-            &source_case,
-        )?;
+        if !actual.is_empty() && !self.live_claims.is_empty() {
+            let covered_claims = self
+                .live_claims
+                .values()
+                .filter_map(|claim| {
+                    (claim.place == Some(source.place)
+                        && actual
+                            .iter()
+                            .any(|entry| claim.path.starts_with(&entry.path)))
+                    .then_some((source.place, claim.path.as_slice()))
+                })
+                .collect::<Vec<_>>();
+            if !covered_claims.is_empty() {
+                crate::engine::custody::exclude_linear_regions(
+                    &types,
+                    &mut actual,
+                    covered_claims,
+                    &source_case,
+                )?;
+            }
+        }
         let mut remaining = result_frontier
-            .iter()
-            .filter(|entry| entry.place == result.place)
+            .range(frontier_place_start(result.place)..)
+            .take_while(|entry| entry.place == result.place)
             .cloned()
             .collect::<BTreeSet<_>>();
         for entry in actual
             .iter()
-            .filter(|entry| entry.place == source.place && entry.path.starts_with(&source.path))
+            .filter(|entry| entry.path.starts_with(&source.path))
         {
             let path = &entry.path[source.path.len()..];
             let containing = remaining
@@ -215,10 +232,13 @@ impl TerminalExecution<'_> {
         consumed: &mut Vec<StructuralArgument>,
     ) -> Result<bool, TerminalInterpretError> {
         self.require_owned_value_claims(argument)?;
-        let affine = self.live_affine_frontier.iter().any(|entry| {
-            entry.place == argument.place
-                && terminal_semantics::structural_paths_may_overlap(&entry.path, &argument.path)
-        });
+        let affine = self
+            .live_affine_frontier
+            .range(frontier_place_start(argument.place)..)
+            .take_while(|entry| entry.place == argument.place)
+            .any(|entry| {
+                terminal_semantics::structural_paths_may_overlap(&entry.path, &argument.path)
+            });
         if affine {
             if argument.path.is_empty() {
                 let before = frontier.len();
@@ -268,57 +288,64 @@ impl TerminalExecution<'_> {
     ) -> Result<crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>, TerminalInterpretError>
     {
         let invalid = || TerminalInterpretError::ClaimTransferMismatch;
-        let types = self.structural_types();
-        let roster = self.program.claim_roster().map_err(|reason| {
-            TerminalInterpretError::VerifiedOperationContractInvalid { reason }
-        })?;
-        let lookup = |identity| types.get(&identity);
-        let claim_types =
-            terminal_semantics::owned_structure::ClaimTypes::prepared(&lookup, &roster);
         let nominal_root = match result.claims.as_slice() {
             [binding]
                 if origin == ResultClaimOrigin::Construction
                     && result.multiplicity == StructuralMultiplicity::Linear
                     && binding.path.is_empty()
-                    && !self.live_claims.contains_key(&binding.claim)
-                    && types
-                        .get(&result.structural_type)
-                        .is_some_and(|declaration| {
-                            declaration.owns_linear_claim
-                                && declaration.multiplicity == StructuralMultiplicity::Linear
-                                && terminal_semantics::owned_structure::intrinsic_claim_root_by(
-                                    &claim_types,
-                                    declaration.id,
-                                ) == Ok(true)
-                                && matches!(
-                                    declaration.shape,
-                                    terminal_psi::StructuralTypeShape::Record { .. }
-                                        | terminal_psi::StructuralTypeShape::Sum { .. }
-                                        | terminal_psi::StructuralTypeShape::TargetSum { .. }
-                                        | terminal_psi::StructuralTypeShape::Mixed { .. }
-                                )
-                        }) =>
+                    && !self.live_claims.contains_key(&binding.claim) =>
             {
-                Some(binding.claim)
+                let types = self.structural_types();
+                if types
+                    .get(&result.structural_type)
+                    .is_some_and(|declaration| {
+                        declaration.owns_linear_claim
+                            && declaration.multiplicity == StructuralMultiplicity::Linear
+                            && matches!(
+                                declaration.shape,
+                                terminal_psi::StructuralTypeShape::Record { .. }
+                                    | terminal_psi::StructuralTypeShape::Sum { .. }
+                                    | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                                    | terminal_psi::StructuralTypeShape::Mixed { .. }
+                            )
+                    })
+                {
+                    let roster = self.program.claim_roster().map_err(|reason| {
+                        TerminalInterpretError::VerifiedOperationContractInvalid { reason }
+                    })?;
+                    let lookup = |identity| types.get(&identity);
+                    let claim_types =
+                        terminal_semantics::owned_structure::ClaimTypes::prepared(&lookup, &roster);
+                    (terminal_semantics::owned_structure::intrinsic_claim_root_by(
+                        &claim_types,
+                        result.structural_type,
+                    ) == Ok(true))
+                    .then_some(binding.claim)
+                } else {
+                    None
+                }
             }
             _ => None,
         };
         let mut remaining = self.live_claims.clone();
         let mut transported = Vec::new();
-        for (argument, destination) in operands {
-            for (identity, claim) in &self.live_claims {
-                if claim.place != Some(argument.place) {
-                    continue;
+        if !self.live_claims.is_empty() {
+            for (argument, destination) in operands {
+                for (identity, claim) in &self.live_claims {
+                    if claim.place != Some(argument.place) {
+                        continue;
+                    }
+                    let Some(suffix) = claim.path.strip_prefix(argument.path.as_slice()) else {
+                        continue;
+                    };
+                    let mut path = Vec::with_capacity(destination.len() + suffix.len());
+                    path.extend_from_slice(destination);
+                    path.extend_from_slice(suffix);
+                    if remaining.remove(identity).is_none() {
+                        return Err(invalid());
+                    }
+                    transported.push((*identity, path));
                 }
-                let Some(suffix) = claim.path.strip_prefix(argument.path.as_slice()) else {
-                    continue;
-                };
-                let mut path = destination.clone();
-                path.extend_from_slice(suffix);
-                if remaining.remove(identity).is_none() {
-                    return Err(invalid());
-                }
-                transported.push((*identity, path));
             }
         }
         let bound = bind_constructor_claims(
@@ -373,12 +400,14 @@ impl TerminalExecution<'_> {
             if !frontier.insert(root) {
                 return Err(TerminalInterpretError::AffineFrontierMismatch);
             }
-            crate::engine::custody::exclude_linear_regions(
-                &self.structural_types(),
-                frontier,
-                active_claims,
-                case_membership,
-            )?;
+            if !active_claims.is_empty() {
+                crate::engine::custody::exclude_linear_regions(
+                    &self.structural_types(),
+                    frontier,
+                    active_claims,
+                    case_membership,
+                )?;
+            }
         }
         Ok(())
     }
