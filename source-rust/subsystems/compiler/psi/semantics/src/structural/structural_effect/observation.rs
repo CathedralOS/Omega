@@ -251,17 +251,14 @@ pub enum StructuralEffectObservation {
 
 impl StructuralEffectObservation {}
 
-pub(crate) fn structural_effect_leaf_observation_in(
+pub fn structural_effect_leaf_observation(
     operation: &Operation,
-    rows: &[StructuralEffectSemanticRow],
 ) -> Result<Option<StructuralEffectObservation>, OperationSemanticError> {
     let tag = OperationSemanticTag::for_operation(&operation.kind);
-    if is_structural_effect_tag(tag) {
-        validate_structural_effect_semantic_rows(rows)?;
-    }
-    let Some(row) = exact_structural_effect_semantic_row_in(tag, rows)? else {
+    let Some(row) = StructuralEffectSemanticRow::for_tag(tag) else {
         return Ok(None);
     };
+    ensure_canonical_structural_effect_rows_valid()?;
     let schema = row.schema;
     validate_structural_effect_result(operation, tag, schema)?;
     let observation = match (schema.action, &operation.kind) {
@@ -1013,12 +1010,6 @@ pub(crate) fn structural_effect_leaf_observation_in(
         }
     };
     Ok(Some(observation))
-}
-
-pub fn structural_effect_leaf_observation(
-    operation: &Operation,
-) -> Result<Option<StructuralEffectObservation>, OperationSemanticError> {
-    structural_effect_leaf_observation_in(operation, &StructuralEffectSemanticRow::ALL)
 }
 
 pub fn same_descriptor_coordinate(

@@ -1,0 +1,421 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/proof_bearing_scalar.rs`.
+
+public const COHORT_OK: u8 = 0u8;
+public const COHORT_MISSING: u8 = 1u8;
+public const COHORT_DUPLICATE: u8 = 2u8;
+public const COHORT_UNEXPECTED: u8 = 3u8;
+public const COHORT_SCHEMA_MISMATCH: u8 = 4u8;
+
+// Proof-bearing scalar operation semantic tags (12 canonical cohort members).
+public const PB_TAG_INTEGER_EXACT_CAST: u16 = 0u16;
+public const PB_TAG_EXACT_SHIFT_LEFT: u16 = 1u16;
+public const PB_TAG_EXACT_SHIFT_RIGHT: u16 = 2u16;
+public const PB_TAG_EXACT_ADD: u16 = 3u16;
+public const PB_TAG_EXACT_SUBTRACT: u16 = 4u16;
+public const PB_TAG_EXACT_MULTIPLY: u16 = 5u16;
+public const PB_TAG_EXACT_DIVIDE: u16 = 6u16;
+public const PB_TAG_EXACT_REMAINDER: u16 = 7u16;
+public const PB_TAG_WRAPPING_DIVIDE: u16 = 8u16;
+public const PB_TAG_WRAPPING_REMAINDER: u16 = 9u16;
+public const PB_TAG_SATURATING_DIVIDE: u16 = 10u16;
+public const PB_TAG_SATURATING_REMAINDER: u16 = 11u16;
+public const PB_COHORT_COUNT: u64 = 12u64;
+
+// Non-cohort sample tag.
+public const PB_TAG_NON_COHORT: u16 = 99u16;
+
+// Integer policy primitives.
+public const PRIM_NONE: u8 = 0u8;
+public const PRIM_ADD: u8 = 1u8;
+public const PRIM_SUBTRACT: u8 = 2u8;
+public const PRIM_MULTIPLY: u8 = 3u8;
+public const PRIM_DIVIDE: u8 = 4u8;
+public const PRIM_REMAINDER: u8 = 5u8;
+public const PRIM_SHIFT_LEFT: u8 = 6u8;
+public const PRIM_SHIFT_RIGHT: u8 = 7u8;
+
+// Arithmetic policies.
+public const POLICY_NONE: u8 = 0u8;
+public const POLICY_EXACT: u8 = 1u8;
+public const POLICY_WRAPPING: u8 = 2u8;
+public const POLICY_SATURATING: u8 = 3u8;
+
+// Operand shapes.
+public const OPERAND_EXACT_CAST_INTEGER: u8 = 1u8;
+public const OPERAND_INTEGER_SHIFT: u8 = 2u8;
+public const OPERAND_BINARY_INTEGER: u8 = 3u8;
+
+// Goal shapes.
+public const GOAL_NONE: u8 = 0u8;
+public const GOAL_EXACT_CAST_REPRESENTABLE: u8 = 1u8;
+public const GOAL_EXACT_SHIFT_LEFT_REPRESENTABLE: u8 = 2u8;
+public const GOAL_EXACT_SHIFT_COUNT: u8 = 3u8;
+public const GOAL_EXACT_ARITHMETIC_REPRESENTABLE: u8 = 4u8;
+public const GOAL_EXACT_DIVISION_DEFINED: u8 = 5u8;
+public const GOAL_NONZERO_DIVISOR: u8 = 6u8;
+
+// Trapping integer operations.
+public const TRAPPING_ADD: u8 = 0u8;
+public const TRAPPING_SUBTRACT: u8 = 1u8;
+public const TRAPPING_MULTIPLY: u8 = 2u8;
+public const TRAPPING_DIVIDE: u8 = 3u8;
+public const TRAPPING_REMAINDER: u8 = 4u8;
+public const TRAPPING_SHIFT_LEFT: u8 = 5u8;
+public const TRAPPING_SHIFT_RIGHT: u8 = 6u8;
+public const TRAPPING_CONVERT: u8 = 7u8;
+
+public data ProofBearingIntegerPolicyBinding [copy] {
+    has_binding: bool;
+    primitive: u8;
+    policy: u8;
+}
+
+public data ProofBearingScalarRow [copy] {
+    tag: u16;
+    operands: u8;
+    goal: u8;
+}
+
+public data ProofBearingRowLookup [copy] {
+    found: bool;
+    row: ProofBearingScalarRow;
+}
+
+public machine proof_bearing_integer_policy_binding(
+    tag: u16
+) -> ProofBearingIntegerPolicyBinding
+    terminates?
+{
+    transition tag {
+        3u16 -> ProofBearingIntegerPolicyBinding { has_binding: true, primitive: PRIM_ADD, policy: POLICY_EXACT },
+        4u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_SUBTRACT,
+                policy: POLICY_EXACT
+            },
+        5u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_MULTIPLY,
+                policy: POLICY_EXACT
+            },
+        6u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_DIVIDE,
+                policy: POLICY_EXACT
+            },
+        8u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_DIVIDE,
+                policy: POLICY_WRAPPING
+            },
+        10u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_DIVIDE,
+                policy: POLICY_SATURATING
+            },
+        7u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_REMAINDER,
+                policy: POLICY_EXACT
+            },
+        9u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_REMAINDER,
+                policy: POLICY_WRAPPING
+            },
+        11u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_REMAINDER,
+                policy: POLICY_SATURATING
+            },
+        1u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_SHIFT_LEFT,
+                policy: POLICY_EXACT
+            },
+        2u16 -> ProofBearingIntegerPolicyBinding {
+                has_binding: true,
+                primitive: PRIM_SHIFT_RIGHT,
+                policy: POLICY_EXACT
+            },
+        _ -> ProofBearingIntegerPolicyBinding {
+                has_binding: false,
+                primitive: PRIM_NONE,
+                policy: POLICY_NONE
+            }
+    }
+}
+
+public machine catalog_goal_shape(
+    binding: ProofBearingIntegerPolicyBinding
+) -> u8
+    terminates?
+{
+    transition binding.has_binding {
+        false -> GOAL_NONE,
+        true -> {
+            transition binding.policy == POLICY_EXACT {
+                true -> {
+                    transition binding.primitive {
+                        1u8 -> GOAL_EXACT_ARITHMETIC_REPRESENTABLE,
+                        2u8 -> GOAL_EXACT_ARITHMETIC_REPRESENTABLE,
+                        3u8 -> GOAL_EXACT_ARITHMETIC_REPRESENTABLE,
+                        4u8 -> GOAL_EXACT_DIVISION_DEFINED,
+                        5u8 -> GOAL_EXACT_DIVISION_DEFINED,
+                        6u8 -> GOAL_EXACT_SHIFT_LEFT_REPRESENTABLE,
+                        7u8 -> GOAL_EXACT_SHIFT_COUNT,
+                        _ -> GOAL_NONE
+                    }
+                },
+                false -> {
+                    transition binding.primitive == PRIM_DIVIDE || binding.primitive == PRIM_REMAINDER {
+                        true -> GOAL_NONZERO_DIVISOR,
+                        false -> GOAL_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors O(1) `ProofBearingScalarSemanticRow::for_tag(tag)`.
+public machine proof_bearing_scalar_row_for_tag(
+    tag: u16
+) -> ProofBearingRowLookup
+    terminates?
+{
+    transition tag {
+        0u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_EXACT_CAST_INTEGER,
+                    goal: GOAL_EXACT_CAST_REPRESENTABLE
+                }
+            },
+        1u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_INTEGER_SHIFT,
+                    goal: GOAL_EXACT_SHIFT_LEFT_REPRESENTABLE
+                }
+            },
+        2u16 -> ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_INTEGER_SHIFT,
+                    goal: GOAL_EXACT_SHIFT_COUNT
+                }
+            },
+        3u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_EXACT_ARITHMETIC_REPRESENTABLE
+                }
+            },
+        4u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_EXACT_ARITHMETIC_REPRESENTABLE
+                }
+            },
+        5u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_EXACT_ARITHMETIC_REPRESENTABLE
+                }
+            },
+        6u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_EXACT_DIVISION_DEFINED
+                }
+            },
+        7u16 ->
+            ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_EXACT_DIVISION_DEFINED
+                }
+            },
+        8u16 -> ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_NONZERO_DIVISOR
+                }
+            },
+        9u16 -> ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_NONZERO_DIVISOR
+                }
+            },
+        10u16 -> ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_NONZERO_DIVISOR
+                }
+            },
+        11u16 -> ProofBearingRowLookup {
+                found: true,
+                row: ProofBearingScalarRow {
+                    tag: tag,
+                    operands: OPERAND_BINARY_INTEGER,
+                    goal: GOAL_NONZERO_DIVISOR
+                }
+            },
+        _ -> ProofBearingRowLookup {
+                found: false,
+                row: ProofBearingScalarRow { tag: 0u16, operands: 0u8, goal: GOAL_NONE }
+            }
+    }
+}
+
+public machine trapping_exact_tag(
+    trapping_op: u8
+) -> u16
+    terminates?
+{
+    transition trapping_op {
+        0u8 -> PB_TAG_EXACT_ADD,
+        1u8 -> PB_TAG_EXACT_SUBTRACT,
+        2u8 -> PB_TAG_EXACT_MULTIPLY,
+        3u8 -> PB_TAG_EXACT_DIVIDE,
+        4u8 -> PB_TAG_EXACT_REMAINDER,
+        5u8 -> PB_TAG_EXACT_SHIFT_LEFT,
+        6u8 -> PB_TAG_EXACT_SHIFT_RIGHT,
+        7u8 -> PB_TAG_INTEGER_EXACT_CAST,
+        _ -> PB_TAG_NON_COHORT
+    }
+}
+
+machine reject_unexpected_pb_step(
+    rows: @[ProofBearingScalarRow],
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> COHORT_OK,
+        false -> {
+            let canonical: ProofBearingRowLookup = proof_bearing_scalar_row_for_tag(rows[idx].tag);
+            transition canonical.found {
+                false -> COHORT_UNEXPECTED,
+                true -> reject_unexpected_pb_step(rows, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine find_exact_pb_row_step(
+    rows: @[ProofBearingScalarRow],
+    idx: u64,
+    len: u64,
+    tag: u16,
+    seen: u64,
+    first_idx: u64
+) -> u8
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition seen == 1u64 && first_idx < len {
+                false -> COHORT_MISSING,
+                true -> {
+                    let row: ProofBearingScalarRow = rows[first_idx];
+                    let expected: ProofBearingRowLookup = proof_bearing_scalar_row_for_tag(tag);
+                    transition expected.found && row.operands == expected.row.operands && row.goal == expected.row.goal {
+                        false -> COHORT_SCHEMA_MISMATCH,
+                        true -> {
+                            let binding: ProofBearingIntegerPolicyBinding = proof_bearing_integer_policy_binding(tag);
+                            transition binding.has_binding {
+                                false -> COHORT_OK,
+                                true -> {
+                                    transition catalog_goal_shape(binding) == row.goal {
+                                        true -> COHORT_OK,
+                                        false -> COHORT_SCHEMA_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition rows[idx].tag != tag {
+                true -> find_exact_pb_row_step(rows, idx + 1u64, len, tag, seen, first_idx),
+                false -> {
+                    transition seen == 0u64 {
+                        true -> find_exact_pb_row_step(rows, idx + 1u64, len, tag, 1u64, idx),
+                        false -> COHORT_DUPLICATE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_all_pb_tags_step(
+    rows: @[ProofBearingScalarRow],
+    len: u64,
+    tag_idx: u64
+) -> u8
+    requires len <= rows.length
+    requires tag_idx <= PB_COHORT_COUNT
+    terminates?
+{
+    transition tag_idx == PB_COHORT_COUNT {
+        true -> COHORT_OK,
+        false -> {
+            let status: u8 = find_exact_pb_row_step(rows, 0u64, len, tag_idx as u16, 0u64, 0u64);
+            transition status != COHORT_OK {
+                true -> status,
+                false -> validate_all_pb_tags_step(rows, len, tag_idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_proof_bearing_scalar_semantic_rows(
+    rows: @[ProofBearingScalarRow],
+    len: u64
+) -> u8
+    requires len <= rows.length
+    terminates?
+{
+    let unexpected: u8 = reject_unexpected_pb_step(rows, 0u64, len);
+    transition unexpected != COHORT_OK {
+        true -> unexpected,
+        false -> validate_all_pb_tags_step(rows, len, 0u64)
+    }
+}

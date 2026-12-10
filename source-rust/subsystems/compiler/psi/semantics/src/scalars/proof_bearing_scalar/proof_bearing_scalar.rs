@@ -147,6 +147,20 @@ impl ProofBearingScalarSemanticRow {
 macro_rules! proof_bearing_scalar_rows {
     ($( $tag:ident => ($operands:ident, $denotation:ident, $goal:ident) ),+ $(,)?) => {
         impl ProofBearingScalarSemanticRow {
+            pub const fn for_tag(tag: OperationSemanticTag) -> Option<Self> {
+                match tag {
+                    $( OperationSemanticTag::$tag => Some(Self {
+                        tag,
+                        schema: proof_bearing_scalar_leaf(
+                            ScalarLeafOperandShape::$operands,
+                            ScalarLeafDenotation::$denotation,
+                            ScalarLeafGoalShape::$goal,
+                        ),
+                    }), )+
+                    _ => None,
+                }
+            }
+
             pub const ALL: [Self; proof_bearing_scalar_rows!(@count $( $tag )+)] = [
                 $( Self {
                     tag: OperationSemanticTag::$tag,
@@ -193,10 +207,7 @@ proof_bearing_scalar_rows! {
 }
 
 fn canonical_schema(tag: OperationSemanticTag) -> Option<ProofBearingScalarLeafSchema> {
-    ProofBearingScalarSemanticRow::ALL
-        .iter()
-        .find(|row| row.tag == tag)
-        .map(|row| row.schema)
+    ProofBearingScalarSemanticRow::for_tag(tag).map(|row| row.schema)
 }
 
 pub(crate) fn validate_proof_bearing_scalar_semantic_rows(
@@ -227,14 +238,23 @@ pub(crate) fn validate_proof_bearing_scalar_semantic_rows(
     Ok(())
 }
 
+fn ensure_canonical_proof_bearing_scalar_rows_valid() -> Result<(), OperationSemanticError> {
+    static VALIDATED: std::sync::OnceLock<Result<(), OperationSemanticError>> =
+        std::sync::OnceLock::new();
+    VALIDATED
+        .get_or_init(|| {
+            validate_proof_bearing_scalar_semantic_rows(&ProofBearingScalarSemanticRow::ALL)
+        })
+        .clone()
+}
+
 pub(crate) fn proof_bearing_scalar_semantic_row(
     operation: &OperationKind,
-) -> Result<Option<&'static ProofBearingScalarSemanticRow>, OperationSemanticError> {
-    validate_proof_bearing_scalar_semantic_rows(&ProofBearingScalarSemanticRow::ALL)?;
-    exact_proof_bearing_scalar_semantic_row_in(
+) -> Result<Option<ProofBearingScalarSemanticRow>, OperationSemanticError> {
+    ensure_canonical_proof_bearing_scalar_rows_valid()?;
+    Ok(ProofBearingScalarSemanticRow::for_tag(
         OperationSemanticTag::for_operation(operation),
-        &ProofBearingScalarSemanticRow::ALL,
-    )
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -462,16 +482,17 @@ pub fn proof_bearing_scalar_leaf_semantics(
     let Some(row) = proof_bearing_scalar_semantic_row(&operation.kind)? else {
         return Ok(None);
     };
+    let tag = row.tag();
     let result = operation
         .result
         .scalar_ref()
-        .ok_or(OperationSemanticError::MissingScalarResult(row.tag))?;
-    let result_type = require_integer_type(row.tag, result.scalar_type)?;
+        .ok_or(OperationSemanticError::MissingScalarResult(tag))?;
+    let result_type = require_integer_type(tag, result.scalar_type)?;
     let (inputs, obligation) = proof_bearing_inputs(&operation.kind)
-        .ok_or(OperationSemanticError::OperandShapeMismatch(row.tag))?;
-    let (denotation, _) = build_denotation(row.tag, row.schema, inputs, result_type, value_types)?;
+        .ok_or(OperationSemanticError::OperandShapeMismatch(tag))?;
+    let (denotation, _) = build_denotation(tag, row.schema, inputs, result_type, value_types)?;
     let canonical_goal = CanonicalScalarGoal::for_term(&denotation)?.ok_or(
-        OperationSemanticError::ProofBearingScalarSchemaMismatch(row.tag),
+        OperationSemanticError::ProofBearingScalarSchemaMismatch(tag),
     )?;
     if canonical_goal.shape() != row.schema.goal
         || row.schema.fact != ScalarLeafFactShape::ResultEquation
@@ -480,11 +501,11 @@ pub fn proof_bearing_scalar_leaf_semantics(
         || row.schema.frontier != ScalarLeafFrontierPolicy::PreserveLocal
     {
         return Err(OperationSemanticError::ProofBearingScalarSchemaMismatch(
-            row.tag,
+            tag,
         ));
     }
     Ok(Some(ProofBearingScalarLeafSemantics {
-        tag: row.tag,
+        tag,
         schema: row.schema,
         obligation,
         canonical_goal,
@@ -611,3 +632,17 @@ pub fn trapping_integer_semantics(
 
 #[cfg(test)]
 mod formation_tests;
+
+#[cfg(test)]
+mod cohort_tests {
+    use super::*;
+
+    #[test]
+    fn every_proof_bearing_scalar_row_matches_for_tag_and_validates() {
+        validate_proof_bearing_scalar_semantic_rows(&ProofBearingScalarSemanticRow::ALL)
+            .expect("every declared proof-bearing scalar row must match its schema validator");
+        for row in ProofBearingScalarSemanticRow::ALL {
+            assert_eq!(ProofBearingScalarSemanticRow::for_tag(row.tag()), Some(row));
+        }
+    }
+}
