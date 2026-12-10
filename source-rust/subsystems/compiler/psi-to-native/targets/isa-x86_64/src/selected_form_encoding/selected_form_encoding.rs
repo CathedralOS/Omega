@@ -618,7 +618,7 @@ pub fn validate_x86_64_selected_form_encoding(
         return Err(X86_64SelectedFormEncodingError::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: bytes.to_vec(),
+        bytes: canonical,
         footprint: scalar_forms::footprint(kind, alternative, operands),
     })
 }

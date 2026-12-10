@@ -77,22 +77,15 @@ fn resolve_xmm(
     Ok(reg)
 }
 
-fn unit_ids_for_views(
+fn view_units(
     physical: &ValidatedPhysicalRegisterModel,
-    names: &[&str],
+    name: &str,
 ) -> Vec<register_model::RegisterUnitId> {
-    let mut units: Vec<_> = names
-        .iter()
-        .flat_map(|name| {
-            physical
-                .model()
-                .views
-                .iter()
-                .find(|v| v.name == *name)
-                .map(|v| v.units.clone())
-                .unwrap_or_default()
-        })
-        .collect();
+    let mut units = physical
+        .model()
+        .view_named(name)
+        .map(|v| v.units.clone())
+        .unwrap_or_default();
     units.sort_unstable();
     units.dedup();
     units
@@ -105,7 +98,6 @@ fn canonical_bytes(
     operands: &[RegisterViewId],
 ) -> Result<(Vec<u8>, X86_64SelectedFormFootprint), Error> {
     guard_canonical(physical)?;
-    let mxcsr = unit_ids_for_views(physical, &["mxcsr"]);
     match kind {
         Kind::CopyFloat64 => {
             if alternative
@@ -166,7 +158,7 @@ fn canonical_bytes(
             let mut bytes = Vec::with_capacity(5);
             emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, dst, lhs, rhs, false);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-            encoded.implicit_unit_uses = mxcsr;
+            encoded.implicit_unit_uses = view_units(physical, "mxcsr");
             Ok((
                 bytes,
                 X86_64SelectedFormFootprint {
@@ -201,7 +193,7 @@ fn canonical_bytes(
             // Set vvvv = src to avoid a false dependency on the prior value of dst.
             emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, dst, src, src, false);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]);
-            encoded.implicit_unit_uses = mxcsr;
+            encoded.implicit_unit_uses = view_units(physical, "mxcsr");
             Ok((
                 bytes,
                 X86_64SelectedFormFootprint {
@@ -270,8 +262,8 @@ fn canonical_bytes(
                 }
             }
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-            encoded.implicit_unit_uses = mxcsr;
-            encoded.implicit_unit_clobbers = unit_ids_for_views(physical, &["condition_flags"]);
+            encoded.implicit_unit_uses = view_units(physical, "mxcsr");
+            encoded.implicit_unit_clobbers = view_units(physical, "condition_flags");
             Ok((
                 bytes,
                 X86_64SelectedFormFootprint {
@@ -331,8 +323,8 @@ fn canonical_bytes(
             let mut bytes = Vec::with_capacity(5);
             emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, lhs, 0, rhs, false);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![]);
-            encoded.implicit_unit_uses = mxcsr;
-            encoded.implicit_unit_defs = unit_ids_for_views(physical, &["condition_flags"]);
+            encoded.implicit_unit_uses = view_units(physical, "mxcsr");
+            encoded.implicit_unit_defs = view_units(physical, "condition_flags");
             Ok((
                 bytes,
                 X86_64SelectedFormFootprint {
@@ -384,7 +376,7 @@ pub(in super::super) fn validate(
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: bytes.to_vec(),
+        bytes: expected,
         footprint,
     })
 }
