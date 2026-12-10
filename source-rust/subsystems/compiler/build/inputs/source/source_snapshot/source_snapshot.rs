@@ -23,13 +23,13 @@ mod file_read;
 use crate::source::canonical_fs::require_canonical_mode;
 use crate::source::canonical_fs::{canonical_file_executable, os_str_bytes};
 use build_consent::build_output::{CapturedBuildSourceInput, CapturedSourceEntry};
-use file_read::{hash_canonical_source_file, read_canonical_source_file};
 use build_consent::filesystem_authority::{
     CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION, CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT,
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRow,
     CanonicalFilesystemMetadataRowKind, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use file_read::{hash_canonical_source_file, read_canonical_source_file};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -56,9 +56,10 @@ pub(crate) fn retained_source_input(
             build_consent::source_acquisition::capture::CapturedSourceNode::Directory => {
                 CapturedSourceEntry::Directory
             }
-            build_consent::source_acquisition::capture::CapturedSourceNode::File { bytes, executable } => {
-                CapturedSourceEntry::file(Arc::clone(bytes), *executable)
-            }
+            build_consent::source_acquisition::capture::CapturedSourceNode::File {
+                bytes,
+                executable,
+            } => CapturedSourceEntry::file(Arc::clone(bytes), *executable),
             build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target } => {
                 CapturedSourceEntry::symlink(os_str_bytes(target.as_os_str())?)
             }
@@ -74,34 +75,44 @@ pub(crate) fn retained_scoped_source_input(
     required_members: impl IntoIterator<Item = PathBuf>,
 ) -> Result<CapturedBuildSourceInput, String> {
     let root = CapturedSourceEntry::Directory;
-    let mut available = complete
-        .retained_entries()
-        .map(|(path, entry)| (path.to_vec(), entry))
-        .collect::<BTreeMap<_, _>>();
-    available.insert(Vec::new(), &root);
+    let mut available: Vec<(&[u8], &CapturedSourceEntry)> =
+        Vec::with_capacity(complete.retained_entries().size_hint().0 + 1);
+    available.push((&[], &root));
+    available.extend(complete.retained_entries());
+    available.sort_by_key(|(path, _)| *path);
     let selected = build_consent::source_acquisition::selection::select_source_members(
         request,
         (
             CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT,
             FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
         ),
-        |path| Ok(available.get(path).copied()),
+        |path| {
+            Ok(available
+                .binary_search_by_key(&path, |(entry_path, _)| *entry_path)
+                .ok()
+                .map(|index| available[index].1))
+        },
         |entry| matches!(entry, CapturedSourceEntry::Directory),
         |path| {
             let mut prefix = path.to_vec();
             if !prefix.is_empty() {
                 prefix.push(b'/');
             }
-            Ok(available
-                .range(prefix.clone()..)
+            let start = available.partition_point(|(child, _)| *child < prefix.as_slice());
+            Ok(available[start..]
+                .iter()
                 .take_while(|(child, _)| child.starts_with(&prefix))
                 .filter(|(child, _)| {
                     child.len() > prefix.len() && !child[prefix.len()..].contains(&b'/')
                 })
-                .map(|(child, _)| child.clone())
+                .map(|(child, _)| (*child).to_vec())
                 .collect())
         },
-        |path| build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(path, false),
+        |path| {
+            build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+                path, false,
+            )
+        },
         |reason| reason.to_string(),
     )?;
     require_source_members(&selected, required_members)?;
@@ -207,12 +218,15 @@ pub(crate) fn capture_relative_path_bytes(path: &Path) -> Result<Vec<u8>, String
 }
 
 fn require_source_members<Member>(
-    selected: &BTreeMap<Vec<u8>, Member>,
+    selected: &[(Vec<u8>, Member)],
     required_members: impl IntoIterator<Item = PathBuf>,
 ) -> Result<(), String> {
     for member in required_members {
         let relative = capture_relative_path_bytes(&member)?;
-        if !selected.contains_key(&relative) {
+        if selected
+            .binary_search_by(|(entry, _)| entry.as_slice().cmp(relative.as_slice()))
+            .is_err()
+        {
             return Err(format!(
                 "scoped source inventory omits required source member {}",
                 member.display()
@@ -243,7 +257,6 @@ pub(crate) fn capture_scoped_source_input(
     let canonical_root = crate::package::canonical_source_root(source_root)?;
     let (index, retained) =
         capture_scoped_rows(canonical_root.clone(), request, capture_physical_row)?;
-    let captured: BTreeSet<&[u8]> = retained.iter().map(|(path, _)| path.as_slice()).collect();
     for member in required_members {
         let relative = match member.canonicalize() {
             Ok(canonical) => canonical
@@ -254,7 +267,10 @@ pub(crate) fn capture_scoped_source_input(
         };
         let Some(relative) = relative else { continue };
         let relative_bytes = capture_relative_path_bytes(&relative)?;
-        if !captured.contains(relative_bytes.as_slice()) {
+        if retained
+            .binary_search_by(|(entry, _)| entry.as_slice().cmp(relative_bytes.as_slice()))
+            .is_err()
+        {
             return Err(format!(
                 "scoped source inventory omits required source member {}",
                 member.display()
@@ -363,7 +379,11 @@ fn capture_scoped_rows<T>(
             }
             Ok(child_paths)
         },
-        |path| build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(path, false),
+        |path| {
+            build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+                path, false,
+            )
+        },
         |reason| reason.to_string(),
     )?;
     let mut rows = BTreeMap::new();

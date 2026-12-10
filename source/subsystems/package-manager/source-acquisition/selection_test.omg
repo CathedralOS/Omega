@@ -1,0 +1,175 @@
+use selection.omg as sel;
+
+public trait SourceSelectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_source_capture_request_and_selected_table()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Path validation: portable vs malformed/drive-prefixed/invalid UTF-8.
+    require_true(|sel|::source_snapshot_path_is_canonical("src/main.omg", false));
+    require_true(|sel|::source_snapshot_path_is_canonical("", true));
+    require_true(!|sel|::source_snapshot_path_is_canonical("", false));
+    require_true(!|sel|::source_snapshot_path_is_canonical(".", false));
+    require_true(!|sel|::source_snapshot_path_is_canonical("../a", false));
+    require_true(!|sel|::source_snapshot_path_is_canonical("a//b", false));
+    require_true(!|sel|::source_snapshot_path_is_canonical("C:/a", false));
+    require_true(!|sel|::source_snapshot_path_is_canonical("a/Z:entry", false));
+    let bad_utf8: [u8; 1] = [255u8];
+    require_true(!|sel|::source_snapshot_path_is_canonical(@bad_utf8[..], false));
+
+    // Pool: "src/main.omg"(0..12) + "other.omg"(12..21) + "src"(21..24) + "src/main.omg"(24..36)
+    let pool: [u8; 36] = "src/main.omgother.omgsrcsrc/main.omg";
+    let p_main: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 12u64 };
+    let p_other: |sel|::PathSpan = |sel|::PathSpan { start: 12u64, len: 9u64 };
+    let p_src: |sel|::PathSpan = |sel|::PathSpan { start: 21u64, len: 3u64 };
+    let p_main_dup: |sel|::PathSpan = |sel|::PathSpan { start: 24u64, len: 12u64 };
+    let p_root: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 0u64 };
+
+    // Sorted SourceCaptureRequest registration: out-of-order insert + duplicate + nested detection.
+    mutable req: [|sel|::CaptureEntry; 4] = [
+        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |sel|::CaptureEntry { path: p_root, obligation: 0u8 }
+    ];
+    let r1: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 0u64, p_main, |sel|::OBLIGATION_REQUIRED);
+    require_true(r1.status == |sel|::REQ_OK && r1.new_len == 1u64);
+    let r2: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 1u64, p_other, |sel|::OBLIGATION_OPTIONAL);
+    require_true(r2.status == |sel|::REQ_OK && r2.new_len == 2u64);
+    require_true(req[0u64].path.start == 12u64 && req[1u64].path.start == 0u64);
+    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) == |sel|::REQ_OK);
+
+    // Duplicate entry rejected.
+    let r_dup: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_main_dup, |sel|::OBLIGATION_OPTIONAL);
+    require_true(r_dup.status == |sel|::REQ_ERR_DUPLICATE && r_dup.new_len == 2u64);
+
+    // Adding "src" beside "src/main.omg" triggers nested-entry refusal.
+    let r3: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_src, |sel|::OBLIGATION_OPTIONAL);
+    require_true(r3.status == |sel|::REQ_OK && r3.new_len == 3u64);
+    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64) == |sel|::REQ_ERR_NESTED);
+
+    // Open-addressed FNV-1a SelectedPathTable with row and path-byte budgets (3 rows, 15 path bytes).
+    mutable rows: [|sel|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
+    mutable slots: [u32; 8] = [
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT,
+        |sel|::EMPTY_SLOT
+    ];
+
+    // Insert root "", "src" (3 bytes), "src/main.omg" (12 bytes) -> 3 rows, 15 bytes exact.
+    let s0: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        0u64,
+        @mutable slots[..],
+        3u64,
+        15u64,
+        0u64,
+        p_root,
+        true
+    );
+    require_true(s0.status == |sel|::SEL_OK && s0.new_rows == 1u64 && s0.new_path_bytes == 0u64);
+    let s1: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        1u64,
+        @mutable slots[..],
+        3u64,
+        15u64,
+        0u64,
+        p_src,
+        false
+    );
+    require_true(s1.status == |sel|::SEL_OK && s1.new_rows == 2u64 && s1.new_path_bytes == 3u64);
+    // Path byte ceiling 14 rejects "src/main.omg" (3 + 12 = 15 > 14).
+    let s_byte_over: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        2u64,
+        @mutable slots[..],
+        3u64,
+        14u64,
+        3u64,
+        p_main,
+        false
+    );
+    require_true(s_byte_over.status == |sel|::SEL_ERR_PATH_BYTE_LIMIT);
+    // Exact ceiling 15 succeeds.
+    let s2: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        2u64,
+        @mutable slots[..],
+        3u64,
+        15u64,
+        3u64,
+        p_main,
+        false
+    );
+    require_true(s2.status == |sel|::SEL_OK && s2.new_rows == 3u64 && s2.new_path_bytes == 15u64);
+
+    // Row ceiling 3 rejects a 4th row.
+    let s_row_over: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        3u64,
+        @mutable slots[..],
+        3u64,
+        100u64,
+        15u64,
+        p_other,
+        false
+    );
+    require_true(s_row_over.status == |sel|::SEL_ERR_ROW_LIMIT);
+
+    // Duplicate path rejected with higher budget.
+    let s_dup: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+        @pool[..],
+        @mutable rows[..],
+        3u64,
+        @mutable slots[..],
+        4u64,
+        100u64,
+        15u64,
+        p_main_dup,
+        false
+    );
+    require_true(s_dup.status == |sel|::SEL_ERR_DUPLICATE);
+
+    // O(1) FNV-1a lookups find inserted rows and miss absent ones.
+    let f_src: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_src);
+    let f_main: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_main_dup);
+    let f_miss: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_other);
+    require_true(f_src.found && f_src.row_index == 1u32);
+    require_true(f_main.found && f_main.row_index == 2u32);
+    require_true(!f_miss.found);
+}

@@ -1,0 +1,603 @@
+// Canonical source-namespace path guards, nonoverlapping sorted capture-request
+// validation, and FNV-1a open-addressed selected-path admission with row and
+// path-byte budgets.
+// Mirrors `source-rust/subsystems/package-manager/source-acquisition/selection.rs`.
+
+public const FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT: u64 = 16777216u64; // 16 * 1024 * 1024
+
+public const OBLIGATION_REQUIRED: u8 = 0u8;
+public const OBLIGATION_OPTIONAL: u8 = 1u8;
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_ERR_NONCANONICAL: u8 = 1u8;
+public const REQ_ERR_DUPLICATE: u8 = 2u8;
+public const REQ_ERR_NESTED: u8 = 3u8;
+public const REQ_ERR_CAPACITY: u8 = 4u8;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_ROW_LIMIT: u8 = 1u8;
+public const SEL_ERR_PATH_BYTE_LIMIT: u8 = 2u8;
+public const SEL_ERR_NONCANONICAL: u8 = 3u8;
+public const SEL_ERR_DUPLICATE: u8 = 4u8;
+public const SEL_ERR_CAPACITY: u8 = 5u8;
+
+public const EMPTY_SLOT: u32 = 4294967295u32;
+
+public data PathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CaptureEntry [copy] {
+    path: PathSpan;
+    obligation: u8;
+}
+
+public data RequestInsertResult [copy] {
+    status: u8;
+    new_len: u64;
+}
+
+public data SelectInsertResult [copy] {
+    status: u8;
+    new_rows: u64;
+    new_path_bytes: u64;
+}
+
+public data LookupSlotResult [copy] {
+    found: bool;
+    row_index: u32;
+}
+
+machine is_ascii_alpha(
+    b: u8
+) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+machine segment_is_valid(
+    path: @[u8],
+    seg_start: u64,
+    seg_end: u64,
+    forbid_drive_prefix: bool
+) -> bool
+    requires seg_start <= seg_end
+    requires seg_end <= path.length
+{
+    let seg_len: u64 = seg_end - seg_start;
+    match seg_len == 0u64 {
+        true -> false,
+        false ->
+            match seg_start < path.length {
+                true ->
+                    match seg_len == 1u64 && path[seg_start] == 46u8 {
+                        true -> false,
+                        false ->
+                            match seg_len >= 2u64 && seg_start + 1u64 < path.length {
+                                true ->
+                                    match seg_len == 2u64 && path[seg_start] == 46u8 && path[seg_start + 1u64] == 46u8 {
+                                        true -> false,
+                                        false ->
+                                            match forbid_drive_prefix && is_ascii_alpha(path[seg_start]) && path[seg_start + 1u64] == 58u8 {
+                                                true -> false,
+                                                false -> true
+                                            }
+                                    },
+                                false -> true
+                            }
+                    },
+                false -> false
+            }
+    }
+}
+
+machine scan_canonical_components(
+    path: @[u8],
+    idx: u64,
+    seg_start: u64,
+    forbid_drive_prefix: bool
+) -> bool
+    requires idx <= path.length
+    requires seg_start <= idx
+    terminates by path.length - idx
+{
+    match idx == path.length {
+        true -> segment_is_valid(path, seg_start, idx, forbid_drive_prefix),
+        false -> {
+            let b: u8 = path[idx];
+            match b == 0u8 || b == 92u8 {
+                true -> false,
+                false ->
+                    match b == 47u8 {
+                        true ->
+                            match segment_is_valid(path, seg_start, idx, forbid_drive_prefix) {
+                                true -> scan_canonical_components(path, idx + 1u64, idx + 1u64, forbid_drive_prefix),
+                                false -> false
+                            },
+                        false -> scan_canonical_components(path, idx + 1u64, seg_start, forbid_drive_prefix)
+                    }
+            }
+        }
+    }
+}
+
+machine is_valid_utf8_from(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> true,
+        true -> {
+            let b0: u8 = bytes[idx];
+            let idx1: u64 = idx + 1u64;
+            match b0 < 128u8 {
+                true -> is_valid_utf8_from(bytes, idx1),
+                false ->
+                    match idx1 < bytes.length {
+                        false -> false,
+                        true -> {
+                            let b1: u8 = bytes[idx1];
+                            let idx2: u64 = idx1 + 1u64;
+                            match b0 >= 194u8 && b0 <= 223u8 {
+                                true ->
+                                    match b1 >= 128u8 && b1 <= 191u8 {
+                                        true -> is_valid_utf8_from(bytes, idx2),
+                                        false -> false
+                                    },
+                                false ->
+                                    match b0 >= 224u8 && b0 <= 239u8 && idx2 < bytes.length {
+                                        true -> {
+                                            let b2: u8 = bytes[idx2];
+                                            let b1_ok: bool = match b0 == 224u8 {
+                                                true -> b1 >= 160u8 && b1 <= 191u8,
+                                                false ->
+                                                    match b0 == 237u8 {
+                                                        true -> b1 >= 128u8 && b1 <= 159u8,
+                                                        false -> b1 >= 128u8 && b1 <= 191u8
+                                                    }
+                                            };
+                                            match b1_ok && b2 >= 128u8 && b2 <= 191u8 {
+                                                true -> is_valid_utf8_from(bytes, idx2 + 1u64),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine canonical_filesystem_metadata_path_is_canonical(
+    relative: @[u8],
+    allow_empty: bool
+) -> bool {
+    match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
+        true -> false,
+        false ->
+            match relative.length == 0u64 {
+                true -> allow_empty,
+                false ->
+                    match relative[0u64] == 47u8 {
+                        true -> false,
+                        false -> scan_canonical_components(relative, 0u64, 0u64, false)
+                    }
+            }
+    }
+}
+
+public machine source_snapshot_path_is_canonical(
+    relative: @[u8],
+    allow_root: bool
+) -> bool {
+    match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
+        true -> false,
+        false ->
+            match relative.length == 0u64 {
+                true -> allow_root,
+                false ->
+                    match relative[0u64] == 47u8 {
+                        true -> false,
+                        false -> scan_canonical_components(relative, 0u64, 0u64, true) && is_valid_utf8_from(relative, 0u64)
+                    }
+            }
+    }
+}
+
+machine compare_path_spans_at(
+    pool: @[u8],
+    a: PathSpan,
+    b: PathSpan,
+    offset: u64
+) -> i8
+    requires a.start <= pool.length
+    requires a.len <= pool.length - a.start
+    requires b.start <= pool.length
+    requires b.len <= pool.length - b.start
+    requires offset <= a.len
+    requires offset <= b.len
+    terminates by a.len - offset
+{
+    match offset < a.len && offset < b.len {
+        true -> {
+            let ba: u8 = pool[a.start + offset];
+            let bb: u8 = pool[b.start + offset];
+            match ba < bb {
+                true -> -1i8,
+                false ->
+                    match ba > bb {
+                        true -> 1i8,
+                        false -> compare_path_spans_at(pool, a, b, offset + 1u64)
+                    }
+            }
+        },
+        false ->
+            match a.len < b.len {
+                true -> -1i8,
+                false ->
+                    match a.len > b.len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+data PathSearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine search_capture_entries(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    target: PathSpan,
+    lo: u64,
+    len: u64
+) -> PathSearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= entries.length
+    requires len <= entries.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> PathSearchResult { found: false, index: lo },
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSpan = entries[mid].path;
+                    match entry.start <= pool.length && entry.len <= pool.length - entry.start {
+                        true -> {
+                            let ord: i8 = compare_path_spans_at(pool, entry, target, 0u64);
+                            match ord == 0i8 {
+                                true -> PathSearchResult { found: true, index: mid },
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> search_capture_entries(pool, entries, target, mid + 1u64, rem - 1u64),
+                                                false -> PathSearchResult { found: false, index: mid + 1u64 }
+                                            }
+                                        },
+                                        false -> search_capture_entries(pool, entries, target, lo, half)
+                                    }
+                            }
+                        },
+                        false -> PathSearchResult { found: false, index: lo }
+                    }
+                },
+                false -> PathSearchResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine shift_entries_right(
+    entries: @mutable [CaptureEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < entries.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            entries[cursor] = entries[prev];
+            shift_entries_right(entries, insert_at, prev)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine register_capture_entry(
+    pool: @[u8],
+    entries: @mutable [CaptureEntry],
+    len: u64,
+    path: PathSpan,
+    obligation: u8
+) -> RequestInsertResult
+    requires len <= entries.length
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    match !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) {
+        true -> RequestInsertResult { status: REQ_ERR_NONCANONICAL, new_len: len },
+        false -> {
+            let search: PathSearchResult = search_capture_entries(pool, @entries[0u64..len], path, 0u64, len);
+            match search.found {
+                true -> RequestInsertResult { status: REQ_ERR_DUPLICATE, new_len: len },
+                false ->
+                    match len < entries.length && search.index <= len {
+                        true -> {
+                            shift_entries_right(entries, search.index, len);
+                            entries[search.index] = CaptureEntry { path: path, obligation: obligation };
+                            RequestInsertResult { status: REQ_OK, new_len: len + 1u64 }
+                        },
+                        false -> RequestInsertResult { status: REQ_ERR_CAPACITY, new_len: len }
+                    }
+            }
+        }
+    }
+}
+
+machine has_declared_ancestor_from(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    path: PathSpan,
+    offset: u64
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires offset <= path.len
+    terminates by path.len - offset
+{
+    match offset < path.len {
+        true ->
+            match pool[path.start + offset] == 47u8 {
+                true -> {
+                    let prefix: PathSpan = PathSpan { start: path.start, len: offset };
+                    match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
+                        true -> {
+                            let found: PathSearchResult = search_capture_entries(pool, entries, prefix, 0u64, entries.length);
+                            match found.found {
+                                true -> true,
+                                false -> has_declared_ancestor_from(pool, entries, path, offset + 1u64)
+                            }
+                        },
+                        false -> false
+                    }
+                },
+                false -> has_declared_ancestor_from(pool, entries, path, offset + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine check_no_nested_from(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    idx: u64
+) -> u8
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx < entries.length {
+        true -> {
+            let p: PathSpan = entries[idx].path;
+            match p.start <= pool.length && p.len <= pool.length - p.start {
+                true ->
+                    match has_declared_ancestor_from(pool, entries, p, 0u64) {
+                        true -> REQ_ERR_NESTED,
+                        false -> check_no_nested_from(pool, entries, idx + 1u64)
+                    },
+                false -> REQ_ERR_NONCANONICAL
+            }
+        },
+        false -> REQ_OK
+    }
+}
+
+public machine validate_no_nested_capture_entries(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    len: u64
+) -> u8
+    requires len <= entries.length
+{
+    check_no_nested_from(pool, @entries[0u64..len], 0u64)
+}
+
+machine fnv1a_64_step(
+    bytes: @[u8],
+    idx: u64,
+    hash: u64
+) -> u64
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        true -> {
+            let mixed: u64 = hash ^ (bytes[idx] as u64);
+            let next: u64 = wrapping_mul_u64(mixed, 1099511628211u64);
+            fnv1a_64_step(bytes, idx + 1u64, next)
+        },
+        false -> hash
+    }
+}
+
+machine wrapping_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32u64;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32u64;
+    let lo_lo: u64 = a_lo * b_lo;
+    let cross1: u64 = (a_lo * b_hi) & 4294967295u64;
+    let cross2: u64 = (a_hi * b_lo) & 4294967295u64;
+    let hi_sum: u64 = ((lo_lo >> 32u64) + cross1 + cross2) & 4294967295u64;
+    (hi_sum << 32u64) | (lo_lo & 4294967295u64)
+}
+
+public machine fnv1a_64(
+    bytes: @[u8]
+) -> u64 {
+    fnv1a_64_step(bytes, 0u64, 14695981039346656037u64)
+}
+
+machine probe_selected_table(
+    pool: @[u8],
+    rows: @[PathSpan],
+    row_count: u64,
+    slots: @[u32],
+    target: PathSpan,
+    slot_idx: u64,
+    steps_left: u64
+) -> LookupSlotResult
+    requires row_count <= rows.length
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires slots.length > 0u64
+    requires slots.length <= 4294967295u64
+    requires slot_idx < slots.length
+    terminates by steps_left
+{
+    match steps_left == 0u64 {
+        true -> LookupSlotResult { found: false, row_index: EMPTY_SLOT },
+        false -> {
+            let slot: u32 = slots[slot_idx];
+            match slot == EMPTY_SLOT {
+                true -> LookupSlotResult { found: false, row_index: slot_idx as u32 },
+                false -> {
+                    let r_idx: u64 = slot as u64;
+                    match r_idx < row_count && r_idx < rows.length {
+                        true -> {
+                            let existing: PathSpan = rows[r_idx];
+                            match existing.start <= pool.length && existing.len <= pool.length - existing.start {
+                                true ->
+                                    match compare_path_spans_at(pool, existing, target, 0u64) == 0i8 {
+                                        true -> LookupSlotResult { found: true, row_index: slot },
+                                        false -> {
+                                            let next_slot: u64 = match slot_idx + 1u64 < slots.length {
+                                                true -> slot_idx + 1u64,
+                                                false -> 0u64
+                                            };
+                                            probe_selected_table(pool, rows, row_count, slots, target, next_slot, steps_left - 1u64)
+                                        }
+                                    },
+                                false -> LookupSlotResult { found: false, row_index: EMPTY_SLOT }
+                            }
+                        },
+                        false -> LookupSlotResult { found: false, row_index: EMPTY_SLOT }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_selected_path(
+    pool: @[u8],
+    rows: @[PathSpan],
+    row_count: u64,
+    slots: @[u32],
+    target: PathSpan
+) -> LookupSlotResult
+    requires row_count <= rows.length
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires slots.length > 0u64
+    requires slots.length <= 4294967295u64
+{
+    let hash: u64 = fnv1a_64(@pool[target.start..target.start + target.len]);
+    let start_slot: u64 = hash % slots.length;
+    probe_selected_table(pool, rows, row_count, slots, target, start_slot, slots.length)
+}
+
+public machine charge_and_insert_selected(
+    pool: @[u8],
+    rows: @mutable [PathSpan],
+    row_count: u64,
+    slots: @mutable [u32],
+    row_limit: u64,
+    path_byte_limit: u64,
+    used_path_bytes: u64,
+    target: PathSpan,
+    allow_empty: bool
+) -> SelectInsertResult
+    requires row_count <= rows.length
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires slots.length > 0u64
+    requires slots.length <= 4294967295u64
+{
+    match row_count >= row_limit {
+        true -> SelectInsertResult {
+                status: SEL_ERR_ROW_LIMIT,
+                new_rows: row_count,
+                new_path_bytes: used_path_bytes
+            },
+        false ->
+            match !canonical_filesystem_metadata_path_is_canonical(@pool[target.start..target.start + target.len], allow_empty) {
+                true -> SelectInsertResult {
+                        status: SEL_ERR_NONCANONICAL,
+                        new_rows: row_count,
+                        new_path_bytes: used_path_bytes
+                    },
+                false ->
+                    match target.len > path_byte_limit || used_path_bytes > path_byte_limit - target.len {
+                        true -> SelectInsertResult {
+                                status: SEL_ERR_PATH_BYTE_LIMIT,
+                                new_rows: row_count,
+                                new_path_bytes: used_path_bytes
+                            },
+                        false -> {
+                            let hash: u64 = fnv1a_64(@pool[target.start..target.start + target.len]);
+                            let slots_len: u64 = slots.length;
+                            let start_slot: u64 = hash % slots_len;
+                            let probe: LookupSlotResult = probe_selected_table(pool, @rows[..], row_count, @slots[..], target, start_slot, slots_len);
+                            match probe.found {
+                                true -> SelectInsertResult {
+                                        status: SEL_ERR_DUPLICATE,
+                                        new_rows: row_count,
+                                        new_path_bytes: used_path_bytes
+                                    },
+                                false -> {
+                                    let dest_slot: u64 = probe.row_index as u64;
+                                    match row_count < rows.length && probe.row_index != EMPTY_SLOT && dest_slot < slots_len && row_count < 4294967295u64 {
+                                        true -> {
+                                            rows[row_count] = target;
+                                            slots[dest_slot] = row_count as u32;
+                                            SelectInsertResult {
+                                                status: SEL_OK,
+                                                new_rows: row_count + 1u64,
+                                                new_path_bytes: used_path_bytes + target.len
+                                            }
+                                        },
+                                        false -> SelectInsertResult {
+                                                status: SEL_ERR_CAPACITY,
+                                                new_rows: row_count,
+                                                new_path_bytes: used_path_bytes
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
