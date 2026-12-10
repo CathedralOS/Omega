@@ -1,0 +1,344 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/fixed_image.rs`.
+
+public const SEALED_NONE: u8 = 0u8;
+public const SEALED_FIXED_IMAGE: u8 = 1u8;
+public const SEALED_WASM: u8 = 2u8;
+public const SEALED_HOSTED: u8 = 3u8;
+
+public const OP_RETAINED_SUFFIX_START: u8 = 0u8;
+public const OP_PROGRAM_STORAGE_ENTRY: u8 = 1u8;
+
+public const WASM_MEMORY_GROW: u8 = 0u8;
+public const WASM_ATOMIC_WAIT32: u8 = 1u8;
+public const WASM_ATOMIC_WAIT64: u8 = 2u8;
+public const WASM_ATOMIC_CELL_WAIT64: u8 = 3u8;
+public const WASM_ATOMIC_NOTIFY: u8 = 4u8;
+public const WASM_ATOMIC_CELL_NOTIFY: u8 = 5u8;
+
+public const SCALAR_OTHER: u8 = 0u8;
+public const SCALAR_I32: u8 = 1u8;
+public const SCALAR_U32: u8 = 2u8;
+public const SCALAR_I64: u8 = 3u8;
+public const SCALAR_U64: u8 = 4u8;
+public const SCALAR_ADDR64: u8 = 5u8;
+
+public const SEL_NONE: u8 = 0u8;
+public const SEL_MATCHED: u8 = 1u8;
+public const SEL_ERR_BUNDLED_CUSTODY: u8 = 2u8;
+public const SEL_ERR_FIXED_IMAGE_TARGET: u8 = 3u8;
+public const SEL_ERR_COMPETING_FIXED_IMAGE: u8 = 4u8;
+public const SEL_ERR_HOSTED_UNADMITTED: u8 = 5u8;
+public const SEL_ERR_WASM_TARGET: u8 = 6u8;
+public const SEL_ERR_COMPETING_WASM: u8 = 7u8;
+public const SEL_ERR_MEMBER_MISMATCH: u8 = 8u8;
+
+public data ObligationFlags [copy] {
+    unconditional_termination: bool;
+    has_numeric_intrinsic: bool;
+    has_attachment: bool;
+    result_lifetimes_empty_some: bool;
+    result_reference_regions_empty: bool;
+    scalar_ensures_empty: bool;
+    normal_qualifications_empty: bool;
+    scalar_domain_requirements_empty: bool;
+    membership_requires_empty: bool;
+    membership_ensures_empty: bool;
+    reference_outputs_empty: bool;
+    content_guarantees_empty: bool;
+    program_local_root_introductions_empty: bool;
+    fixed_service_reach_empty: bool;
+    published_service_ceiling_empty: bool;
+    published_synchronous_entries_empty: bool;
+    service_reach_is_installation_bound: bool;
+}
+
+public data FixedImageHeaderFlags [copy] {
+    binding_is_compiler_intrinsic: bool;
+    has_numeric_intrinsic: bool;
+    has_requirement_schema: bool;
+    has_owner_package: bool;
+    has_realization_package: bool;
+    has_requirement_package: bool;
+    declared_machine_eq_req: bool;
+    boundary_owner_eq_req: bool;
+    declared_callable_eq_boundary: bool;
+    execution_is_provider: bool;
+    method_arguments_empty: bool;
+    declared_has_specialization: bool;
+    declared_may_suspend: bool;
+    declared_may_block: bool;
+    boundary_is_trait: bool;
+    boundary_is_callable: bool;
+    boundary_is_normal_return: bool;
+    scalar_parameters_empty: bool;
+    leaf_params_eq_declared: bool;
+    leaf_result_eq_declared: bool;
+    leaf_has_specialization: bool;
+    leaf_may_suspend: bool;
+    leaf_may_block: bool;
+}
+
+public data FixedImageOpShape [copy] {
+    declared_param_count: u64;
+    param_order_count: u64;
+    structural_param_count: u64;
+    requires_empty: bool;
+    scalar_requires_empty: bool;
+    crash_route_count: u64;
+    result_is_addr64_scalar: bool;
+    result_type_is_address: bool;
+    // Storage-transport fields for ProgramStorageEntry:
+    image_place: u64;
+    storage_place: u64;
+    grant_accepts_image: bool;
+    grant_accepts_storage: bool;
+    declared_params_match_grant: bool;
+    param_order_both_structural: bool;
+    scalar_requires_no_wrap: bool;
+    requires_declared_roots: bool;
+    has_trap_truth_route: bool;
+    has_abort_truth_route: bool;
+    result_is_unit: bool;
+    result_type_is_unit: bool;
+}
+
+public data WasmSignatureShape [copy] {
+    structural_param_count: u64;
+    scalar_param_count: u64;
+    scalar_param0: u8;
+    scalar_param1: u8;
+    result_is_scalar: bool;
+    result_scalar: u8;
+    published_may_block: bool;
+}
+
+public data ProviderChoice [copy] {
+    provider_declaration: u64;
+    provider_identity: u64;
+    has_provider_package: bool;
+    provider_package: u64;
+    requirement_id: u64;
+    custody_is_toolchain: bool;
+    has_provider_application: bool;
+    composition_is_fused: bool;
+    target_is_uefi_x86_64: bool;
+    target_is_wasm: bool;
+}
+
+public data ExternalSupplyRow [copy] {
+    has_owner: bool;
+    owner_declaration: u64;
+    owner_identity: u64;
+    has_owner_package: bool;
+    owner_package: u64;
+    requirement_id: u64;
+    sealed_kind: u8;
+    has_supply_target: bool;
+    supply_target_is_uefi_x86_64: bool;
+    member_verified: bool;
+}
+
+public data SelectionResult [copy] {
+    status: u8;
+    matched_position: u64;
+}
+
+// 1:1 with `fixed_image::no_additional_obligations`.
+public machine no_additional_obligations(
+    obs: ObligationFlags
+) -> bool
+    terminates?
+{
+    obs.unconditional_termination && !obs.has_numeric_intrinsic && !obs.has_attachment && obs.result_lifetimes_empty_some && obs.result_reference_regions_empty
+        && obs.scalar_ensures_empty && obs.normal_qualifications_empty && obs.scalar_domain_requirements_empty && obs.membership_requires_empty
+        && obs.membership_ensures_empty && obs.reference_outputs_empty && obs.content_guarantees_empty && obs.program_local_root_introductions_empty
+        && obs.fixed_service_reach_empty && obs.published_service_ceiling_empty && obs.published_synchronous_entries_empty && !obs.service_reach_is_installation_bound
+}
+
+// Cheap structural/enum/bool guard run before canonical identity string building
+// in `verify_fixed_image_member`.
+public machine fixed_image_cheap_header_ok(
+    hdr: FixedImageHeaderFlags,
+    obs: ObligationFlags
+) -> bool
+    terminates?
+{
+    hdr.binding_is_compiler_intrinsic && !hdr.has_numeric_intrinsic && !hdr.has_requirement_schema && !hdr.has_owner_package && !hdr.has_realization_package
+        && !hdr.has_requirement_package && hdr.declared_machine_eq_req && hdr.boundary_owner_eq_req && hdr.declared_callable_eq_boundary && hdr.execution_is_provider
+        && hdr.method_arguments_empty && !hdr.declared_has_specialization && !hdr.declared_may_suspend && !hdr.declared_may_block && no_additional_obligations(obs)
+        && hdr.boundary_is_trait && hdr.boundary_is_callable && hdr.boundary_is_normal_return && hdr.scalar_parameters_empty && hdr.leaf_params_eq_declared
+        && hdr.leaf_result_eq_declared && !hdr.leaf_has_specialization && !hdr.leaf_may_suspend && !hdr.leaf_may_block
+}
+
+// 1:1 with `verify_fixed_image_member` operation-specific shape + `storage_transport`.
+public machine fixed_image_operation_matches(
+    op: u8,
+    shape: FixedImageOpShape
+) -> bool
+    terminates?
+{
+    transition op {
+        0u8 -> {
+            shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
+                && shape.scalar_requires_empty && shape.crash_route_count == 0u64 && shape.result_is_addr64_scalar && shape.result_type_is_address
+        },
+        1u8 -> {
+            shape.structural_param_count == 2u64 && shape.image_place != shape.storage_place && shape.grant_accepts_image && shape.grant_accepts_storage
+                && shape.declared_params_match_grant && shape.param_order_both_structural && shape.scalar_requires_no_wrap && shape.requires_declared_roots
+                && shape.crash_route_count == 2u64 && shape.has_trap_truth_route && shape.has_abort_truth_route && shape.result_is_unit && shape.result_type_is_unit
+        },
+        _ -> false
+    }
+}
+
+// 1:1 with `verify_wasm_member` `signature_ok` check.
+public machine wasm_signature_matches(
+    op: u8,
+    sig: WasmSignatureShape
+) -> bool
+    terminates?
+{
+    transition op {
+        0u8 -> {
+            sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
+                && !sig.published_may_block
+        },
+        1u8 -> {
+            sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U32 && sig.scalar_param1 == SCALAR_I64
+                && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
+        },
+        2u8 -> {
+            sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U64 && sig.scalar_param1 == SCALAR_I64
+                && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
+        },
+        3u8 -> {
+            sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U64 && sig.scalar_param1 == SCALAR_I64
+                && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
+        },
+        4u8 -> {
+            sig.structural_param_count == 1u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U32 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32
+                && !sig.published_may_block
+        },
+        5u8 -> {
+            sig.structural_param_count == 1u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U32 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32
+                && !sig.published_may_block
+        },
+        _ -> false
+    }
+}
+
+machine package_matches(
+    a_has: bool,
+    a_val: u64,
+    b_has: bool,
+    b_val: u64
+) -> bool
+    terminates?
+{
+    a_has == b_has && (!a_has || a_val == b_val)
+}
+
+machine row_matches_choice(
+    choice: ProviderChoice,
+    row: ExternalSupplyRow
+) -> bool
+    terminates?
+{
+    // Check sealed_kind first (O(1) tag check) before owner/requirement fields.
+    transition row.sealed_kind == SEALED_NONE {
+        true -> false,
+        false -> {
+            row.has_owner && row.owner_declaration == choice.provider_declaration && row.owner_identity == choice.provider_identity && package_matches(
+                row.has_owner_package,
+                row.owner_package,
+                choice.has_provider_package,
+                choice.provider_package
+            ) && row.requirement_id == choice.requirement_id
+        }
+    }
+}
+
+machine select_loop(
+    choice: ProviderChoice,
+    supplies: @[ExternalSupplyRow],
+    idx: u64,
+    has_match: bool,
+    matched_pos: u64
+) -> SelectionResult
+    requires idx <= supplies.length
+    terminates?
+{
+    transition idx < supplies.length {
+        true -> {
+            let row: ExternalSupplyRow = supplies[idx];
+            transition row_matches_choice(choice, row) {
+                false -> select_loop(choice, supplies, idx + 1u64, has_match, matched_pos),
+                true -> {
+                    let custody_ok: bool = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
+                    transition custody_ok {
+                        false -> SelectionResult { status: SEL_ERR_BUNDLED_CUSTODY, matched_position: 0u64 },
+                        true -> {
+                            transition row.sealed_kind {
+                                1u8 -> {
+                                    let target_ok: bool = row.has_supply_target && row.supply_target_is_uefi_x86_64 && choice.target_is_uefi_x86_64;
+                                    transition target_ok {
+                                        false -> SelectionResult { status: SEL_ERR_FIXED_IMAGE_TARGET, matched_position: 0u64 },
+                                        true -> {
+                                            transition has_match {
+                                                true -> SelectionResult {
+                                                        status: SEL_ERR_COMPETING_FIXED_IMAGE,
+                                                        matched_position: 0u64
+                                                    },
+                                                false -> {
+                                                    transition row.member_verified {
+                                                        true -> select_loop(choice, supplies, idx + 1u64, true, idx),
+                                                        false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                2u8 -> {
+                                    let wasm_ok: bool = !row.has_supply_target && choice.target_is_wasm;
+                                    transition wasm_ok {
+                                        false -> SelectionResult { status: SEL_ERR_WASM_TARGET, matched_position: 0u64 },
+                                        true -> {
+                                            transition has_match {
+                                                true -> SelectionResult { status: SEL_ERR_COMPETING_WASM, matched_position: 0u64 },
+                                                false -> {
+                                                    transition row.member_verified {
+                                                        true -> select_loop(choice, supplies, idx + 1u64, true, idx),
+                                                        false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                3u8 -> SelectionResult { status: SEL_ERR_HOSTED_UNADMITTED, matched_position: 0u64 },
+                                _ -> select_loop(choice, supplies, idx + 1u64, has_match, matched_pos)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition has_match {
+                true -> SelectionResult { status: SEL_MATCHED, matched_position: matched_pos },
+                false -> SelectionResult { status: SEL_NONE, matched_position: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 with `fixed_image::selected`.
+public machine select_sealed_supply(
+    choice: ProviderChoice,
+    supplies: @[ExternalSupplyRow]
+) -> SelectionResult
+    terminates?
+{
+    select_loop(choice, supplies, 0u64, false, 0u64)
+}

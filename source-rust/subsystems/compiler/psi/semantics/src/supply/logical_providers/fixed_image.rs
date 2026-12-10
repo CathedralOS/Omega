@@ -26,6 +26,9 @@ pub(super) fn selected<'m>(
 ) -> Result<Option<(usize, &'m ExternalProviderConformance)>, String> {
     let mut matched = None;
     for (position, supply) in module.interfaces.external_providers.iter().enumerate() {
+        if supply.sealed_intrinsic.is_none() {
+            continue;
+        }
         let Some(owner) = &supply.provider else {
             continue;
         };
@@ -33,7 +36,6 @@ pub(super) fn selected<'m>(
             || owner.identity != choice.provider_identity
             || owner.package != choice.provider_package
             || text(module, supply.requirement_identity)? != requirement
-            || supply.sealed_intrinsic.is_none()
         {
             continue;
         }
@@ -97,17 +99,13 @@ fn verify_fixed_image_member(
     operation: FixedImageOperation,
 ) -> Result<(), String> {
     use crate::program_storage_entry::surface_parameter;
-    let (source_file, revision, parameters) = match operation {
-        FixedImageOperation::ProgramImageRetainedSuffixStart => (
-            BundledFile::CoreProgramImage,
-            core_revision::PROGRAM_IMAGE,
-            String::new(),
-        ),
-        FixedImageOperation::ProgramStorageEntry => (
-            BundledFile::CoreExtent,
-            core_revision::EXTENT,
-            [surface_parameter(), surface_parameter()].join(","),
-        ),
+    let (source_file, revision) = match operation {
+        FixedImageOperation::ProgramImageRetainedSuffixStart => {
+            (BundledFile::CoreProgramImage, core_revision::PROGRAM_IMAGE)
+        }
+        FixedImageOperation::ProgramStorageEntry => {
+            (BundledFile::CoreExtent, core_revision::EXTENT)
+        }
     };
     let catalog_path = |intrinsic| {
         SealedIntrinsicCatalog::exact_declaration(intrinsic)
@@ -123,6 +121,55 @@ fn verify_fixed_image_member(
     let (provider, _) = member
         .split_once("::")
         .ok_or("fixed-image realization has no provider")?;
+    let leaf = &supply.realization;
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| row.identity == supply.requirement_identity)
+        .ok_or("fixed-image operation has no declared requirement")?;
+    let checked = boundary
+        .declaration
+        .as_ref()
+        .ok_or("fixed-image requirement has no checked source")?;
+    let declared = &checked.source;
+
+    if supply.binding != ExternalBindingIdentity::CompilerIntrinsic
+        || supply.numeric_intrinsic.is_some()
+        || supply.requirement_schema.is_some()
+        || owner.package.is_some()
+        || supply.realization_package.is_some()
+        || supply.requirement_package.is_some()
+        || declared.machine != supply.requirement
+        || boundary.owner != supply.requirement
+        || declared.callable != boundary.identity
+        || checked.execution != terminal_psi::CheckedBoundaryExecution::Provider
+        || !checked.method_arguments.is_empty()
+        || declared.specialization.is_some()
+        || declared.published_may_suspend
+        || declared.published_may_block
+        || !no_additional_obligations(boundary)
+        || boundary.kind != BoundaryRequirementKind::Trait
+        || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
+        || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
+        || !boundary.scalar_parameters.is_empty()
+        || leaf.parameter_types != declared.parameter_types
+        || leaf.result_type != declared.result_type
+        || leaf.specialization.is_some()
+        || leaf.published_may_suspend
+        || leaf.published_may_block
+    {
+        return Err(
+            "fixed-image operation differs from its checked Core member or requirement".into(),
+        );
+    }
+
+    let parameters = match operation {
+        FixedImageOperation::ProgramImageRetainedSuffixStart => String::new(),
+        FixedImageOperation::ProgramStorageEntry => {
+            [surface_parameter(), surface_parameter()].join(",")
+        }
+    };
     let exact = |path| {
         compound(
             NameForm::Nominal,
@@ -150,26 +197,8 @@ fn verify_fixed_image_member(
     };
     let required_callable = callable(method);
     let supplied_callable = callable(member);
-    let leaf = &supply.realization;
-    let boundary = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.identity == supply.requirement_identity)
-        .ok_or("fixed-image operation has no declared requirement")?;
-    let checked = boundary
-        .declaration
-        .as_ref()
-        .ok_or("fixed-image requirement has no checked source")?;
-    let declared = &checked.source;
 
-    if supply.binding != ExternalBindingIdentity::CompilerIntrinsic
-        || supply.numeric_intrinsic.is_some()
-        || supply.requirement_schema.is_some()
-        || owner.package.is_some()
-        || supply.realization_package.is_some()
-        || supply.requirement_package.is_some()
-        || text(module, choice.schema_declaration)? != format!("toolchain::{service}")
+    if text(module, choice.schema_declaration)? != format!("toolchain::{service}")
         || !module.interfaces.services.iter().any(|row| {
             Some(row.id) == boundary.owning_service
                 && row.identity == choice.schema_application
@@ -178,11 +207,8 @@ fn verify_fixed_image_member(
         || text(module, owner.identity)? != format!("toolchain::conformance({provider})")
         || text(module, owner.declaration.identity())? != exact(provider)
         || text(module, supply.requirement.identity())? != exact(service)
-        || declared.machine != supply.requirement
-        || boundary.owner != supply.requirement
         || text(module, declared.state.identity())? != exact(method)
         || text(module, boundary.identity)? != required_callable
-        || declared.callable != boundary.identity
         || text(module, declared.semantic_declaration)?
             != format!(
                 "toolchain::{}",
@@ -196,21 +222,6 @@ fn verify_fixed_image_member(
                 "toolchain::{}",
                 callable_declaration_path(member, &supplied_callable)
             )
-        || checked.execution != terminal_psi::CheckedBoundaryExecution::Provider
-        || !checked.method_arguments.is_empty()
-        || declared.specialization.is_some()
-        || declared.published_may_suspend
-        || declared.published_may_block
-        || !no_additional_obligations(boundary)
-        || boundary.kind != BoundaryRequirementKind::Trait
-        || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
-        || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
-        || !boundary.scalar_parameters.is_empty()
-        || leaf.parameter_types != declared.parameter_types
-        || leaf.result_type != declared.result_type
-        || leaf.specialization.is_some()
-        || leaf.published_may_suspend
-        || leaf.published_may_block
     {
         return Err(
             "fixed-image operation differs from its checked Core member or requirement".into(),
@@ -403,31 +414,9 @@ fn verify_wasm_member(
         || owner.package.is_some()
         || supply.realization_package.is_some()
         || supply.requirement_package.is_some()
-        || text(module, choice.schema_declaration)? != format!("toolchain::{service}")
-        || !module.interfaces.services.iter().any(|row| {
-            Some(row.id) == boundary.owning_service
-                && row.identity == choice.schema_application
-                && row.parents.is_empty()
-        })
-        || text(module, owner.identity)? != format!("toolchain::conformance({provider})")
-        || text(module, owner.declaration.identity())? != exact(provider)
-        || text(module, supply.requirement.identity())? != exact(service)
         || declared.machine != supply.requirement
         || boundary.owner != supply.requirement
-        || text(module, declared.state.identity())? != exact(method)
         || declared.callable != boundary.identity
-        || text(module, declared.semantic_declaration)?
-            != format!(
-                "toolchain::{}",
-                callable_declaration_path(method, boundary_callable)
-            )
-        || text(module, leaf.machine.identity())? != exact(member)
-        || text(module, leaf.state.identity())? != exact(&format!("{member}::{name}"))
-        || text(module, leaf.semantic_declaration)?
-            != format!(
-                "toolchain::{}",
-                callable_declaration_path(member, leaf_callable)
-            )
         || checked.execution != terminal_psi::CheckedBoundaryExecution::Provider
         || !checked.method_arguments.is_empty()
         || declared.specialization.is_some()
@@ -441,6 +430,28 @@ fn verify_wasm_member(
         || leaf.published_may_suspend
         || leaf.published_may_block != declared.published_may_block
         || !signature_ok
+        || text(module, choice.schema_declaration)? != format!("toolchain::{service}")
+        || !module.interfaces.services.iter().any(|row| {
+            Some(row.id) == boundary.owning_service
+                && row.identity == choice.schema_application
+                && row.parents.is_empty()
+        })
+        || text(module, owner.identity)? != format!("toolchain::conformance({provider})")
+        || text(module, owner.declaration.identity())? != exact(provider)
+        || text(module, supply.requirement.identity())? != exact(service)
+        || text(module, declared.state.identity())? != exact(method)
+        || text(module, declared.semantic_declaration)?
+            != format!(
+                "toolchain::{}",
+                callable_declaration_path(method, boundary_callable)
+            )
+        || text(module, leaf.machine.identity())? != exact(member)
+        || text(module, leaf.state.identity())? != exact(&format!("{member}::{name}"))
+        || text(module, leaf.semantic_declaration)?
+            != format!(
+                "toolchain::{}",
+                callable_declaration_path(member, leaf_callable)
+            )
     {
         return Err("Wasm primitive differs from its checked Core member or requirement".into());
     }
