@@ -1263,9 +1263,10 @@ fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_pa
     ]
     .into();
 
-    // The join adds one eight-byte home to the cloned callee locals.
+    // The register-fed join adds no frame home, so a callee whose locals fill
+    // the whole inlined-frame budget still inlines.
     let limit = super::MAX_INLINED_CALLEE_LOCAL_BYTES as u32;
-    for (existing_bytes, should_inline) in [(limit - 8, true), (limit, false)] {
+    for (existing_bytes, should_inline) in [(limit, true), (limit + 8, false)] {
         let mut framed_diamond = diamond.clone();
         framed_diamond.local_storage_slots[0].byte_size = existing_bytes;
         let mut functions = vec![caller.clone(), framed_diamond];
@@ -1277,16 +1278,32 @@ fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_pa
     inline_and_simplify(&mut diamond_run, &environment, |_| false).unwrap();
     assert!(diamond_run[0].calls.is_empty());
     assert!(diamond_run[0].ids_are_positions());
+    // Both arms copy into one shared destination register instead of storing
+    // to a frame slot that the join reloads.
+    let inlined_slots = diamond_run[0]
+        .local_storage_slots
+        .iter()
+        .filter(|slot| matches!(slot.id, LocalStorageSlotId::Inlined { .. }))
+        .count();
+    assert_eq!(inlined_slots, 1, "only the callee's own local is cloned");
     assert!(
-        diamond_run[0]
-            .instructions()
-            .any(|i| matches!(i.kind, SelectedInstructionKind::Store { byte_size: 8, .. }))
-    );
-    assert!(
-        diamond_run[0]
+        !diamond_run[0]
             .instructions()
             .any(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
     );
+    let mut copy_destinations = std::collections::BTreeMap::new();
+    for instruction in diamond_run[0].instructions() {
+        if instruction.kind == SelectedInstructionKind::CopyI64 {
+            let destination = instruction
+                .operands
+                .iter()
+                .find(|operand| operand.access == RegisterOperandAccess::Def)
+                .unwrap()
+                .virtual_register;
+            *copy_destinations.entry(destination).or_insert(0usize) += 1;
+        }
+    }
+    assert!(copy_destinations.values().any(|&count| count >= 2));
 
     // 2. CFG cycle loop header with BlockParameter must be refused (never spilled).
     let mut loop_callee = base_callee;

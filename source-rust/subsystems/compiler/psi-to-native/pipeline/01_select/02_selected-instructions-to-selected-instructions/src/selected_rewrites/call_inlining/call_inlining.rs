@@ -906,6 +906,7 @@ fn check_inline_eligibility(
     }
     let mut multi_pred_joins = Vec::new();
     let mut multi_pred_param_slots = HashMap::new();
+    let mut multi_pred_candidates = Vec::new();
     for (b_idx, param_indices) in block_params.iter().enumerate() {
         if param_indices.is_empty() {
             continue;
@@ -917,38 +918,8 @@ fn check_inline_eligibility(
             return None;
         }
         if pred_counts[b_idx] > 1 {
-            env.frame_address_row?;
-            env.load64_row?;
-            env.store_row?;
-            let mut params = Vec::with_capacity(param_indices.len());
-            for &r_idx in param_indices {
-                let reg = &callee.virtual_registers[r_idx];
-                if reg.class != env.copy_class {
-                    return None;
-                }
-                let VirtualRegisterOrigin::BlockParameter { source_value, .. } = reg.origin else {
-                    return None;
-                };
-                let slot_id = LocalStorageSlotId::Inlined {
-                    call_site: call_site_id,
-                    slot_index: next_slot_index,
-                };
-                next_slot_index = next_slot_index.checked_add(1)?;
-                extra_inlined_slots.push((
-                    slot_id,
-                    SelectedLocalStorageSlot {
-                        id: slot_id,
-                        byte_size: 8,
-                        alignment: 8,
-                    },
-                ));
-                multi_pred_param_slots.insert(reg.id, slot_id);
-                params.push((reg.id, slot_id, source_value));
-            }
-            multi_pred_joins.push(MultiPredJoinSpec {
-                callee_block_idx: b_idx,
-                params,
-            });
+            // Decided once the incoming edges are known (below).
+            multi_pred_candidates.push(b_idx);
         } else {
             for &r_idx in param_indices {
                 let reg = &callee.virtual_registers[r_idx];
@@ -960,6 +931,7 @@ fn check_inline_eligibility(
     }
 
     let mut edge_transfers = Vec::new();
+    let mut case_payload_targets: BTreeSet<usize> = BTreeSet::new();
     for (src_b_idx, block) in callee.blocks.iter().enumerate() {
         for (succ_idx, succ) in terminator_successors(&block.terminator).iter().enumerate() {
             let &target_idx = callee_block_index.get(&succ.block)?;
@@ -994,6 +966,7 @@ fn check_inline_eligibility(
                             if !seen_params.insert(parameter) {
                                 return None;
                             }
+                            case_payload_targets.insert(target_idx);
                             transfers.push((argument, parameter));
                         }
                     }
@@ -1027,6 +1000,65 @@ fn check_inline_eligibility(
                     transfers,
                 });
             }
+        }
+    }
+
+    // A multi-predecessor join fed only by register bindings becomes a
+    // shared-destination register: every incoming edge copies into the one
+    // mapped parameter register, exactly as return blocks copy into the call
+    // results. Only joins fed by structural-case payloads keep a private
+    // 8-byte frame slot, which costs a store on every incoming edge and a
+    // dependent reload at the join.
+    for b_idx in multi_pred_candidates {
+        let param_indices = &block_params[b_idx];
+        if !case_payload_targets.contains(&b_idx) {
+            for &r_idx in param_indices {
+                let reg = &callee.virtual_registers[r_idx];
+                if !can_copy_value(env, reg.scalar_type, reg.class) {
+                    return None;
+                }
+            }
+            for edge in edge_transfers
+                .iter_mut()
+                .filter(|edge| edge.target_callee_block_idx == b_idx)
+            {
+                edge.is_multi_pred_target = false;
+            }
+            continue;
+        }
+        env.frame_address_row?;
+        env.load64_row?;
+        env.store_row?;
+        {
+            let mut params = Vec::with_capacity(param_indices.len());
+            for &r_idx in param_indices {
+                let reg = &callee.virtual_registers[r_idx];
+                if reg.class != env.copy_class {
+                    return None;
+                }
+                let VirtualRegisterOrigin::BlockParameter { source_value, .. } = reg.origin else {
+                    return None;
+                };
+                let slot_id = LocalStorageSlotId::Inlined {
+                    call_site: call_site_id,
+                    slot_index: next_slot_index,
+                };
+                next_slot_index = next_slot_index.checked_add(1)?;
+                extra_inlined_slots.push((
+                    slot_id,
+                    SelectedLocalStorageSlot {
+                        id: slot_id,
+                        byte_size: 8,
+                        alignment: 8,
+                    },
+                ));
+                multi_pred_param_slots.insert(reg.id, slot_id);
+                params.push((reg.id, slot_id, source_value));
+            }
+            multi_pred_joins.push(MultiPredJoinSpec {
+                callee_block_idx: b_idx,
+                params,
+            });
         }
     }
 
