@@ -1,0 +1,941 @@
+// Mach-O container loader-mapping validator: independently reparses the
+// emitted Mach-O header, load commands, segments (`__PAGEZERO`, `__TEXT`,
+// `__DATA`, `__LINKEDIT`), section descriptors (`__text`, `__data`, `__bss`),
+// zeroed BSS file-tail, and exact `.text`/`.data` byte equality.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/loader_mapping.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use isa.omg as misa;
+use plan.omg as mplan;
+
+public const MAP_OK: u8 = 0u8;
+public const MAP_ERR_INVALID: u8 = 1u8;
+
+public data FinalImageLayout [copy] {
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+}
+
+data SegmentInfo [copy] {
+    present: bool;
+    sections_start: u64;
+    sections_len: u64;
+    address: u64;
+    memory_size: u64;
+    file_offset: u64;
+    file_size: u64;
+}
+
+data ScanState [copy] {
+    ok: bool;
+    pagezero: SegmentInfo;
+    text: SegmentInfo;
+    data_seg: SegmentInfo;
+    linkedit: SegmentInfo;
+    singletons: u32;
+    dylib_count: u64;
+    has_entry: bool;
+    entry_file_offset: u64;
+}
+
+machine empty_segment(
+) -> SegmentInfo
+    reaches none
+{
+    SegmentInfo {
+        present: false,
+        sections_start: 0u64,
+        sections_len: 0u64,
+        address: 0u64,
+        memory_size: 0u64,
+        file_offset: 0u64,
+        file_size: 0u64
+    }
+}
+
+machine fail_state(
+) -> ScanState
+    reaches none
+{
+    let empty: SegmentInfo = empty_segment();
+    ScanState {
+        ok: false,
+        pagezero: empty,
+        text: empty,
+        data_seg: empty,
+        linkedit: empty,
+        singletons: 0u32,
+        dylib_count: 0u64,
+        has_entry: false,
+        entry_file_offset: 0u64
+    }
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    off: u64
+) -> u32
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    reaches none
+{
+    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    off: u64
+) -> u64
+    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    reaches none
+{
+    |cb|::u64_from_le_bytes(
+        bytes[off],
+        bytes[off + 1u64],
+        bytes[off + 2u64],
+        bytes[off + 3u64],
+        bytes[off + 4u64],
+        bytes[off + 5u64],
+        bytes[off + 6u64],
+        bytes[off + 7u64]
+    )
+}
+
+machine bytes_eq_at(
+    buf_a: @[u8],
+    start_a: u64,
+    buf_b: @[u8],
+    start_b: u64,
+    len: u64
+) -> bool
+    reaches none
+{
+    match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
+        false -> false,
+        true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        sa: u64,
+        b: @[u8],
+        sb: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && sa <= a.length && sb <= b.length
+        reaches none
+        terminates by len - i
+    {
+        transition i < len && sa < a.length && sb < b.length {
+            false -> (i >= len),
+            true ->
+                match a[sa] == b[sb] {
+                    true -> cmp(a, sa + 1u64, b, sb + 1u64, len, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine all_zero(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= bytes.length
+    reaches none
+{
+    loop (bytes, start, end)
+
+    machine loop(
+        bytes: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i <= end && end <= bytes.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            false -> true,
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> loop (bytes, i + 1u64, end),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine contains_nul(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= bytes.length
+    reaches none
+{
+    loop (bytes, start, end)
+
+    machine loop(
+        bytes: @[u8],
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i <= end && end <= bytes.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            false -> false,
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> true,
+                    false -> loop (bytes, i + 1u64, end)
+                }
+        }
+    }
+}
+
+data AlignResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine align_checked(
+    value: u64,
+    alignment: u64
+) -> AlignResult
+    reaches none
+{
+    match alignment == 0u64 {
+        true -> AlignResult { ok: false, value: 0u64 },
+        false -> {
+            let rem: u64 = value % alignment;
+            match rem == 0u64 {
+                true -> AlignResult { ok: true, value: value },
+                false -> {
+                    let add: u64 = alignment - rem;
+                    match value <= 18446744073709551615u64 - add {
+                        true -> AlignResult { ok: true, value: value + add },
+                        false -> AlignResult { ok: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pow2_u64(
+    shift: u32
+) -> AlignResult
+    reaches none
+{
+    match shift >= 64u32 {
+        true -> AlignResult { ok: false, value: 0u64 },
+        false -> AlignResult { ok: true, value: loop (1u64, 0u32, shift) }
+    }
+
+    machine loop(
+        acc: u64,
+        i: u32,
+        target: u32
+    ) -> u64
+        requires i <= target && target < 64u32
+        reaches none
+        terminates by target -i
+    {
+        transition i < target {
+            false -> acc,
+            true ->
+                match acc <= 9223372036854775807u64 {
+                    true -> loop (acc * 2u64, i + 1u32, target),
+                    false -> 0u64
+                }
+        }
+    }
+}
+
+machine read_segment(
+    bytes: @[u8],
+    cmd_start: u64,
+    cmd_size: u64,
+    protection: u32,
+    page_size: u64
+) -> SegmentInfo
+    requires cmd_size <= bytes.length && cmd_start <= bytes.length - cmd_size && page_size >= 1u64
+    reaches none
+{
+    match cmd_size < 72u64 || bytes.length < 72u64 || cmd_start > bytes.length - 72u64 {
+        true -> empty_segment(),
+        false -> {
+            let count: u64 = read_le_u32(bytes, cmd_start + 64u64) as u64;
+            match count > 64u64 {
+                true -> empty_segment(),
+                false -> {
+                    let sect_bytes: u64 = count * 80u64;
+                    match cmd_size != 72u64 + sect_bytes || read_le_u32(bytes, cmd_start + 56u64) != protection || read_le_u32(bytes, cmd_start + 60u64) != protection
+                            || read_le_u32(bytes, cmd_start + 68u64) != 0u32 {
+                        true -> empty_segment(),
+                        false -> {
+                            let addr: u64 = read_le_u64(bytes, cmd_start + 24u64);
+                            let mem_sz: u64 = read_le_u64(bytes, cmd_start + 32u64);
+                            let file_off: u64 = read_le_u64(bytes, cmd_start + 40u64);
+                            let file_sz: u64 = read_le_u64(bytes, cmd_start + 48u64);
+                            match (addr % page_size) != 0u64 || (mem_sz % page_size) != 0u64 || (file_off % page_size) != 0u64 || file_sz > mem_sz
+                                    || file_sz > bytes.length || file_off > bytes.length - file_sz || mem_sz > 18446744073709551615u64 - addr {
+                                true -> empty_segment(),
+                                false ->
+                                    SegmentInfo {
+                                        present: true,
+                                        sections_start: cmd_start + 72u64,
+                                        sections_len: sect_bytes,
+                                        address: addr,
+                                        memory_size: mem_sz,
+                                        file_offset: file_off,
+                                        file_size: file_sz
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_section(
+    bytes: @[u8],
+    sect_off: u64,
+    name: @[u8],
+    segment: @[u8],
+    address: u64,
+    size: u64,
+    file_offset: u64,
+    flags: u32
+) -> bool
+    reaches none
+{
+    match bytes.length < 80u64 || sect_off > bytes.length - 80u64 || name.length != 16u64 || segment.length != 16u64 {
+        true -> false,
+        false ->
+            bytes_eq_at(bytes, sect_off, name, 0u64, 16u64) && bytes_eq_at(bytes, sect_off + 16u64, segment, 0u64, 16u64) && read_le_u64(
+                bytes,
+                sect_off + 32u64
+            ) == address && read_le_u64(bytes, sect_off + 40u64) == size && (read_le_u32(bytes, sect_off + 48u64) as u64) == file_offset && read_le_u32(
+                bytes,
+                sect_off + 64u64
+            ) == flags && read_le_u32(bytes, sect_off + 56u64) == 0u32 && read_le_u32(bytes, sect_off + 60u64) == 0u32 && all_zero(
+                bytes,
+                sect_off + 68u64,
+                sect_off + 80u64
+            )
+    }
+}
+
+// Validates the emitted Mach-O executable (`is_dylib == false`) container
+// mapping against `layout`, `final_text`, `final_data`, and `bss_bytes`.
+public machine validate_macho_executable_mapping(
+    bytes: @[u8],
+    layout: FinalImageLayout,
+    final_text: @[u8],
+    final_data: @[u8],
+    bss_bytes: u64,
+    isa: u8
+) -> u8
+    reaches none
+    terminates?
+{
+    let page_size: u64 = |misa|::macho_isa_page_size(isa);
+    match bytes.length < 32u64 {
+        true -> MAP_ERR_INVALID,
+        false ->
+            match read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 4u64) != |misa|::macho_isa_cpu_type(isa) || read_le_u32(bytes, 8u64) != |misa|::macho_isa_cpu_subtype(isa)
+                    || read_le_u32(bytes, 12u64) != 2u32 || read_le_u32(bytes, 24u64) != 0x200085u32 || read_le_u32(bytes, 28u64) != 0u32 {
+                true -> MAP_ERR_INVALID,
+                false -> {
+                    let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
+                    let cmds_size: u64 = read_le_u32(bytes, 20u64) as u64;
+                    match cmds_size > bytes.length - 32u64 || cmd_count > cmds_size / 8u64 {
+                        true -> MAP_ERR_INVALID,
+                        false -> {
+                            let cmds_end: u64 = 32u64 + cmds_size;
+                            let empty: SegmentInfo = empty_segment();
+                            let init: ScanState = ScanState {
+                                ok: true,
+                                pagezero: empty,
+                                text: empty,
+                                data_seg: empty,
+                                linkedit: empty,
+                                singletons: 0u32,
+                                dylib_count: 0u64,
+                                has_entry: false,
+                                entry_file_offset: 0u64
+                            };
+                            let st: ScanState = scan_cmds(bytes, cmd_count, 0u64, 32u64, cmds_end, page_size, init);
+                            match !st.ok || (st.singletons & 0xefu32) != 0xefu32 || st.dylib_count == 0u64 || !st.pagezero.present || !st.text.present
+                                    || !st.linkedit.present {
+                                true -> MAP_ERR_INVALID,
+                                false -> verify_layout(bytes, layout, final_text, final_data, bss_bytes, isa, page_size, cmds_size, st)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine scan_cmds(
+        bytes: @[u8],
+        cmd_count: u64,
+        idx: u64,
+        cursor: u64,
+        cmds_end: u64,
+        page_size: u64,
+        st: ScanState
+    ) -> ScanState
+        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && page_size >= 1u64
+        reaches none
+        terminates by cmd_count - idx
+    {
+        transition idx < cmd_count {
+            false ->
+                match cursor == cmds_end {
+                    true -> st,
+                    false -> fail_state()
+                },
+            true ->
+                match bytes.length >= 8u64 && cursor <= bytes.length - 8u64 && cmds_end - cursor >= 8u64 {
+                    false -> fail_state(),
+                    true -> {
+                        let cmd: u32 = read_le_u32(bytes, cursor);
+                        let sz: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                        match sz < 8u64 || (sz & 7u64) != 0u64 || sz > cmds_end - cursor || sz > bytes.length || cursor > bytes.length - sz {
+                            true -> fail_state(),
+                            false -> {
+                                let next_cur: u64 = cursor + sz;
+                                match cmd {
+                                    0x19u32 -> handle_segment(bytes, cmd_count, idx, cursor, sz, next_cur, cmds_end, page_size, st),
+                                    0xcu32 ->
+                                        match sz < 32u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
+                                                || !contains_nul(bytes, cursor + 24u64, next_cur) || st.dylib_count >= 1024u64 {
+                                            true -> fail_state(),
+                                            false -> {
+                                                let next_st: ScanState = ScanState {
+                                                    ok: true,
+                                                    pagezero: st.pagezero,
+                                                    text: st.text,
+                                                    data_seg: st.data_seg,
+                                                    linkedit: st.linkedit,
+                                                    singletons: st.singletons,
+                                                    dylib_count: st.dylib_count + 1u64,
+                                                    has_entry: st.has_entry,
+                                                    entry_file_offset: st.entry_file_offset
+                                                };
+                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, next_st)
+                                            }
+                                        },
+                                    _ -> handle_singleton(bytes, cmd_count, idx, cmd, cursor, sz, next_cur, cmds_end, page_size, st)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+
+        machine handle_segment(
+            bytes: @[u8],
+            cmd_count: u64,
+            idx: u64,
+            cursor: u64,
+            sz: u64,
+            next_cur: u64,
+            cmds_end: u64,
+            page_size: u64,
+            st: ScanState
+        ) -> ScanState
+            requires idx < cmd_count
+                && sz >= 8u64
+                && sz <= bytes.length
+                && cursor <= bytes.length - sz
+                && bytes.length >= 8u64
+                && cursor <= bytes.length - 8u64
+                && next_cur <= cmds_end
+                && cmds_end <= bytes.length
+                && page_size >= 1u64
+            reaches none
+            terminates?
+        {
+            let name_off: u64 = cursor + 8u64;
+            let is_pz: bool = bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64);
+            let is_tx: bool = bytes_eq_at(bytes, name_off, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64);
+            let is_da: bool = bytes_eq_at(bytes, name_off, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64);
+            let is_le: bool = bytes_eq_at(bytes, name_off, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64);
+            match is_pz {
+                true -> {
+                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 0u32, page_size);
+                    match !seg.present || st.pagezero.present {
+                        true -> fail_state(),
+                        false ->
+                            scan_cmds(
+                                bytes,
+                                cmd_count,
+                                idx + 1u64,
+                                next_cur,
+                                cmds_end,
+                                page_size,
+                                ScanState {
+                                    ok: true,
+                                    pagezero: seg,
+                                    text: st.text,
+                                    data_seg: st.data_seg,
+                                    linkedit: st.linkedit,
+                                    singletons: st.singletons,
+                                    dylib_count: st.dylib_count,
+                                    has_entry: st.has_entry,
+                                    entry_file_offset: st.entry_file_offset
+                                }
+                            )
+                    }
+                },
+                false ->
+                    match is_tx {
+                        true -> {
+                            let seg: SegmentInfo = read_segment(bytes, cursor, sz, 5u32, page_size);
+                            match !seg.present || st.text.present {
+                                true -> fail_state(),
+                                false ->
+                                    scan_cmds(
+                                        bytes,
+                                        cmd_count,
+                                        idx + 1u64,
+                                        next_cur,
+                                        cmds_end,
+                                        page_size,
+                                        ScanState {
+                                            ok: true,
+                                            pagezero: st.pagezero,
+                                            text: seg,
+                                            data_seg: st.data_seg,
+                                            linkedit: st.linkedit,
+                                            singletons: st.singletons,
+                                            dylib_count: st.dylib_count,
+                                            has_entry: st.has_entry,
+                                            entry_file_offset: st.entry_file_offset
+                                        }
+                                    )
+                            }
+                        },
+                        false ->
+                            match is_da {
+                                true -> {
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 3u32, page_size);
+                                    match !seg.present || st.data_seg.present {
+                                        true -> fail_state(),
+                                        false ->
+                                            scan_cmds(
+                                                bytes,
+                                                cmd_count,
+                                                idx + 1u64,
+                                                next_cur,
+                                                cmds_end,
+                                                page_size,
+                                                ScanState {
+                                                    ok: true,
+                                                    pagezero: st.pagezero,
+                                                    text: st.text,
+                                                    data_seg: seg,
+                                                    linkedit: st.linkedit,
+                                                    singletons: st.singletons,
+                                                    dylib_count: st.dylib_count,
+                                                    has_entry: st.has_entry,
+                                                    entry_file_offset: st.entry_file_offset
+                                                }
+                                            )
+                                    }
+                                },
+                                false ->
+                                    match is_le {
+                                        true -> {
+                                            let seg: SegmentInfo = read_segment(bytes, cursor, sz, 1u32, page_size);
+                                            match !seg.present || st.linkedit.present {
+                                                true -> fail_state(),
+                                                false ->
+                                                    scan_cmds(
+                                                        bytes,
+                                                        cmd_count,
+                                                        idx + 1u64,
+                                                        next_cur,
+                                                        cmds_end,
+                                                        page_size,
+                                                        ScanState {
+                                                            ok: true,
+                                                            pagezero: st.pagezero,
+                                                            text: st.text,
+                                                            data_seg: st.data_seg,
+                                                            linkedit: seg,
+                                                            singletons: st.singletons,
+                                                            dylib_count: st.dylib_count,
+                                                            has_entry: st.has_entry,
+                                                            entry_file_offset: st.entry_file_offset
+                                                        }
+                                                    )
+                                            }
+                                        },
+                                        false -> fail_state()
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine handle_singleton(
+            bytes: @[u8],
+            cmd_count: u64,
+            idx: u64,
+            cmd: u32,
+            cursor: u64,
+            sz: u64,
+            next_cur: u64,
+            cmds_end: u64,
+            page_size: u64,
+            st: ScanState
+        ) -> ScanState
+            requires idx < cmd_count
+                && sz <= bytes.length
+                && cursor <= bytes.length - sz
+                && next_cur <= cmds_end
+                && cmds_end <= bytes.length
+                && page_size >= 1u64
+            reaches none
+            terminates?
+        {
+            let mask: u32 = match cmd {
+                0xeu32 -> 1u32,
+                0x1bu32 -> 2u32,
+                0x32u32 -> 4u32,
+                0x80000028u32 -> 8u32,
+                0x80000022u32 -> 16u32,
+                0x2u32 -> 32u32,
+                0xbu32 -> 64u32,
+                0x1du32 -> 128u32,
+                _ -> 0u32
+            };
+            let exp_sz: u64 = match cmd {
+                0xeu32 -> 32u64,
+                0x1bu32 -> 24u64,
+                0x32u32 -> 32u64,
+                0x80000028u32 -> 24u64,
+                0x80000022u32 -> 48u64,
+                0x2u32 -> 24u64,
+                0xbu32 -> 80u64,
+                0x1du32 -> 16u64,
+                _ -> 0u64
+            };
+            match mask == 0u32 || sz != exp_sz || (st.singletons & mask) != 0u32 {
+                true -> fail_state(),
+                false -> {
+                    let body_ok: bool = match cmd {
+                        0xeu32 ->
+                            bytes.length >= 26u64 && cursor <= bytes.length - 26u64 && read_le_u32(bytes, cursor + 8u64) == 12u32 && bytes_eq_at(
+                                bytes,
+                                cursor + 12u64,
+                                "/usr/lib/dyld\0",
+                                0u64,
+                                14u64
+                            ),
+                        0x80000028u32 -> bytes.length >= 24u64 && cursor <= bytes.length - 24u64 && read_le_u64(bytes, cursor + 16u64) == 0u64,
+                        0x2u32 ->
+                            match bytes.length >= 24u64 && cursor <= bytes.length - 24u64 {
+                                false -> false,
+                                true -> {
+                                    let symoff: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                    let nsyms: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                    let stroff: u64 = read_le_u32(bytes, cursor + 16u64) as u64;
+                                    let strsize: u64 = read_le_u32(bytes, cursor + 20u64) as u64;
+                                    match nsyms == 0u64 {
+                                        true -> symoff == 0u64 && stroff == 0u64 && strsize == 0u64,
+                                        false -> {
+                                            let sym_bytes: u64 = nsyms * 16u64;
+                                            sym_bytes <= bytes.length && symoff <= bytes.length - sym_bytes && strsize <= bytes.length && stroff <= bytes.length - strsize
+                                        }
+                                    }
+                                }
+                            },
+                        0xbu32 ->
+                            match bytes.length >= 80u64 && cursor <= bytes.length - 80u64 {
+                                false -> false,
+                                true -> {
+                                    let nlocal: u32 = read_le_u32(bytes, cursor + 12u64);
+                                    read_le_u32(bytes, cursor + 8u64) == 0u32 && read_le_u32(bytes, cursor + 16u64) == nlocal && read_le_u32(
+                                        bytes,
+                                        cursor + 20u64
+                                    ) == 0u32 && read_le_u32(bytes, cursor + 24u64) == nlocal && read_le_u32(bytes, cursor + 28u64) == 0u32 && all_zero(
+                                        bytes,
+                                        cursor + 32u64,
+                                        cursor + 80u64
+                                    )
+                                }
+                            },
+                        _ -> true
+                    };
+                    match !body_ok {
+                        true -> fail_state(),
+                        false -> {
+                            let new_entry: u64 = match cmd == 0x80000028u32 && bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
+                                true -> read_le_u64(bytes, cursor + 8u64),
+                                false -> st.entry_file_offset
+                            };
+                            let next_st: ScanState = ScanState {
+                                ok: true,
+                                pagezero: st.pagezero,
+                                text: st.text,
+                                data_seg: st.data_seg,
+                                linkedit: st.linkedit,
+                                singletons: st.singletons | mask,
+                                dylib_count: st.dylib_count,
+                                has_entry: st.has_entry || cmd == 0x80000028u32,
+                                entry_file_offset: new_entry
+                            };
+                            scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, next_st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_layout(
+        bytes: @[u8],
+        layout: FinalImageLayout,
+        final_text: @[u8],
+        final_data: @[u8],
+        bss_bytes: u64,
+        isa: u8,
+        page_size: u64,
+        cmds_size: u64,
+        st: ScanState
+    ) -> u8
+        requires page_size >= 1u64 && cmds_size <= bytes.length
+        reaches none
+    {
+        let pz: SegmentInfo = st.pagezero;
+        let tx: SegmentInfo = st.text;
+        let le: SegmentInfo = st.linkedit;
+        match pz.address != 0u64 || pz.memory_size != |mplan|::MACHO_EXECUTABLE_BASE || pz.file_offset != 0u64 || pz.file_size != 0u64 || pz.sections_len != 0u64
+                || tx.address != |mplan|::MACHO_EXECUTABLE_BASE || tx.file_offset != 0u64 || tx.memory_size != tx.file_size || tx.sections_len != 80u64
+                || layout.text_address < tx.address {
+            true -> MAP_ERR_INVALID,
+            false -> {
+                let text_file: u64 = layout.text_address - tx.address;
+                let exp_text_file: AlignResult = match cmds_size <= 18446744073709551583u64 {
+                    true -> align_checked(32u64 + cmds_size, 16u64),
+                    false -> AlignResult { ok: false, value: 0u64 }
+                };
+                let exp_text_sz: AlignResult = match final_text.length <= 18446744073709551615u64 - text_file {
+                    true -> align_checked(text_file + final_text.length, page_size),
+                    false -> AlignResult { ok: false, value: 0u64 }
+                };
+                let entry_align: u64 = |misa|::macho_isa_entry_alignment(isa);
+                match !exp_text_file.ok || text_file != exp_text_file.value || !exp_text_sz.ok || tx.file_size != exp_text_sz.value || !validate_section(
+                        bytes,
+                        tx.sections_start,
+                        "__text\0\0\0\0\0\0\0\0\0\0",
+                        "__TEXT\0\0\0\0\0\0\0\0\0\0",
+                        layout.text_address,
+                        final_text.length,
+                        text_file,
+                        0x80000400u32
+                    ) || bytes.length < 56u64 || tx.sections_start > bytes.length - 56u64 || read_le_u32(bytes, tx.sections_start + 52u64) != 2u32
+                        || !bytes_eq_at(bytes, text_file, final_text, 0u64, final_text.length) || !st.has_entry || st.entry_file_offset < text_file
+                        || final_text.length > 18446744073709551615u64 - text_file || st.entry_file_offset >= text_file + final_text.length || entry_align == 0u64
+                        || (st.entry_file_offset % entry_align) != 0u64 || tx.memory_size > 18446744073709551615u64 - tx.address {
+                    true -> MAP_ERR_INVALID,
+                    false -> {
+                        let text_end: u64 = tx.address + tx.memory_size;
+                        verify_data_and_linkedit(bytes, layout, final_data, bss_bytes, page_size, text_end, tx.file_size, st.data_seg, le)
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_data_and_linkedit(
+        bytes: @[u8],
+        layout: FinalImageLayout,
+        final_data: @[u8],
+        bss_bytes: u64,
+        page_size: u64,
+        text_end: u64,
+        text_file_size: u64,
+        da: SegmentInfo,
+        le: SegmentInfo
+    ) -> u8
+        requires page_size >= 1u64
+        reaches none
+    {
+        match da.present {
+            false ->
+                match final_data.length > 0u64 || bss_bytes > 0u64 {
+                    true -> MAP_ERR_INVALID,
+                    false -> verify_linkedit(bytes, page_size, text_end, text_file_size, le)
+                },
+            true -> {
+                let has_d: u64 = match final_data.length > 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let has_b: u64 = match bss_bytes > 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match (has_d + has_b) == 0u64 || da.address != text_end || da.address != layout.data_address || da.file_offset != text_file_size
+                        || da.file_size != final_data.length || da.sections_len != (has_d + has_b) * 80u64 || da.file_size > 18446744073709551615u64 - da.address
+                        || da.memory_size > 18446744073709551615u64 - da.address || da.file_size > 18446744073709551615u64 - da.file_offset || !bytes_eq_at(
+                        bytes,
+                        da.file_offset,
+                        final_data,
+                        0u64,
+                        final_data.length
+                    ) {
+                    true -> MAP_ERR_INVALID,
+                    false -> {
+                        let data_sect_ok: bool = match final_data.length > 0u64 {
+                            false -> true,
+                            true ->
+                                validate_section(
+                                    bytes,
+                                    da.sections_start,
+                                    "__data\0\0\0\0\0\0\0\0\0\0",
+                                    "__DATA\0\0\0\0\0\0\0\0\0\0",
+                                    da.address,
+                                    da.file_size,
+                                    da.file_offset,
+                                    0u32
+                                ) && bytes.length >= 56u64 && da.sections_start <= bytes.length - 56u64 && read_le_u32(bytes, da.sections_start + 52u64) == 3u32
+                        };
+                        match !data_sect_ok {
+                            true -> MAP_ERR_INVALID,
+                            false -> {
+                                let init_end: u64 = da.address + da.file_size;
+                                let bss_sect_off: u64 = match final_data.length > 0u64 {
+                                    true ->
+                                        match da.sections_start <= 18446744073709551535u64 {
+                                            true -> da.sections_start + 80u64,
+                                            false -> bytes.length
+                                        },
+                                    false -> da.sections_start
+                                };
+                                let storage_res: AlignResult = verify_bss(bytes, layout, bss_bytes, page_size, da, init_end, bss_sect_off);
+                                match !storage_res.ok {
+                                    true -> MAP_ERR_INVALID,
+                                    false -> {
+                                        let mapped_end: u64 = da.address + da.memory_size;
+                                        let req_end: AlignResult = align_checked(storage_res.value, page_size);
+                                        match !req_end.ok || mapped_end < req_end.value || (bss_bytes > 0u64 && mapped_end != req_end.value) {
+                                            true -> MAP_ERR_INVALID,
+                                            false -> verify_linkedit(bytes, page_size, mapped_end, da.file_offset + da.file_size, le)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_bss(
+        bytes: @[u8],
+        layout: FinalImageLayout,
+        bss_bytes: u64,
+        page_size: u64,
+        da: SegmentInfo,
+        init_end: u64,
+        bss_sect_off: u64
+    ) -> AlignResult
+        requires page_size >= 1u64
+        reaches none
+    {
+        match bss_bytes == 0u64 {
+            true -> AlignResult { ok: true, value: init_end },
+            false ->
+                match !validate_section(
+                        bytes,
+                        bss_sect_off,
+                        "__bss\0\0\0\0\0\0\0\0\0\0\0",
+                        "__DATA\0\0\0\0\0\0\0\0\0\0",
+                        layout.bss_address,
+                        bss_bytes,
+                        0u64,
+                        1u32
+                    ) || bytes.length < 56u64 || bss_sect_off > bytes.length - 56u64 {
+                    true -> AlignResult { ok: false, value: 0u64 },
+                    false -> {
+                        let align_pow: u32 = read_le_u32(bytes, bss_sect_off + 52u64);
+                        let align_r: AlignResult = pow2_u64(align_pow);
+                        let exp_bss: AlignResult = match align_r.ok {
+                            true -> align_checked(init_end, align_r.value),
+                            false -> AlignResult { ok: false, value: 0u64 }
+                        };
+                        match !exp_bss.ok || layout.bss_address != exp_bss.value || bss_bytes > 18446744073709551615u64 - layout.bss_address || layout.bss_address < da.address {
+                            true -> AlignResult { ok: false, value: 0u64 },
+                            false -> {
+                                let storage_end: u64 = layout.bss_address + bss_bytes;
+                                let aligned_file: AlignResult = align_checked(da.file_size, page_size);
+                                match !aligned_file.ok || aligned_file.value > 18446744073709551615u64 - da.address {
+                                    true -> AlignResult { ok: false, value: 0u64 },
+                                    false -> {
+                                        let mapped_file_end: u64 = da.address + aligned_file.value;
+                                        let tail_end: u64 = match storage_end < mapped_file_end {
+                                            true -> storage_end,
+                                            false -> mapped_file_end
+                                        };
+                                        match tail_end <= layout.bss_address {
+                                            true -> AlignResult { ok: true, value: storage_end },
+                                            false -> {
+                                                let bss_rel: u64 = layout.bss_address - da.address;
+                                                let tail_len: u64 = tail_end - layout.bss_address;
+                                                let da_off: u64 = da.file_offset;
+                                                match bss_rel > bytes.length || da_off > bytes.length - bss_rel || da_off > 18446744073709551615u64 - bss_rel {
+                                                    true -> AlignResult { ok: false, value: 0u64 },
+                                                    false -> {
+                                                        let tail_off: u64 = da_off + bss_rel;
+                                                        match tail_len <= bytes.length && tail_off <= bytes.length - tail_len && tail_off <= 18446744073709551615u64 - tail_len
+                                                                && all_zero(bytes, tail_off, tail_off + tail_len) {
+                                                            true -> AlignResult { ok: true, value: storage_end },
+                                                            false -> AlignResult { ok: false, value: 0u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine verify_linkedit(
+        bytes: @[u8],
+        page_size: u64,
+        mapped_end: u64,
+        file_end: u64,
+        le: SegmentInfo
+    ) -> u8
+        requires page_size >= 1u64
+        reaches none
+    {
+        let exp_le_off: AlignResult = align_checked(file_end, page_size);
+        let exp_le_vm: AlignResult = align_checked(le.file_size, page_size);
+        match le.address != mapped_end || le.sections_len != 0u64 || !exp_le_off.ok || le.file_offset != exp_le_off.value || le.file_size > bytes.length
+                || le.file_offset != bytes.length - le.file_size || !exp_le_vm.ok || le.memory_size != exp_le_vm.value {
+            true -> MAP_ERR_INVALID,
+            false -> MAP_OK
+        }
+    }
+}

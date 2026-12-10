@@ -1,0 +1,581 @@
+// Mach-O symtab (`nlist_64` + 8-byte-aligned string table) and single-buffer
+// executable container emitter (headers, segments, load commands, `.text`,
+// `.data`, `__LINKEDIT`, and live SHA-256 ad-hoc `CodeDirectory` superblob).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/emit_macho.rs` 1:1.
+
+use {omega}/language/core/cryptography/sha256.omg as sha;
+use {wire}/codec_bytes.omg as cb;
+use isa.omg as misa;
+use code_signature.omg as cs;
+use plan.omg as mplan;
+use load_commands.omg as mlc;
+use rebases.omg as mreb;
+use imports.omg as mimp;
+
+public const EMIT_OK: u8 = 0u8;
+public const EMIT_ERR_INVALID_INPUT: u8 = 1u8;
+public const EMIT_ERR_BUFFER_TOO_SMALL: u8 = 2u8;
+public const EMIT_ERR_SIGNATURE_FAILED: u8 = 3u8;
+
+public data SymtabSymbolInput [copy] {
+    name: |mimp|::TextSpan;
+    section: u8;
+    offset: u64;
+}
+
+public data SymtabBuildResult [copy] {
+    status: u8;
+    nlist_len: u64;
+    strtab_len: u64;
+    nsyms: u64;
+}
+
+public data MachoEmitResult [copy] {
+    status: u8;
+    bytes_written: u64;
+    plan: |mplan|::MachOImagePlan;
+}
+
+machine write_le_u32(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result == pos + 4u64
+    reaches none
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    out[pos] = b[0];
+    out[pos + 1u64] = b[1];
+    out[pos + 2u64] = b[2];
+    out[pos + 3u64] = b[3];
+    pos + 4u64
+}
+
+machine write_le_u64(
+    out: @mutable [u8],
+    pos: u64,
+    v: u64
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64
+    reaches none
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
+    out[pos] = b[0];
+    out[pos + 1u64] = b[1];
+    out[pos + 2u64] = b[2];
+    out[pos + 3u64] = b[3];
+    out[pos + 4u64] = b[4];
+    out[pos + 5u64] = b[5];
+    out[pos + 6u64] = b[6];
+    out[pos + 7u64] = b[7];
+    pos + 8u64
+}
+
+machine copy_slice_at(
+    src: @[u8],
+    dst: @mutable [u8],
+    pos: u64
+) -> u64
+    requires src.length <= dst.length && pos <= dst.length - src.length
+    ensures result == pos + src.length
+    reaches none
+{
+    loop (src, dst, pos, 0u64);
+    pos + src.length
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine zero_range(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    reaches none
+{
+    loop (dst, start, end)
+
+    machine loop(
+        dst: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= dst.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                dst[i] = 0u8;
+                loop (dst, i + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Builds `nlist_64` records and a NUL-prefixed 8-byte-aligned string table
+// mirroring `build_macho_symtab` in `emit_macho.rs`.
+public machine build_macho_symtab(
+    pool: @[u8],
+    symbols: @[SymtabSymbolInput],
+    has_data: bool,
+    text_address: u64,
+    data_address: u64,
+    bss_address: u64,
+    out_nlists: @mutable [u8],
+    out_strtab: @mutable [u8]
+) -> SymtabBuildResult
+    ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length
+    reaches none
+{
+    match out_strtab.length == 0u64 {
+        true -> SymtabBuildResult {
+                status: EMIT_ERR_BUFFER_TOO_SMALL,
+                nlist_len: 0u64,
+                strtab_len: 0u64,
+                nsyms: 0u64
+            },
+        false -> {
+            out_strtab[0] = 0u8;
+            let bss_sect: u8 = match has_data {
+                true -> 3u8,
+                false -> 2u8
+            };
+            let built: SymtabBuildResult = loop (
+                pool,
+                symbols,
+                bss_sect,
+                text_address,
+                data_address,
+                bss_address,
+                out_nlists,
+                out_strtab,
+                0u64,
+                0u64,
+                1u64,
+                0u64
+            );
+            match built.status != EMIT_OK {
+                true -> built,
+                false ->
+                    match built.nsyms == 0u64 {
+                        true -> SymtabBuildResult {
+                                status: EMIT_OK,
+                                nlist_len: 0u64,
+                                strtab_len: 0u64,
+                                nsyms: 0u64
+                            },
+                        false -> {
+                            let rem: u64 = built.strtab_len % 8u64;
+                            let pad: u64 = match rem == 0u64 {
+                                true -> 0u64,
+                                false -> 8u64 - rem
+                            };
+                            match pad > out_strtab.length || built.strtab_len > out_strtab.length - pad {
+                                true -> SymtabBuildResult {
+                                        status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                        nlist_len: 0u64,
+                                        strtab_len: 0u64,
+                                        nsyms: 0u64
+                                    },
+                                false -> {
+                                    zero_range(out_strtab, built.strtab_len, built.strtab_len + pad);
+                                    SymtabBuildResult {
+                                        status: EMIT_OK,
+                                        nlist_len: built.nlist_len,
+                                        strtab_len: built.strtab_len + pad,
+                                        nsyms: built.nsyms
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine loop(
+        pool: @[u8],
+        symbols: @[SymtabSymbolInput],
+        bss_sect: u8,
+        text_addr: u64,
+        data_addr: u64,
+        bss_addr: u64,
+        nlists: @mutable [u8],
+        strtab: @mutable [u8],
+        idx: u64,
+        npos: u64,
+        spos: u64,
+        nsyms: u64
+    ) -> SymtabBuildResult
+        requires idx <= symbols.length && npos <= nlists.length && spos <= strtab.length && nsyms <= idx
+        ensures result.nlist_len <= nlists.length && result.strtab_len <= strtab.length
+        reaches none
+        terminates by symbols.length - idx
+    {
+        transition idx < symbols.length {
+            false -> SymtabBuildResult {
+                    status: EMIT_OK,
+                    nlist_len: npos,
+                    strtab_len: spos,
+                    nsyms: nsyms
+                },
+            true -> {
+                let s: SymtabSymbolInput = symbols[idx];
+                match s.name.len == 0u64 || s.section == |mreb|::SECTION_NONE {
+                    true -> loop (pool, symbols, bss_sect, text_addr, data_addr, bss_addr, nlists, strtab, idx + 1u64, npos, spos, nsyms),
+                    false -> {
+                        let n_sect: u8 = match s.section {
+                            1u8 -> 1u8,
+                            2u8 -> 2u8,
+                            _ -> bss_sect
+                        };
+                        let base: u64 = match s.section {
+                            1u8 -> text_addr,
+                            2u8 -> data_addr,
+                            _ -> bss_addr
+                        };
+                        match s.offset > 18446744073709551615u64 - base || s.name.len > pool.length || s.name.start > pool.length - s.name.len
+                                || s.name.len > 4096u64 || spos > 4294967295u64 || nlists.length < 16u64 || npos > nlists.length - 16u64 {
+                            true -> SymtabBuildResult {
+                                    status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                    nlist_len: 0u64,
+                                    strtab_len: 0u64,
+                                    nsyms: 0u64
+                                },
+                            false -> {
+                                let n_value: u64 = base + s.offset;
+                                let name_slice: @[u8] = @pool[s.name.start..s.name.start + s.name.len];
+                                let need_under: u64 = match name_slice.length > 0u64 && name_slice[0] == 0x5fu8 {
+                                    true -> 0u64,
+                                    false -> 1u64
+                                };
+                                match strtab.length < 1u64 || spos >= strtab.length {
+                                    true -> SymtabBuildResult {
+                                            status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                            nlist_len: 0u64,
+                                            strtab_len: 0u64,
+                                            nsyms: 0u64
+                                        },
+                                    false -> {
+                                        let strx: u32 = spos as u32;
+                                        let s1: u64 = match need_under == 1u64 {
+                                            true -> {
+                                                strtab[spos] = 0x5fu8;
+                                                spos + 1u64
+                                            },
+                                            false -> spos
+                                        };
+                                        match name_slice.length >= strtab.length || s1 >= strtab.length - name_slice.length {
+                                            true -> SymtabBuildResult {
+                                                    status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                                    nlist_len: 0u64,
+                                                    strtab_len: 0u64,
+                                                    nsyms: 0u64
+                                                },
+                                            false -> {
+                                                let s2: u64 = copy_slice_at(name_slice, strtab, s1);
+                                                strtab[s2] = 0u8;
+                                                let n1: u64 = write_le_u32(nlists, npos, strx);
+                                                nlists[n1] = 0x0eu8;
+                                                nlists[n1 + 1u64] = n_sect;
+                                                nlists[n1 + 2u64] = 0u8;
+                                                nlists[n1 + 3u64] = 0u8;
+                                                let n2: u64 = write_le_u64(nlists, n1 + 4u64, n_value);
+                                                loop (
+                                                    pool,
+                                                    symbols,
+                                                    bss_sect,
+                                                    text_addr,
+                                                    data_addr,
+                                                    bss_addr,
+                                                    nlists,
+                                                    strtab,
+                                                    idx + 1u64,
+                                                    n2,
+                                                    s2 + 1u64,
+                                                    nsyms + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Emits a complete Mach-O `MH_EXECUTE` container directly into `out` in a
+// single pass (no intermediate header allocation or `.text` memmove) and signs
+// the completed prefix with live SHA-256 `CodeDirectory` via `sig_scratch`.
+public machine emit_macho_executable_image(
+    sha_state: @mutable |sha|::Sha256,
+    sig_scratch: @mutable [u8],
+    text_bytes: @[u8],
+    data_bytes: @[u8],
+    bss_size: u64,
+    bss_alignment: u64,
+    entry_symbol_offset: u64,
+    rebase_bytes: @[u8],
+    bind_bytes: @[u8],
+    import_count: u64,
+    dylib_pool: @[u8],
+    dylibs: @[|mimp|::TextSpan],
+    symtab_bytes: @[u8],
+    strtab_bytes: @[u8],
+    nsyms: u64,
+    code_sig_identifier: @[u8],
+    isa: u8,
+    out: @mutable [u8]
+) -> MachoEmitResult
+    requires text_bytes.length <= 67108864u64
+        && data_bytes.length <= 67108864u64
+        && bss_size <= 67108864u64
+        && bss_alignment >= 1u64
+        && bss_alignment <= 65536u64
+        && rebase_bytes.length <= 67108864u64
+        && bind_bytes.length <= 67108864u64
+        && symtab_bytes.length <= 67108864u64
+        && strtab_bytes.length <= 67108864u64
+        && dylibs.length >= 1u64
+        && dylibs.length <= 15u64
+        && code_sig_identifier.length >= 1u64
+        && code_sig_identifier.length <= 4096u64
+    ensures result.bytes_written <= out.length
+    terminates?
+{
+    let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
+    let inp: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: text_bytes.length,
+        data_len: data_bytes.length,
+        bss_size: bss_size,
+        bss_alignment: bss_alignment,
+        import_count: import_count,
+        rebase_size: rebase_bytes.length,
+        bind_size: bind_bytes.length,
+        dylib_count: dylibs.length,
+        dylib_commands_size: dylib_cmds_sz,
+        code_signature_identifier_len: code_sig_identifier.length,
+        isa: isa,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: symtab_bytes.length,
+        strtab_size: strtab_bytes.length
+    };
+    let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
+    let page_size: u64 = |misa|::macho_isa_page_size(isa);
+    match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length
+            || p.command_count > 4294967295u64 || p.sizeofcmds > 4294967295u64 || p.text_offset > 2147483648u64 || p.data_offset > 2147483648u64
+            || p.text_file_size > 2147483648u64 || p.rebase_offset > 4294967295u64 || p.bind_offset > 4294967295u64 || p.symtab_offset > 4294967295u64
+            || p.strtab_offset > 4294967295u64 || p.code_signature_offset > 4294967295u64 || p.code_signature_size > 4294967295u64 || nsyms > 4294967295u64
+            || entry_symbol_offset >= text_bytes.length || out.length < 1024u64 {
+        true -> MachoEmitResult {
+                status: EMIT_ERR_BUFFER_TOO_SMALL,
+                bytes_written: 0u64,
+                plan: p
+            },
+        false -> {
+            let file_size: u64 = p.code_signature_offset + p.code_signature_size;
+            zero_range(out, 0u64, file_size);
+            let h0: u64 = |mlc|::write_macho_executable_header(out, 0u64, p.command_count as u32, p.sizeofcmds as u32, isa);
+            let h1: u64 = |mlc|::write_macho_pagezero_segment(out, h0);
+            let h2: u64 = |mlc|::write_macho_executable_text_segment(out, h1, p.text_offset, text_bytes.length, p.text_file_size, page_size);
+            let h3: u64 = match p.has_data_segment {
+                true ->
+                    |mlc|::write_macho_executable_data_segment(
+                        out,
+                        h2,
+                        p.data_offset,
+                        data_bytes.length,
+                        p.bss_address,
+                        bss_size,
+                        p.data_vm_size,
+                        bss_alignment
+                    ),
+                false -> h2
+            };
+            let h4: u64 = |mlc|::write_macho_load_dylinker_command(out, h3);
+            let h5: u64 = |mlc|::write_macho_uuid_command(out, h4);
+            let h6: u64 = |mlc|::write_macho_executable_build_version_command(out, h5);
+            let h7: u64 = |mlc|::write_macho_main_command(out, h6, p.text_offset + entry_symbol_offset);
+            let h8: u64 = write_dylibs(out, h7, dylib_pool, dylibs, 0u64);
+            match out.length >= 256u64 && h8 <= out.length - 256u64 {
+                false -> MachoEmitResult {
+                        status: EMIT_ERR_BUFFER_TOO_SMALL,
+                        bytes_written: 0u64,
+                        plan: p
+                    },
+                true -> {
+                    let h9: u64 = match p.has_dyld_info {
+                        true ->
+                            |mlc|::write_macho_dyld_info_command(
+                                out,
+                                h8,
+                                p.rebase_offset as u32,
+                                rebase_bytes.length as u32,
+                                p.bind_offset as u32,
+                                bind_bytes.length as u32
+                            ),
+                        false -> h8
+                    };
+                    let h10: u64 = |mlc|::write_macho_linkedit_segment(out, h9, p.linkedit_vmaddr, p.linkedit_offset, p.linkedit_filesize, p.linkedit_vmsize);
+                    let h11: u64 = |mlc|::write_macho_symtab_command(
+                        out,
+                        h10,
+                        p.symtab_offset as u32,
+                        nsyms as u32,
+                        p.strtab_offset as u32,
+                        strtab_bytes.length as u32
+                    );
+                    let h12: u64 = |mlc|::write_macho_dysymtab_command(out, h11, nsyms as u32);
+                    let h13: u64 = |mlc|::write_macho_code_signature_command(out, h12, p.code_signature_offset as u32, p.code_signature_size as u32);
+                    match h13 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length || data_bytes.length > out.length
+                            || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length || p.rebase_offset > out.length - rebase_bytes.length
+                            || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length || symtab_bytes.length > out.length
+                            || p.symtab_offset > out.length - symtab_bytes.length || strtab_bytes.length > out.length || p.strtab_offset > out.length - strtab_bytes.length {
+                        true -> MachoEmitResult {
+                                status: EMIT_ERR_BUFFER_TOO_SMALL,
+                                bytes_written: 0u64,
+                                plan: p
+                            },
+                        false -> {
+                            _ = copy_slice_at(text_bytes, out, p.text_offset);
+                            match p.has_data_segment && data_bytes.length > 0u64 {
+                                true -> {
+                                    _ = copy_slice_at(data_bytes, out, p.data_offset);
+                                },
+                                false -> {
+                                }
+                            };
+                            _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
+                            _ = copy_slice_at(bind_bytes, out, p.bind_offset);
+                            match nsyms > 0u64 {
+                                true -> {
+                                    _ = copy_slice_at(symtab_bytes, out, p.symtab_offset);
+                                    _ = copy_slice_at(strtab_bytes, out, p.strtab_offset);
+                                },
+                                false -> {
+                                }
+                            };
+                            match p.code_signature_offset <= 268435456u64 {
+                                false -> MachoEmitResult {
+                                        status: EMIT_ERR_SIGNATURE_FAILED,
+                                        bytes_written: 0u64,
+                                        plan: p
+                                    },
+                                true -> {
+                                    let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
+                                        sha_state,
+                                        @out[0..p.code_signature_offset],
+                                        p.text_file_size,
+                                        code_sig_identifier,
+                                        isa,
+                                        true,
+                                        sig_scratch
+                                    );
+                                    match sig_written == p.code_signature_size && sig_written <= sig_scratch.length {
+                                        true -> {
+                                            _ = copy_slice_at(@sig_scratch[0..sig_written], out, p.code_signature_offset);
+                                            MachoEmitResult { status: EMIT_OK, bytes_written: file_size, plan: p }
+                                        },
+                                        false -> MachoEmitResult {
+                                                status: EMIT_ERR_SIGNATURE_FAILED,
+                                                bytes_written: 0u64,
+                                                plan: p
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sum_dylib_cmd_sizes(
+        dylibs: @[|mimp|::TextSpan],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= 1048576u64
+        ensures result <= 1048576u64
+        reaches none
+        terminates by dylibs.length - idx
+    {
+        transition idx < dylibs.length {
+            false -> acc,
+            true -> {
+                let len: u64 = dylibs[idx].len;
+                let clamped: u64 = match len <= 4096u64 {
+                    true -> len,
+                    false -> 4096u64
+                };
+                let sz: u64 = |mplan|::macho_dylib_command_size(clamped);
+                let next_acc: u64 = match sz <= 1048576u64 && acc <= 1048576u64 - sz {
+                    true -> acc + sz,
+                    false -> 1048576u64
+                };
+                sum_dylib_cmd_sizes(dylibs, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine write_dylibs(
+        out: @mutable [u8],
+        pos: u64,
+        pool: @[u8],
+        dylibs: @[|mimp|::TextSpan],
+        idx: u64
+    ) -> u64
+        requires pos <= out.length && idx <= dylibs.length
+        ensures result <= out.length
+        reaches none
+        terminates by dylibs.length - idx
+    {
+        transition idx < dylibs.length {
+            false -> pos,
+            true -> {
+                let sp: |mimp|::TextSpan = dylibs[idx];
+                match sp.len <= 4096u64 && sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                    false -> out.length,
+                    true -> {
+                        let path: @[u8] = @pool[sp.start..sp.start + sp.len];
+                        let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(path);
+                        let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, pos, path, meta);
+                        write_dylibs(out, next_pos, pool, dylibs, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,8 @@ use load_commands.omg as mlc;
 use exports.omg as mexp;
 use imports.omg as mimp;
 use loader_fixups.omg as mfix;
+use loader_mapping.omg as mmap;
+use emit_macho.omg as memit;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
@@ -40,6 +42,10 @@ public data MachoTestBufs {
     fixup_rebases: [|mfix|::MachoRebasePointer; 2];
     fixup_imports: [|mfix|::MachoImportPointer; 2];
     fixup_scratch: |mfix|::FixupValidateScratch;
+    sym_inputs: [|memit|::SymtabSymbolInput; 2];
+    nlist_buf: [u8; 64];
+    strtab_buf: [u8; 64];
+    emit_out: [u8; 16384];
 }
 
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
@@ -660,4 +666,222 @@ public machine test_macho_loader_fixups_validation(
         2u8,
         @mutable bufs.fixup_scratch
     ) == |mfix|::FIXUP_ERR_INVALID);
+}
+
+public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+    terminates?
+{
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_write", @mutable bufs.export_pool[..], 32u64);
+    copy_slice("main", @mutable bufs.export_pool[..], 48u64);
+    copy_slice("g_slot", @mutable bufs.export_pool[..], 64u64);
+    let libsys_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    let sym_write: |mimp|::TextSpan = |mimp|::TextSpan { start: 32u64, len: 6u64 };
+    let sym_main: |mimp|::TextSpan = |mimp|::TextSpan { start: 48u64, len: 4u64 };
+    let sym_slot: |mimp|::TextSpan = |mimp|::TextSpan { start: 64u64, len: 6u64 };
+
+    bufs.dylib_roster[0] = libsys_span;
+
+    // 16 bytes of x86-64 .text (`ret` padded with `nop`), 16 bytes of .data
+    // (0..8 = preferred pointer to text_address + 0, 8..16 = zero import slot),
+    // 16 bytes of .bss aligned to 8.
+    bufs.thunk_text[0] = 0xc3u8;
+    bufs.thunk_text[1] = 0x90u8;
+    bufs.thunk_text[2] = 0x90u8;
+    bufs.thunk_text[3] = 0x90u8;
+    bufs.thunk_text[4] = 0x90u8;
+    bufs.thunk_text[5] = 0x90u8;
+    bufs.thunk_text[6] = 0x90u8;
+    bufs.thunk_text[7] = 0x90u8;
+    bufs.thunk_text[8] = 0x90u8;
+    bufs.thunk_text[9] = 0x90u8;
+    bufs.thunk_text[10] = 0x90u8;
+    bufs.thunk_text[11] = 0x90u8;
+    bufs.thunk_text[12] = 0x90u8;
+    bufs.thunk_text[13] = 0x90u8;
+    bufs.thunk_text[14] = 0x90u8;
+    bufs.thunk_text[15] = 0x90u8;
+
+    // Build rebase + bind streams for __DATA (segment 2): rebase at 0, import at 8.
+    bufs.relocs[0] = |mreb|::RelocationInput {
+        kind: |mreb|::RELOC_ABSOLUTE64,
+        section: |mreb|::SECTION_DATA,
+        offset: 0u64,
+        byte_width: 8u64,
+        symbol_valid: true,
+        symbol_section: |mreb|::SECTION_TEXT,
+        symbol_offset: 0u64,
+        addend: 0i64
+    };
+    let reb: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(
+        @bufs.relocs[0..1],
+        16u64,
+        2u8,
+        @mutable bufs.sites[..],
+        @mutable bufs.rebase_bytes[..]
+    );
+    assert_true(reb.status == |mreb|::REBASE_OK && reb.byte_len > 0u64);
+
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+        symbol: sym_write,
+        bind_symbol: sym_write,
+        text_offset: 0u64,
+        data_offset: 8u64,
+        library: libsys_span,
+        dylib_ordinal: 1u8
+    };
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
+    assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written > 0u64);
+
+    // Pre-plan to obtain text/data/bss virtual addresses for symtab and preferred pointer.
+    let ident: @[u8] = "omega-e2e-x64";
+    bufs.sym_inputs[0] = |memit|::SymtabSymbolInput { name: sym_main, section: |mreb|::SECTION_TEXT, offset: 0u64 };
+    bufs.sym_inputs[1] = |memit|::SymtabSymbolInput { name: sym_slot, section: |mreb|::SECTION_BSS, offset: 0u64 };
+    let sym0: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @bufs.export_pool[..],
+        @bufs.sym_inputs[0..2],
+        true,
+        0x100000000u64,
+        0x100001000u64,
+        0x100001010u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(sym0.status == |memit|::EMIT_OK && sym0.nsyms == 2u64 && sym0.nlist_len == 32u64 && sym0.strtab_len % 8u64 == 0u64);
+
+    // First emit pass to get exact planned text_address, then patch preferred pointer and emit final signed image.
+    let zero8: [u8; 8] = |cb|::u64_to_le_bytes(0u64);
+    copy_slice(@zero8[..], @mutable bufs.data_bytes[..], 0u64);
+    copy_slice(@zero8[..], @mutable bufs.data_bytes[..], 8u64);
+    let probe: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..16],
+        @bufs.data_bytes[0..16],
+        16u64,
+        8u64,
+        0u64,
+        @bufs.rebase_bytes[0..reb.byte_len],
+        @bufs.bind_bytes[0..bind.bytes_written],
+        1u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..sym0.nlist_len],
+        @bufs.strtab_buf[0..sym0.strtab_len],
+        sym0.nsyms,
+        ident,
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(probe.status == |memit|::EMIT_OK && probe.bytes_written > 0u64);
+
+    // Build symtab with real planned addresses and patch preferred pointer in final_data[0..8].
+    let sym: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @bufs.export_pool[..],
+        @bufs.sym_inputs[0..2],
+        true,
+        probe.plan.text_address,
+        probe.plan.data_address,
+        probe.plan.bss_address,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(sym.status == |memit|::EMIT_OK && sym.nsyms == 2u64);
+    let pref_bytes: [u8; 8] = |cb|::u64_to_le_bytes(probe.plan.text_address);
+    copy_slice(@pref_bytes[..], @mutable bufs.data_bytes[..], 0u64);
+
+    let emitted: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..16],
+        @bufs.data_bytes[0..16],
+        16u64,
+        8u64,
+        0u64,
+        @bufs.rebase_bytes[0..reb.byte_len],
+        @bufs.bind_bytes[0..bind.bytes_written],
+        1u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..sym.nlist_len],
+        @bufs.strtab_buf[0..sym.strtab_len],
+        sym.nsyms,
+        ident,
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(emitted.status == |memit|::EMIT_OK && emitted.bytes_written > 0u64 && emitted.bytes_written <= 16384u64);
+
+    // 1. Validate complete loader mapping (headers, segments, sections, BSS zero-tail, byte equality).
+    let layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        text_address: emitted.plan.text_address,
+        data_address: emitted.plan.data_address,
+        bss_address: emitted.plan.bss_address
+    };
+    assert_true(|mmap|::validate_macho_executable_mapping(
+        @bufs.emit_out[0..emitted.bytes_written],
+        layout,
+        @bufs.thunk_text[0..16],
+        @bufs.data_bytes[0..16],
+        16u64,
+        |misa|::MACHO_ISA_X86_64
+    ) == |mmap|::MAP_OK);
+
+    // 2. Validate dyld rebase + bind streams and preferred pointers against the emitted container.
+    bufs.fixup_rebases[0] = |mfix|::MachoRebasePointer {
+        data_offset: 0u64,
+        preferred_address: emitted.plan.text_address
+    };
+    bufs.fixup_imports[0] = |mfix|::MachoImportPointer {
+        data_offset: 8u64,
+        install_name: libsys_span,
+        symbol: sym_write
+    };
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+        @bufs.emit_out[0..emitted.bytes_written],
+        @bufs.data_bytes[0..16],
+        @bufs.export_pool[..],
+        @bufs.fixup_rebases[0..1],
+        @bufs.fixup_imports[0..1],
+        2u8,
+        @mutable bufs.fixup_scratch
+    ) == |mfix|::FIXUP_OK);
+
+    // 3. Parse and verify the ad-hoc CodeDirectory identifier embedded in the emitted container.
+    let parsed_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.emit_out[0..emitted.bytes_written]);
+    assert_true(parsed_id.found && parsed_id.len == ident.length && parsed_id.len <= emitted.bytes_written && parsed_id.start <= emitted.bytes_written - parsed_id.len);
+    let id_end: u64 = parsed_id.start + parsed_id.len;
+    assert_true(bytes_eq(@bufs.emit_out[parsed_id.start..id_end], ident));
+
+    // 4. Corrupting the BSS zero-fill tail byte in the emitted container must fail loader mapping!
+    let data_off: u64 = emitted.plan.data_offset;
+    match data_off <= 16368u64 {
+        true -> {
+            let bss_file_off: u64 = data_off + 16u64;
+            match bss_file_off < emitted.bytes_written && bss_file_off < 16384u64 {
+                true -> {
+                    bufs.emit_out[bss_file_off] = 0x7fu8;
+                    assert_true(|mmap|::validate_macho_executable_mapping(
+                        @bufs.emit_out[0..emitted.bytes_written],
+                        layout,
+                        @bufs.thunk_text[0..16],
+                        @bufs.data_bytes[0..16],
+                        16u64,
+                        |misa|::MACHO_ISA_X86_64
+                    ) == |mmap|::MAP_ERR_INVALID);
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
