@@ -1,0 +1,35 @@
+// Port of `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/error.rs`.
+//
+// Status codes and resource-refusal classification for Psi declaration wire codecs.
+
+public const CODEC_OK: u8 = 0u8;
+public const CODEC_ERR_INVALID_MAGIC: u8 = 1u8;
+public const CODEC_ERR_UNSUPPORTED_FORMAT_MARKER: u8 = 2u8;
+public const CODEC_ERR_UNSUPPORTED_VOCABULARY_MARKER: u8 = 3u8;
+public const CODEC_ERR_UNEXPECTED_END: u8 = 4u8;
+public const CODEC_ERR_TRAILING_BYTES: u8 = 5u8;
+public const CODEC_ERR_INVALID_BOOLEAN: u8 = 6u8;
+public const CODEC_ERR_INVALID_TAG: u8 = 7u8;
+public const CODEC_ERR_ZERO_IDENTITY: u8 = 8u8;
+public const CODEC_ERR_COLLECTION_TOO_LONG: u8 = 9u8;
+public const CODEC_ERR_NON_CANONICAL_ORDER: u8 = 10u8;
+public const CODEC_ERR_NON_CANONICAL_ENCODING: u8 = 11u8;
+public const CODEC_ERR_NESTED_CONJUNCTION: u8 = 12u8;
+public const CODEC_ERR_NESTED_DISJUNCTION: u8 = 13u8;
+public const CODEC_ERR_TERM_TABLE_FORWARD_REF: u8 = 14u8;
+public const CODEC_ERR_NON_CANONICAL_TERM_TABLE: u8 = 15u8;
+public const CODEC_ERR_STRING_TOO_LONG: u8 = 16u8;
+public const CODEC_ERR_INVALID_UTF8: u8 = 17u8;
+public const CODEC_ERR_MALFORMED_STRUCTURAL: u8 = 18u8;
+public const CODEC_ERR_INTEGER_WIDTH_CLOSURE: u8 = 19u8;
+public const CODEC_ERR_OBLIGATION_LEDGER_MISMATCH: u8 = 20u8;
+public const CODEC_ERR_INPUT_TOO_LARGE: u8 = 21u8;
+public const CODEC_ERR_LOAD_WORK_EXHAUSTED: u8 = 22u8;
+
+public machine codec_error_is_resource_refusal(
+    code: u8
+) -> bool
+    terminates?
+{
+    code == CODEC_ERR_INPUT_TOO_LARGE || code == CODEC_ERR_LOAD_WORK_EXHAUSTED
+}
