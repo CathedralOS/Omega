@@ -1,0 +1,220 @@
+use membership_contracts.omg as mc;
+
+public trait MembershipContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_subject_binding_result_and_membership_transport()
+    satisfies MembershipContractsTests::run
+    crashes? Trap
+{
+    let formal_s: |mc|::SubjectBinding = |mc|::SubjectBinding {
+        kind: |mc|::BIND_STRUCTURAL,
+        formal_id: 3u64,
+        carrier_id: 40u64,
+        actual_id: 3u64
+    };
+    let actual_s: |mc|::SubjectBinding = |mc|::SubjectBinding {
+        kind: |mc|::BIND_STRUCTURAL,
+        formal_id: 9u64,
+        carrier_id: 40u64,
+        actual_id: 9u64
+    };
+    let wrong_carrier: |mc|::SubjectBinding = |mc|::SubjectBinding {
+        kind: |mc|::BIND_STRUCTURAL,
+        formal_id: 9u64,
+        carrier_id: 41u64,
+        actual_id: 9u64
+    };
+
+    let bound: |mc|::BindResultOut = |mc|::bind_result(formal_s, actual_s);
+    require_true(bound.ok && bound.binding.formal_id == 3u64 && bound.binding.actual_id == 9u64);
+    require_true(!|mc|::bind_result(formal_s, wrong_carrier).ok);
+
+    let field_row: |mc|::ContractRow = |mc|::ContractRow {
+        kind: |mc|::ROW_SCALAR_FIELD,
+        root_id: 3u64,
+        version: |mc|::VER_CURRENT,
+        subject_carrier_id: 11u64,
+        domain_id: 7u64
+    };
+    let other_row: |mc|::ContractRow = |mc|::ContractRow {
+        kind: |mc|::ROW_STRUCTURAL,
+        root_id: 4u64,
+        version: |mc|::VER_CURRENT,
+        subject_carrier_id: 0u64,
+        domain_id: 8u64
+    };
+    require_true(|mc|::is_result_subject(bound.binding, field_row));
+    require_true(!|mc|::is_result_subject(bound.binding, other_row));
+
+    let domains: [|mc|::DomainCarrier; 2] = [
+        |mc|::DomainCarrier { kind: |mc|::DOM_SCALAR, domain_id: 7u64, carrier_id: 11u64 },
+        |mc|::DomainCarrier {
+            kind: |mc|::DOM_STRUCTURAL,
+            domain_id: 8u64,
+            carrier_id: 55u64
+        }
+    ];
+    let formal_path: [u64; 1] = [5u64];
+    let actual_prefix: [u64; 2] = [1u64, 2u64];
+    mutable out_path: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let fact: |mc|::BoundFactOut = |mc|::bind_membership_fact(
+        bound.binding,
+        field_row,
+        @domains[..],
+        11u64,
+        @formal_path[..],
+        @actual_prefix[..],
+        @mutable out_path[..]
+    );
+    require_true(fact.ok && fact.subject_kind == |mc|::SUBJ_STORAGE && fact.subject_id == 9u64 && fact.path_len == 3u64 && fact.domain_id == 7u64);
+    require_true(out_path[0u64] == 1u64 && out_path[1u64] == 2u64 && out_path[2u64] == 5u64);
+
+    // Wrong tip carrier rejected
+    let bad_tip: |mc|::BoundFactOut = |mc|::bind_membership_fact(
+        bound.binding,
+        field_row,
+        @domains[..],
+        12u64,
+        @formal_path[..],
+        @actual_prefix[..],
+        @mutable out_path[..]
+    );
+    require_true(!bad_tip.ok);
+
+    // Entry version rejected
+    let entry_row: |mc|::ContractRow = |mc|::ContractRow {
+        kind: |mc|::ROW_SCALAR_FIELD,
+        root_id: 3u64,
+        version: |mc|::VER_ENTRY,
+        subject_carrier_id: 11u64,
+        domain_id: 7u64
+    };
+    require_true(!|mc|::bind_membership_fact(bound.binding, entry_row, @domains[..], 11u64, @formal_path[..], @actual_prefix[..], @mutable out_path[..]).ok);
+}
+
+public machine test_declarations_and_mutable_borrow_restoration()
+    satisfies MembershipContractsTests::run
+    crashes? Trap
+{
+    let whole: [u64; 1] = [10u64];
+    // Path pool:
+    // [0..2]: concrete field 3, index 1
+    // [2..4]: field 4, AllElements (must be skipped!)
+    // [4..5]: actual prefix field 9
+    let path_pool: [|mc|::PathSeg; 5] = [
+        |mc|::PathSeg { kind: |mc|::SEG_FIELD, value: 3u64 },
+        |mc|::PathSeg { kind: |mc|::SEG_INDEX, value: 1u64 },
+        |mc|::PathSeg { kind: |mc|::SEG_FIELD, value: 4u64 },
+        |mc|::PathSeg { kind: |mc|::SEG_ALL_ELEMENTS, value: 0u64 },
+        |mc|::PathSeg { kind: |mc|::SEG_FIELD, value: 9u64 }
+    ];
+    let projected: [|mc|::ProjectedQual; 2] = [
+        |mc|::ProjectedQual { path_start: 0u64, path_len: 2u64, domain_id: 20u64 },
+        |mc|::ProjectedQual { path_start: 2u64, path_len: 2u64, domain_id: 30u64 }
+    ];
+    let empty_fact: |mc|::EmittedFact = |mc|::EmittedFact {
+        root_place: 0u64,
+        path_len: 0u64,
+        first_seg: 0u64,
+        last_seg: 0u64,
+        domain_id: 0u64
+    };
+    mutable decl_out: [|mc|::EmittedFact; 8] = [
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact
+    ];
+
+    let dcount: u64 = |mc|::collect_structural_declarations(7u64, @whole[..], @projected[..], @path_pool[..], @mutable decl_out[..]);
+    require_true(dcount == 2u64);
+    require_true(decl_out[0u64].root_place == 7u64 && decl_out[0u64].path_len == 0u64 && decl_out[0u64].domain_id == 10u64);
+    require_true(decl_out[1u64].root_place == 7u64 && decl_out[1u64].path_len == 2u64 && decl_out[1u64].first_seg == 3u64 && decl_out[1u64].last_seg == 1u64
+        && decl_out[1u64].domain_id == 20u64);
+
+    // Mutable borrow restoration:
+    // Pair 0: SharedBorrow (skipped)
+    // Pair 1: MutableBorrow with empty quals (skipped)
+    // Pair 2: MutableBorrow at place 50, prefix [field 9], whole [10], proj [concrete->20, AllElements->30]
+    let pairs: [|mc|::MutableParamPair; 3] = [
+        |mc|::MutableParamPair {
+            formal_access: |mc|::ACCESS_SHARED,
+            actual_access: |mc|::ACCESS_SHARED,
+            actual_place: 40u64,
+            actual_path_start: 4u64,
+            actual_path_len: 1u64,
+            whole_start: 0u64,
+            whole_len: 1u64,
+            proj_start: 0u64,
+            proj_len: 1u64
+        },
+        |mc|::MutableParamPair {
+            formal_access: |mc|::ACCESS_MUTABLE,
+            actual_access: |mc|::ACCESS_MUTABLE,
+            actual_place: 45u64,
+            actual_path_start: 4u64,
+            actual_path_len: 1u64,
+            whole_start: 0u64,
+            whole_len: 0u64,
+            proj_start: 0u64,
+            proj_len: 0u64
+        },
+        |mc|::MutableParamPair {
+            formal_access: |mc|::ACCESS_MUTABLE,
+            actual_access: |mc|::ACCESS_MUTABLE,
+            actual_place: 50u64,
+            actual_path_start: 4u64,
+            actual_path_len: 1u64,
+            whole_start: 0u64,
+            whole_len: 1u64,
+            proj_start: 0u64,
+            proj_len: 2u64
+        }
+    ];
+    mutable rest_out: [|mc|::EmittedFact; 8] = [
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact,
+        empty_fact
+    ];
+    let rcount: u64 = |mc|::restore_mutable_borrow_facts(@pairs[..], @whole[..], @projected[..], @path_pool[..], @mutable rest_out[..]);
+    require_true(rcount == 2u64);
+    // Whole restored at actual prefix [field 9]
+    require_true(rest_out[0u64].root_place == 50u64 && rest_out[0u64].path_len == 1u64 && rest_out[0u64].first_seg == 9u64 && rest_out[0u64].domain_id == 10u64);
+    // Projected restored at [field 9, field 3, index 1] (len 3, first 9, last 1)
+    require_true(rest_out[1u64].root_place == 50u64 && rest_out[1u64].path_len == 3u64 && rest_out[1u64].first_seg == 9u64 && rest_out[1u64].last_seg == 1u64
+        && rest_out[1u64].domain_id == 20u64);
+}

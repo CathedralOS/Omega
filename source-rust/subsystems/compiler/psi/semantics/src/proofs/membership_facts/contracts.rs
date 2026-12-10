@@ -131,17 +131,12 @@ impl SubjectBinding {
                 let Self::Structural { carrier, .. } = self else {
                     return Err(invalid());
                 };
-                let declared = module
-                    .types
-                    .structural_domains
-                    .iter()
-                    .find(|row| row.id == *domain)
-                    .ok_or_else(|| {
-                        unavailable(
-                            machine,
-                            "routed membership names an absent structural domain",
-                        )
-                    })?;
+                let declared = module.structural_domain(*domain).ok_or_else(|| {
+                    unavailable(
+                        machine,
+                        "routed membership names an absent structural domain",
+                    )
+                })?;
                 if crate::canonical_structural_path_tip(type_index, *carrier, path)
                     .map(|row| row.id)
                     != Some(declared.carrier)
@@ -253,24 +248,22 @@ pub(super) fn scalar_declarations(
     Ok(facts)
 }
 
-pub(super) fn structural_declaration(
+fn append_structural_declaration(
     type_index: &StructuralTypeIndex<'_>,
     machine: Option<MachineId>,
     root: PlaceId,
     ty: StructuralTypeId,
     whole: &[StructuralDomainId],
     projected: &[StructuralPathQualification],
-) -> Judged<Vec<Fact>> {
-    let mut facts = whole
-        .iter()
-        .map(|domain| Fact {
-            subject: Subject::Storage {
-                version: ContentPlaceVersion::Current,
-                location: DescriptorLocation::whole(root),
-            },
-            domain: Domain::Structural(*domain),
-        })
-        .collect::<Vec<_>>();
+    facts: &mut Vec<Fact>,
+) -> Judged<()> {
+    facts.extend(whole.iter().map(|domain| Fact {
+        subject: Subject::Storage {
+            version: ContentPlaceVersion::Current,
+            location: DescriptorLocation::whole(root),
+        },
+        domain: Domain::Structural(*domain),
+    }));
     for row in projected {
         // An all-elements default is not an observation of one concrete
         // element. Its existing default-domain judgment remains responsible
@@ -297,6 +290,19 @@ pub(super) fn structural_declaration(
             domain: Domain::Structural(row.domain),
         });
     }
+    Ok(())
+}
+
+pub(super) fn structural_declaration(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: Option<MachineId>,
+    root: PlaceId,
+    ty: StructuralTypeId,
+    whole: &[StructuralDomainId],
+    projected: &[StructuralPathQualification],
+) -> Judged<Vec<Fact>> {
+    let mut facts = Vec::with_capacity(whole.len() + projected.len());
+    append_structural_declaration(type_index, machine, root, ty, whole, projected, &mut facts)?;
     Ok(facts)
 }
 
@@ -307,26 +313,28 @@ pub(super) fn parameter_declarations(
 ) -> Judged<Vec<Fact>> {
     let mut facts = Vec::new();
     for parameter in parameters {
-        facts.extend(structural_declaration(
+        append_structural_declaration(
             type_index,
             Some(machine),
             parameter.place,
             parameter.structural_type,
             &parameter.qualifications,
             &parameter.projected_qualifications,
-        )?);
+            &mut facts,
+        )?;
     }
     Ok(facts)
 }
 
-pub(super) fn call_contract(
+fn call_contract_parts(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
     callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
     actual_result: Option<SubjectBinding>,
-) -> Judged<Option<(Vec<Fact>, Vec<Fact>)>> {
+    include_premises: bool,
+) -> Judged<Option<(Vec<Fact>, Vec<Fact>, Vec<Fact>)>> {
     let produce = |values: &[ValueDeclaration],
                    places: &[StructuralParameterDeclaration],
                    formal: SubjectBinding,
@@ -355,7 +363,7 @@ pub(super) fn call_contract(
             })
             .collect()
     };
-    let header = if let Some(call) = declared {
+    let parts = if let Some(call) = declared {
         let arguments = Some(inputs::Arguments {
             machine,
             values: call.arguments,
@@ -382,6 +390,7 @@ pub(super) fn call_contract(
                 // every `@mutable` parameter's declared qualifications and
                 // qualified field invariants on the borrowed argument.
                 if actual_result.is_some() {
+                    let mut full_path = Vec::new();
                     for (formal, actual) in header
                         .structural_parameters
                         .iter()
@@ -389,59 +398,71 @@ pub(super) fn call_contract(
                     {
                         if formal.access != terminal_psi::StructuralAccess::MutableBorrow
                             || actual.access != terminal_psi::StructuralAccess::MutableBorrow
+                            || (formal.qualifications.is_empty()
+                                && formal.projected_qualifications.is_empty())
                         {
                             continue;
                         }
                         let Some(root_type) = machine.structural_place_type(actual.place) else {
                             continue;
                         };
-                        let Some(base) = type_index.descriptor_location(
-                            actual.place,
-                            root_type,
-                            &actual.path,
-                            None,
-                        ) else {
-                            continue;
-                        };
-                        for domain in &formal.qualifications {
-                            produced.push(Fact {
-                                subject: Subject::Storage {
-                                    version: ContentPlaceVersion::Current,
-                                    location: base.clone(),
-                                },
-                                domain: Domain::Structural(*domain),
-                            });
-                        }
-                        for row in &formal.projected_qualifications {
-                            if row.path.iter().any(|step| {
-                                matches!(step, terminal_psi::StructuralPathSegment::AllElements)
-                            }) {
-                                continue;
-                            }
-                            let mut full_path = actual.path.clone();
-                            full_path.extend_from_slice(&row.path);
-                            let Some(location) = type_index.descriptor_location(
+                        if !formal.qualifications.is_empty() {
+                            let Some(base) = type_index.descriptor_location(
                                 actual.place,
                                 root_type,
-                                &full_path,
+                                &actual.path,
                                 None,
                             ) else {
                                 continue;
                             };
-                            produced.push(Fact {
-                                subject: Subject::Storage {
-                                    version: ContentPlaceVersion::Current,
-                                    location,
-                                },
-                                domain: Domain::Structural(row.domain),
-                            });
+                            for domain in &formal.qualifications {
+                                produced.push(Fact {
+                                    subject: Subject::Storage {
+                                        version: ContentPlaceVersion::Current,
+                                        location: base.clone(),
+                                    },
+                                    domain: Domain::Structural(*domain),
+                                });
+                            }
+                        }
+                        if !formal.projected_qualifications.is_empty() {
+                            full_path.clear();
+                            full_path.extend_from_slice(&actual.path);
+                            let base_len = full_path.len();
+                            for row in &formal.projected_qualifications {
+                                if row.path.iter().any(|step| {
+                                    matches!(step, terminal_psi::StructuralPathSegment::AllElements)
+                                }) {
+                                    continue;
+                                }
+                                full_path.truncate(base_len);
+                                full_path.extend_from_slice(&row.path);
+                                let Some(location) = type_index.descriptor_location(
+                                    actual.place,
+                                    root_type,
+                                    &full_path,
+                                    None,
+                                ) else {
+                                    continue;
+                                };
+                                produced.push(Fact {
+                                    subject: Subject::Storage {
+                                        version: ContentPlaceVersion::Current,
+                                        location,
+                                    },
+                                    domain: Domain::Structural(row.domain),
+                                });
+                            }
                         }
                     }
                 }
-                (
-                    inputs::of_contract(module, type_index, header, arguments)?,
-                    produced,
-                )
+                let required = inputs::of_contract(module, type_index, header, arguments)?;
+                let premises = if include_premises {
+                    inputs::premises_of_contract(module, type_index, header, arguments)?
+                } else {
+                    Vec::new()
+                };
+                (required, premises, produced)
             }
             TargetMachineCallable::Boundary(callee) => {
                 let boundary = module.boundary_machine(callee).ok_or_else(|| {
@@ -449,6 +470,7 @@ pub(super) fn call_contract(
                 })?;
                 (
                     inputs::of_boundary(module, type_index, boundary, arguments)?,
+                    Vec::new(),
                     if boundary.membership_ensures.is_empty() || actual_result.is_none() {
                         Vec::new()
                     } else {
@@ -482,20 +504,44 @@ pub(super) fn call_contract(
             values: call.arguments,
             places: call.structural_arguments,
         });
-        (
-            inputs::of_contract(module, type_index, &contract.proof, arguments)?,
-            produce(
-                &contract.proof.parameters,
-                &contract.proof.structural_parameters,
-                result_binding(&contract.proof_result),
-                &contract.proof.membership_ensures,
-                arguments,
-            )?,
-        )
+        let required = inputs::of_contract(module, type_index, &contract.proof, arguments)?;
+        let produced = produce(
+            &contract.proof.parameters,
+            &contract.proof.structural_parameters,
+            result_binding(&contract.proof_result),
+            &contract.proof.membership_ensures,
+            arguments,
+        )?;
+        let premises = if include_premises {
+            inputs::premises_of_contract(module, type_index, &contract.proof, arguments)?
+        } else {
+            Vec::new()
+        };
+        (required, premises, produced)
     } else {
         return Ok(None);
     };
-    Ok(Some(header))
+    Ok(Some(parts))
+}
+
+pub(super) fn call_contract(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
+    callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
+    actual_result: Option<SubjectBinding>,
+) -> Judged<Option<(Vec<Fact>, Vec<Fact>)>> {
+    Ok(call_contract_parts(
+        module,
+        type_index,
+        machine,
+        declared,
+        callable,
+        actual_result,
+        false,
+    )?
+    .map(|(required, _, produced)| (required, produced)))
 }
 
 /// The callee's progress premises at one call, bound to its actual
@@ -550,36 +596,6 @@ pub(super) fn call_premises(
     Ok(Vec::new())
 }
 
-pub(super) fn operation_call(
-    module: &TerminalModule,
-    type_index: &StructuralTypeIndex<'_>,
-    machine: &TerminalMachine,
-    operation: &Operation,
-) -> Judged<(Vec<Fact>, Vec<Fact>)> {
-    let actual = match &operation.result {
-        OperationResult::Unit => SubjectBinding::Unit,
-        OperationResult::Scalar(value) => SubjectBinding::Scalar {
-            formal: value.id,
-            carrier: value.scalar_type,
-            actual: value.id,
-        },
-        OperationResult::Structural(value) => SubjectBinding::Structural {
-            formal: value.place,
-            carrier: value.structural_type,
-            actual: DescriptorLocation::whole(value.place),
-        },
-    };
-    Ok(call_contract(
-        module,
-        type_index,
-        machine,
-        operation.declared_invocation(),
-        operation.kind.callable_invocation(),
-        Some(actual),
-    )?
-    .unwrap_or_default())
-}
-
 #[derive(Default)]
 pub(super) struct Event {
     pub(super) required: Vec<(CallSite, Fact)>,
@@ -607,14 +623,39 @@ pub(super) fn operation_event(
             &value.projected_qualifications,
         )?,
     };
-    let (required, produced) = operation_call(module, type_index, machine, operation)?;
-    let premises = call_premises(
+    let declared_call = operation.declared_invocation();
+    let callable_call = operation.kind.callable_invocation();
+    if declared_call.is_none() && callable_call.is_none() {
+        return Ok(Event {
+            required: Vec::new(),
+            premises: Vec::new(),
+            produced: Vec::new(),
+            declared,
+        });
+    }
+    let actual = match &operation.result {
+        OperationResult::Unit => SubjectBinding::Unit,
+        OperationResult::Scalar(value) => SubjectBinding::Scalar {
+            formal: value.id,
+            carrier: value.scalar_type,
+            actual: value.id,
+        },
+        OperationResult::Structural(value) => SubjectBinding::Structural {
+            formal: value.place,
+            carrier: value.structural_type,
+            actual: DescriptorLocation::whole(value.place),
+        },
+    };
+    let (required, premises, produced) = call_contract_parts(
         module,
         type_index,
         machine,
-        operation.declared_invocation(),
-        operation.kind.callable_invocation(),
-    )?;
+        declared_call,
+        callable_call,
+        Some(actual),
+        true,
+    )?
+    .unwrap_or_default();
     Ok(Event {
         required: required
             .into_iter()
