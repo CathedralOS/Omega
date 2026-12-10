@@ -5,6 +5,7 @@ use propositional_and_traversal.omg as pt;
 use ieee_and_shift_cast_chains.omg as isc;
 use kernel_decision_rules.omg as kdr;
 use wrapping_forbidden_and_truth.omg as wft;
+use float_meaning_and_denotation.omg as fmd;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -1067,4 +1068,168 @@ public machine test_wrapping_forbidden_root_and_truth_bounds()
     // Plain Add without any total-image step is rejected (no total image).
     let tb_add: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_ADD, value: 1i64 }];
     require_true(|wft|::compute_affine_truth_bounds(false, 0i64, 255i64, @tb_add[..]).status == |wft|::TRUTH_ERR_NO_TOTAL_IMAGE);
+}
+
+public machine test_float_meaning_conversion_and_value_denotation()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Exact integer-to-float representability:
+    // i16 always fits f32 (15 <= 24); u32 literal 16777216 (2^24) fits f32, 16777217 does not.
+    require_true(|fmd|::check_integer_to_float_exact(16u16, true, false, 0u64, |fmd|::FMT_F32));
+    require_true(!|fmd|::check_integer_to_float_exact(32u16, false, false, 0u64, |fmd|::FMT_F32));
+    require_true(|fmd|::check_integer_to_float_exact(32u16, false, true, 16777216u64, |fmd|::FMT_F32));
+    require_true(!|fmd|::check_integer_to_float_exact(32u16, false, true, 16777217u64, |fmd|::FMT_F32));
+    require_true(|fmd|::check_integer_to_float_exact(32u16, false, false, 0u64, |fmd|::FMT_F64));
+
+    // Exact float-to-integer admission (binary32 & binary64):
+    // +0.0 accepted, -0.0 rejected, 42.0f32 (0x42280000) accepted, 1.5f32 (0x3fc00000) rejected, NaN/Inf rejected.
+    require_true(|fmd|::check_f32_bits_to_integer_exact(0u32, -128i64, 127i64));
+    require_true(!|fmd|::check_f32_bits_to_integer_exact(2147483648u32, -128i64, 127i64)); // -0.0f32
+    require_true(|fmd|::check_f32_bits_to_integer_exact(1109917696u32, -128i64, 127i64)); // 42.0f32
+    require_true(!|fmd|::check_f32_bits_to_integer_exact(1069547520u32, -128i64, 127i64)); // 1.5f32
+    require_true(!|fmd|::check_f32_bits_to_integer_exact(2139095040u32, -128i64, 127i64)); // +inf
+    require_true(!|fmd|::is_finite_nonzero_f32(0u32));
+    require_true(!|fmd|::is_finite_nonzero_f32(2147483648u32));
+    require_true(|fmd|::is_finite_nonzero_f32(1109917696u32));
+    // -100.0f64 = 0xc059000000000000 = 13860109328209412096u64
+    require_true(|fmd|::check_f64_bits_to_integer_exact(13860109328209412096u64, -128i64, 127i64));
+    require_true(!|fmd|::check_f64_bits_to_integer_exact(13860109328209412096u64, 0i64, 255i64));
+
+    // 2. Float-meaning congruence closure:
+    // Widening cancellation: convert(f32, convert(f64, x)) == x for represented f32 x,
+    // and FMA definitional identity: fma(a, b, c) == add(mul(a, b), c).
+    let fm_nodes: [|fmd|::FloatMeaningNode; 7] = [
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_PROJ,
+            fmt: |fmd|::FMT_F32,
+            op: 0u8,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }, // 0: x: f32
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_APP,
+            fmt: |fmd|::FMT_F64,
+            op: |fmd|::FM_OP_CONVERT,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }, // 1: widen(x)
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_APP,
+            fmt: |fmd|::FMT_F32,
+            op: |fmd|::FM_OP_CONVERT,
+            a: 1u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }, // 2: narrow(widen(x))
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_PROJ,
+            fmt: |fmd|::FMT_F32,
+            op: 0u8,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 1u64
+        }, // 3: y: f32
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_APP,
+            fmt: |fmd|::FMT_F32,
+            op: |fmd|::FM_OP_FMA,
+            a: 0u16,
+            b: 3u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }, // 4: fma(x, y, x)
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_APP,
+            fmt: |fmd|::FMT_F32,
+            op: |fmd|::FM_OP_MUL,
+            a: 2u16,
+            b: 3u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }, // 5: mul(narrow(widen(x)), y)
+        |fmd|::FloatMeaningNode {
+            kind: |fmd|::FM_VAL_APP,
+            fmt: |fmd|::FMT_F32,
+            op: |fmd|::FM_OP_ADD,
+            a: 5u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        } // 6: add(mul(...), x)
+    ];
+    let no_prems: [|fmd|::FloatMeaningEq; 0] = [];
+    // narrow(widen(x)) == x AND fma(x, y, x) == add(mul(narrow(widen(x)), y), x)!
+    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 2u16, right: 0u16 }) == |fmd|::FM_OK);
+    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 4u16, right: 6u16 }) == |fmd|::FM_OK);
+    // Unrelated projections x == y not established.
+    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @no_prems[..], |fmd|::FloatMeaningEq { left: 0u16, right: 3u16 }) == |fmd|::FM_ERR_NOT_ESTABLISHED);
+    // Format-mismatched premise (x: f32 == widen(x): f64) rejected.
+    let bad_prem: [|fmd|::FloatMeaningEq; 1] = [|fmd|::FloatMeaningEq { left: 0u16, right: 1u16 }];
+    require_true(|fmd|::check_float_meaning_congruence(@fm_nodes[..], @bad_prem[..], |fmd|::FloatMeaningEq { left: 0u16, right: 0u16 }) == |fmd|::FM_ERR_FORMAT_MISMATCH);
+
+    // 3. Acyclic value-equality substitution with first-wins deduplication and cycle refusal:
+    // v0 = 10, v0 = 99 (duplicate ignored!), v1 = v0 + 5, root = v1 + v1 => 30.
+    let sub_nodes: [|fmd|::SubTermNode; 6] = [
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_LIT,
+            val_id: 0u16,
+            left: 0u16,
+            right: 0u16,
+            lit: 10i64
+        }, // 0: 10
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_LIT,
+            val_id: 0u16,
+            left: 0u16,
+            right: 0u16,
+            lit: 99i64
+        }, // 1: 99
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_LIT,
+            val_id: 0u16,
+            left: 0u16,
+            right: 0u16,
+            lit: 5i64
+        }, // 2: 5
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_VAL,
+            val_id: 0u16,
+            left: 0u16,
+            right: 0u16,
+            lit: 0i64
+        }, // 3: v0
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_ADD,
+            val_id: 0u16,
+            left: 3u16,
+            right: 2u16,
+            lit: 0i64
+        }, // 4: v0 + 5
+        |fmd|::SubTermNode {
+            kind: |fmd|::SUB_ADD,
+            val_id: 0u16,
+            left: 4u16,
+            right: 4u16,
+            lit: 0i64
+        } // 5: (v0 + 5) + (v0 + 5)
+    ];
+    let defs_ok: [|fmd|::ValueDefEq; 2] = [
+        |fmd|::ValueDefEq { val_id: 0u16, rhs_node: 0u16 },
+        |fmd|::ValueDefEq { val_id: 0u16, rhs_node: 1u16 }
+    ];
+    let eval_ok: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@sub_nodes[..], @defs_ok[..], 5u16, 64u32);
+    require_true(eval_ok.status == |fmd|::DENOTE_OK && eval_ok.is_closed && eval_ok.value == 30i64);
+
+    // Cyclic definition v0 = v0 + 5 is refused with DENOTE_ERR_CYCLE.
+    let defs_cyc: [|fmd|::ValueDefEq; 1] = [|fmd|::ValueDefEq { val_id: 0u16, rhs_node: 4u16 }];
+    let eval_cyc: |fmd|::DenoteEvalResult = |fmd|::evaluate_value_equality_substitution(@sub_nodes[..], @defs_cyc[..], 5u16, 64u32);
+    require_true(eval_cyc.status == |fmd|::DENOTE_ERR_CYCLE);
 }

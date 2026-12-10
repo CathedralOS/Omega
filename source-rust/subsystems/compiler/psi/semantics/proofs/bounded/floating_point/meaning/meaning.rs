@@ -139,8 +139,19 @@ struct Normalization {
     add: FloatSemanticContractIdentity,
 }
 
-impl Normalization {
-    fn new() -> Result<Self, FloatMeaningNormalizationError> {
+struct FloatSemanticsCatalog {
+    convert: FloatSemanticContractIdentity,
+    multiply_then_add: FloatSemanticContractIdentity,
+    multiply: FloatSemanticContractIdentity,
+    add: FloatSemanticContractIdentity,
+}
+
+fn float_semantics_catalog()
+-> Result<&'static FloatSemanticsCatalog, FloatMeaningNormalizationError> {
+    static CATALOG: std::sync::OnceLock<
+        Result<FloatSemanticsCatalog, FloatMeaningNormalizationError>,
+    > = std::sync::OnceLock::new();
+    let result = CATALOG.get_or_init(|| {
         use FloatSemanticValueKind::{Format, Meaning};
         let lookup = |name: &str, params: &[FloatSemanticValueKind]| {
             FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
@@ -149,10 +160,55 @@ impl Normalization {
                 ))
                 .map(|operation| operation.contract_identity())
         };
-        let convert = lookup("convert", &[Format, Meaning])?;
-        let multiply_then_add = lookup("multiply_then_add", &[Format, Meaning, Meaning, Meaning])?;
-        let multiply = lookup("multiply", &[Format, Meaning, Meaning])?;
-        let add = lookup("add", &[Format, Meaning, Meaning])?;
+        Ok(FloatSemanticsCatalog {
+            convert: lookup("convert", &[Format, Meaning])?,
+            multiply_then_add: lookup("multiply_then_add", &[Format, Meaning, Meaning, Meaning])?,
+            multiply: lookup("multiply", &[Format, Meaning, Meaning])?,
+            add: lookup("add", &[Format, Meaning, Meaning])?,
+        })
+    });
+    result.as_ref().map_err(Clone::clone)
+}
+
+fn root_in(parents: &mut [usize], value: usize) -> usize {
+    let mut root = value;
+    while parents[root] != root {
+        root = parents[root];
+    }
+    let mut next = value;
+    while parents[next] != root {
+        let previous = parents[next];
+        parents[next] = root;
+        next = previous;
+    }
+    root
+}
+
+fn canonical_key_in(parents: &mut [usize], value: &Value) -> Value {
+    match value {
+        Value::Application {
+            contract,
+            format,
+            operands,
+        } => Value::Application {
+            contract: *contract,
+            format: *format,
+            operands: operands
+                .iter()
+                .map(|operand| match operand {
+                    Operand::Format(format) => Operand::Format(*format),
+                    Operand::Meaning(value) => Operand::Meaning(root_in(parents, *value)),
+                    Operand::Integer(source) => Operand::Integer(source.clone()),
+                })
+                .collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+impl Normalization {
+    fn new() -> Result<Self, FloatMeaningNormalizationError> {
+        let catalog = float_semantics_catalog()?;
         Ok(Self {
             values: Vec::new(),
             parents: Vec::new(),
@@ -165,10 +221,10 @@ impl Normalization {
             pending: VecDeque::new(),
             queued: Vec::new(),
             work: 0,
-            convert,
-            multiply_then_add,
-            multiply,
-            add,
+            convert: catalog.convert,
+            multiply_then_add: catalog.multiply_then_add,
+            multiply: catalog.multiply,
+            add: catalog.add,
         })
     }
 
@@ -182,17 +238,7 @@ impl Normalization {
     }
 
     fn root(&mut self, value: usize) -> usize {
-        let mut root = value;
-        while self.parents[root] != root {
-            root = self.parents[root];
-        }
-        let mut next = value;
-        while self.parents[next] != root {
-            let previous = self.parents[next];
-            self.parents[next] = root;
-            next = previous;
-        }
-        root
+        root_in(&mut self.parents, value)
     }
 
     fn queue(&mut self, value: usize) {
@@ -243,25 +289,7 @@ impl Normalization {
     }
 
     fn canonical_key(&mut self, value: &Value) -> Value {
-        match value {
-            Value::Application {
-                contract,
-                format,
-                operands,
-            } => Value::Application {
-                contract: *contract,
-                format: *format,
-                operands: operands
-                    .iter()
-                    .map(|operand| match operand {
-                        Operand::Format(format) => Operand::Format(*format),
-                        Operand::Meaning(value) => Operand::Meaning(self.root(*value)),
-                        Operand::Integer(source) => Operand::Integer(source.clone()),
-                    })
-                    .collect(),
-            },
-            other => other.clone(),
-        }
+        canonical_key_in(&mut self.parents, value)
     }
 
     fn intern(&mut self, value: Value) -> Result<usize, FloatMeaningNormalizationError> {
@@ -306,13 +334,15 @@ impl Normalization {
         clause: &ClauseIdentity,
     ) -> Result<(usize, usize), FloatMeaningNormalizationError> {
         self.spend(clause.values.len())?;
+        let mut pending = Vec::new();
         for row in clause.float_meaning_rows() {
             match row {
                 FloatMeaningClauseValue::Application { operands, .. } => {
                     self.spend(operands.len())?;
                     for operand in operands {
                         if let FloatMeaningClauseOperand::Integer(source) = operand {
-                            let mut pending = vec![source];
+                            pending.clear();
+                            pending.push(source);
                             while let Some(source) = pending.pop() {
                                 self.spend(match source {
                                     ScalarTerm::IntegerField { path, .. } => path.len() + 1,
@@ -371,18 +401,21 @@ impl Normalization {
     }
 
     fn finish(&mut self) -> Result<(), FloatMeaningNormalizationError> {
+        let mut arguments = Vec::new();
         while let Some(id) = self.pending.pop_front() {
             self.queued[id] = false;
             self.spend(1)?;
-            let key = self.canonical_key(&self.values[id].clone());
-            let old = std::mem::replace(&mut self.active_keys[id], key.clone());
-            if self.keys.get(&old) == Some(&id) {
-                self.keys.remove(&old);
-            }
-            if let Some(&other) = self.keys.get(&key) {
-                self.join(id, other)?;
-            } else {
-                self.keys.insert(key.clone(), id);
+            let key = canonical_key_in(&mut self.parents, &self.values[id]);
+            if key != self.active_keys[id] {
+                let old = std::mem::replace(&mut self.active_keys[id], key.clone());
+                if self.keys.get(&old) == Some(&id) {
+                    self.keys.remove(&old);
+                }
+                if let Some(&other) = self.keys.get(&key) {
+                    self.join(id, other)?;
+                } else {
+                    self.keys.insert(key.clone(), id);
+                }
             }
             let Value::Application {
                 contract,
@@ -446,7 +479,7 @@ impl Normalization {
                     self.join(inverse, *source)?;
                 }
             }
-            let mut arguments = Vec::with_capacity(operands.len());
+            arguments.clear();
             let mut closed = true;
             for operand in &operands {
                 arguments.push(match operand {

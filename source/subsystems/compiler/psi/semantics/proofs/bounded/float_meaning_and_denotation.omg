@@ -1,0 +1,1163 @@
+// Bounded proof IEEE float-integer exact representability/conversion,
+// float-meaning congruence closure with widening cancellation & FMA identity,
+// and budgeted acyclic value-equality substitution.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// {floating_point/integer_conversion/integer_conversion.rs,
+//  floating_point/meaning/meaning.rs,
+//  predicate_denotation/value_equalities.rs}` 1:1 with zero heap allocation.
+
+public const FMT_F32: u8 = 0u8;
+public const FMT_F64: u8 = 1u8;
+
+public const FM_VAL_PROJ: u8 = 0u8;
+public const FM_VAL_LIT: u8 = 1u8;
+public const FM_VAL_APP: u8 = 2u8;
+
+public const FM_OP_CONVERT: u8 = 0u8;
+public const FM_OP_ADD: u8 = 1u8;
+public const FM_OP_MUL: u8 = 2u8;
+public const FM_OP_FMA: u8 = 3u8;
+
+public const FM_OK: u8 = 0u8;
+public const FM_ERR_FORMAT_MISMATCH: u8 = 1u8;
+public const FM_ERR_LIMIT: u8 = 2u8;
+public const FM_ERR_NOT_ESTABLISHED: u8 = 3u8;
+
+public data FloatMeaningNode [copy] {
+    kind: u8;
+    fmt: u8;
+    op: u8;
+    a: u16;
+    b: u16;
+    c: u16;
+    lit_bits: u64;
+}
+
+public data FloatMeaningEq [copy] {
+    left: u16;
+    right: u16;
+}
+
+// Acyclic value-equality substitution DAG node.
+public const SUB_VAL: u8 = 0u8;
+public const SUB_LIT: u8 = 1u8;
+public const SUB_ADD: u8 = 2u8;
+public const SUB_SUB: u8 = 3u8;
+
+public const DENOTE_OK: u8 = 0u8;
+public const DENOTE_ERR_CYCLE: u8 = 1u8;
+public const DENOTE_ERR_BUDGET: u8 = 2u8;
+public const DENOTE_ERR_INVALID: u8 = 3u8;
+
+public data SubTermNode [copy] {
+    kind: u8;
+    val_id: u16;
+    left: u16;
+    right: u16;
+    lit: i64;
+}
+
+public data ValueDefEq [copy] {
+    val_id: u16;
+    rhs_node: u16;
+}
+
+public data DenoteEvalResult [copy] {
+    status: u8;
+    is_closed: bool;
+    value: i64;
+    steps_used: u32;
+}
+
+machine u64_leading_zeros(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+    terminates?
+{
+    match x == 0u64 {
+        true -> 64u64,
+        _ -> count(x, 0u64)
+    }
+
+    machine count(
+        v: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64
+        ensures result <= 64u64
+        terminates?
+    {
+        transition n < 64u64 {
+            true -> {
+                let sh: u32 = (63u64 - n) as u32;
+                match ((v >> sh) & 1u64) != 0u64 {
+                    true -> n,
+                    _ -> count(v, n + 1u64)
+                }
+            },
+            _ -> 64u64
+        }
+    }
+}
+
+machine u64_trailing_zeros(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+    terminates?
+{
+    match x == 0u64 {
+        true -> 64u64,
+        _ -> count(x, 0u64)
+    }
+
+    machine count(
+        v: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64
+        ensures result <= 64u64
+        terminates?
+    {
+        transition n < 64u64 {
+            true -> {
+                let sh: u32 = n as u32;
+                match ((v >> sh) & 1u64) != 0u64 {
+                    true -> n,
+                    _ -> count(v, n + 1u64)
+                }
+            },
+            _ -> 64u64
+        }
+    }
+}
+
+// Mirrors `floating_point/integer_conversion/integer_conversion.rs::integer_magnitude_exact`.
+public machine integer_magnitude_exact(
+    magnitude: u64,
+    precision: u64,
+    maximum_exponent: u64
+) -> bool
+    terminates?
+{
+    match magnitude == 0u64 {
+        true -> true,
+        _ -> {
+            let lz: u64 = u64_leading_zeros(magnitude);
+            let tz: u64 = u64_trailing_zeros(magnitude);
+            let bits: u64 = 64u64 - lz;
+            match bits == 0u64 || tz > bits {
+                true -> false,
+                _ -> (bits - tz) <= precision && (bits - 1u64) <= maximum_exponent
+            }
+        }
+    }
+}
+
+// Mirrors `floating_point/integer_conversion/integer_conversion.rs::check_integer_float_exact`.
+public machine check_integer_to_float_exact(
+    carrier_width: u16,
+    signed: bool,
+    is_literal: bool,
+    literal_magnitude: u64,
+    target_fmt: u8
+) -> bool
+    terminates?
+{
+    let precision: u64 = match target_fmt == FMT_F32 {
+        true -> 24u64,
+        _ -> 53u64
+    };
+    let max_exp: u64 = match target_fmt == FMT_F32 {
+        true -> 127u64,
+        _ -> 1023u64
+    };
+    match carrier_width == 0u16 {
+        true -> false,
+        _ -> {
+            let sign_bit: u64 = match signed {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let w: u64 = carrier_width as u64;
+            let all_values: bool = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
+            match all_values {
+                true -> true,
+                _ ->
+                    match is_literal {
+                        true -> integer_magnitude_exact(literal_magnitude, precision, max_exp),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+// Finite nonzero checks for IEEE equality transport (rejects NaN, Inf, +0.0, -0.0).
+public machine is_finite_nonzero_f32(
+    bits: u32
+) -> bool {
+    let exp: u32 = (bits >> 23u32) & 255u32;
+    let mag: u32 = bits & 2147483647u32;
+    exp != 255u32 && mag != 0u32
+}
+
+public machine is_finite_nonzero_f64(
+    bits: u64
+) -> bool {
+    let exp: u64 = (bits >> 52u32) & 2047u64;
+    let mag: u64 = bits & 9223372036854775807u64;
+    exp != 2047u64 && mag != 0u64
+}
+
+machine u64_scale_pow2_checked(
+    val: u64,
+    steps: u32
+) -> u64
+    ensures result <= 9223372036854775807u64
+    terminates?
+{
+    match val > 9223372036854775807u64 {
+        true -> 0u64,
+        _ -> walk(val, steps)
+    }
+
+    machine walk(
+        cur: u64,
+        rem: u32
+    ) -> u64
+        requires cur <= 9223372036854775807u64
+        ensures result <= 9223372036854775807u64
+        terminates?
+    {
+        transition rem > 0u32 {
+            true ->
+                match cur > 4611686018427387903u64 {
+                    true -> 0u64,
+                    _ -> walk(cur + cur, rem - 1u32)
+                },
+            _ -> cur
+        }
+    }
+}
+
+// Exact binary32 float-to-integer admission: finite, integral, in `[target_min, target_max]`,
+// and never `-0.0` (matches `closed_float_integer_relation` 1:1).
+public machine check_f32_bits_to_integer_exact(
+    bits: u32,
+    target_min: i64,
+    target_max: i64
+) -> bool
+    terminates?
+{
+    let neg: bool = (bits >> 31u32) != 0u32;
+    let exp_raw: u32 = (bits >> 23u32) & 255u32;
+    let frac: u32 = bits & 8388607u32;
+    match exp_raw == 255u32 {
+        true -> false,
+        _ ->
+            match exp_raw == 0u32 && frac == 0u32 {
+                true -> !neg && 0i64 >= target_min && 0i64 <= target_max,
+                _ ->
+                    match exp_raw < 127u32 {
+                        true -> false,
+                        _ -> {
+                            let e: u32 = exp_raw - 127u32;
+                            match e > 62u32 {
+                                true -> false,
+                                _ -> {
+                                    let sig: u64 = (8388608u32 | frac) as u64;
+                                    match e < 23u32 {
+                                        true -> {
+                                            let drop_bits: u32 = 23u32 - e;
+                                            let frac_mask: u64 = (1u64 << drop_bits) - 1u64;
+                                            match (sig & frac_mask) != 0u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    let mag: i64 = (sig >> drop_bits) as i64;
+                                                    let val: i64 = match neg {
+                                                        true -> 0i64 - mag,
+                                                        _ -> mag
+                                                    };
+                                                    val >= target_min && val <= target_max
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            let sh: u32 = e - 23u32;
+                                            let mag: u64 = u64_scale_pow2_checked(sig, sh);
+                                            match mag == 0u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    let val: i64 = match neg {
+                                                        true -> 0i64 - (mag as i64),
+                                                        _ -> mag as i64
+                                                    };
+                                                    val >= target_min && val <= target_max
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Exact binary64 float-to-integer admission: finite, integral, in `[target_min, target_max]`,
+// and never `-0.0`.
+public machine check_f64_bits_to_integer_exact(
+    bits: u64,
+    target_min: i64,
+    target_max: i64
+) -> bool
+    terminates?
+{
+    let neg: bool = (bits >> 63u32) != 0u64;
+    let exp_raw: u64 = (bits >> 52u32) & 2047u64;
+    let frac: u64 = bits & 4503599627370495u64;
+    match exp_raw == 2047u64 {
+        true -> false,
+        _ ->
+            match exp_raw == 0u64 && frac == 0u64 {
+                true -> !neg && 0i64 >= target_min && 0i64 <= target_max,
+                _ ->
+                    match exp_raw < 1023u64 {
+                        true -> false,
+                        _ -> {
+                            let e: u64 = exp_raw - 1023u64;
+                            match e > 62u64 {
+                                true -> false,
+                                _ -> {
+                                    let sig: u64 = 4503599627370496u64 | frac;
+                                    match e < 52u64 {
+                                        true -> {
+                                            let drop_bits: u32 = (52u64 - e) as u32;
+                                            let frac_mask: u64 = (1u64 << drop_bits) - 1u64;
+                                            match (sig & frac_mask) != 0u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    let mag: i64 = (sig >> drop_bits) as i64;
+                                                    let val: i64 = match neg {
+                                                        true -> 0i64 - mag,
+                                                        _ -> mag
+                                                    };
+                                                    val >= target_min && val <= target_max
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            let sh: u32 = (e - 52u64) as u32;
+                                            let mag: u64 = u64_scale_pow2_checked(sig, sh);
+                                            match mag == 0u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    let val: i64 = match neg {
+                                                        true -> 0i64 - (mag as i64),
+                                                        _ -> mag as i64
+                                                    };
+                                                    val >= target_min && val <= target_max
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+data PassResult [copy] {
+    status: u8;
+    changed: bool;
+    nlen: u64;
+}
+
+// Float-meaning congruence closure with format preservation, widening
+// cancellation `convert(f32, convert(f64, x)) == x` when `x` is represented,
+// and FMA definitional identity `fma(a, b, c) == add(mul(a, b), c)`.
+// Mirrors `floating_point/meaning/meaning.rs::check_float_meaning_normalization`.
+public machine check_float_meaning_congruence(
+    init_nodes: @[FloatMeaningNode],
+    premises: @[FloatMeaningEq],
+    goal: FloatMeaningEq
+) -> u8
+    terminates?
+{
+    match init_nodes.length == 0u64 || init_nodes.length > 64u64 {
+        true -> FM_ERR_LIMIT,
+        _ ->
+            match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length {
+                true -> FM_ERR_LIMIT,
+                _ -> {
+                    mutable nodes: [FloatMeaningNode; 64];
+                    mutable parent: [u16; 64];
+                    mutable sz: [u16; 64];
+                    mutable repr: [bool; 64];
+                    copy_init(init_nodes, @mutable nodes[..], @mutable parent[..], @mutable sz[..], @mutable repr[..], 0u64);
+                    let prem_status: u8 = apply_premises(premises, @nodes[..], init_nodes.length, @mutable parent[..], @mutable sz[..], @mutable repr[..], 0u64);
+                    match prem_status != FM_OK {
+                        true -> prem_status,
+                        _ -> {
+                            let fix_res: u8 = saturate(@mutable nodes[..], init_nodes.length, @mutable parent[..], @mutable sz[..], @mutable repr[..], 0u32);
+                            match fix_res != FM_OK {
+                                true -> fix_res,
+                                _ -> {
+                                    let rl: u16 = uf_root(@mutable parent[..], goal.left, 0u32);
+                                    let rr: u16 = uf_root(@mutable parent[..], goal.right, 0u32);
+                                    match rl == rr {
+                                        true -> FM_OK,
+                                        _ -> FM_ERR_NOT_ESTABLISHED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine empty_node(
+    ) -> FloatMeaningNode {
+        FloatMeaningNode {
+            kind: 0u8,
+            fmt: 0u8,
+            op: 0u8,
+            a: 0u16,
+            b: 0u16,
+            c: 0u16,
+            lit_bits: 0u64
+        }
+    }
+
+    machine copy_init(
+        src: @[FloatMeaningNode],
+        dst: @mutable [FloatMeaningNode],
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        i: u64
+    )
+        requires src.length <= 64u64 && dst.length == 64u64 && parent.length == 64u64
+        requires sz.length == 64u64 && repr.length == 64u64 && i <= 64u64
+        terminates?
+    {
+        transition i < 64u64 {
+            true -> {
+                match i < src.length {
+                    true -> {
+                        let n: FloatMeaningNode = src[i];
+                        dst[i] = n;
+                        repr[i] = n.kind == FM_VAL_PROJ || n.kind == FM_VAL_LIT;
+                    },
+                    _ -> {
+                        dst[i] = empty_node();
+                        repr[i] = false;
+                    }
+                };
+                parent[i] = i as u16;
+                sz[i] = 1u16;
+                copy_init(src, dst, parent, sz, repr, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine uf_root(
+        parent: @mutable [u16],
+        x: u16,
+        steps: u32
+    ) -> u16
+        requires parent.length == 64u64 && steps <= 64u32
+        ensures result < 64u16
+        terminates?
+    {
+        let xi: u64 = (x as u64) & 63u64;
+        let p: u16 = parent[xi];
+        let pi: u64 = (p as u64) & 63u64;
+        transition pi != xi && steps < 64u32 {
+            true -> {
+                let gp: u16 = parent[pi];
+                parent[xi] = gp;
+                uf_root(parent, gp, steps + 1u32)
+            },
+            _ -> xi as u16
+        }
+    }
+
+    machine uf_join(
+        nodes: @[FloatMeaningNode],
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        a: u16,
+        b: u16
+    ) -> u8
+        requires nodes.length == 64u64 && parent.length == 64u64 && sz.length == 64u64 && repr.length == 64u64
+        terminates?
+    {
+        let ra: u16 = uf_root(parent, a, 0u32);
+        let rb: u16 = uf_root(parent, b, 0u32);
+        match ra == rb {
+            true -> FM_OK,
+            _ -> {
+                let ia: u64 = ra as u64;
+                let ib: u64 = rb as u64;
+                match nodes[ia].fmt != nodes[ib].fmt {
+                    true -> FM_ERR_FORMAT_MISMATCH,
+                    _ -> {
+                        let keep: u64 = match sz[ia] >= sz[ib] {
+                            true -> ia,
+                            _ -> ib
+                        };
+                        let drop: u64 = match sz[ia] >= sz[ib] {
+                            true -> ib,
+                            _ -> ia
+                        };
+                        parent[drop] = keep as u16;
+                        match sz[keep] <= 64u16 && sz[drop] <= 64u16 {
+                            true -> {
+                                sz[keep] = sz[keep] + sz[drop];
+                            },
+                            _ -> {
+                            }
+                        };
+                        repr[keep] = repr[keep] || repr[drop];
+                        FM_OK
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_premises(
+        premises: @[FloatMeaningEq],
+        nodes: @[FloatMeaningNode],
+        nlen: u64,
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        i: u64
+    ) -> u8
+        requires nodes.length == 64u64 && nlen <= 64u64 && parent.length == 64u64
+        requires sz.length == 64u64 && repr.length == 64u64 && i <= premises.length
+        terminates?
+    {
+        transition i < premises.length {
+            true -> {
+                let eq: FloatMeaningEq = premises[i];
+                match (eq.left as u64) >= nlen || (eq.right as u64) >= nlen {
+                    true -> FM_ERR_LIMIT,
+                    _ -> {
+                        let st: u8 = uf_join(nodes, parent, sz, repr, eq.left, eq.right);
+                        match st != FM_OK {
+                            true -> st,
+                            _ -> apply_premises(premises, nodes, nlen, parent, sz, repr, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> FM_OK
+        }
+    }
+
+    machine apps_congruent(
+        a: FloatMeaningNode,
+        b: FloatMeaningNode,
+        parent: @mutable [u16]
+    ) -> bool
+        requires parent.length == 64u64
+        terminates?
+    {
+        match a.kind != FM_VAL_APP || b.kind != FM_VAL_APP || a.fmt != b.fmt || a.op != b.op {
+            true -> false,
+            _ -> {
+                let ra0: u16 = uf_root(parent, a.a, 0u32);
+                let rb0: u16 = uf_root(parent, b.a, 0u32);
+                match ra0 != rb0 {
+                    true -> false,
+                    _ ->
+                        match a.op == FM_OP_CONVERT {
+                            true -> true,
+                            _ -> {
+                                let ra1: u16 = uf_root(parent, a.b, 0u32);
+                                let rb1: u16 = uf_root(parent, b.b, 0u32);
+                                match ra1 != rb1 {
+                                    true -> false,
+                                    _ ->
+                                        match a.op == FM_OP_FMA {
+                                            true -> uf_root(parent, a.c, 0u32) == uf_root(parent, b.c, 0u32),
+                                            _ -> true
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_or_push_app(
+        nodes: @mutable [FloatMeaningNode],
+        nlen: u64,
+        parent: @mutable [u16],
+        cand: FloatMeaningNode,
+        i: u64
+    ) -> u64
+        requires nodes.length == 64u64 && parent.length == 64u64 && nlen <= 64u64 && i <= nlen
+        ensures result <= 65u64
+        terminates?
+    {
+        transition i < nlen {
+            true ->
+                match apps_congruent(nodes[i], cand, parent) {
+                    true -> i,
+                    _ -> find_or_push_app(nodes, nlen, parent, cand, i + 1u64)
+                },
+            _ ->
+                match nlen < 64u64 {
+                    true -> {
+                        nodes[nlen] = cand;
+                        nlen
+                    },
+                    _ -> 65u64
+                }
+        }
+    }
+
+    machine congruence_inner(
+        nodes: @[FloatMeaningNode],
+        nlen: u64,
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        i: u64,
+        j: u64,
+        changed: bool
+    ) -> PassResult
+        requires nodes.length == 64u64 && parent.length == 64u64 && sz.length == 64u64 && repr.length == 64u64
+        requires nlen <= 64u64 && i < nlen && j <= nlen
+        terminates?
+    {
+        transition j < nlen {
+            true -> {
+                let ri: u16 = uf_root(parent, i as u16, 0u32);
+                let rj: u16 = uf_root(parent, j as u16, 0u32);
+                match ri != rj && apps_congruent(nodes[i], nodes[j], parent) {
+                    true -> {
+                        let st: u8 = uf_join(nodes, parent, sz, repr, i as u16, j as u16);
+                        match st != FM_OK {
+                            true -> PassResult { status: st, changed: true, nlen: nlen },
+                            _ -> congruence_inner(nodes, nlen, parent, sz, repr, i, j + 1u64, true)
+                        }
+                    },
+                    _ -> congruence_inner(nodes, nlen, parent, sz, repr, i, j + 1u64, changed)
+                }
+            },
+            _ -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
+        }
+    }
+
+    machine rewrite_and_merge_pass(
+        nodes: @mutable [FloatMeaningNode],
+        nlen: u64,
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        i: u64,
+        changed: bool
+    ) -> PassResult
+        requires nodes.length == 64u64 && parent.length == 64u64 && sz.length == 64u64 && repr.length == 64u64
+        requires nlen <= 64u64 && i <= nlen
+        ensures result.nlen <= 64u64
+        terminates?
+    {
+        transition i < nlen {
+            true -> {
+                let cr: PassResult = congruence_inner(nodes, nlen, parent, sz, repr, i, i + 1u64, changed);
+                match cr.status != FM_OK {
+                    true -> PassResult { status: cr.status, changed: cr.changed, nlen: nlen },
+                    _ -> {
+                        let n: FloatMeaningNode = nodes[i];
+                        match n.kind == FM_VAL_APP && n.op == FM_OP_CONVERT && n.fmt == FMT_F64 {
+                            true -> {
+                                let src_root: u16 = uf_root(parent, n.a, 0u32);
+                                let src_fmt: u8 = nodes[src_root as u64].fmt;
+                                match src_fmt == FMT_F32 && repr[src_root as u64] {
+                                    true -> {
+                                        let inv_cand: FloatMeaningNode = FloatMeaningNode {
+                                            kind: FM_VAL_APP,
+                                            fmt: FMT_F32,
+                                            op: FM_OP_CONVERT,
+                                            a: i as u16,
+                                            b: 0u16,
+                                            c: 0u16,
+                                            lit_bits: 0u64
+                                        };
+                                        let inv_idx: u64 = find_or_push_app(nodes, nlen, parent, inv_cand, 0u64);
+                                        match inv_idx >= 64u64 {
+                                            true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
+                                            _ -> {
+                                                let next_nlen: u64 = match inv_idx == nlen {
+                                                    true -> nlen + 1u64,
+                                                    _ -> nlen
+                                                };
+                                                let before_eq: bool = uf_root(parent, inv_idx as u16, 0u32) == src_root;
+                                                let st: u8 = uf_join(nodes, parent, sz, repr, inv_idx as u16, src_root);
+                                                match st != FM_OK {
+                                                    true -> PassResult { status: st, changed: true, nlen: next_nlen },
+                                                    _ -> rewrite_and_merge_pass(nodes, next_nlen, parent, sz, repr, i + 1u64, cr.changed || !before_eq)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> rewrite_and_merge_pass(nodes, nlen, parent, sz, repr, i + 1u64, cr.changed)
+                                }
+                            },
+                            _ ->
+                                match n.kind == FM_VAL_APP && n.op == FM_OP_FMA {
+                                    true -> {
+                                        let mul_cand: FloatMeaningNode = FloatMeaningNode {
+                                            kind: FM_VAL_APP,
+                                            fmt: n.fmt,
+                                            op: FM_OP_MUL,
+                                            a: n.a,
+                                            b: n.b,
+                                            c: 0u16,
+                                            lit_bits: 0u64
+                                        };
+                                        let mul_idx: u64 = find_or_push_app(nodes, nlen, parent, mul_cand, 0u64);
+                                        match mul_idx >= 64u64 {
+                                            true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
+                                            _ -> {
+                                                let nlen1: u64 = match mul_idx == nlen {
+                                                    true -> nlen + 1u64,
+                                                    _ -> nlen
+                                                };
+                                                let add_cand: FloatMeaningNode = FloatMeaningNode {
+                                                    kind: FM_VAL_APP,
+                                                    fmt: n.fmt,
+                                                    op: FM_OP_ADD,
+                                                    a: mul_idx as u16,
+                                                    b: n.c,
+                                                    c: 0u16,
+                                                    lit_bits: 0u64
+                                                };
+                                                let add_idx: u64 = find_or_push_app(nodes, nlen1, parent, add_cand, 0u64);
+                                                match add_idx >= 64u64 {
+                                                    true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen1 },
+                                                    _ -> {
+                                                        let nlen2: u64 = match add_idx == nlen1 {
+                                                            true -> nlen1 + 1u64,
+                                                            _ -> nlen1
+                                                        };
+                                                        let before_eq: bool = uf_root(parent, i as u16, 0u32) == uf_root(parent, add_idx as u16, 0u32);
+                                                        let st: u8 = uf_join(nodes, parent, sz, repr, i as u16, add_idx as u16);
+                                                        match st != FM_OK {
+                                                            true -> PassResult { status: st, changed: true, nlen: nlen2 },
+                                                            _ -> rewrite_and_merge_pass(nodes, nlen2, parent, sz, repr, i + 1u64, cr.changed || !before_eq)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> rewrite_and_merge_pass(nodes, nlen, parent, sz, repr, i + 1u64, cr.changed)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
+        }
+    }
+
+    machine saturate(
+        nodes: @mutable [FloatMeaningNode],
+        nlen: u64,
+        parent: @mutable [u16],
+        sz: @mutable [u16],
+        repr: @mutable [bool],
+        round: u32
+    ) -> u8
+        requires nodes.length == 64u64 && parent.length == 64u64 && sz.length == 64u64 && repr.length == 64u64
+        requires nlen <= 64u64 && round <= 32u32
+        terminates?
+    {
+        transition round < 32u32 {
+            true -> {
+                let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, parent, sz, repr, 0u64, false);
+                match pr.status != FM_OK {
+                    true -> pr.status,
+                    _ ->
+                        match pr.changed {
+                            true -> saturate(nodes, pr.nlen, parent, sz, repr, round + 1u32),
+                            _ -> FM_OK
+                        }
+                }
+            },
+            _ -> FM_OK
+        }
+    }
+}
+
+// Budgeted acyclic value-equality substitution with dense first-wins roster
+// deduplication and active-stack cycle refusal, mirroring
+// `predicate_denotation/value_equalities.rs` 1:1.
+public machine evaluate_value_equality_substitution(
+    nodes: @[SubTermNode],
+    defs: @[ValueDefEq],
+    root: u16,
+    budget: u32
+) -> DenoteEvalResult
+    terminates?
+{
+    match nodes.length == 0u64 || nodes.length > 64u64 || (root as u64) >= nodes.length {
+        true -> DenoteEvalResult {
+                status: DENOTE_ERR_INVALID,
+                is_closed: false,
+                value: 0i64,
+                steps_used: 0u32
+            },
+        _ -> {
+            // Dense first-wins definition index for `val_id < 64` (0xFFFF = absent).
+            mutable def_rhs: [u16; 64];
+            fill_u16(@mutable def_rhs[..], 65535u16, 0u64);
+            index_defs(defs, nodes.length, @mutable def_rhs[..], 0u64);
+            mutable state: [u8; 64]; // 0 = unvisited, 1 = active (cycle), 2 = done
+            mutable closed: [bool; 64];
+            mutable vals: [i64; 64];
+            fill_u8(@mutable state [..], 0u8, 0u64);
+            fill_bool(@mutable closed[..], false, 0u64);
+            fill_i64(@mutable vals[..], 0i64, 0u64);
+            mutable stk_node: [u16; 64];
+            mutable stk_leave: [bool; 64];
+            fill_u16(@mutable stk_node[..], 0u16, 0u64);
+            fill_bool(@mutable stk_leave[..], false, 0u64);
+            stk_node[0] = root;
+            stk_leave[0] = false;
+            run(
+                nodes,
+                @def_rhs[..],
+                root,
+                @mutable state [..],
+                @mutable closed[..],
+                @mutable vals[..],
+                @mutable stk_node[..],
+                @mutable stk_leave[..],
+                1u64,
+                0u32,
+                budget
+            )
+        }
+    }
+
+    machine fill_u16(
+        buf: @mutable [u16],
+        v: u16,
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = v;
+                fill_u16(buf, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine fill_u8(
+        buf: @mutable [u8],
+        v: u8,
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = v;
+                fill_u8(buf, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine fill_bool(
+        buf: @mutable [bool],
+        v: bool,
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = v;
+                fill_bool(buf, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine fill_i64(
+        buf: @mutable [i64],
+        v: i64,
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = v;
+                fill_i64(buf, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine index_defs(
+        defs: @[ValueDefEq],
+        nlen: u64,
+        def_rhs: @mutable [u16],
+        i: u64
+    )
+        requires def_rhs.length == 64u64 && i <= defs.length
+        terminates?
+    {
+        transition i < defs.length {
+            true -> {
+                let d: ValueDefEq = defs[i];
+                let vi: u64 = d.val_id as u64;
+                match vi < 64u64 && (d.rhs_node as u64) < nlen && def_rhs[vi] == 65535u16 {
+                    true -> {
+                        def_rhs[vi] = d.rhs_node;
+                    },
+                    _ -> {
+                    }
+                };
+                index_defs(defs, nlen, def_rhs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine run(
+        nodes: @[SubTermNode],
+        def_rhs: @[u16],
+        root: u16,
+        state: @mutable [u8],
+        closed: @mutable [bool],
+        vals: @mutable [i64],
+        stk_node: @mutable [u16],
+        stk_leave: @mutable [bool],
+        top: u64,
+        steps: u32,
+        budget: u32
+    ) -> DenoteEvalResult
+        requires nodes.length <= 64u64 && def_rhs.length == 64u64 && (root as u64) < nodes.length
+        requires state.length == 64u64 && closed.length == 64u64 && vals.length == 64u64
+        requires stk_node.length == 64u64 && stk_leave.length == 64u64 && top <= 64u64 && steps <= budget
+        terminates?
+    {
+        transition top > 0u64 {
+            true ->
+                match steps >= budget {
+                    true -> DenoteEvalResult {
+                            status: DENOTE_ERR_BUDGET,
+                            is_closed: false,
+                            value: 0i64,
+                            steps_used: steps
+                        },
+                    _ -> {
+                        let next_steps: u32 = steps + 1u32;
+                        let idx: u64 = top - 1u64;
+                        let h: u16 = stk_node[idx];
+                        let leaving: bool = stk_leave[idx];
+                        let slot: u64 = h as u64;
+                        match slot >= nodes.length {
+                            true -> DenoteEvalResult {
+                                    status: DENOTE_ERR_INVALID,
+                                    is_closed: false,
+                                    value: 0i64,
+                                    steps_used: next_steps
+                                },
+                            _ -> {
+                                let node: SubTermNode = nodes[slot];
+                                match leaving {
+                                    true -> {
+                                        state [slot] = 2u8;
+                                        match node.kind {
+                                            0u8 -> {
+                                                let vi: u64 = node.val_id as u64;
+                                                match vi < 64u64 && def_rhs[vi] != 65535u16 {
+                                                    true -> {
+                                                        let r: u64 = def_rhs[vi] as u64;
+                                                        match r < 64u64 {
+                                                            true -> {
+                                                                closed[slot] = closed[r];
+                                                                vals[slot] = vals[r];
+                                                            },
+                                                            _ -> {
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        closed[slot] = false;
+                                                        vals[slot] = 0i64;
+                                                    }
+                                                }
+                                            },
+                                            1u8 -> {
+                                                closed[slot] = true;
+                                                vals[slot] = node.lit;
+                                            },
+                                            _ -> {
+                                                let li: u64 = node.left as u64;
+                                                let ri: u64 = node.right as u64;
+                                                match li < 64u64 && ri < 64u64 && closed[li] && closed[ri] {
+                                                    true -> {
+                                                        let lv: i64 = vals[li];
+                                                        let rv: i64 = vals[ri];
+                                                        match lv >= -1000000000000i64 && lv <= 1000000000000i64 && rv >= -1000000000000i64 && rv <= 1000000000000i64 {
+                                                            true -> {
+                                                                closed[slot] = true;
+                                                                vals[slot] = match node.kind == SUB_ADD {
+                                                                    true -> lv + rv,
+                                                                    _ -> lv - rv
+                                                                };
+                                                            },
+                                                            _ -> {
+                                                                closed[slot] = false;
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        closed[slot] = false;
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                    },
+                                    _ ->
+                                        match state [slot] {
+                                            2u8 -> run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget),
+                                            1u8 -> DenoteEvalResult {
+                                                    status: DENOTE_ERR_CYCLE,
+                                                    is_closed: false,
+                                                    value: 0i64,
+                                                    steps_used: next_steps
+                                                },
+                                            _ ->
+                                                match node.kind {
+                                                    0u8 -> {
+                                                        let vi: u64 = node.val_id as u64;
+                                                        match vi < 64u64 && def_rhs[vi] != 65535u16 {
+                                                            true ->
+                                                                match idx + 2u64 > 64u64 {
+                                                                    true ->
+                                                                        DenoteEvalResult {
+                                                                            status: DENOTE_ERR_BUDGET,
+                                                                            is_closed: false,
+                                                                            value: 0i64,
+                                                                            steps_used: next_steps
+                                                                        },
+                                                                    _ -> {
+                                                                        state [slot] = 1u8;
+                                                                        stk_node[idx] = h;
+                                                                        stk_leave[idx] = true;
+                                                                        stk_node[idx + 1u64] = def_rhs[vi];
+                                                                        stk_leave[idx + 1u64] = false;
+                                                                        run(
+                                                                            nodes,
+                                                                            def_rhs,
+                                                                            root,
+                                                                            state,
+                                                                            closed,
+                                                                            vals,
+                                                                            stk_node,
+                                                                            stk_leave,
+                                                                            idx + 2u64,
+                                                                            next_steps,
+                                                                            budget
+                                                                        )
+                                                                    }
+                                                                },
+                                                            _ -> {
+                                                                state [slot] = 2u8;
+                                                                closed[slot] = false;
+                                                                vals[slot] = 0i64;
+                                                                run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                                            }
+                                                        }
+                                                    },
+                                                    1u8 -> {
+                                                        state [slot] = 2u8;
+                                                        closed[slot] = true;
+                                                        vals[slot] = node.lit;
+                                                        run(nodes, def_rhs, root, state, closed, vals, stk_node, stk_leave, idx, next_steps, budget)
+                                                    },
+                                                    _ ->
+                                                        match idx + 3u64 > 64u64 {
+                                                            true ->
+                                                                DenoteEvalResult {
+                                                                    status: DENOTE_ERR_BUDGET,
+                                                                    is_closed: false,
+                                                                    value: 0i64,
+                                                                    steps_used: next_steps
+                                                                },
+                                                            _ -> {
+                                                                state [slot] = 1u8;
+                                                                stk_node[idx] = h;
+                                                                stk_leave[idx] = true;
+                                                                stk_node[idx + 1u64] = node.right;
+                                                                stk_leave[idx + 1u64] = false;
+                                                                stk_node[idx + 2u64] = node.left;
+                                                                stk_leave[idx + 2u64] = false;
+                                                                run(
+                                                                    nodes,
+                                                                    def_rhs,
+                                                                    root,
+                                                                    state,
+                                                                    closed,
+                                                                    vals,
+                                                                    stk_node,
+                                                                    stk_leave,
+                                                                    idx + 3u64,
+                                                                    next_steps,
+                                                                    budget
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> DenoteEvalResult {
+                    status: DENOTE_OK,
+                    is_closed: closed[root as u64],
+                    value: vals[root as u64],
+                    steps_used: steps
+                }
+        }
+    }
+}
