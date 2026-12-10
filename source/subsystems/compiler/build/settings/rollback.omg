@@ -1,0 +1,167 @@
+// Port of `source-rust/subsystems/compiler/build/settings/optimizations/{report_request,rollback/*}.rs`.
+
+public const REPORT_SUPPRESSED: u8 = 0u8;
+public const REPORT_EMIT_HUMAN_TEXT: u8 = 1u8;
+
+public const ROLLBACK_PARSE_OK: u8 = 0u8;
+public const ROLLBACK_PARSE_UNKNOWN_NAME: u8 = 1u8;
+public const ROLLBACK_PARSE_DUPLICATE_RULE: u8 = 2u8;
+
+// Closed catalog bit positions for canonical optimization selections.
+public const OPT_CONTROL_FLOW_CLEANUP: u8 = 0u8;
+public const OPT_SCCP: u8 = 1u8;
+public const OPT_COPY_PROPAGATION: u8 = 2u8;
+public const OPT_X86_RELAX_REL8: u8 = 3u8;
+public const OPT_CATALOG_COUNT: u8 = 4u8;
+public const OPT_ALL_MASK: u64 = 15u64;
+
+public data RollbackParseResult [copy] {
+    status: u8;
+    mask: u64;
+    offending_rule: u8;
+}
+
+public data OptimizationRollbackReceipt [copy] {
+    build_selected: u64;
+    requested_disabled: u64;
+    actually_disabled: u64;
+    effective: u64;
+}
+
+public data OptimizationRollbackSettlement [copy] {
+    effective: u64;
+    has_receipt: bool;
+    receipt: OptimizationRollbackReceipt;
+}
+
+machine rule_bit(
+    rule_id: u8
+) -> u64 {
+    transition rule_id == 0u8 {
+        true -> 1u64,
+        false -> {
+            transition rule_id == 1u8 {
+                true -> 2u64,
+                false -> {
+                    transition rule_id == 2u8 {
+                        true -> 4u64,
+                        false -> {
+                            transition rule_id == 3u8 {
+                                true -> 8u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_rollback_step(
+    rule_ids: @[u8],
+    idx: u64,
+    len: u64,
+    acc_mask: u64
+) -> RollbackParseResult
+    requires idx <= len
+    requires len <= rule_ids.length
+    terminates?
+{
+    transition idx == len {
+        true -> RollbackParseResult {
+                status: ROLLBACK_PARSE_OK,
+                mask: acc_mask,
+                offending_rule: 0u8
+            },
+        false -> {
+            let rule: u8 = rule_ids[idx];
+            transition rule >= OPT_CATALOG_COUNT {
+                true -> RollbackParseResult {
+                        status: ROLLBACK_PARSE_UNKNOWN_NAME,
+                        mask: 0u64,
+                        offending_rule: rule
+                    },
+                false -> {
+                    let bit: u64 = rule_bit(rule);
+                    transition (acc_mask & bit) != 0u64 {
+                        true -> RollbackParseResult {
+                                status: ROLLBACK_PARSE_DUPLICATE_RULE,
+                                mask: 0u64,
+                                offending_rule: rule
+                            },
+                        false -> parse_rollback_step(rule_ids, idx + 1u64, len, acc_mask | bit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OptimizationRollback::new` / `from_exact_names`.
+public machine parse_rollback_selection(
+    rule_ids: @[u8],
+    len: u64
+) -> RollbackParseResult
+    requires len <= rule_ids.length
+    terminates?
+{
+    parse_rollback_step(rule_ids, 0u64, len, 0u64)
+}
+
+// Mirrors `OptimizationRollback::disable_all`.
+public machine rollback_disable_all(
+) -> u64 {
+    OPT_ALL_MASK
+}
+
+// Mirrors `OptimizationRollbackReceipt::new`.
+public machine make_rollback_receipt(
+    build_selected: u64,
+    requested_disabled: u64
+) -> OptimizationRollbackReceipt {
+    let actually_disabled: u64 = build_selected & requested_disabled;
+    let effective: u64 = build_selected & (~requested_disabled);
+    OptimizationRollbackReceipt {
+        build_selected: build_selected,
+        requested_disabled: requested_disabled,
+        actually_disabled: actually_disabled,
+        effective: effective
+    }
+}
+
+// Mirrors `OptimizationRollbackReceipt::is_consistent`.
+public machine rollback_receipt_is_consistent(
+    r: OptimizationRollbackReceipt
+) -> bool {
+    r.actually_disabled == (r.build_selected & r.requested_disabled) && r.effective == (r.build_selected & (~r.requested_disabled)) && (r.actually_disabled & r.effective) == 0u64
+        && (r.actually_disabled | r.effective) == r.build_selected
+}
+
+// Mirrors `OptimizationRollback::settle`.
+public machine settle_rollback(
+    requested_disabled: u64,
+    build_selected: u64
+) -> OptimizationRollbackSettlement {
+    transition requested_disabled == 0u64 {
+        true ->
+            OptimizationRollbackSettlement {
+                effective: build_selected,
+                has_receipt: false,
+                receipt: OptimizationRollbackReceipt {
+                    build_selected: build_selected,
+                    requested_disabled: 0u64,
+                    actually_disabled: 0u64,
+                    effective: build_selected
+                }
+            },
+        false -> {
+            let receipt: OptimizationRollbackReceipt = make_rollback_receipt(build_selected, requested_disabled);
+            OptimizationRollbackSettlement {
+                effective: receipt.effective,
+                has_receipt: true,
+                receipt: receipt
+            }
+        }
+    }
+}

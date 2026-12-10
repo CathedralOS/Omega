@@ -3,7 +3,9 @@
 // (`build_selected \ requested_disabled`) while retaining `requested_disabled`
 // for release audit output.
 
-use crate::optimization_requests::{Optimization, OptimizationSelections};
+#[cfg(test)]
+use crate::optimization_requests::Optimization;
+use crate::optimization_requests::OptimizationSelections;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizationRollbackReceipt {
@@ -18,12 +20,19 @@ impl OptimizationRollbackReceipt {
         build_selected: OptimizationSelections,
         requested_disabled: OptimizationSelections,
     ) -> Self {
-        let actually_disabled = canonical_subset(&build_selected, |optimization| {
-            requested_disabled.contains(optimization)
-        });
-        let effective = canonical_subset(&build_selected, |optimization| {
-            !requested_disabled.contains(optimization)
-        });
+        let mut disabled = Vec::new();
+        let mut remaining = Vec::new();
+        for &optimization in build_selected.as_slice() {
+            if requested_disabled.contains(optimization) {
+                disabled.push(optimization);
+            } else {
+                remaining.push(optimization);
+            }
+        }
+        let actually_disabled = OptimizationSelections::new(disabled)
+            .expect("a subset of a canonical optimization selection remains duplicate-free");
+        let effective = OptimizationSelections::new(remaining)
+            .expect("a subset of a canonical optimization selection remains duplicate-free");
         Self {
             build_selected,
             requested_disabled,
@@ -63,16 +72,17 @@ impl OptimizationRollbackReceipt {
 
 impl std::fmt::Display for OptimizationRollbackReceipt {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "requested=[{}]; applied=[{}]; effective=[{}]",
-            exact_names(&self.requested_disabled),
-            exact_names(&self.actually_disabled),
-            exact_names(&self.effective),
-        )
+        formatter.write_str("requested=[")?;
+        fmt_exact_names(formatter, &self.requested_disabled)?;
+        formatter.write_str("]; applied=[")?;
+        fmt_exact_names(formatter, &self.actually_disabled)?;
+        formatter.write_str("]; effective=[")?;
+        fmt_exact_names(formatter, &self.effective)?;
+        formatter.write_str("]")
     }
 }
 
+#[cfg(test)]
 fn canonical_subset(
     source: &OptimizationSelections,
     retain: impl Fn(Optimization) -> bool,
@@ -87,11 +97,15 @@ fn canonical_subset(
     .expect("a subset of a canonical optimization selection remains duplicate-free")
 }
 
-fn exact_names(selections: &OptimizationSelections) -> String {
-    selections
-        .as_slice()
-        .iter()
-        .map(|optimization| optimization.build_case_name())
-        .collect::<Vec<_>>()
-        .join(", ")
+fn fmt_exact_names(
+    formatter: &mut std::fmt::Formatter<'_>,
+    selections: &OptimizationSelections,
+) -> std::fmt::Result {
+    for (index, optimization) in selections.as_slice().iter().enumerate() {
+        if index > 0 {
+            formatter.write_str(", ")?;
+        }
+        formatter.write_str(optimization.build_case_name())?;
+    }
+    Ok(())
 }

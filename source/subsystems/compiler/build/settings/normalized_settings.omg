@@ -1,0 +1,177 @@
+// Port of `source-rust/subsystems/compiler/build/settings/normalized/settings.rs`.
+
+public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
+
+public const HOSTED_INTENT_NONE: u8 = 0u8;
+public const HOSTED_INTENT_CONSOLE: u8 = 1u8;
+public const HOSTED_INTENT_GUI: u8 = 2u8;
+
+public const X86_CLAIM_BASELINE: u8 = 0u8;
+public const X86_CLAIM_AVX_FMA3: u8 = 1u8;
+
+public const TARGET_NONE: u8 = 0u8;
+public const TARGET_LINUX_X64: u8 = 1u8;
+public const TARGET_LINUX_ARM64: u8 = 2u8;
+public const TARGET_MACOS_ARM64: u8 = 3u8;
+public const TARGET_MACOS_X64: u8 = 4u8;
+public const TARGET_WINDOWS_X64: u8 = 5u8;
+public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const DEFAULT_ELF_INTERP_LINUX_X64: u64 = 1001u64;
+public const DEFAULT_ELF_INTERP_LINUX_ARM64: u64 = 1002u64;
+
+public const ADMIT_NONE: u8 = 0u8;
+public const ADMIT_X86_SCALAR_FMA: u8 = 1u8;
+public const ADMIT_ERROR: u8 = 2u8;
+
+public data ElfInterpreterPlan [copy] {
+    target: u8;
+    path_digest: u64;
+}
+
+public data ElfInterpreterLookup [copy] {
+    found: bool;
+    path_digest: u64;
+}
+
+public data EvaluatedBuildSettings [copy] {
+    application_intent: u8;
+    has_application_identifier: bool;
+    application_identifier_digest: u64;
+    subsystem: u16;
+    optimizations_mask: u64;
+    x86_deployment_claim: u8;
+    tests_disabled: bool;
+    proof_index_expansion_terms: u64;
+}
+
+public machine default_evaluated_build_settings(
+) -> EvaluatedBuildSettings {
+    EvaluatedBuildSettings {
+        application_intent: HOSTED_INTENT_CONSOLE,
+        has_application_identifier: false,
+        application_identifier_digest: 0u64,
+        subsystem: 3u16,
+        optimizations_mask: 0u64,
+        x86_deployment_claim: X86_CLAIM_BASELINE,
+        tests_disabled: false,
+        proof_index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+    }
+}
+
+public machine declared_elf_interpreter_default(
+    target: u8
+) -> ElfInterpreterLookup {
+    transition target == TARGET_LINUX_X64 {
+        true -> ElfInterpreterLookup { found: true, path_digest: DEFAULT_ELF_INTERP_LINUX_X64 },
+        false -> {
+            transition target == TARGET_LINUX_ARM64 {
+                true -> ElfInterpreterLookup { found: true, path_digest: DEFAULT_ELF_INTERP_LINUX_ARM64 },
+                false -> ElfInterpreterLookup { found: false, path_digest: 0u64 }
+            }
+        }
+    }
+}
+
+machine find_explicit_plan_step(
+    plans: @[ElfInterpreterPlan],
+    idx: u64,
+    len: u64,
+    target: u8
+) -> u64
+    requires idx <= len
+    requires len <= plans.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition plans[idx].target == target {
+                true -> idx,
+                false -> find_explicit_plan_step(plans, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+// Mirrors `ElfInterpreterSelections::explicit`.
+public machine elf_interpreter_explicit(
+    plans: @[ElfInterpreterPlan],
+    len: u64,
+    target: u8
+) -> ElfInterpreterLookup
+    requires len <= plans.length
+    terminates?
+{
+    let pos: u64 = find_explicit_plan_step(plans, 0u64, len, target);
+    transition pos < len {
+        true -> ElfInterpreterLookup { found: true, path_digest: plans[pos].path_digest },
+        false -> ElfInterpreterLookup { found: false, path_digest: 0u64 }
+    }
+}
+
+// Mirrors `ElfInterpreterSelections::effective`.
+public machine elf_interpreter_effective(
+    plans: @[ElfInterpreterPlan],
+    len: u64,
+    target: u8
+) -> ElfInterpreterLookup
+    requires len <= plans.length
+    terminates?
+{
+    let exp: ElfInterpreterLookup = elf_interpreter_explicit(plans, len, target);
+    transition exp.found {
+        true -> exp,
+        false -> declared_elf_interpreter_default(target)
+    }
+}
+
+// Mirrors `ElfInterpreterSelections::set_explicit` (updates existing target or appends).
+public machine elf_interpreter_set_explicit(
+    plans: @mutable [ElfInterpreterPlan],
+    len: u64,
+    plan: ElfInterpreterPlan
+) -> u64
+    requires len <= plans.length
+    terminates?
+{
+    let pos: u64 = find_explicit_plan_step(plans, 0u64, len, plan.target);
+    transition pos < len {
+        true -> {
+            plans[pos] = plan;
+            len
+        },
+        false -> {
+            transition len < plans.length {
+                false -> len,
+                true -> {
+                    plans[len] = plan;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+public machine target_is_x86_64(
+    target: u8
+) -> bool {
+    target == TARGET_LINUX_X64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64
+}
+
+// Mirrors `X86DeploymentClaim::admit_for`.
+public machine x86_deployment_claim_admit_for(
+    claim: u8,
+    target: u8,
+    profile_supports_fma: bool
+) -> u8 {
+    transition claim == X86_CLAIM_BASELINE || target == TARGET_NONE || !target_is_x86_64(target) {
+        true -> ADMIT_NONE,
+        false -> {
+            transition profile_supports_fma {
+                true -> ADMIT_X86_SCALAR_FMA,
+                false -> ADMIT_ERROR
+            }
+        }
+    }
+}

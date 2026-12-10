@@ -17,13 +17,14 @@ impl OptimizationRollback {
     pub fn from_exact_names<'name>(
         names: impl IntoIterator<Item = &'name str>,
     ) -> Result<Self, OptimizationRollbackInputError> {
-        let requested_disabled = names
-            .into_iter()
-            .map(|name| {
+        let iter = names.into_iter();
+        let mut requested_disabled = Vec::with_capacity(iter.size_hint().0);
+        for name in iter {
+            requested_disabled.push(
                 Optimization::from_build_case_name(name)
-                    .ok_or_else(|| OptimizationRollbackInputError::UnknownName(name.to_owned()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                    .ok_or_else(|| OptimizationRollbackInputError::UnknownName(name.to_owned()))?,
+            );
+        }
         Self::new(requested_disabled)
     }
 

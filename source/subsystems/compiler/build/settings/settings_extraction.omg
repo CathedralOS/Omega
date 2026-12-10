@@ -1,0 +1,85 @@
+// Port of plain-setting allowlist and field selection in `source-rust/subsystems/compiler/build/settings/settings.rs`.
+
+public const FIELD_OTHER: u8 = 0u8;
+public const FIELD_SUBSYSTEM: u8 = 1u8;
+public const FIELD_IDENTIFIER: u8 = 2u8;
+public const FIELD_OPTIMIZATIONS: u8 = 3u8;
+public const FIELD_X86_DEPLOYMENT_FEATURES: u8 = 4u8;
+public const FIELD_ELF_INTERPRETER: u8 = 5u8;
+public const FIELD_TESTS: u8 = 6u8;
+public const FIELD_PROOF: u8 = 7u8;
+
+public const FIELD_SELECT_OK: u8 = 0u8;
+public const FIELD_SELECT_MISSING: u8 = 1u8;
+public const FIELD_SELECT_AMBIGUOUS: u8 = 2u8;
+public const FIELD_SELECT_ERASED: u8 = 3u8;
+
+public data BuildRecordField [copy] {
+    field_id: u64;
+    name_tag: u8;
+    is_erased: bool;
+}
+
+public data FieldSelectResult [copy] {
+    status: u8;
+    field_id: u64;
+}
+
+// Mirrors the 7 plain-setting fields admitted by `settings::extract`.
+public machine is_plain_build_setting_field(
+    name_tag: u8
+) -> bool {
+    name_tag >= FIELD_SUBSYSTEM && name_tag <= FIELD_PROOF
+}
+
+machine select_field_step(
+    fields: @[BuildRecordField],
+    idx: u64,
+    len: u64,
+    target_tag: u8,
+    found_any: bool,
+    found_id: u64,
+    found_erased: bool
+) -> FieldSelectResult
+    requires idx <= len
+    requires len <= fields.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition !found_any {
+                true -> FieldSelectResult { status: FIELD_SELECT_MISSING, field_id: 0u64 },
+                false -> {
+                    transition found_erased {
+                        true -> FieldSelectResult { status: FIELD_SELECT_ERASED, field_id: 0u64 },
+                        false -> FieldSelectResult { status: FIELD_SELECT_OK, field_id: found_id }
+                    }
+                }
+            }
+        },
+        false -> {
+            let f: BuildRecordField = fields[idx];
+            transition f.name_tag != target_tag {
+                true -> select_field_step(fields, idx + 1u64, len, target_tag, found_any, found_id, found_erased),
+                false -> {
+                    transition found_any {
+                        true -> FieldSelectResult { status: FIELD_SELECT_AMBIGUOUS, field_id: 0u64 },
+                        false -> select_field_step(fields, idx + 1u64, len, target_tag, true, f.field_id, f.is_erased)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors unique non-erased field selection in `settings::extract` / `read_field`.
+public machine select_unique_build_field(
+    fields: @[BuildRecordField],
+    len: u64,
+    target_tag: u8
+) -> FieldSelectResult
+    requires len <= fields.length
+    terminates?
+{
+    select_field_step(fields, 0u64, len, target_tag, false, 0u64, false)
+}

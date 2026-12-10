@@ -1,0 +1,8 @@
+use settings_test.omg as stest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build_settings" };
+    _ = builder.tests.group::<|stest|::CompilerBuildSettingsTests::run>();
+}
