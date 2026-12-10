@@ -2945,8 +2945,29 @@ machine find_arr_semi(
         k == |lex|::TOK_SEMI && depth == 0 -> cur,
         (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 -> find_arr_semi(ts, cur + 1, depth + 1),
         (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 -> find_arr_semi(ts, cur + 1, depth - 1),
+        k == |lex|::TOK_SHR && depth >= 2 -> find_arr_semi(ts, cur + 1, depth - 2),
         k == |lex|::TOK_RBRACKET && depth == 0 -> 0,
         _ -> find_arr_semi(ts, cur + 1, depth)
+    }
+}
+
+// Find the closing bracket of the array type, including nested const indexes.
+machine find_arr_extent_end(
+    ts: @|lex|::TokenStream,
+    cur: u64,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let k: u16 = |lcor|::tok_kind(ts, cur);
+    transition {
+        cur >= 4088 || cur > ts.count || k == |lex|::TOK_EOF -> 0,
+        k == |lex|::TOK_RBRACKET && depth == 0 -> cur,
+        k == |lex|::TOK_LBRACKET && depth < 16 -> find_arr_extent_end(ts, cur + 1, depth + 1),
+        k == |lex|::TOK_LBRACKET -> 0,
+        k == |lex|::TOK_RBRACKET && depth > 0 -> find_arr_extent_end(ts, cur + 1, depth - 1),
+        k == |lex|::TOK_SEMI && depth == 0 -> 0,
+        _ -> find_arr_extent_end(ts, cur + 1, depth)
     }
 }
 
@@ -3074,21 +3095,21 @@ machine lower_let_array(
             true -> |lcor|::tok_abs_start(ts, semi_i + 1, base),
             _ -> 0
         };
-        let len_len: u64 = match semi_i > lb_i + 1 && semi_i < 4088 {
-            true -> |lcor|::tok_len(ts, semi_i + 1),
+        let rb_i: u64 = match semi_i > lb_i + 1 && semi_i < 4088 {
+            true -> find_arr_extent_end(ts, semi_i + 1, 0),
             _ -> 0
         };
-        let n_ev: |mcor|::ConstEvalRes = match semi_i > lb_i + 1 && semi_i < 4088 {
-            true -> |mono|::eval_const_u64(src, prog, len_pos, len_len, @cur_s),
+        let last: u64 = match semi_i < 4088 && rb_i > semi_i + 1 {
+            true -> rb_i - 1,
+            _ -> 0
+        };
+        let last_start: u64 = |lcor|::tok_abs_start(ts, last, base);
+        let last_len: u64 = |lcor|::tok_len(ts, last);
+        let extent: |mcor|::ConstEvalRes = match last > 0 && last_start < 1000000000 && last_len < 1000000000 && last_start >= len_pos && last_len > 0 {
+            true -> |mono|::eval_const_u64(src, prog, len_pos, last_start + last_len - len_pos, @cur_s),
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         };
-        let hdr_ok: bool = semi_i > lb_i + 1 && semi_i < 4088 && |lcor|::tok_kind(ts, semi_i) == |lex|::TOK_SEMI && (|lcor|::tok_kind(ts, semi_i + 1) == |lex|::TOK_INT
-            || |lcor|::tok_kind(ts, semi_i + 1) == |lex|::TOK_IDENT) && |lcor|::tok_kind(ts, semi_i + 2) == |lex|::TOK_RBRACKET && ety != |fir|::TY_NONE
-            && n_ev.ok && n_ev.val <= 16777216;
-        let rb_i: u64 = match hdr_ok && semi_i < 4088 {
-            true -> semi_i + 2,
-            _ -> lb_i + 1
-        };
+        let hdr_ok: bool = extent.ok && extent.val <= 16777216 && ety != |fir|::TY_NONE;
         let has_in: bool = hdr_ok && rb_i < 4090 && |lcor|::tok_kind(ts, rb_i + 1) == |lex|::TOK_IN;
         let term_i: u64 = match {
             has_in && rb_i < 4090 -> find_arr_term(ts, rb_i + 2),
@@ -3140,8 +3161,8 @@ machine lower_let_array(
             true -> ert.array_len,
             _ -> 0
         };
-        transition hdr_ok && arr_ty != |fir|::TY_NONE && term_i > rb_i && term_i < 4090 && n_ev.val <= 16777216 {
-            true -> dispatch_arr(src, prog, mono, prov, ts, term_i, n_pos, n_len, mut_flag, arr_ty, arr_dm, ety, n_ev.val, in_ety, in_len, base, ir),
+        transition hdr_ok && arr_ty != |fir|::TY_NONE && term_i > rb_i && term_i < 4090 && extent.val <= 16777216 {
+            true -> dispatch_arr(src, prog, mono, prov, ts, term_i, n_pos, n_len, mut_flag, arr_ty, arr_dm, ety, extent.val, in_ety, in_len, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
         }
     }
