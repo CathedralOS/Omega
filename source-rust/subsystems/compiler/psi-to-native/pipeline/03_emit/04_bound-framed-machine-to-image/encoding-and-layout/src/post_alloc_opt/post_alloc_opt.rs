@@ -17,7 +17,7 @@ use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentControlProvenance,
     FunctionFragmentInstructionSpan,
 };
-use scheduler::{MAX_SCHED_REGION, schedule_region};
+use scheduler::{MAX_SCHED_REGION, schedule_region_into};
 use target::Architecture;
 use x86_decode::decode_x86_64;
 
@@ -110,7 +110,15 @@ fn optimize_region(
             changed = true;
             for (row, maybe_word) in region.iter_mut().zip(words) {
                 match maybe_word {
-                    Some(word) => row.bytes = word.to_le_bytes().to_vec(),
+                    Some(word) => {
+                        let encoded = word.to_le_bytes();
+                        if row.bytes.len() == 4 {
+                            row.bytes.copy_from_slice(&encoded);
+                        } else {
+                            row.bytes.clear();
+                            row.bytes.extend_from_slice(&encoded);
+                        }
+                    }
                     None => row.bytes.clear(),
                 }
             }
@@ -121,18 +129,14 @@ fn optimize_region(
     // Empty (elided/folded) 0-byte rows are skipped when building the active scheduling slice
     // so paired `ldp` and post-index `ldr` instructions still schedule together with their
     // consumers and independent ALU ops.
+    let mut active_indices = [0usize; MAX_SCHED_REGION];
+    let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
+    let mut order = [0usize; MAX_SCHED_REGION];
     let mut sub_start = 0;
     while sub_start < region.len() {
-        if !region[sub_start].bytes.is_empty()
-            && decode_for_arch(&region[sub_start].bytes, architecture).is_barrier
-        {
-            sub_start += 1;
-            continue;
-        }
-        let mut active_indices: Vec<usize> = Vec::new();
-        let mut decoded: Vec<DecodedInsn> = Vec::new();
+        let mut active_len = 0usize;
         let mut cursor = sub_start;
-        while cursor < region.len() && active_indices.len() < MAX_SCHED_REGION {
+        while cursor < region.len() && active_len < MAX_SCHED_REGION {
             if region[cursor].bytes.is_empty() {
                 cursor += 1;
                 continue;
@@ -141,20 +145,29 @@ fn optimize_region(
             if d.is_barrier {
                 break;
             }
-            active_indices.push(cursor);
-            decoded.push(d);
+            active_indices[active_len] = cursor;
+            decoded[active_len] = d;
+            active_len += 1;
             cursor += 1;
         }
-        if active_indices.len() >= 3
-            && let Some(order) = schedule_region(&decoded)
-        {
+        if active_len >= 3 && schedule_region_into(&decoded[..active_len], &mut order) {
             changed = true;
-            let snapshot: Vec<FunctionFragmentInstructionSpan> = active_indices
-                .iter()
-                .map(|&idx| region[idx].clone())
-                .collect();
-            for (slot, src_idx) in active_indices.iter().zip(order) {
-                region[*slot] = snapshot[src_idx].clone();
+            // Apply `new[active[k]] = old[active[order[k]]]` in place via
+            // cycle decomposition: zero heap allocations and zero deep clones.
+            let mut visited = [false; MAX_SCHED_REGION];
+            for start in 0..active_len {
+                if visited[start] || order[start] == start {
+                    visited[start] = true;
+                    continue;
+                }
+                let mut cur = start;
+                while order[cur] != start {
+                    let next = order[cur];
+                    region.swap(active_indices[cur], active_indices[next]);
+                    visited[cur] = true;
+                    cur = next;
+                }
+                visited[cur] = true;
             }
         }
         sub_start = if cursor == sub_start {
