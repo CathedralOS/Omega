@@ -949,50 +949,54 @@ impl<'a> Printer<'a> {
     fn format_transition_arms(
         &mut self,
         first_arm_token_index: usize,
-        arm_tokens_end_index: usize,
+        arm_token_limit_index: usize,
         indent: usize,
     ) {
-        let first_arm_index = self.scratch_items.len();
-        self.collect_transition_arm_ranges(first_arm_token_index, arm_tokens_end_index);
-        let end_arm_index = self.scratch_items.len();
-        for arm_index in first_arm_index..end_arm_index {
-            let (arm_start_index, arm_end_index, comma_token_index) = self.scratch_items[arm_index];
-            let is_last_arm = arm_index + 1 == end_arm_index;
+        let first_scratch_arm_index = self.scratch_items.len();
+        self.collect_transition_arm_ranges(first_arm_token_index, arm_token_limit_index);
+        let scratch_arm_limit_index = self.scratch_items.len();
+        for scratch_arm_index in first_scratch_arm_index..scratch_arm_limit_index {
+            let (arm_start_token_index, arm_limit_token_index, following_comma_token_index) =
+                self.scratch_items[scratch_arm_index];
+            let is_last_arm = scratch_arm_index + 1 == scratch_arm_limit_index;
             self.emit_leading_comments_and_blank_lines(
-                arm_start_index,
+                arm_start_token_index,
                 indent,
-                arm_index > first_arm_index,
+                scratch_arm_index > first_scratch_arm_index,
             );
             self.start_line(indent);
 
-            if let Some(arrow_index) = self.find_top_level_punctuation(
-                arm_start_index,
-                arm_end_index,
+            if let Some(arm_arrow_token_index) = self.find_top_level_punctuation(
+                arm_start_token_index,
+                arm_limit_token_index,
                 PunctuationKind::Arrow,
             ) {
-                self.format_inline_tokens(arm_start_index, arrow_index, indent);
-                let before_arrow_index = if arrow_index > arm_start_index {
-                    Some(arrow_index - 1)
+                self.format_inline_tokens(arm_start_token_index, arm_arrow_token_index, indent);
+                let token_before_arrow_index = if arm_arrow_token_index > arm_start_token_index {
+                    Some(arm_arrow_token_index - 1)
                 } else {
                     None
                 };
                 self.emit_token_gap(
-                    before_arrow_index,
-                    arrow_index,
+                    token_before_arrow_index,
+                    arm_arrow_token_index,
                     indent,
-                    arrow_index == arm_start_index,
+                    arm_arrow_token_index == arm_start_token_index,
                 );
-                self.emit_token_text(arrow_index);
-                let arm_body_start_index = arrow_index + 1;
-                if arm_body_start_index < arm_end_index {
-                    let inline_arm_body_width =
-                        self.measure_inline_width(arm_body_start_index, arm_end_index);
+                self.emit_token_text(arm_arrow_token_index);
+                let arm_body_start_index = arm_arrow_token_index + 1;
+                if arm_body_start_index < arm_limit_token_index {
+                    let inline_arm_body_width_bytes =
+                        self.measure_inline_width(arm_body_start_index, arm_limit_token_index);
                     let arm_body_is_block = self.tokens[arm_body_start_index].kind
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
-                    let arm_body_is_multiline = self
-                        .expression_requires_multiline_layout(arm_body_start_index, arm_end_index);
+                    let arm_body_requires_multiline_layout = self
+                        .expression_requires_multiline_layout(
+                            arm_body_start_index,
+                            arm_limit_token_index,
+                        );
                     let arrow_has_trailing_comment =
-                        self.tokens[arrow_index].has_trailing_comment();
+                        self.tokens[arm_arrow_token_index].has_trailing_comment();
                     let arm_body_has_leading_comments =
                         self.tokens[arm_body_start_index].has_leading_comments();
                     if arm_body_is_block
@@ -1000,22 +1004,26 @@ impl<'a> Printer<'a> {
                         && !arm_body_has_leading_comments
                     {
                         self.output.push(' ');
-                        self.format_inline_brace_block(arm_body_start_index, arm_end_index, indent);
+                        self.format_inline_brace_block(
+                            arm_body_start_index,
+                            arm_limit_token_index,
+                            indent,
+                        );
                     } else if !arm_body_is_block
-                        && !arm_body_is_multiline
+                        && !arm_body_requires_multiline_layout
                         && !arrow_has_trailing_comment
                         && !arm_body_has_leading_comments
-                        && self.output_byte_column() + 1 + inline_arm_body_width
+                        && self.output_byte_column() + 1 + inline_arm_body_width_bytes
                             <= self.rules.max_width
                     {
                         self.output.push(' ');
                         self.format_expression_token_range(
                             arm_body_start_index,
-                            arm_end_index,
+                            arm_limit_token_index,
                             indent + self.rules.indent_width,
                         );
                     } else {
-                        self.emit_trailing_comment(arrow_index);
+                        self.emit_trailing_comment(arm_arrow_token_index);
                         self.emit_leading_comments_and_blank_lines(
                             arm_body_start_index,
                             indent + self.rules.indent_width,
@@ -1025,34 +1033,38 @@ impl<'a> Printer<'a> {
                         if arm_body_is_block {
                             self.format_inline_brace_block(
                                 arm_body_start_index,
-                                arm_end_index,
+                                arm_limit_token_index,
                                 indent + self.rules.indent_width,
                             );
                         } else {
                             self.format_expression_token_range(
                                 arm_body_start_index,
-                                arm_end_index,
+                                arm_limit_token_index,
                                 indent + self.rules.indent_width,
                             );
                         }
                     }
                 } else {
-                    self.emit_trailing_comment(arrow_index);
+                    self.emit_trailing_comment(arm_arrow_token_index);
                 }
             } else {
-                self.format_expression_token_range(arm_start_index, arm_end_index, indent);
+                self.format_expression_token_range(
+                    arm_start_token_index,
+                    arm_limit_token_index,
+                    indent,
+                );
             }
 
             self.emit_list_item_comma_and_trailing(
-                arm_start_index,
-                arm_end_index,
-                comma_token_index,
+                arm_start_token_index,
+                arm_limit_token_index,
+                following_comma_token_index,
                 is_last_arm,
                 indent,
             );
             self.push_newline();
         }
-        self.scratch_items.truncate(first_arm_index);
+        self.scratch_items.truncate(first_scratch_arm_index);
     }
 
     fn format_inline_brace_block(
