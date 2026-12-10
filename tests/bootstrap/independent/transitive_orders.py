@@ -2896,6 +2896,131 @@ machine main() -> u8 terminates? {
     )
 
 
+def exact_u64_upper_bound_cases():
+    pos_src = rb"""
+data Pair64 [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+machine u64_mul_wide(a: u64, b: u64) -> Pair64 terminates? {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32;
+
+    let p0: u64 = a_lo * b_lo;
+    let p1: u64 = a_lo * b_hi;
+    let p2: u64 = a_hi * b_lo;
+    let p3: u64 = a_hi * b_hi;
+
+    let mid1: u64 = (p0 >> 32) + (p1 & 4294967295u64);
+    let mid2: u64 = mid1 + (p2 & 4294967295u64);
+
+    let lo: u64 = (p0 & 4294967295u64) | ((mid2 & 4294967295u64) << 32);
+    let hi: u64 = p3 + (p1 >> 32) + (p2 >> 32) + (mid2 >> 32);
+    Pair64 { lo: lo, hi: hi }
+}
+
+machine guarded_prod_hi(a: u64, b: u64) -> u64 terminates? {
+    transition a <= 4294967295u64 && b <= 4294967295u64 {
+        true -> {
+            let prod: u64 = a * b;
+            (prod >> 32) + 1
+        },
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let r1: Pair64 = u64_mul_wide(6, 7);
+    let r2: Pair64 = u64_mul_wide(4294967296u64, 180388626432u64);
+    let r3: Pair64 = u64_mul_wide(18446744073709551615u64, 18446744073709551615u64);
+    let r4: u64 = guarded_prod_hi(4294967295u64, 4294967295u64);
+    transition r1.lo == 42 && r1.hi == 0 && r2.lo == 0 && r2.hi == 42 &&
+        r3.lo == 1 && r3.hi == 18446744073709551614u64 && r4 == 4294967295u64 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_plus_one = rb"""
+machine bad_mul_wide(a: u64, b: u64) -> u64 terminates? {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32;
+    let p0: u64 = a_lo * b_lo;
+    let p1: u64 = a_lo * b_hi;
+    let p2: u64 = a_hi * b_lo;
+    let p3: u64 = a_hi * b_hi;
+    let mid1: u64 = (p0 >> 32) + (p1 & 4294967295u64);
+    let mid2: u64 = mid1 + (p2 & 4294967295u64);
+    p3 + (p1 >> 32) + (p2 >> 32) + (mid2 >> 32) + 1
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_mul_wide(6, 7);
+    42
+}
+"""
+    neg_carry_three = rb"""
+machine bad_carry(a: u64, b: u64) -> u64 terminates? {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32;
+    let p1: u64 = a_lo * b_hi;
+    let p2: u64 = a_hi * b_lo;
+    let p3: u64 = a_hi * b_hi;
+    p3 + (p1 >> 32) + (p2 >> 32) + 3
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_carry(6, 7);
+    42
+}
+"""
+    neg_mul_overflow = rb"""
+machine bad_prod(a: u64, b: u64) -> u64 terminates? {
+    transition a <= 4294967296u64 && b <= 4294967296u64 {
+        true -> a * b,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_prod(6, 7);
+    42
+}
+"""
+    neg_u32_sum = rb"""
+machine bad_u32_sum(a: u32, b: u32) -> u32 terminates? {
+    transition a <= 2147483648u32 && b <= 2147483648u32 {
+        true -> a + b,
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    let _r: u32 = bad_u32_sum(1, 2);
+    42
+}
+"""
+    return (
+        [
+            ("exact-u64-upper-mul-wide-and-sum",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("exact-u64-upper-mul-wide-plus-one-refused",
+             encode([("app", 0)], [], [(0, neg_plus_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("exact-u64-upper-mul-wide-carry-three-refused",
+             encode([("app", 0)], [], [(0, neg_carry_three)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("exact-u64-upper-mul-overflow-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_mul_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("exact-u64-upper-u32-sum-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_u32_sum)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2986,4 +3111,7 @@ if __name__ == "__main__":
     ss_pos, ss_neg = stable_shared_slice_read_guard_cases()
     programs.extend(ss_pos)
     refusals.extend(ss_neg)
+    eu_pos, eu_neg = exact_u64_upper_bound_cases()
+    programs.extend(eu_pos)
+    refusals.extend(eu_neg)
     run_cases(__doc__, programs, refusals)
