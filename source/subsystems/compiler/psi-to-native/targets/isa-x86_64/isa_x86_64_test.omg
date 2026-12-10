@@ -11,6 +11,7 @@ use {backend_target_x86_64}/write_line.omg as wl;
 use ieee_float.omg as ifl;
 use hosted_kernel.omg as hk;
 use frame_protocol.omg as fp;
+use selected_form_encoding.omg as sfe;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -18,6 +19,8 @@ public data IsaX86Bufs {
     p_steps: [|fu|::FrameProtocolStep; 32];
     e_steps: [|fu|::FrameProtocolStep; 32];
     wl_buf: [u8; 128];
+    sel_buf: [u8; 256];
+    cb_fixups: [|sfe|::CallbackMatFixup; 8];
 }
 
 public trait IsaX86Tests {
@@ -194,4 +197,234 @@ machine test_frame_protocol_and_memory_encoders(
             crash Trap;
         }
     }
+}
+
+machine test_selected_emit_and_control(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Base displacement: RAX+0 (1B), RBP+0 (2B disp8=0), RSP+0 (2B SIB), RSP+127 (3B), R12-129 (6B).
+    let d0: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 0u8, 0u8, 0i32);
+    assert_true(d0.ok && d0.next_len == 1u64 && bufs.sel_buf[0u64] == 0u8);
+    let d1: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 0u8, 5u8, 0i32);
+    assert_true(d1.ok && d1.next_len == 2u64 && bufs.sel_buf[0u64] == 69u8 && bufs.sel_buf[1u64] == 0u8);
+    let d2: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 1u8, 4u8, 127i32);
+    assert_true(d2.ok && d2.next_len == 3u64 && bufs.sel_buf[0u64] == 76u8 && bufs.sel_buf[1u64] == 36u8 && bufs.sel_buf[2u64] == 127u8);
+    let d3: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 2u8, 12u8, -129i32);
+    assert_true(d3.ok && d3.next_len == 6u64 && bufs.sel_buf[0u64] == 148u8 && bufs.sel_buf[1u64] == 36u8 && bufs.sel_buf[2u64] == 127u8 && bufs.sel_buf[3u64] == 255u8);
+
+    // Self-clear (low reg 2B vs high reg 3B), boolean (RAX 6B vs R8 8B), and byte_literal_address_bytes.
+    let sc0: |sfe|::AppendResult = |sfe|::append_self_clear(@mutable bufs.sel_buf[..], 0u64, 0u8);
+    assert_true(sc0.ok && sc0.next_len == 2u64 && bufs.sel_buf[0u64] == 49u8 && bufs.sel_buf[1u64] == 192u8);
+    let sc1: |sfe|::AppendResult = |sfe|::append_self_clear(@mutable bufs.sel_buf[..], 0u64, 9u8);
+    assert_true(sc1.ok && sc1.next_len == 3u64 && bufs.sel_buf[0u64] == 69u8 && bufs.sel_buf[1u64] == 49u8 && bufs.sel_buf[2u64] == 201u8);
+    let bl0: |sfe|::AppendResult = |sfe|::append_boolean(@mutable bufs.sel_buf[..], 0u64, 0u8, |sfe|::CC_ZERO);
+    assert_true(bl0.ok && bl0.next_len == 6u64 && bufs.sel_buf[0u64] == 15u8 && bufs.sel_buf[1u64] == 148u8);
+    let bl1: |sfe|::AppendResult = |sfe|::append_boolean(@mutable bufs.sel_buf[..], 0u64, 8u8, |sfe|::CC_NONZERO);
+    assert_true(bl1.ok && bl1.next_len == 8u64 && bufs.sel_buf[0u64] == 65u8 && bufs.sel_buf[4u64] == 69u8);
+    let lit_r11: [u8; 7] = |sfe|::byte_literal_address_bytes(11u8);
+    assert_true(lit_r11[0u64] == 76u8 && lit_r11[1u64] == 141u8 && lit_r11[2u64] == 29u8);
+
+    // Labeled stream assembly with forward jcc and backward jmp patching.
+    let steps: [|sfe|::LabeledStep; 4] = [
+        |sfe|::LabeledStep {
+            has_label: true,
+            label: 1u8,
+            kind: |sfe|::STEP_SELF_TEST,
+            r0: 0u8,
+            r1: 0u8,
+            r2: 0u8,
+            imm_or_cc: 0u32,
+            target_label: 0u8
+        },
+        |sfe|::LabeledStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_JCC_REL32,
+            r0: 0u8,
+            r1: 0u8,
+            r2: 0u8,
+            imm_or_cc: 132u32,
+            target_label: 2u8
+        },
+        |sfe|::LabeledStep {
+            has_label: false,
+            label: 0u8,
+            kind: |sfe|::STEP_JMP_REL32,
+            r0: 0u8,
+            r1: 0u8,
+            r2: 0u8,
+            imm_or_cc: 0u32,
+            target_label: 1u8
+        },
+        |sfe|::LabeledStep {
+            has_label: true,
+            label: 2u8,
+            kind: |sfe|::STEP_INC,
+            r0: 0u8,
+            r1: 0u8,
+            r2: 0u8,
+            imm_or_cc: 0u32,
+            target_label: 0u8
+        }
+    ];
+    let asm: |sfe|::AppendResult = |sfe|::assemble_labeled_stream(@steps[..], @mutable bufs.sel_buf[..]);
+    // Layout: [0..3] test rax,rax; [3..9] je +5 (target=14); [9..14] jmp -14 (target=0); [14..17] inc rax.
+    assert_true(asm.ok && asm.next_len == 17u64);
+    assert_true(bufs.sel_buf[3u64] == 15u8 && bufs.sel_buf[4u64] == 132u8 && bufs.sel_buf[5u64] == 5u8 && bufs.sel_buf[6u64] == 0u8);
+    assert_true(bufs.sel_buf[9u64] == 233u8 && bufs.sel_buf[10u64] == 242u8 && bufs.sel_buf[11u64] == 255u8 && bufs.sel_buf[12u64] == 255u8 && bufs.sel_buf[13u64] == 255u8);
+
+    // Jump encode/validate and corruption/range rejection.
+    let j: |sfe|::SmallForm = |sfe|::encode_jump(-16i64);
+    assert_true(j.ok && j.len == 5u8 && j.bytes[0u64] == 233u8 && j.bytes[1u64] == 240u8 && j.bytes[4u64] == 255u8);
+    assert_true(|sfe|::validate_jump(-16i64, @j.bytes[0u64..5u64]));
+    assert_true(!|sfe|::validate_jump(-12i64, @j.bytes[0u64..5u64]));
+    assert_true(!|sfe|::encode_jump(2147483648i64).ok);
+
+    // Conditional branches: near & short, all condition codes, malformed vs mismatch vs range.
+    let bn: |sfe|::SmallForm = |sfe|::encode_branch(|sfe|::CC_U64_LE, true, 300i64);
+    assert_true(bn.ok && bn.len == 6u8 && bn.bytes[0u64] == 15u8 && bn.bytes[1u64] == 134u8 && bn.bytes[2u64] == 44u8 && bn.bytes[3u64] == 1u8);
+    assert_true(|sfe|::validate_branch(|sfe|::CC_U64_LE, true, 300i64, @bn.bytes[0u64..6u64]) == |sfe|::FORM_OK);
+    assert_true(|sfe|::validate_branch(|sfe|::CC_U64_LE, true, 304i64, @bn.bytes[0u64..6u64]) == |sfe|::FORM_ERR_MISMATCH);
+    assert_true(|sfe|::validate_branch(|sfe|::CC_U64_GT, true, 300i64, @bn.bytes[0u64..6u64]) == |sfe|::FORM_ERR_MALFORMED);
+    let bs: |sfe|::SmallForm = |sfe|::encode_branch(|sfe|::CC_I64_LT, false, -128i64);
+    assert_true(bs.ok && bs.len == 2u8 && bs.bytes[0u64] == 124u8 && bs.bytes[1u64] == 128u8);
+    assert_true(|sfe|::validate_branch(|sfe|::CC_I64_LT, false, -128i64, @bs.bytes[0u64..2u64]) == |sfe|::FORM_OK);
+    assert_true(|sfe|::encode_branch(|sfe|::CC_ZERO, false, 128i64).error == |sfe|::FORM_ERR_DISP_I8);
+    assert_true(|sfe|::encode_branch(|sfe|::CC_NONZERO, true, -2147483649i64).error == |sfe|::FORM_ERR_DISP_I32);
+}
+
+machine test_selected_system_hosted_float_calls(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Memory fences: LFENCE, SFENCE, MFENCE.
+    let fl: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_LOAD);
+    let fs: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_STORE);
+    let ff: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_FULL);
+    assert_true(fl.ok && fl.bytes[2u64] == 232u8 && fs.ok && fs.bytes[2u64] == 248u8 && ff.ok && ff.bytes[2u64] == 240u8);
+    assert_true(!|sfe|::encode_memory_fence(9u8).ok);
+
+    // Atomic encodings: Load64, Store64 (trailing MFENCE), CAS64 (RAX expected + sete), FetchXor64 (CAS loop), & rejections.
+    let a_load_regs: [u8; 2] = [7u8, 1u8]; // base=rdi, dst=rcx
+    let a_load: |sfe|::AppendResult = |sfe|::encode_atomic(64u16, |sfe|::ATOMIC_LOAD, @a_load_regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(a_load.ok && a_load.next_len == 7u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 139u8);
+    let a_store_regs: [u8; 2] = [7u8, 6u8]; // base=rdi, src=rsi
+    let a_store: |sfe|::AppendResult = |sfe|::encode_atomic(64u16, |sfe|::ATOMIC_STORE, @a_store_regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(a_store.ok && a_store.next_len == 10u64 && bufs.sel_buf[7u64] == 15u8 && bufs.sel_buf[8u64] == 174u8 && bufs.sel_buf[9u64] == 240u8);
+    let a_cas_regs: [u8; 5] = [7u8, 0u8, 6u8, 2u8, 1u8]; // base=rdi, exp=rax, repl=rsi, obs=rdx, ok=rcx
+    let a_cas: |sfe|::AppendResult = |sfe|::encode_atomic(64u16, |sfe|::ATOMIC_CMPXCHG, @a_cas_regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(a_cas.ok && a_cas.next_len == 18u64 && bufs.sel_buf[0u64] == 240u8 && bufs.sel_buf[2u64] == 15u8 && bufs.sel_buf[3u64] == 177u8);
+    let a_xor_regs: [u8; 3] = [7u8, 6u8, 2u8]; // base=rdi, mask=rsi, obs=rdx
+    let a_xor: |sfe|::AppendResult = |sfe|::encode_atomic(64u16, |sfe|::ATOMIC_FETCH_XOR, @a_xor_regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(a_xor.ok && a_xor.next_len == 27u64 && bufs.sel_buf[22u64] == 117u8 && bufs.sel_buf[23u64] == 239u8);
+    // Reject non-RAX CAS expected and RAX in bitwise fetch.
+    let bad_cas: [u8; 5] = [7u8, 3u8, 6u8, 2u8, 1u8];
+    assert_true(!|sfe|::encode_atomic(64u16, |sfe|::ATOMIC_CMPXCHG, @bad_cas[..], @mutable bufs.sel_buf[..]).ok);
+    let bad_xor: [u8; 3] = [7u8, 0u8, 2u8];
+    assert_true(!|sfe|::encode_atomic(64u16, |sfe|::ATOMIC_FETCH_XOR, @bad_xor[..], @mutable bufs.sel_buf[..]).ok);
+
+    // Hosted exit_process & write_byte independently decoded by target-x86_64::inspection!
+    let he_lin: |sfe|::HostedExitEncoded = |sfe|::encode_hosted_exit_process(|tp|::target_linux_x64(), 10u8);
+    assert_true(he_lin.ok);
+    let dec_he: |insp|::OptU8 = |insp|::decode_hosted_exit_process_register(|tp|::target_linux_x64(), @he_lin.bytes[..]);
+    assert_true(dec_he.some && dec_he.value == 10u8);
+    assert_true(!|sfe|::encode_hosted_exit_process(|tp|::target_linux_x64(), 4u8).ok);
+
+    let hw_mac: |sfe|::AppendResult = |sfe|::encode_hosted_write_byte(|tp|::target_macos_x64(), 9u8, 24i64, @mutable bufs.sel_buf[..]);
+    assert_true(hw_mac.ok && hw_mac.next_len == 42u64);
+    let dec_hw: |insp|::WriteByteRegDecode = |insp|::decode_hosted_write_byte_register(|tp|::target_macos_x64(), @bufs.sel_buf[0u64..42u64]);
+    assert_true(dec_hw.some && dec_hw.register == 9u8 && dec_hw.displacement == 24u32);
+    let hw_lin: |sfe|::AppendResult = |sfe|::encode_hosted_write_byte(|tp|::target_linux_x64(), 0u8, 16i64, @mutable bufs.sel_buf[..]);
+    assert_true(hw_lin.ok && hw_lin.next_len == 40u64);
+    let dec_hwl: |insp|::WriteByteRegDecode = |insp|::decode_hosted_write_byte_register(|tp|::target_linux_x64(), @bufs.sel_buf[0u64..40u64]);
+    assert_true(dec_hwl.some && dec_hwl.register == 0u8 && dec_hwl.displacement == 16u32);
+
+    // Float bits (VEX 2-byte C5 and 3-byte C4) + floating control cross-checked against inspection.
+    let fb32: |sfe|::SmallForm = |sfe|::encode_float_bits(2u8, 3u8, true, false);
+    assert_true(fb32.ok && fb32.len == 4u8 && fb32.bytes[0u64] == 197u8 && fb32.bytes[2u64] == 126u8);
+    assert_true(|sfe|::validate_float_bits(2u8, 3u8, true, false, @fb32.bytes[0u64..4u64]) == |sfe|::FORM_OK);
+    let fb64: |sfe|::SmallForm = |sfe|::encode_float_bits(10u8, 9u8, false, true);
+    assert_true(fb64.ok && fb64.len == 5u8 && fb64.bytes[0u64] == 196u8 && fb64.bytes[3u64] == 110u8);
+    assert_true(|sfe|::validate_float_bits(10u8, 9u8, false, true, @fb64.bytes[0u64..5u64]) == |sfe|::FORM_OK);
+    assert_true(|sfe|::validate_float_bits(10u8, 9u8, false, true, @he_lin.bytes[0u64..5u64]) == |sfe|::FORM_ERR_MALFORMED);
+
+    let fc_save: |ifl|::MxcsrEncoded = |sfe|::encode_floating_control(false, 16i64);
+    let fc_rest: |ifl|::MxcsrEncoded = |sfe|::encode_floating_control(true, 16i64);
+    assert_true(fc_save.ok && fc_rest.ok && !|sfe|::encode_floating_control(false, 4i64).ok);
+    let fc_dec: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@fc_save.bytes[0u64..5u64], @fc_rest.bytes[0u64..5u64]);
+    assert_true(fc_dec.some && fc_dec.save_slot == 16u32 && fc_dec.restore_slot == 16u32);
+
+    // System call, table call, and single-pass normalized foreign call template (Register + OutgoingStack + RecordField).
+    let sc_bytes: [u8; 12] = |sfe|::encode_system_call(60i64);
+    assert_true(sc_bytes[0u64] == 72u8 && sc_bytes[1u64] == 184u8 && sc_bytes[2u64] == 60u8 && sc_bytes[10u64] == 15u8 && sc_bytes[11u64] == 5u8);
+    let tc_bytes: [u8; 10] = |sfe|::encode_table_call(12u8, 32i32);
+    assert_true(tc_bytes[0u64] == 77u8 && tc_bytes[1u64] == 139u8 && tc_bytes[2u64] == 156u8 && tc_bytes[3u64] == 32u8 && tc_bytes[9u64] == 211u8);
+
+    let placements: [|sfe|::CallbackFieldPlacement; 2] = [
+        |sfe|::CallbackFieldPlacement {
+            container_byte_offset: 8u32,
+            container_width_bits: 64u16,
+            destination_lsb: 0u8,
+            source_lsb: 0u8,
+            width_bits: 64u8
+        },
+        |sfe|::CallbackFieldPlacement {
+            container_byte_offset: 16u32,
+            container_width_bits: 24u16,
+            destination_lsb: 4u8,
+            source_lsb: 0u8,
+            width_bits: 16u8
+        }
+    ];
+    let dests: [|sfe|::CallbackDest; 4] = [
+        |sfe|::CallbackDest {
+            kind: |sfe|::CB_DEST_REGISTER,
+            reg_code: 7u8,
+            stack_byte_offset: 0u32,
+            placement_start: 0u32,
+            placement_count: 0u32
+        },
+        |sfe|::CallbackDest {
+            kind: |sfe|::CB_DEST_OUTGOING_STACK,
+            reg_code: 0u8,
+            stack_byte_offset: 16u32,
+            placement_start: 0u32,
+            placement_count: 0u32
+        },
+        |sfe|::CallbackDest {
+            kind: |sfe|::CB_DEST_OUTGOING_STACK,
+            reg_code: 0u8,
+            stack_byte_offset: 256u32,
+            placement_start: 0u32,
+            placement_count: 0u32
+        },
+        |sfe|::CallbackDest {
+            kind: |sfe|::CB_DEST_RECORD_FIELD,
+            reg_code: 6u8,
+            stack_byte_offset: 0u32,
+            placement_start: 0u32,
+            placement_count: 2u32
+        }
+    ];
+    let fc: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_template(
+        false,
+        @dests[..],
+        @placements[..],
+        @mutable bufs.sel_buf[..],
+        @mutable bufs.cb_fixups[..]
+    );
+    assert_true(fc.ok && fc.callback_count == 4u64 && fc.patch_byte_offset == fc.opcode_byte_offset + 1u16 && fc.reference_byte_offset == fc.opcode_byte_offset + 5u16);
+    assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 7u16 && bufs.cb_fixups[0u64].relocation_byte_offset == 3u16);
+    assert_true(bufs.cb_fixups[1u64].byte_offset == 7u16 && bufs.cb_fixups[1u64].byte_count == 12u16 && bufs.cb_fixups[1u64].relocation_byte_offset == 10u16);
+    assert_true(bufs.cb_fixups[2u64].byte_offset == 19u16 && bufs.cb_fixups[2u64].byte_count == 15u16 && bufs.cb_fixups[2u64].relocation_byte_offset == 22u16);
+    assert_true(bufs.cb_fixups[3u64].byte_offset == 34u16 && bufs.cb_fixups[3u64].byte_count > 7u16);
+    // Reject fixed-activation with non-empty callback destinations.
+    assert_true(!|sfe|::encode_normalized_foreign_call_template(true, @dests[..], @placements[..], @mutable bufs.sel_buf[..], @mutable bufs.cb_fixups[..]).ok);
 }

@@ -77,8 +77,9 @@ pub(crate) fn validate_x86_64_selected_floating_control_form(
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (restore, offset) = request(physical, kind, alternative, operands, displacement)?;
-    if bytes != encode_bytes(restore, offset)? {
+    let expected = encode_bytes(restore, offset)?;
+    if bytes != expected {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(finish(restore, bytes.to_vec()))
+    Ok(finish(restore, expected))
 }

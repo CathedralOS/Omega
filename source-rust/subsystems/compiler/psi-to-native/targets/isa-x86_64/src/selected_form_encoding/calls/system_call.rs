@@ -15,10 +15,8 @@ pub fn encode_x86_64_selected_system_call_form(
     operand_accesses: &[RegisterOperandAccess],
     number: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let mut bytes = Vec::with_capacity(12);
-    bytes.extend([0x48, 0xb8]);
-    bytes.extend(number.to_le_bytes());
-    bytes.extend([0x0f, 0x05]);
+    let [n0, n1, n2, n3, n4, n5, n6, n7] = number.to_le_bytes();
+    let bytes = [0x48, 0xb8, n0, n1, n2, n3, n4, n5, n6, n7, 0x0f, 0x05];
     validate_x86_64_selected_system_call_form(
         target,
         physical,

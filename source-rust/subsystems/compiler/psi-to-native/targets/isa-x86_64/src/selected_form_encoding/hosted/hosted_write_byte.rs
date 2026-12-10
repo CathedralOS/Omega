@@ -63,22 +63,48 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
     let kernel = crate::hosted_kernel::hosted_kernel(target).ok_or(Error::EncodedFormMismatch)?;
-    let mut bytes = vec![
+    let d = disp.to_le_bytes();
+    let w = kernel.write.to_le_bytes();
+    let mut bytes = Vec::with_capacity(if kernel.carry_reports_failure { 42 } else { 40 });
+    bytes.extend_from_slice(&[
         0x40 | ((reg >> 3) << 2),
         0x88,
         0x84 | ((reg & 7) << 3),
         0x24,
-    ];
-    bytes.extend(disp.to_le_bytes());
-    bytes.extend([0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0xb4, 0x24]);
-    bytes.extend(disp.to_le_bytes());
-    bytes.extend([0xba, 1, 0, 0, 0, 0xb8]);
-    bytes.extend(kernel.write.to_le_bytes());
-    bytes.extend([0x0f, 0x05]);
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        0xbf,
+        1,
+        0,
+        0,
+        0,
+        0x48,
+        0x8d,
+        0xb4,
+        0x24,
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        0xba,
+        1,
+        0,
+        0,
+        0,
+        0xb8,
+        w[0],
+        w[1],
+        w[2],
+        w[3],
+        0x0f,
+        0x05,
+    ]);
     if kernel.carry_reports_failure {
-        bytes.extend([0x72, 0x05]);
+        bytes.extend_from_slice(&[0x72, 0x05]);
     }
-    bytes.extend([0x48, 0x85, 0xc0, 0x7f, 0x02, 0x0f, 0x0b]);
+    bytes.extend_from_slice(&[0x48, 0x85, 0xc0, 0x7f, 0x02, 0x0f, 0x0b]);
     Ok(finish(operands, bytes))
 }
 

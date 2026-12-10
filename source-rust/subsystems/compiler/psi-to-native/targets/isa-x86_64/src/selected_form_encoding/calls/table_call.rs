@@ -13,9 +13,19 @@ pub fn encode_x86_64_selected_table_call_form(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (reg, offset) = target_x86_64::form_effects::table_call::table_address(record)
         .ok_or(Error::EncodedFormMismatch)?;
-    let mut bytes = vec![0x4c | (reg >> 3), 0x8b, 0x98 | (reg & 7)];
-    bytes.extend(offset.to_le_bytes());
-    bytes.extend([0x41, 0xff, 0xd3]);
+    let [o0, o1, o2, o3] = offset.to_le_bytes();
+    let bytes = [
+        0x4c | (reg >> 3),
+        0x8b,
+        0x98 | (reg & 7),
+        o0,
+        o1,
+        o2,
+        o3,
+        0x41,
+        0xff,
+        0xd3,
+    ];
     validate_x86_64_selected_table_call_form(record, alternative, views, accesses, &bytes)
 }
 

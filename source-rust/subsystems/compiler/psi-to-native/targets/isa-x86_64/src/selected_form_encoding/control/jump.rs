@@ -31,11 +31,11 @@ fn jump_footprint(physical: &ValidatedPhysicalRegisterModel) -> X86_64SelectedFo
     }
 }
 
-pub fn encode_x86_64_selected_jump_form(
+fn encode_jump_bytes(
     physical: &ValidatedPhysicalRegisterModel,
     alternative: MachineAlternativeKey,
     displacement: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+) -> Result<[u8; 5], Error> {
     super::super::request_validation::guard_canonical(physical)?;
     if alternative
         != (MachineAlternativeKey {
@@ -46,10 +46,18 @@ pub fn encode_x86_64_selected_jump_form(
         return Err(Error::AlternativeMismatch);
     }
     let d = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
-    let mut bytes = vec![0xe9];
-    bytes.extend(d.to_le_bytes());
+    let [b0, b1, b2, b3] = d.to_le_bytes();
+    Ok([0xe9, b0, b1, b2, b3])
+}
+
+pub fn encode_x86_64_selected_jump_form(
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
+    displacement: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let encoded = encode_jump_bytes(physical, alternative, displacement)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes,
+        bytes: encoded.to_vec(),
         footprint: jump_footprint(physical),
     })
 }
@@ -60,9 +68,12 @@ pub fn validate_x86_64_selected_jump_form(
     displacement: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let expected = encode_x86_64_selected_jump_form(physical, alternative, displacement)?;
-    if bytes != expected.bytes() {
+    let expected = encode_jump_bytes(physical, alternative, displacement)?;
+    if bytes != expected {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(expected)
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes: expected.to_vec(),
+        footprint: jump_footprint(physical),
+    })
 }
