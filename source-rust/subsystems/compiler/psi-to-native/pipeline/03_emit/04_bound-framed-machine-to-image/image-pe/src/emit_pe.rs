@@ -142,17 +142,20 @@ pub(crate) fn emit_pe(
     let import_thunks = install_import_thunks(&mut image, subsystem)?;
     let rdata_rva = rdata_rva_after_text(&image)?;
     let import_table = build_import_table(&import_thunks, rdata_rva);
-    let mut rdata_bytes = import_table.bytes.clone();
+    let mut rdata_bytes: std::borrow::Cow<'_, [u8]> =
+        std::borrow::Cow::Borrowed(&import_table.bytes);
     let mut data_export_patches: Vec<(usize, u32)> = Vec::new();
     let (export_directory_rva, export_directory_size) = match &kind {
         PeImageKind::Executable { .. } => (0, 0),
         PeImageKind::SharedComponent { exports } => {
             let aligned = align_to(rdata_bytes.len(), 4);
-            rdata_bytes.resize(aligned, 0);
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let bytes = shared_component::export_directory_bytes(&image, exports, directory_rva)?;
             let size = bytes.len();
-            rdata_bytes.extend_from_slice(&bytes);
+            let owned = rdata_bytes.to_mut();
+            owned.reserve((aligned - owned.len()) + size);
+            owned.resize(aligned, 0);
+            owned.extend_from_slice(&bytes);
             (directory_rva, size)
         }
         PeImageKind::ForeignSharedLibrary {
@@ -160,7 +163,6 @@ pub(crate) fn emit_pe(
             exports,
         } => {
             let aligned = align_to(rdata_bytes.len(), 4);
-            rdata_bytes.resize(aligned, 0);
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let (bytes, patches) = shared_component::foreign_export_directory_bytes(
                 &image,
@@ -172,7 +174,10 @@ pub(crate) fn emit_pe(
                 data_export_patches.push((aligned + local_offset, sym_offset));
             }
             let size = bytes.len();
-            rdata_bytes.extend_from_slice(&bytes);
+            let owned = rdata_bytes.to_mut();
+            owned.reserve((aligned - owned.len()) + size);
+            owned.resize(aligned, 0);
+            owned.extend_from_slice(&bytes);
             (directory_rva, size)
         }
     };
@@ -185,20 +190,25 @@ pub(crate) fn emit_pe(
     let (exception_directory_rva, exception_directory_size) = if unwind.is_empty() {
         (0, 0)
     } else {
-        rdata_bytes.resize(unwind_offset, 0);
-        rdata_bytes.extend_from_slice(&unwind.bytes);
+        let owned = rdata_bytes.to_mut();
+        owned.reserve((unwind_offset - owned.len()) + unwind.bytes.len());
+        owned.resize(unwind_offset, 0);
+        owned.extend_from_slice(&unwind.bytes);
         (
             shared_component::directory_rva_of(rdata_rva, unwind_offset + unwind.directory_offset)?,
             unwind.directory_size,
         )
     };
     let sections = plan_pe_sections(&image, rdata_bytes.len())?;
-    for (patch_off, sym_off) in data_export_patches {
-        let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
-            Diagnostic::error("PE data export RVA overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })?;
-        bytes::write_u32_at(&mut rdata_bytes, patch_off, rva);
+    if !data_export_patches.is_empty() {
+        let owned = rdata_bytes.to_mut();
+        for (patch_off, sym_off) in data_export_patches {
+            let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
+                Diagnostic::error("PE data export RVA overflows")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?;
+            bytes::write_u32_at(owned, patch_off, rva);
+        }
     }
     let layout = sections.final_image_layout();
 
@@ -231,7 +241,13 @@ pub(crate) fn emit_pe(
 
     let entry_rva = match &kind {
         PeImageKind::Executable { .. } => {
-            TEXT_RVA + image::final_image_entry_symbol(&image, "PE")?.offset as u32
+            u32::try_from(image::final_image_entry_symbol(&image, "PE")?.offset)
+                .ok()
+                .and_then(|value| TEXT_RVA.checked_add(value))
+                .ok_or_else(|| {
+                    Diagnostic::error("PE entry RVA overflows")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+                })?
         }
         PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0,
     };

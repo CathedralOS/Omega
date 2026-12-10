@@ -1,0 +1,306 @@
+// End-to-end 64-bit PE32+ executable and DLL container assembly (DOS header,
+// PE/COFF/Optional headers, `.text`/`.rdata`/`.data`/`.reloc`/`.bss` section
+// headers, and FILE_ALIGNMENT-padded raw section payloads).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/emit_pe.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use headers.omg as hdr;
+use sections.omg as sec;
+
+public const PE_KIND_EXECUTABLE: u8 = 0u8;
+public const PE_KIND_DLL: u8 = 1u8;
+
+public const WINDOWS_LOADER_STACK_RESERVE: u64 = 1048576u64;
+
+public data PeContainerSpec [copy] {
+    isa: u8;
+    kind: u8;
+    subsystem: u16;
+    stack_reserve: u64;
+    entry_text_offset: u64;
+    bss_size: u64;
+    import_directory_rva: u32;
+    import_directory_size: u32;
+    iat_rva: u32;
+    iat_size: u32;
+    export_directory_rva: u32;
+    export_directory_size: u32;
+    exception_directory_rva: u32;
+    exception_directory_size: u32;
+}
+
+public data PeEmitResult [copy] {
+    ok: bool;
+    bytes_written: u64;
+    plan: |sec|::PeSectionsPlan;
+    layout: |sec|::FinalImageLayout;
+    entry_rva: u32;
+}
+
+machine zero_range(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    reaches none
+{
+    loop (dst, start, end)
+
+    machine loop(
+        dst: @mutable [u8],
+        i: u64,
+        end: u64
+    )
+        requires i <= end && end <= dst.length
+        reaches none
+        terminates by end - i
+    {
+        transition i < end {
+            true -> {
+                dst[i] = 0u8;
+                loop (dst, i + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine copy_at(
+    src: @[u8],
+    dst: @mutable [u8],
+    pos: u64
+)
+    requires src.length <= dst.length && pos <= dst.length - src.length
+    reaches none
+{
+    loop (src, dst, pos, 0u64)
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                loop (src, dst, dst_pos + 1u64, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine fail_emit(
+    p: |sec|::PeSectionsPlan
+) -> PeEmitResult
+    ensures result.bytes_written == 0u64
+    reaches none
+{
+    PeEmitResult {
+        ok: false,
+        bytes_written: 0u64,
+        plan: p,
+        layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+        entry_rva: 0u32
+    }
+}
+
+// Assembles a complete 64-bit PE32+ executable or DLL container directly into
+// `out` from pre-built `.text`, `.rdata`, `.data`, and `.reloc` payloads.
+// Mirrors the container assembly path of `emit_pe` in `emit_pe.rs`.
+public machine emit_pe_container(
+    spec: PeContainerSpec,
+    text_bytes: @[u8],
+    rdata_bytes: @[u8],
+    data_bytes: @[u8],
+    reloc_bytes: @[u8],
+    out: @mutable [u8]
+) -> PeEmitResult
+    ensures result.bytes_written <= out.length
+    terminates?
+{
+    let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
+    match !plan.ok {
+        true -> fail_emit(plan),
+        false -> {
+            let entry_off: u64 = spec.entry_text_offset;
+            match (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.reloc_raw_size > out.length
+                    || plan.reloc_raw > out.length - plan.reloc_raw_size || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64
+                    || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64
+                    || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64
+                    || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64
+                    || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size {
+                true -> fail_emit(plan),
+                false -> {
+                    let file_size: u64 = plan.reloc_raw + plan.reloc_raw_size;
+                    zero_range(out, 0u64, file_size);
+                    let entry_rva: u32 = match spec.kind == PE_KIND_EXECUTABLE && entry_off <= 4294963199u64 {
+                        true -> ((|hdr|::TEXT_RVA as u64) + entry_off) as u32,
+                        false -> 0u32
+                    };
+                    let file_chars: u16 = match spec.kind == PE_KIND_EXECUTABLE {
+                        true -> |hdr|::FILE_CHAR_EXECUTABLE,
+                        false -> |hdr|::FILE_CHAR_DLL
+                    };
+                    let stack_res: u64 = match spec.kind == PE_KIND_EXECUTABLE {
+                        true -> spec.stack_reserve,
+                        false -> WINDOWS_LOADER_STACK_RESERVE
+                    };
+                    let reloc_dir_rva: u32 = match plan.has_reloc {
+                        true -> plan.reloc_rva,
+                        false -> 0u32
+                    };
+                    let reloc_dir_sz: u32 = match plan.has_reloc {
+                        true -> reloc_bytes.length as u32,
+                        false -> 0u32
+                    };
+                    let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(out, 0u64);
+                    match !r_dos.ok {
+                        true -> fail_emit(plan),
+                        false -> {
+                            let hdr_in: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
+                                isa: spec.isa,
+                                section_count: plan.section_count as u16,
+                                entry_rva: entry_rva,
+                                size_of_code: plan.text_raw_size as u32,
+                                size_of_initialized_data: (plan.rdata_raw_size + plan.data_raw_size) as u32,
+                                size_of_image: plan.size_of_image,
+                                size_of_headers: plan.headers_size as u32,
+                                import_directory_rva: spec.import_directory_rva,
+                                import_directory_size: spec.import_directory_size,
+                                iat_rva: spec.iat_rva,
+                                iat_size: spec.iat_size,
+                                reloc_directory_rva: reloc_dir_rva,
+                                reloc_directory_size: reloc_dir_sz,
+                                has_reloc: plan.has_reloc,
+                                subsystem: spec.subsystem,
+                                file_characteristics: file_chars,
+                                stack_reserve: stack_res,
+                                export_directory_rva: spec.export_directory_rva,
+                                export_directory_size: spec.export_directory_size,
+                                exception_directory_rva: spec.exception_directory_rva,
+                                exception_directory_size: spec.exception_directory_size
+                            };
+                            let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(out, r_dos.next_pos, hdr_in);
+                            match !r_pe.ok {
+                                true -> fail_emit(plan),
+                                false -> {
+                                    let r_s0: |cb|::WriteResult = |hdr|::write_section_header(
+                                        out,
+                                        r_pe.next_pos,
+                                        ".text",
+                                        plan.text_virtual_size as u32,
+                                        |hdr|::TEXT_RVA,
+                                        plan.text_raw_size as u32,
+                                        plan.text_raw as u32,
+                                        |hdr|::SEC_CHAR_TEXT
+                                    );
+                                    let r_s1: |cb|::WriteResult = match r_s0.ok && plan.has_rdata {
+                                        true ->
+                                            |hdr|::write_section_header(
+                                                out,
+                                                r_s0.next_pos,
+                                                ".rdata",
+                                                plan.rdata_virtual_size as u32,
+                                                plan.rdata_rva,
+                                                plan.rdata_raw_size as u32,
+                                                plan.rdata_raw as u32,
+                                                |hdr|::SEC_CHAR_RDATA
+                                            ),
+                                        false -> r_s0
+                                    };
+                                    let r_s2: |cb|::WriteResult = match r_s1.ok && plan.has_data {
+                                        true ->
+                                            |hdr|::write_section_header(
+                                                out,
+                                                r_s1.next_pos,
+                                                ".data",
+                                                data_bytes.length as u32,
+                                                plan.data_rva,
+                                                plan.data_raw_size as u32,
+                                                plan.data_raw as u32,
+                                                |hdr|::SEC_CHAR_DATA
+                                            ),
+                                        false -> r_s1
+                                    };
+                                    let r_s3: |cb|::WriteResult = match r_s2.ok && plan.has_reloc {
+                                        true ->
+                                            |hdr|::write_section_header(
+                                                out,
+                                                r_s2.next_pos,
+                                                ".reloc",
+                                                reloc_bytes.length as u32,
+                                                plan.reloc_rva,
+                                                plan.reloc_raw_size as u32,
+                                                plan.reloc_raw as u32,
+                                                |hdr|::SEC_CHAR_RELOC
+                                            ),
+                                        false -> r_s2
+                                    };
+                                    let r_s4: |cb|::WriteResult = match r_s3.ok && plan.has_bss {
+                                        true ->
+                                            |hdr|::write_section_header(
+                                                out,
+                                                r_s3.next_pos,
+                                                ".bss",
+                                                spec.bss_size as u32,
+                                                plan.bss_rva,
+                                                0u32,
+                                                0u32,
+                                                |hdr|::SEC_CHAR_BSS
+                                            ),
+                                        false -> r_s3
+                                    };
+                                    match !r_s4.ok || r_s4.next_pos > plan.text_raw || text_bytes.length > out.length || plan.text_raw > out.length - text_bytes.length
+                                            || rdata_bytes.length > out.length || plan.rdata_raw > out.length - rdata_bytes.length || data_bytes.length > out.length
+                                            || plan.data_raw > out.length - data_bytes.length || reloc_bytes.length > out.length || plan.reloc_raw > out.length - reloc_bytes.length {
+                                        true -> fail_emit(plan),
+                                        false -> {
+                                            copy_at(text_bytes, out, plan.text_raw);
+                                            match plan.has_rdata {
+                                                true -> {
+                                                    copy_at(rdata_bytes, out, plan.rdata_raw);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match plan.has_data {
+                                                true -> {
+                                                    copy_at(data_bytes, out, plan.data_raw);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match plan.has_reloc {
+                                                true -> {
+                                                    copy_at(reloc_bytes, out, plan.reloc_raw);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            PeEmitResult {
+                                                ok: true,
+                                                bytes_written: file_size,
+                                                plan: plan,
+                                                layout: |sec|::final_image_layout(plan),
+                                                entry_rva: entry_rva
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

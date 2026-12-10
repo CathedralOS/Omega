@@ -5,6 +5,8 @@ use unwind.omg as unw;
 use imports.omg as imp;
 use shared_component.omg as sc;
 use unwind_records.omg as ur;
+use windows_provider.omg as wp;
+use emit_pe.omg as epe;
 
 public trait ImagePeTests {
     machine run()
@@ -385,4 +387,141 @@ public machine test_pe_exports_provider_and_unwind_decode()
     let epi_dec: |ur|::Arm64DecodeResult = |ur|::decode_arm64_codes(@arm_buf[..], 11u64);
     require_true(pro_dec.ok && pro_dec.frame_bytes == 64u64 && pro_dec.saved_count == 2u64);
     require_true(epi_dec.ok && epi_dec.frame_bytes == 64u64 && epi_dec.saved_count == 2u64);
+}
+
+public machine test_windows_internet_provider_dll_emission()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    let make_code: [u8; 4] = [0x89u8, 0xc8u8, 0xc3u8, 0x90u8];
+    let host_code: [u8; 4] = [0x89u8, 0xd0u8, 0xc3u8, 0x90u8];
+    mutable out: [u8; 2048];
+    let res: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable out[..]);
+    // 512B headers + 512B .text + 512B .rdata = 1536B total.
+    require_true(res.ok && res.bytes_written == 1536u64 && res.rdata_file_off == 1024u64);
+    // DOS + PE + AMD64 DLL headers.
+    require_true(out[0u64] == 77u8 && out[1u64] == 90u8);
+    require_true(read_u32_le(@out[..], 60u64) == 128u32);
+    require_true(read_u16_le(@out[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_AMD64);
+    require_true(read_u16_le(@out[..], 134u64) == 2u16);
+    require_true(read_u16_le(@out[..], 150u64) == |hdr|::FILE_CHAR_DLL);
+    // Export directory RVA = 0x2000, size = 100.
+    require_true(read_u32_le(@out[..], 264u64) == 8192u32 && read_u32_le(@out[..], 268u64) == 100u32);
+    // .text payload bytes.
+    require_true(out[512u64] == 0x89u8 && out[514u64] == 0xc3u8 && out[516u64] == 0x89u8 && out[517u64] == 0xd0u8);
+    // .rdata export directory: ordinal base=1, 2 functions, 2 names; RVA[0]=0x1004 (host), RVA[1]=0x1000 (make).
+    require_true(read_u32_le(@out[..], 1040u64) == 1u32);
+    require_true(read_u32_le(@out[..], 1044u64) == 2u32 && read_u32_le(@out[..], 1048u64) == 2u32);
+    require_true(read_u32_le(@out[..], 1064u64) == 4100u32 && read_u32_le(@out[..], 1068u64) == 4096u32);
+    // Export strings: "inet_lnaof\0" at rd+60 = 1084, "inet_makeaddr\0" at rd+71 = 1095, "omega_host.dll\0" at rd+85 = 1109.
+    require_true(out[1084u64] == 105u8 && out[1094u64] == 0u8);
+    require_true(out[1095u64] == 105u8 && out[1108u64] == 0u8);
+    require_true(out[1109u64] == 111u8 && out[1123u64] == 0u8);
+}
+
+public machine test_emit_pe_executable_and_dll_end_to_end()
+    satisfies ImagePeTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Emit a 5-section x86-64 PE32+ executable (.text, .rdata, .data, .reloc, .bss).
+    let text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x31u8, 0xc0u8, 0xc3u8, 0x90u8];
+    let rdata_bytes: [u8; 16] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let data_bytes: [u8; 8] = [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8];
+    let reloc_bytes: [u8; 12] = [
+        0u8,
+        0x30u8,
+        0u8,
+        0u8,
+        12u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xa0u8,
+        0u8,
+        0u8
+    ];
+
+    let exe_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_X86_64,
+        kind: |epe|::PE_KIND_EXECUTABLE,
+        subsystem: 3u16,
+        stack_reserve: 2097152u64,
+        entry_text_offset: 4u64,
+        bss_size: 64u64,
+        import_directory_rva: 8192u32,
+        import_directory_size: 16u32,
+        iat_rva: 8200u32,
+        iat_size: 8u32,
+        export_directory_rva: 0u32,
+        export_directory_size: 0u32,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
+    };
+    mutable pe_buf: [u8; 4096];
+    let exe_res: |epe|::PeEmitResult = |epe|::emit_pe_container(
+        exe_spec,
+        @text_bytes[..],
+        @rdata_bytes[..],
+        @data_bytes[..],
+        @reloc_bytes[..],
+        @mutable pe_buf[..]
+    );
+    // 512B headers (128+264+5*40=592 -> aligned 1024B) + 4*512B raw sections = 3072B total!
+    require_true(exe_res.ok && exe_res.plan.section_count == 5u64 && exe_res.plan.headers_size == 1024u64 && exe_res.bytes_written == 3072u64);
+    require_true(exe_res.entry_rva == 4100u32);
+    require_true(exe_res.layout.text_address == |hdr|::IMAGE_BASE + 4096u64);
+    require_true(read_u16_le(@pe_buf[..], 134u64) == 5u16);
+    require_true(read_u16_le(@pe_buf[..], 150u64) == |hdr|::FILE_CHAR_EXECUTABLE);
+    require_true(read_u32_le(@pe_buf[..], 168u64) == 4100u32); // entry_rva
+    require_true(read_u16_le(@pe_buf[..], 222u64) == 320u16); // NX_COMPAT | DYNAMIC_BASE (has_reloc)
+    // Verify .text (at 1024), .rdata (at 1536), .data (at 2048), .reloc (at 2560) payloads.
+    require_true(pe_buf[1028u64] == 0x31u8 && pe_buf[1030u64] == 0xc3u8);
+    require_true(pe_buf[1536u64] == 1u8 && pe_buf[1539u64] == 4u8);
+    require_true(pe_buf[2048u64] == 0x11u8 && pe_buf[2055u64] == 0x88u8);
+    require_true(pe_buf[2561u64] == 0x30u8 && pe_buf[2569u64] == 0xa0u8);
+
+    // 2. Emit an ARM64 PE32+ DLL (.text + .rdata with export + exception directories, entry_rva == 0).
+    let dll_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
+        isa: |hdr|::PE_ISA_AARCH64,
+        kind: |epe|::PE_KIND_DLL,
+        subsystem: 3u16,
+        stack_reserve: 0u64,
+        entry_text_offset: 0u64,
+        bss_size: 0u64,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        export_directory_rva: 8192u32,
+        export_directory_size: 16u32,
+        exception_directory_rva: 8208u32,
+        exception_directory_size: 8u32
+    };
+    let empty: [u8; 0] = [];
+    let dll_res: |epe|::PeEmitResult = |epe|::emit_pe_container(dll_spec, @text_bytes[..], @rdata_bytes[..], @empty[..], @empty[..], @mutable pe_buf[..]);
+    require_true(dll_res.ok && dll_res.plan.section_count == 2u64 && dll_res.entry_rva == 0u32 && dll_res.bytes_written == 1536u64);
+    require_true(read_u16_le(@pe_buf[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_ARM64);
+    require_true(read_u16_le(@pe_buf[..], 150u64) == |hdr|::FILE_CHAR_DLL);
+    require_true(read_u32_le(@pe_buf[..], 264u64) == 8192u32 && read_u32_le(@pe_buf[..], 268u64) == 16u32); // export dir
+    require_true(read_u32_le(@pe_buf[..], 288u64) == 8208u32 && read_u32_le(@pe_buf[..], 292u64) == 8u32); // exception dir
 }
