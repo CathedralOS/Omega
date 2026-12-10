@@ -270,7 +270,15 @@ fn require_invocation_selections(
 ) -> Result<(), String> {
     let scope = &module.scalars.scalar_applications.proof_scope;
     require_scope_selections(scope, closure, root, requester, authority, &mut select)?;
-    let selected = selected_call_request_sources(module, closure)?;
+    let has_ordinal_call = closure
+        .invocations
+        .iter()
+        .any(|edge| !edge.provider && !edge.static_delegation && edge.call_ordinal.is_some());
+    let selected = if has_ordinal_call {
+        selected_call_request_sources(module, closure)?
+    } else {
+        Vec::new()
+    };
     for edge in &closure.invocations {
         if !edge.provider && !edge.static_delegation {
             let source = declaration(scope, edge.source.machine())?;
@@ -378,6 +386,7 @@ fn build_calls(
                     .map(|call| (call.site, TargetMachineCallable::Boundary(call.boundary))),
             )
             .collect::<Vec<_>>();
+        let mut group_dynamic_rows: Option<Vec<&[ProofDeclarationId]>> = None;
         for &(_, ordinal, declaration) in group {
             let target = callable(declaration)
                 .ok_or("captured Build call has no unique target declaration")?;
@@ -402,14 +411,16 @@ fn build_calls(
                 // Cleanup and indirect targets have no call ordinal: record
                 // every matching cleanup action, and emit a `None` site if the
                 // target is also used as a machine value.
-                let target_is_dynamic = scope.plan.machines.iter().any(|(_, row)| {
-                    row.machine == group[0].0
-                        && scope
-                            .plan
-                            .symbols
-                            .span_or_empty(row.dynamic_realizations)
-                            .contains(&declaration)
+                let dynamic_rows = group_dynamic_rows.get_or_insert_with(|| {
+                    scope
+                        .plan
+                        .machines
+                        .iter()
+                        .filter(|(_, row)| row.machine == group[0].0)
+                        .map(|(_, row)| scope.plan.symbols.span_or_empty(row.dynamic_realizations))
+                        .collect()
                 });
+                let target_is_dynamic = dynamic_rows.iter().any(|span| span.contains(&declaration));
                 let mut cleanup = false;
                 for &(ref site, selected) in &sites {
                     if selected == target
@@ -545,7 +556,14 @@ fn selected_call_request_sources(
                 (custody(caller)?, custody(target)?)
                 && source != body
             {
-                selected.push((caller, ordinal, target, application.declaration_identity));
+                selected.push((
+                    caller,
+                    ordinal,
+                    target,
+                    source,
+                    body,
+                    application.declaration_identity,
+                ));
             }
         }
         if selected.len() != before {
@@ -560,9 +578,12 @@ fn selected_call_request_sources(
             }
         }
     }
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut identities = selected
         .iter()
-        .map(|(_, _, _, identity)| *identity)
+        .map(|(_, _, _, _, _, identity)| *identity)
         .collect::<Vec<_>>();
     identities.sort_unstable();
     identities.dedup();
@@ -574,19 +595,16 @@ fn selected_call_request_sources(
                 .map_err(str::to_owned)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut requests = Vec::new();
-    for (caller, ordinal, target, identity) in selected {
+    let mut requests = Vec::with_capacity(selected.len());
+    for (caller, ordinal, target, source, body, identity) in selected {
         let position = packages
             .binary_search_by_key(&identity, |(identity, _)| *identity)
             .map_err(|_| "selected invocation lost its declaration package")?;
-        if let Some(package) = packages[position].1 {
-            let source = custody(caller)?;
-            let body = custody(target)?;
-            if source != DeclarationCustody::Package(package)
-                && body != DeclarationCustody::Package(package)
-            {
-                requests.push((caller, ordinal, target, package));
-            }
+        if let Some(package) = packages[position].1
+            && source != package
+            && body != package
+        {
+            requests.push((caller, ordinal, target, package));
         }
     }
     requests.sort_unstable();

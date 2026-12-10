@@ -1,0 +1,509 @@
+// Compile-time evaluation admission, declaration selection custody/supplier
+// mediation, and work-meter schedule admission.
+// Mirrors `source-rust/subsystems/compiler/build/model/{admission.rs,work.rs}` 1:1.
+// Declaration custody kinds (`DeclarationCustody`).
+public const CUSTODY_MISSING: u8 = 0u8;
+public const CUSTODY_UNOWNED_USER: u8 = 1u8;
+public const CUSTODY_TOOLCHAIN: u8 = 2u8;
+public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 3u8;
+public const CUSTODY_PACKAGE: u8 = 4u8;
+
+// Admission status codes.
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_ARTIFACT_MISMATCH: u8 = 1u8;
+public const ADMIT_ERR_TARGET_MISMATCH: u8 = 2u8;
+public const ADMIT_ERR_DECLARATION_MISMATCH: u8 = 3u8;
+public const ADMIT_ERR_ENTRY_REQUIRES: u8 = 4u8;
+public const ADMIT_ERR_PENDING_CONDITION: u8 = 5u8;
+public const ADMIT_ERR_MISSING_PROVENANCE: u8 = 6u8;
+public const ADMIT_ERR_SELECTION_DENIED: u8 = 7u8;
+public const ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH: u8 = 8u8;
+public const ADMIT_ERR_SUPPLIER_CUSTODY_LOST: u8 = 9u8;
+public const ADMIT_ERR_SUPPLIER_REQUEST_MISSING: u8 = 10u8;
+public const ADMIT_ERR_SCHEDULE_MISMATCH: u8 = 11u8;
+
+public data DeclarationCustodySummary [copy] {
+    kind: u8;
+    package_id: u64;
+}
+
+public data AdmittedEvaluationReceipt [copy] {
+    artifact_id: u64;
+    has_target: bool;
+    target_id: u64;
+    declaration_id: u64;
+    requester: DeclarationCustodySummary;
+}
+
+public data DeclarationAuthorityReq [copy] {
+    requester_pkg: u64;
+    owner_pkg: u64;
+}
+
+public data DeclarationSummary [copy] {
+    declaration_id: u64;
+    custody: DeclarationCustodySummary;
+    entry_requires: bool;
+    req_start: u64;
+    req_end: u64;
+}
+
+public data InvocationEdgeSummary [copy] {
+    caller_decl: u64;
+    callee_decl: u64;
+    is_provider: bool;
+    is_static_delegation: bool;
+    has_ordinal: bool;
+    call_ordinal: u64;
+}
+
+public data SupplierDispatchRow [copy] {
+    caller_decl: u64;
+    call_ordinal: u64;
+    callee_decl: u64;
+    supplier_pkg: u64;
+}
+
+// Mirrors `AdmittedCompilerEvaluation::require_invocation`.
+public machine require_admitted_invocation(
+    receipt: AdmittedEvaluationReceipt,
+    artifact_id: u64,
+    has_target: bool,
+    target_id: u64,
+    declaration_id: u64
+) -> u8
+    reaches none
+{
+    match receipt.artifact_id != artifact_id {
+        true -> ADMIT_ERR_ARTIFACT_MISMATCH,
+        false ->
+            match receipt.has_target != has_target || (has_target && receipt.target_id != target_id) {
+                true -> ADMIT_ERR_TARGET_MISMATCH,
+                false ->
+                    match receipt.declaration_id != declaration_id {
+                        true -> ADMIT_ERR_DECLARATION_MISMATCH,
+                        false -> ADMIT_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `work.rs::sponsored_meter`: verifies the invocation's recorded
+// work schedule matches the current `WorkSchedule` identity.
+public machine check_work_schedule_match(
+    recorded_schedule_id: u64,
+    current_schedule_id: u64
+) -> u8
+    reaches none
+{
+    match recorded_schedule_id == current_schedule_id {
+        true -> ADMIT_OK,
+        false -> ADMIT_ERR_SCHEDULE_MISMATCH
+    }
+}
+
+// Mirrors `admission.rs` pending target proof-condition check: refuses if any
+// pending condition is global (`owner == 0`) or belongs to `dependencies`.
+public machine check_pending_evaluation_conditions(
+    pending_owners: @[u64],
+    dependencies: @[u64]
+) -> u8
+    reaches none
+{
+    scan_pending(pending_owners, dependencies, 0u64)
+
+    machine scan_pending(
+        pending: @[u64],
+        deps: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= pending.length
+        terminates by pending.length - i
+    {
+        transition i < pending.length {
+            false -> ADMIT_OK,
+            true -> {
+                let owner: u64 = pending[i];
+                match owner == 0u64 || contains_u64(deps, owner, 0u64) {
+                    true -> ADMIT_ERR_PENDING_CONDITION,
+                    false -> scan_pending(pending, deps, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine contains_u64(
+        arr: @[u64],
+        target: u64,
+        j: u64
+    ) -> bool
+        requires j <= arr.length
+        terminates by arr.length - j
+    {
+        transition j < arr.length {
+            false -> false,
+            true ->
+                match arr[j] == target {
+                    true -> true,
+                    false -> contains_u64(arr, target, j + 1u64)
+                }
+        }
+    }
+}
+
+// `O(log R)` binary search for `(requester_pkg, owner_pkg)` in a sorted slice
+// of `DeclarationAuthorityReq`.
+public machine has_authority_request(
+    requests: @[DeclarationAuthorityReq],
+    lo: u64,
+    span: u64,
+    requester_pkg: u64,
+    owner_pkg: u64
+) -> bool
+    terminates by span
+    reaches none
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match mid < requests.length {
+                        false -> false,
+                        true -> {
+                            let r: DeclarationAuthorityReq = requests[mid];
+                            match r.requester_pkg == requester_pkg && r.owner_pkg == owner_pkg {
+                                true -> true,
+                                false ->
+                                    match r.requester_pkg < requester_pkg || (r.requester_pkg == requester_pkg && r.owner_pkg < owner_pkg) {
+                                        true ->
+                                            match rem >= 1u64 {
+                                                true -> has_authority_request(requests, mid + 1u64, rem - 1u64, requester_pkg, owner_pkg),
+                                                false -> false
+                                            },
+                                        false -> has_authority_request(requests, lo, half, requester_pkg, owner_pkg)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `require_invocation_selection` + `declaration_scope::require_declaration_selection`:
+// enforces custody provenance, same-package and toolchain access, explicit
+// package-to-package authority edges, and private source-selection consent.
+public machine check_declaration_selection(
+    requester: DeclarationCustodySummary,
+    owner: DeclarationCustodySummary,
+    allowed_edges: @[DeclarationAuthorityReq],
+    consent_allows_user: bool,
+    consent_allows_supplied_pkg: bool
+) -> u8
+    reaches none
+{
+    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+        true -> ADMIT_ERR_MISSING_PROVENANCE,
+        false ->
+            match owner.kind == CUSTODY_TOOLCHAIN || owner.kind == CUSTODY_TOOLCHAIN_CONTRACT {
+                true -> ADMIT_OK,
+                false ->
+                    match requester.kind == CUSTODY_UNOWNED_USER {
+                        true ->
+                            match owner.kind == CUSTODY_UNOWNED_USER {
+                                true ->
+                                    match consent_allows_user {
+                                        true -> ADMIT_OK,
+                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                    },
+                                false ->
+                                    match owner.kind == CUSTODY_PACKAGE && consent_allows_supplied_pkg {
+                                        true -> ADMIT_OK,
+                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                    }
+                            },
+                        false ->
+                            match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
+                                true ->
+                                    match requester.package_id == owner.package_id || has_authority_request(
+                                            allowed_edges,
+                                            0u64,
+                                            allowed_edges.length,
+                                            requester.package_id,
+                                            owner.package_id
+                                        ) {
+                                        true -> ADMIT_OK,
+                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                    },
+                                false ->
+                                    match requester.kind == CUSTODY_TOOLCHAIN || requester.kind == CUSTODY_TOOLCHAIN_CONTRACT {
+                                        true -> ADMIT_OK,
+                                        false -> ADMIT_ERR_SELECTION_DENIED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `admission.rs::require_invocation_selections`: checks root selection,
+// every declaration's authored package-selection requests, and every
+// non-provider/non-static-delegation invocation edge (with `O(log S)` supplier
+// dispatch mediation verifying both `caller -> supplier` and `supplier -> body`
+// authority requests).
+public machine validate_invocation_selections(
+    root_decl: u64,
+    requester: DeclarationCustodySummary,
+    declarations: @[DeclarationSummary],
+    decl_requests: @[DeclarationAuthorityReq],
+    edges: @[InvocationEdgeSummary],
+    supplier_rows: @[SupplierDispatchRow],
+    allowed_edges: @[DeclarationAuthorityReq],
+    consent_allows_user: bool,
+    consent_allows_supplied_pkg: bool
+) -> u8
+    reaches none
+{
+    let root_idx: u64 = find_decl(declarations, root_decl, 0u64);
+    match root_idx >= declarations.length {
+        true -> ADMIT_ERR_DECLARATION_MISMATCH,
+        false ->
+            match declarations[root_idx].entry_requires {
+                true -> ADMIT_ERR_ENTRY_REQUIRES,
+                false -> {
+                    let root_st: u8 = check_declaration_selection(
+                        requester,
+                        declarations[root_idx].custody,
+                        allowed_edges,
+                        consent_allows_user,
+                        consent_allows_supplied_pkg
+                    );
+                    match root_st != ADMIT_OK {
+                        true -> root_st,
+                        false -> {
+                            let scope_st: u8 = check_all_decl_requests(declarations, decl_requests, allowed_edges, 0u64);
+                            match scope_st != ADMIT_OK {
+                                true -> scope_st,
+                                false ->
+                                    check_edges(
+                                        declarations,
+                                        decl_requests,
+                                        edges,
+                                        supplier_rows,
+                                        allowed_edges,
+                                        consent_allows_user,
+                                        consent_allows_supplied_pkg,
+                                        0u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine find_decl(
+        ds: @[DeclarationSummary],
+        id: u64,
+        i: u64
+    ) -> u64
+        requires i <= ds.length
+        terminates by ds.length - i
+    {
+        transition i < ds.length {
+            false -> ds.length,
+            true ->
+                match ds[i].declaration_id == id {
+                    true -> i,
+                    false -> find_decl(ds, id, i + 1u64)
+                }
+        }
+    }
+
+    machine check_all_decl_requests(
+        ds: @[DeclarationSummary],
+        reqs: @[DeclarationAuthorityReq],
+        allowed: @[DeclarationAuthorityReq],
+        i: u64
+    ) -> u8
+        requires i <= ds.length
+        terminates by ds.length - i
+    {
+        transition i < ds.length {
+            false -> ADMIT_OK,
+            true -> {
+                let rs: u64 = ds[i].req_start;
+                let re: u64 = ds[i].req_end;
+                match rs <= re && re <= reqs.length {
+                    false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
+                    true -> {
+                        let st: u8 = check_req_slice(reqs, allowed, rs, re);
+                        match st != ADMIT_OK {
+                            true -> st,
+                            false -> check_all_decl_requests(ds, reqs, allowed, i + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_req_slice(
+        reqs: @[DeclarationAuthorityReq],
+        allowed: @[DeclarationAuthorityReq],
+        idx: u64,
+        end: u64
+    ) -> u8
+        requires idx <= end && end <= reqs.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> ADMIT_OK,
+            true -> {
+                let r: DeclarationAuthorityReq = reqs[idx];
+                let st: u8 = check_declaration_selection(
+                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: r.requester_pkg },
+                    DeclarationCustodySummary { kind: CUSTODY_PACKAGE, package_id: r.owner_pkg },
+                    allowed,
+                    false,
+                    false
+                );
+                match st != ADMIT_OK {
+                    true -> st,
+                    false -> check_req_slice(reqs, allowed, idx + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine find_supplier(
+        rows: @[SupplierDispatchRow],
+        caller: u64,
+        ord: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> rows.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> rows.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < rows.length {
+                            false -> rows.length,
+                            true -> {
+                                let r: SupplierDispatchRow = rows[mid];
+                                match r.caller_decl == caller && r.call_ordinal == ord {
+                                    true -> mid,
+                                    false ->
+                                        match r.caller_decl < caller || (r.caller_decl == caller && r.call_ordinal < ord) {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    true -> find_supplier(rows, caller, ord, mid + 1u64, rem - 1u64),
+                                                    false -> rows.length
+                                                },
+                                            false -> find_supplier(rows, caller, ord, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_edges(
+        ds: @[DeclarationSummary],
+        reqs: @[DeclarationAuthorityReq],
+        es: @[InvocationEdgeSummary],
+        srows: @[SupplierDispatchRow],
+        allowed: @[DeclarationAuthorityReq],
+        c_user: bool,
+        c_pkg: bool,
+        i: u64
+    ) -> u8
+        requires i <= es.length
+        terminates by es.length - i
+    {
+        transition i < es.length {
+            false -> ADMIT_OK,
+            true -> {
+                let e: InvocationEdgeSummary = es[i];
+                match e.is_provider || e.is_static_delegation {
+                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64),
+                    false -> {
+                        let src_idx: u64 = find_decl(ds, e.caller_decl, 0u64);
+                        let tgt_idx: u64 = find_decl(ds, e.callee_decl, 0u64);
+                        match src_idx >= ds.length || tgt_idx >= ds.length {
+                            true -> ADMIT_ERR_DECLARATION_MISMATCH,
+                            false -> {
+                                let src: DeclarationSummary = ds[src_idx];
+                                let tgt: DeclarationSummary = ds[tgt_idx];
+                                let sup_idx: u64 = match e.has_ordinal {
+                                    true -> find_supplier(srows, e.caller_decl, e.call_ordinal, 0u64, srows.length),
+                                    false -> srows.length
+                                };
+                                match sup_idx < srows.length {
+                                    true -> {
+                                        let sup: SupplierDispatchRow = srows[sup_idx];
+                                        match sup.callee_decl != e.callee_decl {
+                                            true -> ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH,
+                                            false ->
+                                                match src.custody.kind != CUSTODY_PACKAGE || tgt.custody.kind != CUSTODY_PACKAGE {
+                                                    true -> ADMIT_ERR_SUPPLIER_CUSTODY_LOST,
+                                                    false ->
+                                                        match src.req_start <= src.req_end && src.req_end <= reqs.length {
+                                                            false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
+                                                            true -> {
+                                                                let span: u64 = src.req_end - src.req_start;
+                                                                let has1: bool = has_authority_request(
+                                                                    reqs,
+                                                                    src.req_start,
+                                                                    span,
+                                                                    src.custody.package_id,
+                                                                    sup.supplier_pkg
+                                                                );
+                                                                let has2: bool = has_authority_request(
+                                                                    reqs,
+                                                                    src.req_start,
+                                                                    span,
+                                                                    sup.supplier_pkg,
+                                                                    tgt.custody.package_id
+                                                                );
+                                                                match has1 && has2 {
+                                                                    false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
+                                                                    true -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    false -> {
+                                        let edge_st: u8 = check_declaration_selection(src.custody, tgt.custody, allowed, c_user, c_pkg);
+                                        match edge_st != ADMIT_OK {
+                                            true -> edge_st,
+                                            false -> check_edges(ds, reqs, es, srows, allowed, c_user, c_pkg, i + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

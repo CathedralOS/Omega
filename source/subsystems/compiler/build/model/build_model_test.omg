@@ -7,6 +7,7 @@ use contracts.omg as c;
 use accounting.omg as acc;
 use receipts.omg as rec;
 use values.omg as val;
+use admission.omg as adm;
 
 public data BuildModelTestBufs {
     sponsor_a: |acc|::BuildEvaluationSponsor;
@@ -347,4 +348,107 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
     };
     let pub_ex: |val|::PublishedBehaviorExclusion = |val|::behavior_exclusion_publish(authored);
     require_true(pub_ex.kind == |val|::EXCL_CRASH_CAUSE && pub_ex.value_code == 3u32 && pub_ex.span_start == 10u32 && pub_ex.span_len == 20u32);
+}
+
+public machine test_admitted_invocation_receipt_and_pending_conditions(
+    _bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let receipt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
+        artifact_id: 100u64,
+        has_target: true,
+        target_id: 200u64,
+        declaration_id: 7u64,
+        requester: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 }
+    };
+    require_true(|adm|::require_admitted_invocation(receipt, 100u64, true, 200u64, 7u64) == |adm|::ADMIT_OK);
+    require_true(|adm|::require_admitted_invocation(receipt, 101u64, true, 200u64, 7u64) == |adm|::ADMIT_ERR_ARTIFACT_MISMATCH);
+    require_true(|adm|::require_admitted_invocation(receipt, 100u64, false, 0u64, 7u64) == |adm|::ADMIT_ERR_TARGET_MISMATCH);
+    require_true(|adm|::require_admitted_invocation(receipt, 100u64, true, 200u64, 8u64) == |adm|::ADMIT_ERR_DECLARATION_MISMATCH);
+
+    require_true(|adm|::check_work_schedule_match(42u64, 42u64) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_work_schedule_match(42u64, 43u64) == |adm|::ADMIT_ERR_SCHEDULE_MISMATCH);
+
+    let deps: [u64; 2] = [10u64, 20u64];
+    let ok_pending: [u64; 1] = [30u64];
+    let hit_pending: [u64; 2] = [30u64, 20u64];
+    let global_pending: [u64; 1] = [0u64];
+    require_true(|adm|::check_pending_evaluation_conditions(@ok_pending[..], @deps[..]) == |adm|::ADMIT_OK);
+    require_true(|adm|::check_pending_evaluation_conditions(@hit_pending[..], @deps[..]) == |adm|::ADMIT_ERR_PENDING_CONDITION);
+    require_true(|adm|::check_pending_evaluation_conditions(@global_pending[..], @deps[..]) == |adm|::ADMIT_ERR_PENDING_CONDITION);
+}
+
+public machine test_declaration_selection_custody_and_supplier_mediation(
+    _bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
+    // Allowed authority edges: (1 -> 2) and (2 -> 3), NOT direct (1 -> 3).
+    let allowed: [|adm|::DeclarationAuthorityReq; 2] = [
+        |adm|::DeclarationAuthorityReq { requester_pkg: 1u64, owner_pkg: 2u64 },
+        |adm|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 }
+    ];
+    let decls: [|adm|::DeclarationSummary; 2] = [
+        |adm|::DeclarationSummary {
+            declaration_id: 1u64,
+            custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 },
+            entry_requires: false,
+            req_start: 0u64,
+            req_end: 2u64
+        },
+        |adm|::DeclarationSummary {
+            declaration_id: 2u64,
+            custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 3u64 },
+            entry_requires: false,
+            req_start: 2u64,
+            req_end: 2u64
+        }
+    ];
+    let edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
+    let suppliers: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 0u64, callee_decl: 2u64, supplier_pkg: 2u64 }];
+    let req_pkg1: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 };
+
+    // Supplier-mediated dispatch succeeds without direct (1 -> 3) edge.
+    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
+
+    // Without supplier row, direct (1 -> 3) call is denied.
+    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[0..0], @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+
+    // Supplier row naming a different callee is refused.
+    let bad_sup: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 0u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
+    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @bad_sup[..], @allowed[..], false, false) == |adm|::ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH);
+
+    // Authored `requires` on root is refused.
+    let req_decls: [|adm|::DeclarationSummary; 1] = [|adm|::DeclarationSummary { declaration_id: 1u64, custody: req_pkg1, entry_requires: true, req_start: 0u64, req_end: 0u64 }];
+    require_true(|adm|::validate_invocation_selections(
+        1u64,
+        req_pkg1,
+        @req_decls[..],
+        @allowed[0..0],
+        @edges[0..0],
+        @suppliers[0..0],
+        @allowed[..],
+        false,
+        false
+    ) == |adm|::ADMIT_ERR_ENTRY_REQUIRES);
+
+    // Missing custody provenance is refused.
+    let missing_decls: [|adm|::DeclarationSummary; 1] = [|adm|::DeclarationSummary { declaration_id: 1u64, custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_MISSING, package_id: 0u64 }, entry_requires: false, req_start: 0u64, req_end: 0u64 }];
+    require_true(|adm|::validate_invocation_selections(
+        1u64,
+        req_pkg1,
+        @missing_decls[..],
+        @allowed[0..0],
+        @edges[0..0],
+        @suppliers[0..0],
+        @allowed[..],
+        false,
+        false
+    ) == |adm|::ADMIT_ERR_MISSING_PROVENANCE);
 }
