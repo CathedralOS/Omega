@@ -2261,9 +2261,8 @@ machine lower_nested_inline_sum_case_by_did(
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |fir|::TY_NONE;
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let pti: |lcor|::ParamTypeInfo = match use_stored {
-            true -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0),
+        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
+            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
             _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
         };
         prog.mods.active_fid = prev_fid;
@@ -2606,9 +2605,8 @@ machine lower_nested_inline_sum_case_by_did(
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |fir|::TY_NONE;
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let pti: |lcor|::ParamTypeInfo = match use_stored {
-            true -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0),
+        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
+            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
             _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
         };
         prog.mods.active_fid = prev_fid;
@@ -2979,9 +2977,8 @@ public machine lower_inline_sum_case_by_did(
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |fir|::TY_NONE;
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let pti: |lcor|::ParamTypeInfo = match use_stored {
-            true -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0),
+        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
+            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, m_slot),
             _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
         };
         prog.mods.active_fid = prev_fid;
@@ -3390,9 +3387,8 @@ public machine lower_inline_sum_case_by_did(
         };
         let is_mono_d: bool = m_did > 0 && m_did < |arena|::MAX_DECLS && prog.decls[m_did].mono_origin_decl > 0;
         let use_stored: bool = is_mono_d && m.type_id != |fir|::TY_NONE;
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let pti: |lcor|::ParamTypeInfo = match use_stored {
-            true -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0),
+        let pti: |lcor|::ParamTypeInfo = match use_stored && m_did < |arena|::MAX_DECLS {
+            true -> |lcac|::resolve_declared_field_type(src, prog, mono, m_did, vi.first_field + k),
             _ -> |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @cur_s, cur_d)
         };
         prog.mods.active_fid = prev_fid;
@@ -4417,6 +4413,56 @@ public machine lower_nested_arg_call(
     }
 }
 
+machine resolve_call_return(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    callee_id: u64,
+    c_sub: @|mcor|::TypeSubst,
+    expected_ty: u16
+) -> |lcor|::ParamTypeInfo
+    requires callee_id < |arena|::MAX_DECLS
+    terminates?
+{
+    let d: |ptab|::Decl = prog.decls[callee_id];
+    let raw_stub_rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+        true -> (d.byte_size as u16),
+        _ -> 0
+    };
+    let saved_fid: u64 = prog.mods.active_fid;
+    let depth: u64 = mono.cur_depth;
+    prog.mods.active_fid = |lali|::effective_decl_fid(prog, callee_id, saved_fid);
+    let result: |lcor|::ParamTypeInfo = match {
+        raw_stub_rty != 0 -> {
+            let raw_b: u16 = |fir|::strip_domains(prog, raw_stub_rty);
+            let exp_b: u16 = |fir|::strip_domains(prog, expected_ty);
+            let raw_did: u64 = match |fir|::is_data_type(raw_b) {
+                true -> |fir|::data_decl_id(raw_b),
+                _ -> 0
+            };
+            let exp_did: u64 = match |fir|::is_data_type(exp_b) {
+                true -> |fir|::data_decl_id(exp_b),
+                _ -> 0
+            };
+            let mono_match: bool = expected_ty != |fir|::TY_NONE && raw_did > 0 && raw_did < |arena|::MAX_DECLS && exp_did > 0 && exp_did < |arena|::MAX_DECLS
+                && prog.decls[exp_did].mono_origin_decl == raw_did && |fir|::type_domain_mask(prog, raw_stub_rty) == |fir|::type_domain_mask(prog, expected_ty);
+            let type_id: u16 = match mono_match {
+                true -> expected_ty,
+                _ -> raw_stub_rty
+            };
+            |lcor|::ParamTypeInfo { type_id: type_id, elem_type: |fir|::TY_NONE, is_mut: 0 }
+        },
+        d.ret_type_len == 0 -> |lcor|::ParamTypeInfo {
+                type_id: |fir|::TY_UNIT,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
+            },
+        _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, c_sub, depth)
+    };
+    prog.mods.active_fid = saved_fid;
+    result
+}
+
 machine lower_nested_callee_args(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -4439,48 +4485,11 @@ machine lower_nested_callee_args(
         true -> |mono|::load_subst(mono, d.mono_id),
         _ -> |mono|::empty_subst()
     };
-    let fast_rty: u16 = |mono|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len);
-    let cur_d: u64 = mono.cur_depth;
-    let saved_fid: u64 = prog.mods.active_fid;
-    prog.mods.active_fid = |lali|::effective_decl_fid(prog, callee_id, saved_fid);
-    let raw_stub_rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-        true -> (d.byte_size as u16),
-        _ -> 0
-    };
-    let rty: u16 = match raw_stub_rty != 0 {
-        true -> {
-            let raw_b: u16 = |fir|::strip_domains(prog, raw_stub_rty);
-            let exp_b: u16 = |fir|::strip_domains(prog, expected_ty);
-            let raw_did: u64 = match |fir|::is_data_type(raw_b) {
-                true -> |fir|::data_decl_id(raw_b),
-                _ -> 0
-            };
-            let exp_did: u64 = match |fir|::is_data_type(exp_b) {
-                true -> |fir|::data_decl_id(exp_b),
-                _ -> 0
-            };
-            let mono_match: bool = expected_ty != |fir|::TY_NONE && raw_did > 0 && raw_did < |arena|::MAX_DECLS && exp_did > 0 && exp_did < |arena|::MAX_DECLS
-                && prog.decls[exp_did].mono_origin_decl == raw_did && |fir|::type_domain_mask(prog, raw_stub_rty) == |fir|::type_domain_mask(prog, expected_ty);
-            match mono_match {
-                true -> expected_ty,
-                _ -> raw_stub_rty
-            }
-        },
-        _ ->
-            match d.ret_type_len == 0 {
-                true -> |fir|::TY_UNIT,
-                _ ->
-                    match fast_rty != |fir|::TY_NONE {
-                        true -> fast_rty,
-                        _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
-                    }
-            }
-    };
-    prog.mods.active_fid = saved_fid;
+    let ret: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, callee_id, @c_sub, expected_ty);
     mutable arg_vals: [u64; 32];
-    transition rty != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, rty, expected_ty) && d.param_count <= 32 {
+    transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
         true ->
-            parse_args(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, @c_sub, d.first_param, d.param_count, 0, @mutable arg_vals, rty, pos, base, ir),
+            parse_args(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, @c_sub, d.first_param, d.param_count, 0, @mutable arg_vals, ret, pos, base, ir),
         _ -> |lcor|::err_expr_d(ir, 140, pos)
     }
     machine parse_args(
@@ -4497,7 +4506,7 @@ machine lower_nested_callee_args(
         p_cnt: u64,
         arg_idx: u64,
         arg_vals: @mutable [u64; 32],
-        rty: u16,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -4514,8 +4523,8 @@ machine lower_nested_callee_args(
                     contract_id,
                     arg_vals,
                     p_cnt,
-                    rty,
-                    |fir|::TY_NONE,
+                    ret.type_id,
+                    ret.elem_type,
                     pos,
                     ir
                 );
@@ -4523,7 +4532,7 @@ machine lower_nested_callee_args(
                 out
             },
             arg_idx < p_cnt && arg_idx < 32 ->
-                step_arg(src, prog, mono, prov, ts, cur, callee_id, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, rty, pos, base, ir),
+                step_arg(src, prog, mono, prov, ts, cur, callee_id, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 140, pos)
         }
     }
@@ -4541,7 +4550,7 @@ machine lower_nested_callee_args(
         p_cnt: u64,
         arg_idx: u64,
         arg_vals: @mutable [u64; 32],
-        rty: u16,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -4589,7 +4598,7 @@ machine lower_nested_callee_args(
             _ -> 0
         };
         transition arg_vals[arg_idx] > 0 && next_i > cur {
-            true -> parse_args(src, prog, mono, prov, ts, next_i, callee_id, contract_id, c_sub, first_p, p_cnt, arg_idx + 1, arg_vals, rty, pos, base, ir),
+            true -> parse_args(src, prog, mono, prov, ts, next_i, callee_id, contract_id, c_sub, first_p, p_cnt, arg_idx + 1, arg_vals, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 140, pos)
         }
     }
@@ -4778,47 +4787,7 @@ public machine lower_call_by_id_ex(
             true -> |mono|::load_subst(mono, d.mono_id),
             _ -> |mono|::empty_subst()
         };
-        let fast_rty: u16 = |mono|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len);
-        let cur_d: u64 = mono.cur_depth;
-        let saved_fid: u64 = prog.mods.active_fid;
-        prog.mods.active_fid = d.file_id;
-        let raw_stub_rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-            true -> (d.byte_size as u16),
-            _ -> 0
-        };
-        let rty: u16 = match raw_stub_rty != 0 {
-            true -> {
-                let raw_b: u16 = |fir|::strip_domains(prog, raw_stub_rty);
-                let exp_b: u16 = |fir|::strip_domains(prog, expected_ty);
-                let raw_did: u64 = match |fir|::is_data_type(raw_b) {
-                    true -> |fir|::data_decl_id(raw_b),
-                    _ -> 0
-                };
-                let exp_did: u64 = match |fir|::is_data_type(exp_b) {
-                    true -> |fir|::data_decl_id(exp_b),
-                    _ -> 0
-                };
-                let mono_match: bool = expected_ty != |fir|::TY_NONE && raw_did > 0 && raw_did < |arena|::MAX_DECLS && exp_did > 0 && exp_did < |arena|::MAX_DECLS
-                    && prog.decls[exp_did].mono_origin_decl == raw_did && |fir|::type_domain_mask(prog, raw_stub_rty) == |fir|::type_domain_mask(
-                    prog,
-                    expected_ty
-                );
-                match mono_match {
-                    true -> expected_ty,
-                    _ -> raw_stub_rty
-                }
-            },
-            _ ->
-                match d.ret_type_len == 0 {
-                    true -> |fir|::TY_UNIT,
-                    _ ->
-                        match fast_rty != |fir|::TY_NONE {
-                            true -> fast_rty,
-                            _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @c_sub, cur_d).type_id
-                        }
-                }
-        };
-        prog.mods.active_fid = saved_fid;
+        let ret: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, callee_id, @c_sub, expected_ty);
         mutable arg_vals: [u64; 32];
         let is_thm_c: bool = (prog.decl_proof_flags[callee_id] & |arena|::FLAG_IS_THEOREM) != 0;
         let old_em: u8 = ir.erased_mode;
@@ -4829,7 +4798,7 @@ public machine lower_call_by_id_ex(
             _ -> {
             }
         };
-        let res: |lcor|::ExprResult = match rty != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, rty, expected_ty) && d.param_count <= 32 {
+        let res: |lcor|::ExprResult = match ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
             true ->
                 parse_args(
                     src,
@@ -4846,7 +4815,7 @@ public machine lower_call_by_id_ex(
                     d.param_count,
                     0,
                     @mutable arg_vals,
-                    rty,
+                    ret,
                     pos,
                     base,
                     ir
@@ -4872,7 +4841,7 @@ public machine lower_call_by_id_ex(
         p_cnt: u64,
         arg_idx: u64,
         arg_vals: @mutable [u64; 32],
-        rty: u16,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -4889,8 +4858,8 @@ public machine lower_call_by_id_ex(
                     contract_id,
                     arg_vals,
                     p_cnt,
-                    rty,
-                    |fir|::TY_NONE,
+                    ret.type_id,
+                    ret.elem_type,
                     pos,
                     ir
                 );
@@ -4898,7 +4867,7 @@ public machine lower_call_by_id_ex(
                 out
             },
             arg_idx < p_cnt && arg_idx < 32 ->
-                step_arg(src, prog, mono, prov, ts, i, callee_id, callee_fid, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, rty, pos, base, ir),
+                step_arg(src, prog, mono, prov, ts, i, callee_id, callee_fid, contract_id, c_sub, first_p, p_cnt, arg_idx, arg_vals, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 142, pos)
         }
     }
@@ -4918,7 +4887,7 @@ public machine lower_call_by_id_ex(
         p_cnt: u64,
         arg_idx: u64,
         arg_vals: @mutable [u64; 32],
-        rty: u16,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -4953,7 +4922,7 @@ public machine lower_call_by_id_ex(
                     p_cnt,
                     arg_idx + 1,
                     arg_vals,
-                    rty,
+                    ret,
                     pos,
                     base,
                     ir
