@@ -326,9 +326,9 @@ pub fn establish_behavior_exclusions_with_components(
     if !exclusions.has_semantic_exclusions() {
         return report;
     }
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited: Vec<MachineId> = Vec::new();
     for &entry in entries {
-        if visited.contains(&entry) {
+        if visited.binary_search(&entry).is_ok() {
             continue;
         }
         let Some(entry_body) = module.machine(entry) else {
@@ -361,8 +361,9 @@ pub fn establish_behavior_exclusions_with_components(
             .collect();
         let mut pending = VecDeque::from([machine]);
         while let Some(machine) = pending.pop_front() {
-            if !visited.insert(machine.machine) {
-                continue;
+            match visited.binary_search(&machine.machine) {
+                Ok(_) => continue,
+                Err(insert_pos) => visited.insert(insert_pos, machine.machine),
             }
             inspect_machine(
                 module,

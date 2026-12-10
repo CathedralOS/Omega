@@ -8,7 +8,7 @@ use selected_instructions::{
     MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedStackEffect,
 };
 use semantic_vocabulary::MachineId;
-use std::collections::BTreeSet;
+use std::cmp::Ordering;
 use terminal_psi::execution::callable_reach::{
     CallableInvocationTarget, ReachableCallableInvocations,
 };
@@ -100,8 +100,8 @@ impl BodyCpuEffects {
 
 #[derive(Default)]
 pub struct Footprint {
-    units: BTreeSet<RegisterUnitId>,
-    reads: BTreeSet<RegisterUnitId>,
+    units: Vec<RegisterUnitId>,
+    reads: Vec<RegisterUnitId>,
     states: MachineStateSet,
     clobbered: MachineStateSet,
 }
@@ -115,7 +115,7 @@ impl Footprint {
         self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
     }
     pub fn write_unit(&mut self, unit: RegisterUnitId) {
-        self.units.insert(unit);
+        self.units.push(unit);
     }
 
     pub fn state(&mut self, state: MachineState) {
@@ -127,7 +127,7 @@ impl Footprint {
         model: &PhysicalRegisterModel,
         view: RegisterViewId,
     ) -> Result<(), Error> {
-        self.units.extend(
+        self.units.extend_from_slice(
             &model
                 .view(view)
                 .ok_or(Error::Mismatch(
@@ -143,7 +143,7 @@ impl Footprint {
         model: &PhysicalRegisterModel,
         view: RegisterViewId,
     ) -> Result<(), Error> {
-        self.reads.extend(
+        self.reads.extend_from_slice(
             &model
                 .view(view)
                 .ok_or(Error::Mismatch(
@@ -165,8 +165,8 @@ impl Footprint {
         for view in &row.register_writes {
             self.view(model, *view)?;
         }
-        self.units.extend(&row.implicit_defs);
-        self.units.extend(&row.implicit_clobbers);
+        self.units.extend_from_slice(&row.implicit_defs);
+        self.units.extend_from_slice(&row.implicit_clobbers);
         self.effects(model, &row.encoded)
     }
 
@@ -175,9 +175,10 @@ impl Footprint {
         model: &PhysicalRegisterModel,
         effects: &MachineEncodedEffects,
     ) -> Result<(), Error> {
-        self.reads.extend(&effects.implicit_unit_uses);
-        self.units.extend(&effects.implicit_unit_defs);
-        self.units.extend(&effects.implicit_unit_clobbers);
+        self.reads.extend_from_slice(&effects.implicit_unit_uses);
+        self.units.extend_from_slice(&effects.implicit_unit_defs);
+        self.units
+            .extend_from_slice(&effects.implicit_unit_clobbers);
         match effects.stack {
             MachineEncodedStackEffect::UnchangedV1 => {}
             MachineEncodedStackEffect::TemporaryBytesV1 { stack_pointer, .. }
@@ -200,11 +201,43 @@ impl Footprint {
     }
 
     pub fn finish(mut self, model: &PhysicalRegisterModel) -> Result<BodyCpuEffects, Error> {
+        self.units.sort_unstable();
+        self.units.dedup();
+        self.reads.sort_unstable();
+        self.reads.dedup();
         let mut registers = Vec::new();
         let mut reads = Vec::new();
         let mut floating_control = false;
-        for unit in self.units.union(&self.reads) {
-            let declaration = model.unit(*unit).ok_or(Error::Mismatch(
+        let mut ui = 0;
+        let mut ri = 0;
+        while ui < self.units.len() || ri < self.reads.len() {
+            let (unit, in_units, in_reads) = match (self.units.get(ui), self.reads.get(ri)) {
+                (Some(&u), Some(&r)) => match u.cmp(&r) {
+                    Ordering::Less => {
+                        ui += 1;
+                        (u, true, false)
+                    }
+                    Ordering::Greater => {
+                        ri += 1;
+                        (r, false, true)
+                    }
+                    Ordering::Equal => {
+                        ui += 1;
+                        ri += 1;
+                        (u, true, true)
+                    }
+                },
+                (Some(&u), None) => {
+                    ui += 1;
+                    (u, true, false)
+                }
+                (None, Some(&r)) => {
+                    ri += 1;
+                    (r, false, true)
+                }
+                (None, None) => break,
+            };
+            let declaration = model.unit(unit).ok_or(Error::Mismatch(
                 "interrupt effect names unknown register unit",
             ))?;
             floating_control |= declaration.kind == RegisterUnitKind::FloatingControl;
@@ -217,8 +250,6 @@ impl Footprint {
                 RegisterUnitKind::FloatingControl => MachineState::ControlState,
                 RegisterUnitKind::Zero => continue,
             };
-            let in_units = self.units.contains(unit);
-            let in_reads = self.reads.contains(unit);
             self.states = self.states.union(MachineStateSet::new([state]));
             if in_units {
                 self.clobbered = self.clobbered.union(MachineStateSet::new([state]));
@@ -231,7 +262,7 @@ impl Footprint {
                         | RegisterUnitKind::StackPointer
                 );
             let register = if in_reads || tracks_write {
-                register_for_unit(model, *unit, declaration.kind)
+                register_for_unit(model, unit, declaration.kind)
             } else {
                 None
             };

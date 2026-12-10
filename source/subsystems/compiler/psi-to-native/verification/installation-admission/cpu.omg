@@ -315,3 +315,300 @@ public machine finish_cpu_footprint(
 {
     finish_footprint_iter(model, unit_written, unit_read, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false)
 }
+
+machine finish_sorted_footprint_step(
+    model: @[UnitDescriptor],
+    written_units: @[u64],
+    read_units: @[u64],
+    ui: u64,
+    ri: u64,
+    unit: u64,
+    in_w: bool,
+    in_r: bool,
+    read_regs: u64,
+    written_regs: u64,
+    used_states: u32,
+    clobbered_states: u32,
+    floating_control: bool,
+    rem: u64
+) -> FinishFootprintOutcome
+    requires ui <= written_units.length && ri <= read_units.length
+    terminates by rem
+{
+    match unit < model.length {
+        false ->
+            FinishFootprintOutcome {
+                status: CPU_ERR_UNKNOWN_UNIT,
+                body_effects: BodyCpuEffects {
+                    effects: empty_state_effects(),
+                    generated_effects: empty_state_effects(),
+                    floating_control: false,
+                    opaque_control: false
+                }
+            },
+        true -> {
+            let desc: UnitDescriptor = model[unit];
+            match desc.valid {
+                false ->
+                    FinishFootprintOutcome {
+                        status: CPU_ERR_UNKNOWN_UNIT,
+                        body_effects: BodyCpuEffects {
+                            effects: empty_state_effects(),
+                            generated_effects: empty_state_effects(),
+                            floating_control: false,
+                            opaque_control: false
+                        }
+                    },
+                true -> {
+                    let next_fc: bool = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
+                    match desc.kind == UNIT_KIND_ZERO {
+                        true ->
+                            match rem > 0u64 {
+                                true ->
+                                    finish_sorted_footprint_loop(
+                                        model,
+                                        written_units,
+                                        read_units,
+                                        ui,
+                                        ri,
+                                        read_regs,
+                                        written_regs,
+                                        used_states,
+                                        clobbered_states,
+                                        next_fc,
+                                        rem - 1u64
+                                    ),
+                                false ->
+                                    FinishFootprintOutcome {
+                                        status: CPU_OK,
+                                        body_effects: BodyCpuEffects {
+                                            effects: StateEffectsSummary {
+                                                read_regs_mask: read_regs,
+                                                written_regs_mask: written_regs,
+                                                used_states: used_states,
+                                                clobbered_states: clobbered_states
+                                            },
+                                            generated_effects: empty_state_effects(),
+                                            floating_control: next_fc,
+                                            opaque_control: false
+                                        }
+                                    }
+                            },
+                        false -> {
+                            let st_bit: u32 = unit_kind_state_bit(desc.kind);
+                            let next_used: u32 = used_states | st_bit;
+                            let next_clob: u32 = match in_w {
+                                true -> clobbered_states | st_bit,
+                                false -> clobbered_states
+                            };
+                            let next_reads: u64 = match in_r && desc.has_calling_plan_register {
+                                true -> read_regs | desc.register_bit,
+                                false -> read_regs
+                            };
+                            let tracks_write: bool = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE || desc.kind == UNIT_KIND_STACK_POINTER);
+                            let missing_id: bool = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                            match missing_id {
+                                true ->
+                                    FinishFootprintOutcome {
+                                        status: CPU_ERR_NO_CALLING_PLAN_ID,
+                                        body_effects: BodyCpuEffects {
+                                            effects: empty_state_effects(),
+                                            generated_effects: empty_state_effects(),
+                                            floating_control: false,
+                                            opaque_control: false
+                                        }
+                                    },
+                                false -> {
+                                    let next_writes: u64 = match tracks_write && desc.has_calling_plan_register {
+                                        true -> written_regs | desc.register_bit,
+                                        false -> written_regs
+                                    };
+                                    match rem > 0u64 {
+                                        true ->
+                                            finish_sorted_footprint_loop(
+                                                model,
+                                                written_units,
+                                                read_units,
+                                                ui,
+                                                ri,
+                                                next_reads,
+                                                next_writes,
+                                                next_used,
+                                                next_clob,
+                                                next_fc,
+                                                rem - 1u64
+                                            ),
+                                        false ->
+                                            FinishFootprintOutcome {
+                                                status: CPU_OK,
+                                                body_effects: BodyCpuEffects {
+                                                    effects: StateEffectsSummary {
+                                                        read_regs_mask: next_reads,
+                                                        written_regs_mask: next_writes,
+                                                        used_states: next_used,
+                                                        clobbered_states: next_clob
+                                                    },
+                                                    generated_effects: empty_state_effects(),
+                                                    floating_control: next_fc,
+                                                    opaque_control: false
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_sorted_footprint_loop(
+    model: @[UnitDescriptor],
+    written_units: @[u64],
+    read_units: @[u64],
+    ui: u64,
+    ri: u64,
+    read_regs: u64,
+    written_regs: u64,
+    used_states: u32,
+    clobbered_states: u32,
+    floating_control: bool,
+    rem: u64
+) -> FinishFootprintOutcome
+    requires ui <= written_units.length && ri <= read_units.length
+    terminates by rem
+{
+    match rem > 0u64 && (ui < written_units.length || ri < read_units.length) {
+        false ->
+            FinishFootprintOutcome {
+                status: CPU_OK,
+                body_effects: BodyCpuEffects {
+                    effects: StateEffectsSummary {
+                        read_regs_mask: read_regs,
+                        written_regs_mask: written_regs,
+                        used_states: used_states,
+                        clobbered_states: clobbered_states
+                    },
+                    generated_effects: empty_state_effects(),
+                    floating_control: floating_control,
+                    opaque_control: false
+                }
+            },
+        true ->
+            match ui < written_units.length && ri < read_units.length {
+                true -> {
+                    let u: u64 = written_units[ui];
+                    let r: u64 = read_units[ri];
+                    match u < r {
+                        true ->
+                            finish_sorted_footprint_step(
+                                model,
+                                written_units,
+                                read_units,
+                                ui + 1u64,
+                                ri,
+                                u,
+                                true,
+                                false,
+                                read_regs,
+                                written_regs,
+                                used_states,
+                                clobbered_states,
+                                floating_control,
+                                rem - 1u64
+                            ),
+                        false ->
+                            match r < u {
+                                true ->
+                                    finish_sorted_footprint_step(
+                                        model,
+                                        written_units,
+                                        read_units,
+                                        ui,
+                                        ri + 1u64,
+                                        r,
+                                        false,
+                                        true,
+                                        read_regs,
+                                        written_regs,
+                                        used_states,
+                                        clobbered_states,
+                                        floating_control,
+                                        rem - 1u64
+                                    ),
+                                false ->
+                                    finish_sorted_footprint_step(
+                                        model,
+                                        written_units,
+                                        read_units,
+                                        ui + 1u64,
+                                        ri + 1u64,
+                                        u,
+                                        true,
+                                        true,
+                                        read_regs,
+                                        written_regs,
+                                        used_states,
+                                        clobbered_states,
+                                        floating_control,
+                                        rem - 1u64
+                                    )
+                            }
+                    }
+                },
+                false ->
+                    match ui < written_units.length {
+                        true ->
+                            finish_sorted_footprint_step(
+                                model,
+                                written_units,
+                                read_units,
+                                ui + 1u64,
+                                ri,
+                                written_units[ui],
+                                true,
+                                false,
+                                read_regs,
+                                written_regs,
+                                used_states,
+                                clobbered_states,
+                                floating_control,
+                                rem - 1u64
+                            ),
+                        false ->
+                            finish_sorted_footprint_step(
+                                model,
+                                written_units,
+                                read_units,
+                                ui,
+                                ri + 1u64,
+                                read_units[ri],
+                                false,
+                                true,
+                                read_regs,
+                                written_regs,
+                                used_states,
+                                clobbered_states,
+                                floating_control,
+                                rem - 1u64
+                            )
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `Footprint::finish` O(U + R) two-pointer merge over sorted deduplicated unit slices.
+public machine finish_sorted_cpu_footprint(
+    model: @[UnitDescriptor],
+    written_units: @[u64],
+    read_units: @[u64],
+    initial_used_states: u32,
+    initial_clobbered_states: u32
+) -> FinishFootprintOutcome
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
+{
+    let fuel: u64 = (written_units.length + read_units.length) * 2u64 + 1u64;
+    finish_sorted_footprint_loop(model, written_units, read_units, 0u64, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false, fuel)
+}

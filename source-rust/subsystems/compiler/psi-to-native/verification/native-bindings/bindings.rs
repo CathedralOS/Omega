@@ -121,18 +121,22 @@ impl RetainedNativeBindings {
             }
         }
         let mut identities = TerminalIdentityTableBuilder::default();
-        let mut schemas = std::collections::HashMap::<
+        let mut schemas: Vec<(
             build_providers::plans::ServiceSchemaDigest,
             Arc<ServiceSchema>,
-        >::with_capacity(inputs.len());
+        )> = Vec::with_capacity(inputs.len());
         let mut rows = Vec::with_capacity(inputs.len());
         for input in inputs {
             validate_receipt(input.binding, input.identities)?;
-            let schema = Arc::clone(
-                schemas
-                    .entry(input.schema.identity_digest())
-                    .or_insert_with(|| Arc::new(input.schema.clone())),
-            );
+            let digest = input.schema.identity_digest();
+            let schema = match schemas.binary_search_by_key(&digest, |(key, _)| *key) {
+                Ok(pos) => Arc::clone(&schemas[pos].1),
+                Err(insert_pos) => {
+                    let arc = Arc::new(input.schema.clone());
+                    schemas.insert(insert_pos, (digest, Arc::clone(&arc)));
+                    arc
+                }
+            };
             rows.push(RetainedNativeBinding {
                 boundary: input.boundary,
                 binding: input
