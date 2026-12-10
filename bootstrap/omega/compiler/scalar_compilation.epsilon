@@ -51,6 +51,7 @@ data OmegaCheckedValueKind {
     case MatchExpr;
     case CaseMatch;
     case JoinedMatchValue;
+    case MatchPatternTest;
     case IoIntrinsic;
     case WordOperation;
 }
@@ -1603,6 +1604,7 @@ machine OmegaScalarCompiler::expression_type(
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
         OmegaExpressionKind::CaseMatch -> match_type(row)
         OmegaExpressionKind::Match -> match_type(row)
+        OmegaExpressionKind::MatchPatternTest -> return 1
         _ -> return -1
     }
     machine match_type(row: OmegaExpressionSyntax) {
@@ -1889,8 +1891,45 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::CaseMatch -> return self.check_case_match(source, owner, state_index, before, expression, expected, row)
         OmegaExpressionKind::Match -> match_expr(row)
         OmegaExpressionKind::JoinedMatchValue -> joined_match_value(row)
+        OmegaExpressionKind::MatchPatternTest -> match_pattern_test(row)
         _ -> constant()
     }
+    }
+    machine match_pattern_test(row: OmegaExpressionSyntax) {
+        transition expected == 1 {
+            true -> match_pattern_phase(row)
+            _ -> rejected(row.payload3)
+        }
+    }
+    machine match_pattern_phase(row: OmegaExpressionSyntax) {
+        transition row.payload2 {
+            1 -> match_pattern_first(row, self.expression_type(source, owner, state_index, before, row.payload0))
+            _ -> match_pattern_arm(row, self.cell_types[49152 + row.payload0])
+        }
+    }
+    machine match_pattern_first(row: OmegaExpressionSyntax, kind: i32) {
+        transition (omega_unsigned_width(kind) > 0) || (kind == 33) || (kind == 65) {
+            true -> match_pattern_first_check(row, kind)
+            _ -> match_pattern_bad_subject(row, kind)
+        }
+    }
+    machine match_pattern_bad_subject(row: OmegaExpressionSyntax, kind: i32) {
+        transition kind {
+            1 -> rejected(row.payload3)
+            _ -> unsupported(row.payload3)
+        }
+    }
+    machine match_pattern_first_check(row: OmegaExpressionSyntax, kind: i32) {
+        transition self.check_value(source, owner, state_index, before, row.payload0, kind) {
+            1 -> match_pattern_arm(row, kind)
+            _ -> return 0
+        }
+    }
+    machine match_pattern_arm(row: OmegaExpressionSyntax, kind: i32) {
+        transition (kind > 0) && (self.check_value(source, owner, state_index, before, row.payload1, kind) == 1) {
+            true -> retain(OmegaCheckedValueKind::MatchPatternTest, expression)
+            _ -> return 0
+        }
     }
     machine joined_match_value(row: OmegaExpressionSyntax) {
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
@@ -3846,6 +3885,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::CaseMatch -> return self.emit_case_match(expression)
         OmegaCheckedValueKind::MatchExpr -> return self.emit_match_expr(expression)
         OmegaCheckedValueKind::JoinedMatchValue -> return 1
+        OmegaCheckedValueKind::MatchPatternTest -> return self.emit_match_pattern_test(expression)
         OmegaCheckedValueKind::IoIntrinsic -> return self.emit_io_intrinsic(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> return self.emit_word_operation(expression)
         _ -> return self.tape.fail_internal(expression)
@@ -9648,6 +9688,7 @@ machine OmegaScalarCompiler::pure_value(@mutable self, expression: i32) -> i32 {
         OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[self.parser.expressions[expression].payload0])
         OmegaExpressionKind::Range -> range(self.parser.range_expressions[self.parser.expressions[expression].payload0])
         OmegaExpressionKind::Match -> match_expr(self.parser.expressions[expression])
+        OmegaExpressionKind::MatchPatternTest -> return self.pure_value(self.parser.expressions[expression].payload0)
         _ -> return 0
     }
     machine match_expr(row: OmegaExpressionSyntax) {
@@ -10270,6 +10311,31 @@ machine OmegaScalarCompiler::emit_match_miss(@mutable self, subject: i32, patter
         return (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
             (self.emit_value_load(49152 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
             (self.tape.emit_rx_label(14, 0, next) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.payload2 {
+        1 -> capture(row.payload0, row.payload1)
+        _ -> compare(row.payload0, row.payload1)
+    }
+    machine capture(subject: i32, pattern: i32) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(49152 + subject) == 1) {
+            true -> compare(subject, pattern)
+            _ -> return 0
+        }
+    }
+    machine compare(subject: i32, pattern: i32) {
+        let matched: i32 = self.tape.new_label();
+        let done: i32 = self.tape.new_label();
+        return (matched >= 0) && (done >= 0) &&
+            (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(49152 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(13, 0, matched) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(matched) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
+            (self.tape.define_label(done) == 1);
     }
 }
 

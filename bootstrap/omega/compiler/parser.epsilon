@@ -7231,6 +7231,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].first_arm = -1;
         self.match_frames[frame].last_arm = -1;
         self.match_frames[frame].block_test = -1;
+        self.match_frames[frame].block_first_test = -1;
         self.match_frames[frame].enclosing_arm = self.active_arm_scope;
         self.match_frames[frame].reading_false_arm = 0;
         self.match_frames[frame].inverted_boolean = 0;
@@ -7447,7 +7448,31 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
         transition frame.block_test < 0 {
             true -> match_plain_operand(frame)
-            _ -> start_otherwise_operand(frame.block_test)
+            _ -> match_chained_value_operand(frame)
+        }
+    }
+    machine match_chained_value_operand(frame: OmegaMatchExpressionFrame) {
+        transition frame.reading_false_arm {
+            1 -> start_otherwise_operand(frame.block_test)
+            _ -> match_chained_next_arm(frame)
+        }
+    }
+    machine match_chained_next_arm(frame: OmegaMatchExpressionFrame) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Keyword -> match_chained_keyword(frame)
+            _ -> open_chain_arm_capacity(2)
+        }
+    }
+    machine match_chained_keyword(frame: OmegaMatchExpressionFrame) {
+        transition self.scan.keyword {
+            OmegaKeywordKind::Match -> match_chained_nested_position(frame)
+            _ -> open_chain_arm_capacity(2)
+        }
+    }
+    machine match_chained_nested_position(frame: OmegaMatchExpressionFrame) {
+        transition frame.position {
+            OmegaMatchPosition::Value -> open_chain_arm_capacity(2)
+            _ -> open_chain_arm_capacity(1)
         }
     }
     machine match_plain_operand(frame: OmegaMatchExpressionFrame) {
@@ -7463,7 +7488,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine match_nested_eligible(frame: OmegaMatchExpressionFrame) {
-        transition (frame.named_patterns == 0) && (frame.guarded == 0) && (frame.integer_subject < 0) {
+        transition (frame.named_patterns == 0) &&
+            ((frame.reading_false_arm == 0) || (frame.first_arm >= 0)) {
             true -> match_nested_position(frame)
             _ -> assignment_value_token()
         }
@@ -7471,42 +7497,93 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_nested_position(frame: OmegaMatchExpressionFrame) {
         transition frame.position {
             OmegaMatchPosition::Value -> assignment_value_token()
-            _ -> promote_nested_match(frame)
+            _ -> flush_queued_arms(frame.first_arm, 1)
         }
     }
-    machine promote_nested_match(frame: OmegaMatchExpressionFrame) {
-        transition frame.reading_false_arm {
-            1 -> promote_false_nested_capacity(frame)
-            _ -> promote_true_nested_capacity(frame)
+    // Flush any earlier plain value arms into a right-nested MatchTest /
+    // MatchOtherwise chain before opening a block arm (mode 0) or nested
+    // match arm (mode 1).
+    machine flush_queued_arms(arm: i32, mode: i32) {
+        transition arm >= 0 {
+            true -> flush_arm_stmt_capacity(arm, mode)
+            _ -> flush_done(mode)
         }
     }
-    machine promote_false_nested_capacity(frame: OmegaMatchExpressionFrame) {
+    machine flush_done(mode: i32) {
+        let idx: i32 = self.match_depth - 1;
+        self.match_frames[idx].first_arm = -1;
+        self.match_frames[idx].last_arm = -1;
+        transition mode {
+            0 -> open_block_arm_ready(self.match_frames[idx])
+            _ -> open_nested_arm_ready(self.match_frames[idx])
+        }
+    }
+    machine flush_arm_stmt_capacity(arm: i32, mode: i32) {
         transition self.statement_count <= 16380 {
-            true -> promote_false_nested(frame, self.statement_count, self.match_arms[frame.first_arm])
+            true -> flush_arm_expr_capacity(arm, mode)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
         }
     }
-    machine promote_false_nested(frame: OmegaMatchExpressionFrame, test: i32, value: OmegaValueMatchArm) {
-        self.statements[test].kind = OmegaStatementKind::MatchTest;
-        self.statements[test].item_index = value.condition;
-        self.statements[test + 1].kind = OmegaStatementKind::ArmResult;
-        self.statements[test + 1].item_index = value.value;
-        self.statement_count = test + 2;
-        self.match_frames[self.match_depth - 1].block_test = test;
-        transition true { true -> start_otherwise_operand(test) }
+    machine flush_arm_expr_capacity(arm: i32, mode: i32) {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition (frame.integer_subject < 0) || (self.expression_count < 16384) {
+            true -> flush_one_arm(arm, mode, frame, self.match_arms[arm])
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
     }
-    machine promote_true_nested_capacity(frame: OmegaMatchExpressionFrame) {
+    machine flush_one_arm(arm: i32, mode: i32, frame: OmegaMatchExpressionFrame, value: OmegaValueMatchArm) {
+        let idx: i32 = self.match_depth - 1;
+        let test: i32 = self.push_chain_match_test(idx, value.condition);
+        self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
+        self.statements[self.statement_count].item_index = value.value;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> flush_queued_arms(value.next_arm, mode) }
+    }
+    machine open_block_arm_ready(frame: OmegaMatchExpressionFrame) {
+        transition frame.reading_false_arm {
+            1 -> open_otherwise_block_capacity(frame.block_test)
+            _ -> open_chain_arm_capacity(0)
+        }
+    }
+    machine open_otherwise_block_capacity(test: i32) {
         transition self.statement_count < 16384 {
-            true -> promote_true_nested(frame, self.statement_count)
+            true -> open_otherwise(self.statement_count, test)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
         }
     }
-    machine promote_true_nested(frame: OmegaMatchExpressionFrame, arm: i32) {
-        self.match_frames[self.match_depth - 1].block_test = arm;
-        self.statements[arm].kind = OmegaStatementKind::MatchTest;
-        self.statements[arm].item_index = frame.subject;
-        self.statement_count = arm + 1;
-        transition true { true -> otherwise_match() }
+    machine open_nested_arm_ready(frame: OmegaMatchExpressionFrame) {
+        transition frame.reading_false_arm {
+            1 -> start_otherwise_operand(frame.block_test)
+            _ -> open_chain_arm_capacity(1)
+        }
+    }
+    // Open the current non-default arm in a promoted match chain:
+    // mode 0 = block `{ ... }`, mode 1 = nested `match`, mode 2 = plain expression.
+    machine open_chain_arm_capacity(mode: i32) {
+        transition self.statement_count <= 16381 {
+            true -> open_chain_arm_expr_capacity(mode)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
+        }
+    }
+    machine open_chain_arm_expr_capacity(mode: i32) {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition (frame.integer_subject < 0) || (self.expression_count < 16384) {
+            true -> open_chain_arm_emit(mode, frame.subject)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine open_chain_arm_emit(mode: i32, subject: i32) {
+        let test: i32 = self.push_chain_match_test(self.match_depth - 1, subject);
+        transition mode {
+            0 -> enter_block_arm(test)
+            1 -> otherwise_match()
+            _ -> assignment_value_token()
+        }
+    }
+    machine enter_block_arm(arm: i32) {
+        self.active_arm_scope = arm;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> resume_state_body() }
     }
     machine start_otherwise_operand(test: i32) {
         transition self.statement_count < 16384 {
@@ -7535,7 +7612,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine match_arm_block() {
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.named_patterns == 0) && (frame.guarded == 0) && (frame.integer_subject < 0) {
+        transition (frame.named_patterns == 0) &&
+            ((frame.reading_false_arm == 0) || (frame.block_test >= 0) || (frame.first_arm >= 0)) {
             true -> match_block_position(frame)
             _ -> incomplete_root()
         }
@@ -7565,51 +7643,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     // Both a plain arm and the tail of a block contribute a result at the join.
     machine select_statement_arm(frame: OmegaMatchExpressionFrame) {
-        transition (frame.reading_false_arm == 1) && (frame.block_test < 0) {
-            true -> previous_operand_capacity(frame)
-            _ -> statement_arm_capacity(frame)
+        transition frame.block_test < 0 {
+            true -> flush_queued_arms(frame.first_arm, 0)
+            _ -> open_block_arm_ready(frame)
         }
-    }
-    machine previous_operand_capacity(frame: OmegaMatchExpressionFrame) {
-        transition self.statement_count <= 16381 {
-            true -> previous_operand(frame, self.statement_count, self.match_arms[frame.first_arm])
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
-        }
-    }
-    machine previous_operand(frame: OmegaMatchExpressionFrame, test: i32, value: OmegaValueMatchArm) {
-        self.statements[test].kind = OmegaStatementKind::MatchTest;
-        self.statements[test].item_index = value.condition;
-        self.statements[test + 1].kind = OmegaStatementKind::ArmResult;
-        self.statements[test + 1].item_index = value.value;
-        self.statement_count = test + 2;
-        self.match_frames[self.match_depth - 1].block_test = test;
-        transition true { true -> open_statement_arm(self.match_frames[self.match_depth - 1]) }
-    }
-    machine statement_arm_capacity(frame: OmegaMatchExpressionFrame) {
-        transition self.statement_count < 16384 {
-            true -> open_statement_arm(frame)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
-        }
-    }
-    machine open_statement_arm(frame: OmegaMatchExpressionFrame) {
-        let arm: i32 = self.statement_count;
-        self.active_arm_scope = arm;
-        self.statement_count = arm + 1;
-        self.cursor = self.scan.next_cursor;
-        transition frame.reading_false_arm {
-            1 -> open_otherwise(arm, frame.block_test)
-            _ -> open_match_test(arm, frame.subject)
-        }
-    }
-    machine open_match_test(arm: i32, subject: i32) {
-        self.match_frames[self.match_depth - 1].block_test = arm;
-        self.statements[arm].kind = OmegaStatementKind::MatchTest;
-        self.statements[arm].item_index = subject;
-        transition true { true -> resume_state_body() }
     }
     machine open_otherwise(arm: i32, test: i32) {
+        self.active_arm_scope = arm;
         self.statements[arm].kind = OmegaStatementKind::MatchOtherwise;
         self.statements[arm].item_index = test;
+        self.statement_count = arm + 1;
+        self.cursor = self.scan.next_cursor;
         transition true { true -> resume_state_body() }
     }
     machine statement_arm_token() {
@@ -7723,17 +7767,31 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine finish_match_statement() {
+        self.match_depth = self.match_depth - 1;
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth];
+        transition true { true -> close_match_chain(frame, frame.block_test) }
+    }
+    machine close_match_chain(frame: OmegaMatchExpressionFrame, cur: i32) {
         transition self.statement_count < 16384 {
-            true -> retain_match_statement_end()
+            true -> close_match_chain_step(frame, cur, self.match_ends[cur])
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
         }
     }
-    machine retain_match_statement_end() {
-        self.match_depth = self.match_depth - 1;
-        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth];
-        self.match_ends[frame.block_test] = self.statement_count;
+    machine close_match_chain_step(frame: OmegaMatchExpressionFrame, cur: i32, prev: i32) {
+        self.match_ends[cur] = self.statement_count;
+        self.statements[self.statement_count].item_index = cur;
+        transition prev >= 0 {
+            true -> close_match_chain_inner(frame, prev)
+            _ -> close_match_chain_outer(frame)
+        }
+    }
+    machine close_match_chain_inner(frame: OmegaMatchExpressionFrame, prev: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::ArmJoin;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> close_match_chain(frame, prev) }
+    }
+    machine close_match_chain_outer(frame: OmegaMatchExpressionFrame) {
         self.statements[self.statement_count].kind = OmegaStatementKind::MatchEnd;
-        self.statements[self.statement_count].item_index = frame.block_test;
         self.statement_count = self.statement_count + 1;
         self.transition_has_subject = frame.enclosing_has_subject;
         self.expression_consumer = frame.consumer;
@@ -7766,7 +7824,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let value: OmegaExpressionSyntax = self.expressions[index];
         value.kind = OmegaExpressionKind::JoinedMatchValue;
         value.path_kind = OmegaPathExpressionKind::Name;
-        value.payload0 = frame.block_test;
+        value.payload0 = frame.block_first_test;
         value.payload1 = -1;
         value.payload2 = -1;
         value.payload3 = frame.start;
@@ -16383,6 +16441,61 @@ machine OmegaParser::write_payload_node(@mutable self, kind: OmegaExpressionKind
     node.payload4 = 0;
     node.payload5 = 0;
     self.expressions[self.expression_count] = node;
+}
+
+// Emit one MatchTest in a promoted match chain, preceded by MatchOtherwise
+// when chaining onto an earlier arm. For integer-subject matches, synthesize
+// a MatchPatternTest node that evaluates and caches the subject on arm 0 only.
+machine OmegaParser::push_chain_match_test(@mutable self, frame_index: i32, condition_or_pattern: i32) -> i32 {
+    let prev: i32 = self.match_frames[frame_index].block_test;
+    let integer_subject: i32 = self.match_frames[frame_index].integer_subject;
+    let start: i32 = self.match_frames[frame_index].start;
+    transition prev >= 0 {
+        true -> chain_otherwise(prev, integer_subject, start)
+        _ -> test_expr(prev, integer_subject, start, 1)
+    }
+    machine chain_otherwise(prev: i32, integer_subject: i32, start: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::MatchOtherwise;
+        self.statements[self.statement_count].item_index = prev;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> test_expr(prev, integer_subject, start, 0) }
+    }
+    machine test_expr(prev: i32, integer_subject: i32, start: i32, is_first: i32) {
+        transition integer_subject >= 0 {
+            true -> synth_pattern(prev, integer_subject, start, is_first, self.expression_count)
+            _ -> emit_test(prev, is_first, condition_or_pattern)
+        }
+    }
+    machine synth_pattern(prev: i32, integer_subject: i32, start: i32, is_first: i32, idx: i32) {
+        let node: OmegaExpressionSyntax = self.expressions[idx];
+        node.kind = OmegaExpressionKind::MatchPatternTest;
+        node.path_kind = OmegaPathExpressionKind::Name;
+        node.payload0 = integer_subject;
+        node.payload1 = condition_or_pattern;
+        node.payload2 = is_first;
+        node.payload3 = start;
+        node.payload4 = 0;
+        node.payload5 = 0;
+        self.expressions[idx] = node;
+        self.expression_count = idx + 1;
+        transition true { true -> emit_test(prev, is_first, idx) }
+    }
+    machine emit_test(prev: i32, is_first: i32, test_condition: i32) {
+        let t: i32 = self.statement_count;
+        self.statements[t].kind = OmegaStatementKind::MatchTest;
+        self.statements[t].item_index = test_condition;
+        self.statement_count = t + 1;
+        self.match_ends[t] = prev;
+        self.match_frames[frame_index].block_test = t;
+        transition is_first {
+            1 -> record_first(t)
+            _ -> return t
+        }
+    }
+    machine record_first(t: i32) {
+        self.match_frames[frame_index].block_first_test = t;
+        return t;
+    }
 }
 
 machine OmegaParser::select_literal(@mutable self, node: i32) {

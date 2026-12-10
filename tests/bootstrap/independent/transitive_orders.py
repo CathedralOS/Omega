@@ -4193,6 +4193,198 @@ machine main() -> u8 { mutable f: Flag; mutable b: [u8; 64]; bad(@mutable f, @b[
     )
 
 
+def block_armed_integer_match_and_mut_slice_chain_cases():
+    pos_src = rb"""
+data Counter [copy] { calls: u64; }
+
+machine next_tag(c: @mutable Counter, v: u8) -> u8 {
+    match c.calls < 100 {
+        true -> { c.calls = c.calls + 1; },
+        _ -> {}
+    };
+    v
+}
+
+machine classify_block_first(c: @mutable Counter, v: u8) -> u64 {
+    match next_tag(c, v) {
+        2u8 -> {
+            let bonus: u64 = 10;
+            bonus + 2
+        },
+        1u8 -> 20,
+        _ -> match v == 0u8 {
+            true -> 30,
+            _ -> 40
+        }
+    }
+}
+
+machine classify_plain_then_block(x: u64) -> u64 {
+    match x {
+        0u64 -> 1,
+        2u64 -> {
+            let exact: u64 = x - 2;
+            exact + 5
+        },
+        _ -> {
+            let base: u64 = 7;
+            base + 2
+        }
+    }
+}
+
+machine classify_let_joined_int(x: u64) -> u64 {
+    let out: u64 = match x {
+        0u64 -> 1,
+        2u64 -> {
+            x - 2 + 5
+        },
+        _ -> {
+            9
+        }
+    };
+    out
+}
+
+machine classify_guarded_blocks(a: u64, b: u64) -> u64 {
+    match {
+        a < 10 -> {
+            let r: u64 = 10 - a;
+            r
+        },
+        b < 20 -> {
+            let r: u64 = 20 - b;
+            r
+        },
+        _ -> {
+            let r: u64 = 3;
+            r
+        }
+    }
+}
+
+machine fill_mut_slice(buf: @mutable [u8], n: u64)
+    requires n <= buf.length
+    terminates?
+{
+    step(buf, 0, n)
+
+    machine step(buf: @mutable [u8], i: u64, n: u64)
+        requires i <= n && n <= buf.length
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                buf[i] = 7u8;
+                step(buf, i + 1, n)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable c: Counter = Counter { calls: 0 };
+    let r2: u64 = classify_block_first(@mutable c, 2u8);
+    let r1: u64 = classify_block_first(@mutable c, 1u8);
+    let r0: u64 = classify_block_first(@mutable c, 0u8);
+    let r9: u64 = classify_block_first(@mutable c, 9u8);
+    let single_eval: bool = c.calls == 4 && r2 == 12 && r1 == 20 && r0 == 30 && r9 == 40;
+
+    let p0: u64 = classify_plain_then_block(0);
+    let p2: u64 = classify_plain_then_block(2);
+    let p5: u64 = classify_plain_then_block(5);
+    let j0: u64 = classify_let_joined_int(0);
+    let j2: u64 = classify_let_joined_int(2);
+    let j5: u64 = classify_let_joined_int(5);
+    let plain_then_block_ok: bool = p0 == 1 && p2 == 5 && p5 == 9 && j0 == 1 && j2 == 5 && j5 == 9;
+
+    let g1: u64 = classify_guarded_blocks(4, 100);
+    let g2: u64 = classify_guarded_blocks(50, 15);
+    let g3: u64 = classify_guarded_blocks(50, 50);
+    let guarded_ok: bool = g1 == 6 && g2 == 5 && g3 == 3;
+
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    fill_mut_slice(@mutable buf[..], 4);
+    let slice_ok: bool = buf[0] == 7u8 && buf[1] == 7u8 && buf[2] == 7u8 && buf[3] == 7u8;
+
+    match single_eval && plain_then_block_ok && guarded_ok && slice_ok {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_pat_type = rb"""
+machine bad(x: u8) -> u8 {
+    match x {
+        2u32 -> { 1u8 },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { bad(2u8) }
+"""
+
+    neg_bool_subj = rb"""
+machine bad(b: bool) -> u8 {
+    match b {
+        1 -> { 1u8 },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { bad(true) }
+"""
+
+    neg_arm_type = rb"""
+machine bad(x: u8) -> u8 {
+    match x {
+        1u8 -> { 1u8 },
+        2u8 -> { true },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { bad(1u8) }
+"""
+
+    neg_mut_mid = rb"""
+machine bad(buf: @mutable [u8], i: u64, m: @mutable u64)
+    requires i < m && m <= buf.length
+{
+    m = 0;
+    buf[i] = 1u8;
+}
+machine main() -> u8 { mutable buf: [u8; 4]; mutable m: u64 = 2; bad(@mutable buf[..], 0, @mutable m); 0 }
+"""
+
+    neg_oob_eq = rb"""
+machine bad(buf: @mutable [u8], i: u64, n: u64)
+    requires i <= n && n <= buf.length
+{
+    buf[i] = 1u8;
+}
+machine main() -> u8 { mutable buf: [u8; 4]; bad(@mutable buf[..], 4, 4); 0 }
+"""
+
+    return (
+        [
+            ("block-armed-integer-match-and-mut-slice-chain",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("block-armed-integer-match-pattern-type-mismatch-refused",
+             encode([("app", 0)], [], [(0, neg_pat_type)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("block-armed-boolean-subject-integer-pattern-refused",
+             encode([("app", 0)], [], [(0, neg_bool_subj)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("block-armed-integer-match-arm-type-mismatch-refused",
+             encode([("app", 0)], [], [(0, neg_arm_type)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("mut-slice-transitive-mutable-intermediate-refused",
+             encode([("app", 0)], [], [(0, neg_mut_mid)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mut-slice-transitive-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_oob_eq)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -4316,4 +4508,7 @@ if __name__ == "__main__":
     lp_pos, lp_neg = literal_pair_wrapping_u32_and_stable_slice_term_cases()
     programs.extend(lp_pos)
     refusals.extend(lp_neg)
+    bm_pos, bm_neg = block_armed_integer_match_and_mut_slice_chain_cases()
+    programs.extend(bm_pos)
+    refusals.extend(bm_neg)
     run_cases(__doc__, programs, refusals)

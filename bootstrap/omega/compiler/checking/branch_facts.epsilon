@@ -20,6 +20,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
             OmegaExpressionKind::Integer -> return 1
             OmegaExpressionKind::Boolean -> return 1
+            OmegaExpressionKind::MatchPatternTest -> return self.stable_predicate(state, row.payload0)
             _ -> return 0
         }
     }
