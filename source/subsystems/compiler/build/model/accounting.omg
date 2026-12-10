@@ -1,0 +1,606 @@
+// Deterministic resource accounting for compile-time Build evaluations:
+// aggregate session sponsors, per-invocation accounts, movable storage leases,
+// and atomic pure-usage replay.
+// Mirrors `source-rust/subsystems/compiler/build/model/accounting.rs` and
+// `accounting/invocation.rs` 1:1.
+
+use contracts.omg as c;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const REPLAY_OK: u8 = 0u8;
+public const REPLAY_ERR_INVALID_USAGE: u8 = 1u8;
+public const REPLAY_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
+public const REPLAY_ERR_EFFECTFUL_USAGE: u8 = 3u8;
+public const REPLAY_ERR_OVERFLOW: u8 = 4u8;
+public const REPLAY_ERR_LIMIT_REACHED: u8 = 5u8;
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data AccountingResult [copy] {
+    error: u8;
+    resource: u8;
+}
+
+public data BuildEvaluationSponsor [copy] {
+    sponsor_id: u64;
+    limits: |c|::BuildEvaluationSponsorLimits;
+    measurement: |c|::EvaluationMeasurementIdentity;
+    work_units: u64;
+    build_log_bytes: u64;
+    filesystem_operation_attempts: u64;
+    peak_live_filesystem_handles: u64;
+    live_storage_cells: u64;
+    peak_live_storage_cells: u64;
+    live_payload_bytes: u64;
+    peak_live_payload_bytes: u64;
+    result_storage_cells: u64;
+    result_payload_bytes: u64;
+}
+
+public data EvaluationInvocationAccount [copy] {
+    invocation_id: u64;
+    sponsor_id: u64;
+    measurement: |c|::EvaluationMeasurementIdentity;
+    work_budget: u64;
+    work_units: u64;
+    build_log_bytes: u64;
+    filesystem_operation_attempts: u64;
+    live_storage_cells: u64;
+    peak_live_storage_cells: u64;
+    live_payload_bytes: u64;
+    peak_live_payload_bytes: u64;
+    result_storage_cells: u64;
+    result_payload_bytes: u64;
+}
+
+public data EvaluationStorageLease [copy] {
+    invocation_id: u64;
+    cells: u64;
+    payload_bytes: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    match b <= U64_MAX - a {
+        true -> CheckedU64 { ok: true, value: a + b },
+        _ -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine sponsor_new(
+    sponsor_id: u64,
+    limits: |c|::BuildEvaluationSponsorLimits,
+    measurement: |c|::EvaluationMeasurementIdentity,
+    out: @mutable BuildEvaluationSponsor
+) -> u8 {
+    match |c|::measurement_is_current(measurement) {
+        false -> |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT,
+        _ -> {
+            out.sponsor_id = sponsor_id;
+            out.limits = limits;
+            out.measurement = measurement;
+            out.work_units = 0u64;
+            out.build_log_bytes = 0u64;
+            out.filesystem_operation_attempts = 0u64;
+            out.peak_live_filesystem_handles = 0u64;
+            out.live_storage_cells = 0u64;
+            out.peak_live_storage_cells = 0u64;
+            out.live_payload_bytes = 0u64;
+            out.peak_live_payload_bytes = 0u64;
+            out.result_storage_cells = 0u64;
+            out.result_payload_bytes = 0u64;
+            |c|::ACC_OK
+        }
+    }
+}
+
+public machine sponsor_begin_invocation(
+    sponsor: @BuildEvaluationSponsor,
+    invocation_id: u64,
+    measurement: |c|::EvaluationMeasurementIdentity,
+    work_budget: u64,
+    out: @mutable EvaluationInvocationAccount
+) -> u8 {
+    match work_budget == 0u64 {
+        true -> |c|::ACC_ERR_ZERO_WORK_BUDGET,
+        _ ->
+            match !|c|::measurement_is_current(measurement) {
+                true -> |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT,
+                _ ->
+                    match !|c|::measurement_eq(measurement, sponsor.measurement) {
+                        true -> |c|::ACC_ERR_MEASUREMENT_MISMATCH,
+                        _ -> {
+                            out.invocation_id = invocation_id;
+                            out.sponsor_id = sponsor.sponsor_id;
+                            out.measurement = measurement;
+                            out.work_budget = work_budget;
+                            out.work_units = 0u64;
+                            out.build_log_bytes = 0u64;
+                            out.filesystem_operation_attempts = 0u64;
+                            out.live_storage_cells = 0u64;
+                            out.peak_live_storage_cells = 0u64;
+                            out.live_payload_bytes = 0u64;
+                            out.peak_live_payload_bytes = 0u64;
+                            out.result_storage_cells = 0u64;
+                            out.result_payload_bytes = 0u64;
+                            |c|::ACC_OK
+                        }
+                    }
+            }
+    }
+}
+
+public machine invocation_charge_work(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    units: u64
+) -> AccountingResult {
+    let agg: CheckedU64 = checked_add_u64(sponsor.work_units, units);
+    let loc: CheckedU64 = checked_add_u64(inv.work_units, units);
+    match agg.ok && loc.ok {
+        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
+        _ ->
+            match agg.value > sponsor.limits.work_budget || loc.value > inv.work_budget {
+                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
+                _ -> {
+                    sponsor.work_units = agg.value;
+                    inv.work_units = loc.value;
+                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_WORK }
+                }
+            }
+    }
+}
+
+public machine invocation_charge_build_log_bytes(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    bytes: u64
+) -> AccountingResult {
+    let agg: CheckedU64 = checked_add_u64(sponsor.build_log_bytes, bytes);
+    let loc: CheckedU64 = checked_add_u64(inv.build_log_bytes, bytes);
+    match agg.ok && loc.ok {
+        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_BUILD_LOG },
+        _ ->
+            match agg.value > sponsor.limits.maximum_build_log_bytes {
+                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_BUILD_LOG },
+                _ -> {
+                    sponsor.build_log_bytes = agg.value;
+                    inv.build_log_bytes = loc.value;
+                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_BUILD_LOG }
+                }
+            }
+    }
+}
+
+public machine invocation_charge_fs_attempt(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount
+) -> AccountingResult {
+    let agg: CheckedU64 = checked_add_u64(sponsor.filesystem_operation_attempts, 1u64);
+    let loc: CheckedU64 = checked_add_u64(inv.filesystem_operation_attempts, 1u64);
+    match agg.ok && loc.ok {
+        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_FS_ATTEMPTS },
+        _ ->
+            match agg.value > sponsor.limits.maximum_filesystem_operation_attempts {
+                true -> AccountingResult {
+                        error: |c|::ACC_ERR_EXHAUSTED,
+                        resource: |c|::RES_FS_ATTEMPTS
+                    },
+                _ -> {
+                    sponsor.filesystem_operation_attempts = agg.value;
+                    inv.filesystem_operation_attempts = loc.value;
+                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_FS_ATTEMPTS }
+                }
+            }
+    }
+}
+
+machine increase_site(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    work_units: u64,
+    cells: u64,
+    payload_bytes: u64
+) -> AccountingResult {
+    let agg_w: CheckedU64 = checked_add_u64(sponsor.work_units, work_units);
+    let loc_w: CheckedU64 = checked_add_u64(inv.work_units, work_units);
+    match agg_w.ok && loc_w.ok {
+        false -> AccountingResult { error: |c|::ACC_ERR_OVERFLOW, resource: |c|::RES_WORK },
+        _ ->
+            match agg_w.value > sponsor.limits.work_budget || loc_w.value > inv.work_budget {
+                true -> AccountingResult { error: |c|::ACC_ERR_EXHAUSTED, resource: |c|::RES_WORK },
+                _ -> check_storage_and_commit(sponsor, inv, agg_w.value, loc_w.value, cells, payload_bytes)
+            }
+    }
+
+    machine check_storage_and_commit(
+        sponsor: @mutable BuildEvaluationSponsor,
+        inv: @mutable EvaluationInvocationAccount,
+        agg_w: u64,
+        loc_w: u64,
+        cells: u64,
+        payload_bytes: u64
+    ) -> AccountingResult {
+        let agg_c: CheckedU64 = checked_add_u64(sponsor.live_storage_cells, cells);
+        let agg_b: CheckedU64 = checked_add_u64(sponsor.live_payload_bytes, payload_bytes);
+        let loc_c: CheckedU64 = checked_add_u64(inv.live_storage_cells, cells);
+        let loc_b: CheckedU64 = checked_add_u64(inv.live_payload_bytes, payload_bytes);
+        match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
+            false -> AccountingResult {
+                    error: |c|::ACC_ERR_OVERFLOW,
+                    resource: |c|::RES_LIVE_STORAGE
+                },
+            _ ->
+                match agg_c.value > sponsor.limits.maximum_live_storage_cells || loc_c.value > sponsor.limits.maximum_live_storage_cells || agg_b.value > sponsor.limits.maximum_live_payload_bytes
+                        || loc_b.value > sponsor.limits.maximum_live_payload_bytes {
+                    true -> AccountingResult {
+                            error: |c|::ACC_ERR_EXHAUSTED,
+                            resource: |c|::RES_LIVE_STORAGE
+                        },
+                    _ -> {
+                        sponsor.work_units = agg_w;
+                        inv.work_units = loc_w;
+                        sponsor.live_storage_cells = agg_c.value;
+                        sponsor.live_payload_bytes = agg_b.value;
+                        sponsor.peak_live_storage_cells = max_u64(sponsor.peak_live_storage_cells, agg_c.value);
+                        sponsor.peak_live_payload_bytes = max_u64(sponsor.peak_live_payload_bytes, agg_b.value);
+                        inv.live_storage_cells = loc_c.value;
+                        inv.live_payload_bytes = loc_b.value;
+                        inv.peak_live_storage_cells = max_u64(inv.peak_live_storage_cells, loc_c.value);
+                        inv.peak_live_payload_bytes = max_u64(inv.peak_live_payload_bytes, loc_b.value);
+                        AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
+                    }
+                }
+        }
+    }
+}
+
+public machine invocation_reserve_site(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    work_units: u64,
+    cells: u64,
+    payload_bytes: u64,
+    out_lease: @mutable EvaluationStorageLease
+) -> AccountingResult {
+    let res: AccountingResult = increase_site(sponsor, inv, work_units, cells, payload_bytes);
+    match res.error == |c|::ACC_OK {
+        true -> {
+            out_lease.invocation_id = inv.invocation_id;
+            out_lease.cells = cells;
+            out_lease.payload_bytes = payload_bytes;
+            res
+        },
+        _ -> res
+    }
+}
+
+public machine invocation_reserve_storage(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    cells: u64,
+    payload_bytes: u64,
+    out_lease: @mutable EvaluationStorageLease
+) -> AccountingResult {
+    invocation_reserve_site(sponsor, inv, 0u64, cells, payload_bytes, out_lease)
+}
+
+machine release_storage_amounts(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    cells: u64,
+    payload_bytes: u64
+) {
+    match cells == 0u64 && payload_bytes == 0u64 {
+        true -> {
+        },
+        _ -> {
+            match sponsor.live_storage_cells >= cells && sponsor.live_payload_bytes >= payload_bytes && inv.live_storage_cells >= cells && inv.live_payload_bytes >= payload_bytes {
+                true -> {
+                    sponsor.live_storage_cells = sponsor.live_storage_cells - cells;
+                    sponsor.live_payload_bytes = sponsor.live_payload_bytes - payload_bytes;
+                    inv.live_storage_cells = inv.live_storage_cells - cells;
+                    inv.live_payload_bytes = inv.live_payload_bytes - payload_bytes;
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+public machine lease_release(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    lease: @mutable EvaluationStorageLease
+) {
+    release_storage_amounts(sponsor, inv, lease.cells, lease.payload_bytes);
+    lease.cells = 0u64;
+    lease.payload_bytes = 0u64;
+}
+
+public machine lease_grow(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    lease: @mutable EvaluationStorageLease,
+    cells: u64,
+    payload_bytes: u64
+) -> AccountingResult {
+    match cells == 0u64 && payload_bytes == 0u64 {
+        true -> AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE },
+        _ -> {
+            let new_c: CheckedU64 = checked_add_u64(lease.cells, cells);
+            let new_b: CheckedU64 = checked_add_u64(lease.payload_bytes, payload_bytes);
+            match new_c.ok && new_b.ok {
+                false -> AccountingResult {
+                        error: |c|::ACC_ERR_OVERFLOW,
+                        resource: |c|::RES_LIVE_STORAGE
+                    },
+                _ -> {
+                    let res: AccountingResult = increase_site(sponsor, inv, 0u64, cells, payload_bytes);
+                    match res.error == |c|::ACC_OK {
+                        true -> {
+                            lease.cells = new_c.value;
+                            lease.payload_bytes = new_b.value;
+                            res
+                        },
+                        _ -> res
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lease_shrink(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    lease: @mutable EvaluationStorageLease,
+    cells: u64,
+    payload_bytes: u64
+) -> AccountingResult {
+    match cells > lease.cells || payload_bytes > lease.payload_bytes {
+        true -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS,
+                resource: |c|::RES_LIVE_STORAGE
+            },
+        _ -> {
+            release_storage_amounts(sponsor, inv, cells, payload_bytes);
+            lease.cells = lease.cells - cells;
+            lease.payload_bytes = lease.payload_bytes - payload_bytes;
+            AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
+        }
+    }
+}
+
+public machine lease_truncate_cells(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    lease: @mutable EvaluationStorageLease,
+    retained: u64
+) {
+    match retained >= lease.cells {
+        true -> {
+        },
+        _ -> {
+            release_storage_amounts(sponsor, inv, lease.cells - retained, 0u64);
+            lease.cells = retained;
+        }
+    }
+}
+
+public machine lease_absorb(
+    dst: @mutable EvaluationStorageLease,
+    src: @mutable EvaluationStorageLease
+) -> AccountingResult {
+    match dst.invocation_id == src.invocation_id {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
+                resource: |c|::RES_LIVE_STORAGE
+            },
+        _ -> {
+            let cells: CheckedU64 = checked_add_u64(dst.cells, src.cells);
+            let bytes: CheckedU64 = checked_add_u64(dst.payload_bytes, src.payload_bytes);
+            match cells.ok && bytes.ok {
+                false -> AccountingResult {
+                        error: |c|::ACC_ERR_OVERFLOW,
+                        resource: |c|::RES_LIVE_STORAGE
+                    },
+                _ -> {
+                    dst.cells = cells.value;
+                    dst.payload_bytes = bytes.value;
+                    src.cells = 0u64;
+                    src.payload_bytes = 0u64;
+                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
+                }
+            }
+        }
+    }
+}
+
+public machine invocation_charge_result_custody(
+    sponsor: @mutable BuildEvaluationSponsor,
+    inv: @mutable EvaluationInvocationAccount,
+    cells: u64,
+    payload_bytes: u64
+) -> AccountingResult {
+    let agg_c: CheckedU64 = checked_add_u64(sponsor.result_storage_cells, cells);
+    let agg_b: CheckedU64 = checked_add_u64(sponsor.result_payload_bytes, payload_bytes);
+    let loc_c: CheckedU64 = checked_add_u64(inv.result_storage_cells, cells);
+    let loc_b: CheckedU64 = checked_add_u64(inv.result_payload_bytes, payload_bytes);
+    match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
+        false -> AccountingResult {
+                error: |c|::ACC_ERR_OVERFLOW,
+                resource: |c|::RES_RESULT_CUSTODY
+            },
+        _ ->
+            match agg_c.value > sponsor.limits.maximum_result_storage_cells || agg_b.value > sponsor.limits.maximum_result_payload_bytes {
+                true -> AccountingResult {
+                        error: |c|::ACC_ERR_EXHAUSTED,
+                        resource: |c|::RES_RESULT_CUSTODY
+                    },
+                _ -> {
+                    sponsor.result_storage_cells = agg_c.value;
+                    sponsor.result_payload_bytes = agg_b.value;
+                    inv.result_storage_cells = loc_c.value;
+                    inv.result_payload_bytes = loc_b.value;
+                    AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_RESULT_CUSTODY }
+                }
+            }
+    }
+}
+
+public machine invocation_snapshot(
+    sponsor: @BuildEvaluationSponsor,
+    inv: @EvaluationInvocationAccount
+) -> |c|::BuildEvaluationUsage {
+    |c|::BuildEvaluationUsage {
+        measurement: inv.measurement,
+        usage_schema_version: |c|::CURRENT_USAGE_SCHEMA_VERSION,
+        step_schedule_marker: inv.measurement.work_schedule,
+        invocation_work_budget: inv.work_budget,
+        has_sponsor_schema_version: true,
+        sponsor_schema_version: |c|::BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION,
+        has_session_work_budget: true,
+        session_work_budget: sponsor.limits.work_budget,
+        has_session_build_log_byte_ceiling: true,
+        session_build_log_byte_ceiling: sponsor.limits.maximum_build_log_bytes,
+        has_session_filesystem_attempt_ceiling: true,
+        session_filesystem_attempt_ceiling: sponsor.limits.maximum_filesystem_operation_attempts,
+        has_session_live_filesystem_handle_ceiling: true,
+        session_live_filesystem_handle_ceiling: sponsor.limits.maximum_live_filesystem_handles,
+        has_session_live_storage_cell_ceiling: true,
+        session_live_storage_cell_ceiling: sponsor.limits.maximum_live_storage_cells,
+        has_session_live_payload_byte_ceiling: true,
+        session_live_payload_byte_ceiling: sponsor.limits.maximum_live_payload_bytes,
+        has_session_result_storage_cell_ceiling: true,
+        session_result_storage_cell_ceiling: sponsor.limits.maximum_result_storage_cells,
+        has_session_result_payload_byte_ceiling: true,
+        session_result_payload_byte_ceiling: sponsor.limits.maximum_result_payload_bytes,
+        session_peak_live_filesystem_handles: sponsor.peak_live_filesystem_handles,
+        session_peak_live_storage_cells: sponsor.peak_live_storage_cells,
+        session_peak_live_payload_bytes: sponsor.peak_live_payload_bytes,
+        work_units: inv.work_units,
+        build_log_bytes: inv.build_log_bytes,
+        filesystem_operation_attempts: inv.filesystem_operation_attempts,
+        peak_live_storage_cells: inv.peak_live_storage_cells,
+        peak_live_payload_bytes: inv.peak_live_payload_bytes,
+        result_storage_cells: inv.result_storage_cells,
+        result_payload_bytes: inv.result_payload_bytes
+    }
+}
+
+machine charged_total(
+    current: u64,
+    charge: u64,
+    maximum: u64
+) -> CheckedU64 {
+    let cand: CheckedU64 = checked_add_u64(current, charge);
+    match cand.ok && cand.value <= maximum {
+        true -> cand,
+        _ ->
+            CheckedU64 {
+                ok: false,
+                value: match cand.ok {
+                    true -> 1u64,
+                    _ -> 0u64
+                }
+            }
+    }
+}
+
+public data ReplayResult [copy] {
+    error: u8;
+    usage: |c|::BuildEvaluationUsage;
+}
+
+public machine sponsor_charge_pure_usage(
+    sponsor: @mutable BuildEvaluationSponsor,
+    usage: |c|::BuildEvaluationUsage
+) -> ReplayResult {
+    match |c|::usage_validate(@usage) != |c|::USAGE_OK {
+        true -> ReplayResult { error: REPLAY_ERR_INVALID_USAGE, usage: usage },
+        _ ->
+            match !|c|::measurement_eq(usage.measurement, sponsor.measurement) {
+                true -> ReplayResult { error: REPLAY_ERR_MEASUREMENT_MISMATCH, usage: usage },
+                _ ->
+                    match usage.filesystem_operation_attempts != 0u64 {
+                        true -> ReplayResult { error: REPLAY_ERR_EFFECTFUL_USAGE, usage: usage },
+                        _ -> apply_replay(sponsor, usage)
+                    }
+            }
+    }
+
+    machine apply_replay(
+        sponsor: @mutable BuildEvaluationSponsor,
+        usage: |c|::BuildEvaluationUsage
+    ) -> ReplayResult {
+        let w: CheckedU64 = charged_total(sponsor.work_units, usage.work_units, sponsor.limits.work_budget);
+        let l: CheckedU64 = charged_total(sponsor.build_log_bytes, usage.build_log_bytes, sponsor.limits.maximum_build_log_bytes);
+        let rc: CheckedU64 = charged_total(sponsor.result_storage_cells, usage.result_storage_cells, sponsor.limits.maximum_result_storage_cells);
+        let rb: CheckedU64 = charged_total(sponsor.result_payload_bytes, usage.result_payload_bytes, sponsor.limits.maximum_result_payload_bytes);
+        let lc: CheckedU64 = charged_total(sponsor.live_storage_cells, usage.peak_live_storage_cells, sponsor.limits.maximum_live_storage_cells);
+        let lb: CheckedU64 = charged_total(sponsor.live_payload_bytes, usage.peak_live_payload_bytes, sponsor.limits.maximum_live_payload_bytes);
+        let any_overflow: bool = (!w.ok && w.value == 0u64) || (!l.ok && l.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok && rb.value == 0u64)
+            || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
+        match any_overflow {
+            true -> ReplayResult { error: REPLAY_ERR_OVERFLOW, usage: usage },
+            _ ->
+                match w.ok && l.ok && rc.ok && rb.ok && lc.ok && lb.ok {
+                    false -> ReplayResult { error: REPLAY_ERR_LIMIT_REACHED, usage: usage },
+                    _ -> {
+                        mutable updated: |c|::BuildEvaluationUsage = usage;
+                        updated.has_sponsor_schema_version = true;
+                        updated.sponsor_schema_version = |c|::BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION;
+                        updated.has_session_work_budget = true;
+                        updated.session_work_budget = sponsor.limits.work_budget;
+                        updated.has_session_build_log_byte_ceiling = true;
+                        updated.session_build_log_byte_ceiling = sponsor.limits.maximum_build_log_bytes;
+                        updated.has_session_filesystem_attempt_ceiling = true;
+                        updated.session_filesystem_attempt_ceiling = sponsor.limits.maximum_filesystem_operation_attempts;
+                        updated.has_session_live_filesystem_handle_ceiling = true;
+                        updated.session_live_filesystem_handle_ceiling = sponsor.limits.maximum_live_filesystem_handles;
+                        updated.has_session_live_storage_cell_ceiling = true;
+                        updated.session_live_storage_cell_ceiling = sponsor.limits.maximum_live_storage_cells;
+                        updated.has_session_live_payload_byte_ceiling = true;
+                        updated.session_live_payload_byte_ceiling = sponsor.limits.maximum_live_payload_bytes;
+                        updated.has_session_result_storage_cell_ceiling = true;
+                        updated.session_result_storage_cell_ceiling = sponsor.limits.maximum_result_storage_cells;
+                        updated.has_session_result_payload_byte_ceiling = true;
+                        updated.session_result_payload_byte_ceiling = sponsor.limits.maximum_result_payload_bytes;
+                        updated.session_peak_live_filesystem_handles = sponsor.peak_live_filesystem_handles;
+                        updated.session_peak_live_storage_cells = max_u64(sponsor.peak_live_storage_cells, lc.value);
+                        updated.session_peak_live_payload_bytes = max_u64(sponsor.peak_live_payload_bytes, lb.value);
+                        match |c|::usage_validate(@updated) != |c|::USAGE_OK {
+                            true -> ReplayResult { error: REPLAY_ERR_INVALID_USAGE, usage: usage },
+                            _ -> {
+                                sponsor.work_units = w.value;
+                                sponsor.build_log_bytes = l.value;
+                                sponsor.result_storage_cells = rc.value;
+                                sponsor.result_payload_bytes = rb.value;
+                                sponsor.peak_live_storage_cells = updated.session_peak_live_storage_cells;
+                                sponsor.peak_live_payload_bytes = updated.session_peak_live_payload_bytes;
+                                ReplayResult { error: REPLAY_OK, usage: updated }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}

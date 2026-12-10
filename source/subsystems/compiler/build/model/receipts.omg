@@ -1,0 +1,169 @@
+// Completed Build evaluation custody receipts and domain-separated BLAKE3
+// identity digests.
+// Mirrors `source-rust/subsystems/compiler/build/model/receipts.rs` and
+// `receipts/dependencies.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use contracts.omg as c;
+
+public const MAX_PREPARATIONS: u64 = 32u64;
+public const DEP_SCOPE_PRODUCT: u8 = 0u8;
+public const DEP_SCOPE_BUILD: u8 = 1u8;
+
+const DOMAIN_NATIVE_BUILD_EVAL_V3: [u8; 32] = "omega.native-build-evaluation.v3";
+
+public data DependencyPreparation [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+    package_digest: [u8; 32];
+    inputs: [u8; 32];
+    has_child_build_source: bool;
+    child_build_source: [u8; 32];
+    has_handoff: bool;
+    handoff: [u8; 32];
+}
+
+public data DependencyPreparations [copy] {
+    items: [DependencyPreparation; 32];
+    count: u64;
+}
+
+public data NativeBuildEvaluation [copy] {
+    vocabulary_marker: u32;
+    program_fingerprint: [u8; 32];
+    usage: |c|::BuildEvaluationUsage;
+    observation_digest: [u8; 32];
+    preparations: DependencyPreparations;
+}
+
+public machine preparations_add(
+    preps: @mutable DependencyPreparations,
+    item: DependencyPreparation
+) -> bool {
+    match preps.count < MAX_PREPARATIONS {
+        true -> {
+            preps.items[preps.count] = item;
+            preps.count = preps.count + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine preparations_write_identity(
+    preps: @DependencyPreparations,
+    enc: @mutable |dde|::DomainDigestEncoder
+)
+    terminates?
+{
+    match preps.count <= MAX_PREPARATIONS {
+        true -> {
+            |dde|::dde_len(enc, preps.count);
+            write_loop(preps, preps.count, enc, 0u64);
+        },
+        _ -> {
+        }
+    }
+
+    machine write_loop(
+        preps: @DependencyPreparations,
+        count: u64,
+        enc: @mutable |dde|::DomainDigestEncoder,
+        i: u64
+    )
+        requires count <= MAX_PREPARATIONS && i <= count
+        terminates?
+    {
+        match i < count {
+            true -> {
+                let ev: DependencyPreparation = preps.items[i];
+                |dde|::dde_byte(enc, ev.purpose);
+                |dde|::dde_len(enc, ev.request_ordinal);
+                |dde|::dde_raw(enc, @ev.package_digest[..]);
+                |dde|::dde_raw(enc, @ev.inputs[..]);
+                match ev.has_child_build_source {
+                    true -> {
+                        |dde|::dde_byte(enc, 1u8);
+                        |dde|::dde_raw(enc, @ev.child_build_source[..]);
+                    },
+                    _ -> {
+                        |dde|::dde_byte(enc, 0u8);
+                    }
+                };
+                match ev.has_handoff {
+                    true -> {
+                        |dde|::dde_byte(enc, 1u8);
+                        |dde|::dde_raw(enc, @ev.handoff[..]);
+                    },
+                    _ -> {
+                        |dde|::dde_byte(enc, 0u8);
+                    }
+                };
+                write_loop(preps, count, enc, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine native_build_evaluation_validate(
+    eval: @NativeBuildEvaluation
+) -> u8 {
+    |c|::usage_validate(@eval.usage)
+}
+
+public machine native_build_evaluation_identity_digest(
+    eval: @NativeBuildEvaluation,
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_init(enc, @DOMAIN_NATIVE_BUILD_EVAL_V3[..]);
+    |dde|::dde_byte(enc, 0u8);
+    preparations_write_identity(@eval.preparations, enc);
+    |dde|::dde_u32(enc, eval.vocabulary_marker);
+    |dde|::dde_raw(enc, @eval.program_fingerprint[..]);
+    |dde|::dde_u32(enc, eval.usage.usage_schema_version);
+    |dde|::dde_u32(enc, eval.usage.step_schedule_marker);
+    |dde|::dde_u32(enc, eval.usage.measurement.work_schedule);
+    |dde|::dde_u32(enc, eval.usage.measurement.storage_schedule);
+    |dde|::dde_u64(enc, eval.usage.invocation_work_budget);
+    |dde|::dde_u64(enc, eval.usage.work_units);
+    |dde|::dde_u64(enc, eval.usage.build_log_bytes);
+    |dde|::dde_u64(enc, eval.usage.filesystem_operation_attempts);
+    |dde|::dde_u64(enc, eval.usage.peak_live_storage_cells);
+    |dde|::dde_u64(enc, eval.usage.peak_live_payload_bytes);
+    |dde|::dde_u64(enc, eval.usage.result_storage_cells);
+    |dde|::dde_u64(enc, eval.usage.result_payload_bytes);
+    |dde|::dde_raw(enc, @eval.observation_digest[..]);
+    |dde|::dde_finish(enc)
+}
+
+public machine digest_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    requires a.length == 32u64 && b.length == 32u64
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

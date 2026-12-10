@@ -481,7 +481,9 @@ fn selected_call_request_sources(
             _ => None,
         })
         .collect::<Vec<_>>();
-    declarations.sort_unstable();
+    if !declarations.is_sorted() {
+        declarations.sort_unstable();
+    }
     if declarations.windows(2).any(|rows| rows[0].0 == rows[1].0) {
         return Err("selected invocation has ambiguous emitted declaration custody".into());
     }
@@ -489,7 +491,9 @@ fn selected_call_request_sources(
         .iter()
         .map(|(machine, declaration)| (*declaration, *machine))
         .collect::<Vec<_>>();
-    bodies.sort_unstable();
+    if !bodies.is_sorted() {
+        bodies.sort_unstable();
+    }
     if bodies.windows(2).any(|rows| rows[0].0 == rows[1].0) {
         return Err("selected invocation has competing body associations".into());
     }
@@ -500,7 +504,9 @@ fn selected_call_request_sources(
             declaration(scope, declaration_id).map(|facts| (declaration_id, facts.custody))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    custodies.sort_unstable_by_key(|(declaration, _)| *declaration);
+    if !custodies.is_sorted_by_key(|(declaration, _)| *declaration) {
+        custodies.sort_unstable_by_key(|(declaration, _)| *declaration);
+    }
     let custody = |declaration| {
         custodies
             .binary_search_by_key(&declaration, |(declared, _)| *declared)
