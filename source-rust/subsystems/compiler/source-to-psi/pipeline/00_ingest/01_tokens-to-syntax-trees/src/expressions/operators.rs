@@ -98,7 +98,7 @@ pub(crate) fn take_right_shift_policy<'tokens, 'source>(
     shift: source_text::SourceSpan,
     input: Input<'tokens, 'source>,
 ) -> Result<(ArithmeticDomain, Input<'tokens, 'source>), crate::ParseError> {
-    let Some(token) = input.tokens.first() else {
+    let Some(token) = input.first_token() else {
         return Ok((ArithmeticDomain::Exact, input));
     };
     let (punctuation, label, policy) = match token.punctuation() {
@@ -169,7 +169,7 @@ fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {
         return false;
     };
     after_open
-        .restarted(&after_open.tokens[close + 1..])
+        .restarted_from(close + 1)
         .at_punctuation(PunctuationKind::LeftParen)
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         return Ok(None);
     }
     let starts_non_clause_call_target = |rest: Input<'_, '_>| -> bool {
-        let Some(token) = rest.tokens.first() else {
+        let Some(token) = rest.first_token() else {
             return false;
         };
         match token.kind {

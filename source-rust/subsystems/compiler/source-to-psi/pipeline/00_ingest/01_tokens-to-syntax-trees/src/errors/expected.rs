@@ -1,9 +1,9 @@
 use crate::errors::parse_error::ParseError;
-use crate::token_input::cursor::Input;
+use crate::token_input::cursor::{Input, TokenView};
 use diagnostics::ParseRefusalKind;
-use tokens::{CommentKind, Token, TokenKind};
+use tokens::{CommentKind, TokenKind};
 
-fn expected_at(input: Input<'_, '_>, token: Option<&Token>, expected: &[&str]) -> ParseError {
+fn expected_at(input: Input<'_, '_>, token: Option<TokenView>, expected: &[&str]) -> ParseError {
     let mut message = String::with_capacity(48);
     match expected {
         [] => message.push_str("unexpected token"),
@@ -49,7 +49,7 @@ pub(crate) fn unexpected_eof(input: Input<'_, '_>, expected: impl Into<String>) 
 
 pub(crate) fn expected(
     input: Input<'_, '_>,
-    token: &Token,
+    token: TokenView,
     expected: impl Into<String>,
 ) -> ParseError {
     let expected = expected.into();
@@ -57,10 +57,10 @@ pub(crate) fn expected(
 }
 
 pub(crate) fn expected_one_of_here(input: Input<'_, '_>, expected: &[&str]) -> ParseError {
-    expected_at(input, input.tokens.first(), expected)
+    expected_at(input, input.first_token(), expected)
 }
 
-fn push_token_description(out: &mut String, input: Input<'_, '_>, token: &Token) {
+fn push_token_description(out: &mut String, input: Input<'_, '_>, token: TokenView) {
     match token.kind {
         TokenKind::Identifier => {
             out.push_str("identifier `");

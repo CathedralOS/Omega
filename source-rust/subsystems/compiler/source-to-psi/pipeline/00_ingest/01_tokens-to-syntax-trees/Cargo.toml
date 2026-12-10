@@ -25,6 +25,10 @@ source-files = { path = "../../../representations/source-files" }
 source-lexer = { path = "../00_source-files-to-tokens" }
 
 [[test]]
+name = "parsing_compact_equivalence"
+path = "tests/compact_equivalence.rs"
+
+[[test]]
 name = "parsing_diagnostics"
 path = "tests/diagnostics.rs"
 

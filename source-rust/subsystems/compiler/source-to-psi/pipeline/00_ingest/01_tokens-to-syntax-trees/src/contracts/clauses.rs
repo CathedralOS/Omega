@@ -425,7 +425,7 @@ fn machine_contract_fact_boundary(input: Input<'_, '_>) -> bool {
         || input.at_contract_continuation_keyword()
         || input.at_contextual("satisfies")
         || input.at_same_stack_demand()
-        || input.tokens.is_empty()
+        || input.is_empty()
 }
 
 fn outcome_case_path_followed_by_arrow(input: Input<'_, '_>) -> Result<bool, ParseError> {
@@ -454,7 +454,7 @@ fn reject_ambiguous_outcome_specific_ensures(input: Input<'_, '_>) -> Result<(),
     if !after_arrow.at_punctuation(PunctuationKind::LeftBrace) {
         return Ok(());
     }
-    if guard.tokens.iter().any(|token| {
+    if guard.iter_tokens().any(|token| {
         token.punctuation() == Some(PunctuationKind::Semicolon)
             || matches!(
                 input.spelling(token),
@@ -475,15 +475,14 @@ fn reject_ambiguous_outcome_specific_ensures(input: Input<'_, '_>) -> Result<(),
         return Ok(());
     }
     if guard
-        .tokens
-        .iter()
+        .iter_tokens()
         .any(|token| token.punctuation() == Some(PunctuationKind::EqualEqual))
     {
         return Err(input.error_here(
             "outcome-specific ensures rejects Boolean guards; write the exact declared result case as `Result::Case -> { guarantees }`",
         ));
     }
-    if guard.tokens.iter().any(|token| {
+    if guard.iter_tokens().any(|token| {
         matches!(
             token.punctuation(),
             Some(PunctuationKind::LeftParen | PunctuationKind::LeftBrace)
@@ -524,7 +523,7 @@ fn parse_outcome_specific_ensures_group<'tokens, 'source>(
             crate::contracts::facts::parse_proof_facts_until(syntax_trees, fact_input, |input| {
                 input.at_punctuation(PunctuationKind::Semicolon)
                     || input.at_punctuation(PunctuationKind::RightBrace)
-                    || input.tokens.is_empty()
+                    || input.is_empty()
             })?;
         if facts.count() != 1 {
             return Err(row_input.error_here(

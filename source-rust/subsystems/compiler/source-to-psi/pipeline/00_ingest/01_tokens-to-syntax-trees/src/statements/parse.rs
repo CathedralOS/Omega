@@ -94,11 +94,7 @@ fn parse_statement_handle<'tokens, 'source>(
     }
 
     if input.at_contextual("crash") {
-        let source_span = input
-            .tokens
-            .first()
-            .map(|token| input.source_span(token))
-            .unwrap_or_default();
+        let source_span = input.first_source_span().unwrap_or_default();
         let input = input.take_contextual("crash")?;
         let (cause, input) = input.take_identifier()?;
         let cause = match cause.as_str(syntax_trees) {

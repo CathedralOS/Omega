@@ -26,7 +26,7 @@ pub(crate) enum ParsedDeclaration {
 
 pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input<'_, '_>) -> bool {
     if input.at_keyword(KeywordKind::Public) {
-        let after = input.restarted(input.tokens.get(1..).unwrap_or_default());
+        let after = input.restarted_after_first();
         return starts_following_item(syntax_trees, after);
     }
     if input.at_keyword(KeywordKind::Machine)
@@ -66,7 +66,7 @@ pub(crate) fn starts_boundary_item(input: Input<'_, '_>) -> bool {
     if !input.at_contextual("boundary") {
         return false;
     }
-    let after = input.restarted(input.tokens.get(1..).unwrap_or_default());
+    let after = input.restarted_after_first();
     after.at_keyword(KeywordKind::Machine)
         || after.at_keyword(KeywordKind::Data)
         || after.at_keyword(KeywordKind::Let)
@@ -86,7 +86,7 @@ pub(crate) fn named_implementation_prefix<'tokens, 'source>(
     }
     let mut angle_depth = 0usize;
     let mut operand_depth = 0usize;
-    for (token_index, token) in rest.tokens.iter().enumerate() {
+    for (token_index, token) in rest.iter_tokens().enumerate() {
         match token.punctuation() {
             Some(PunctuationKind::LeftParen | PunctuationKind::LeftBracket) => {
                 operand_depth += 1;
@@ -105,7 +105,7 @@ pub(crate) fn named_implementation_prefix<'tokens, 'source>(
             _ => continue,
         }
         if angle_depth == 0 && operand_depth == 0 {
-            let after = input.restarted(&rest.tokens[token_index + 1..]);
+            let after = rest.restarted_from(token_index + 1);
             return after.at_contextual("satisfies").then_some((name, rest));
         }
     }
@@ -133,7 +133,7 @@ fn has_target_machine_prefix(input: Input<'_, '_>) -> bool {
 pub(crate) fn starts_machine_declaration(input: Input<'_, '_>) -> bool {
     if input.at_keyword(KeywordKind::Public) || input.at_contextual("boundary") {
         return starts_machine_declaration(
-            input.restarted(input.tokens.get(1..).unwrap_or_default()),
+            input.restarted_after_first(),
         );
     }
     input.at_keyword(KeywordKind::Machine)

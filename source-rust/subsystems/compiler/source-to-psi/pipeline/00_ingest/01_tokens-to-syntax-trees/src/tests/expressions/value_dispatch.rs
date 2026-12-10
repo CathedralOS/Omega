@@ -16,7 +16,7 @@ fn value_match_retains_subject_once_ordered_duplicate_arms_and_spans() {
         let input = Input::new(source_id, &tokens, &mut trees);
         let (expression, rest) =
             parse_expression_handle(&mut trees, input).expect("ordered value match");
-        assert!(rest.tokens.is_empty());
+        assert!(rest.is_empty());
         let ExpressionNode::Match(dispatch) = trees.expressions.expression(expression) else {
             panic!("match must remain dispatch, not arithmetic");
         };
@@ -199,7 +199,7 @@ fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
     let mut trees = syntax_trees::SyntaxTrees::new(source_id);
     let input = Input::new(source_id, &tokens, &mut trees);
     let (expression, rest) = parse_expression_handle(&mut trees, input).expect("tuple match");
-    assert!(rest.tokens.is_empty());
+    assert!(rest.is_empty());
     let table = &trees.expressions;
     let ExpressionNode::Match(dispatch) = table.expression(expression) else {
         panic!("match")

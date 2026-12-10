@@ -238,7 +238,7 @@ fn parse_data_definition<'tokens, 'source>(
             parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
                 input.at_contextual("requires")
                     || input.at_punctuation(PunctuationKind::LeftBrace)
-                    || input.tokens.is_empty()
+                    || input.is_empty()
             })?;
         default_domain_facts.extend_contiguous(facts);
         input = rest;

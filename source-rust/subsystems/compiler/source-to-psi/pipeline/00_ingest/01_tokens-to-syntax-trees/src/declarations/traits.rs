@@ -69,7 +69,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
                     input.at_contextual("requires")
                         || input.at_punctuation(PunctuationKind::LeftBrace)
-                        || input.tokens.is_empty()
+                        || input.is_empty()
                 })?;
             requires_facts.extend_contiguous(facts);
             input = rest;
@@ -175,9 +175,10 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
             continue;
         }
         input = input.take_keyword(KeywordKind::Machine, "machine")?;
-        let spelling = if input.tokens.first().is_some_and(|token| {
-            token.punctuation().is_some() && token.punctuation() != Some(PunctuationKind::Semicolon)
-        }) {
+        let spelling = if input
+            .first_punctuation()
+            .is_some_and(|p| p != PunctuationKind::Semicolon)
+        {
             let (spelling, rest) = parse_operator_spelling(input)?;
             input = rest;
             Some(spelling)

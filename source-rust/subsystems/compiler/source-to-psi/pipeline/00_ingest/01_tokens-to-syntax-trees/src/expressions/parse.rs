@@ -52,7 +52,7 @@ use syntax_trees::expression::{
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
 use syntax_trees::statement::TableOutcomeProofSelector;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
-use tokens::{KeywordKind, NumericLiteralKind, PunctuationKind, TokenKind};
+use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) fn parse_expression_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -426,7 +426,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 ))
             }
             Descent::Postfix(context) => {
-                let Some(first) = input.tokens.first() else {
+                let Some(first) = input.first_token() else {
                     return self.primary(syntax_trees, input, context.expression);
                 };
                 self.frames.push(Frame::Suffixes {
@@ -653,8 +653,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 policy,
                 rest,
             ))
-        } else if let Some(punctuation) = input.tokens.first().and_then(|token| token.punctuation())
-        {
+        } else if let Some(punctuation) = input.first_punctuation() {
             let matched = match kind {
                 ChainKind::Logical => lookup_logical_operator(punctuation)
                     .map(|(operator, precedence)| (operator, precedence, ArithmeticDomain::Exact)),
@@ -801,9 +800,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
             if input.at_punctuation(PunctuationKind::LeftBracket) {
                 let operator_span = input
-                    .tokens
-                    .first()
-                    .map(|token| input.source_span(token))
+                    .first_source_span()
                     .expect("recognized index punctuation has a source token");
                 let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
                 let site = IndexSite {
@@ -1048,9 +1045,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         }
         if input.at_keyword(KeywordKind::True) {
             let source_span = input
-                .tokens
-                .first()
-                .map(|token| input.source_span(token))
+                .first_source_span()
                 .expect("recognized boolean literal has a source token");
             let input = input.take_keyword(KeywordKind::True, "true")?;
             let expression = spanned(syntax_trees, ExpressionNode::Boolean(true), source_span);
@@ -1059,9 +1054,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if input.at_keyword(KeywordKind::False) {
             let source_span = input
-                .tokens
-                .first()
-                .map(|token| input.source_span(token))
+                .first_source_span()
                 .expect("recognized boolean literal has a source token");
             let input = input.take_keyword(KeywordKind::False, "false")?;
             let expression = spanned(syntax_trees, ExpressionNode::Boolean(false), source_span);
@@ -1071,7 +1064,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         if input.at_keyword(KeywordKind::SelfValue) {
             if context.allows_logical_subject() {
                 let source_span =
-                    input.source_span(input.tokens.first().expect("logical subject token"));
+                    input.first_source_span().expect("logical subject token");
                 let input = input.take_keyword(KeywordKind::SelfValue, "self")?;
                 let member = syntax_trees
                     .expressions
@@ -1143,28 +1136,16 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             }
         }
 
-        if input.tokens.first().is_some_and(|token| {
-            matches!(
-                token.kind,
-                TokenKind::NumericLiteral(NumericLiteralKind::Integer(_))
-            )
-        }) {
+        if input.at_integer() {
             let source_span = input
-                .tokens
-                .first()
-                .map(|token| input.source_span(token))
+                .first_source_span()
                 .expect("recognized integer literal has a source token");
             let (literal, input) = input.take_integer_literal()?;
             let expression = spanned(syntax_trees, ExpressionNode::Integer(literal), source_span);
             return Ok(Step::Value(expression, input));
         }
 
-        if input.tokens.first().is_some_and(|token| {
-            matches!(
-                token.kind,
-                TokenKind::NumericLiteral(NumericLiteralKind::Float(_))
-            )
-        }) {
+        if input.at_float() {
             let source_span = input.current_source_span();
             let (value, input) = input.take_float_text()?;
             let expression = spanned(syntax_trees, ExpressionNode::Float(value), source_span);
@@ -1193,11 +1174,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             return Ok(Step::Value(expression, input));
         }
 
-        if input
-            .tokens
-            .first()
-            .is_some_and(|token| token.kind == TokenKind::StringLiteral)
-        {
+        if input.at_string_literal() {
             let span = input.current_source_span();
             let (value, input) = input.take_string_bytes()?;
             let expression = syntax_trees

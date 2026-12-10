@@ -5,12 +5,14 @@
 
 #![forbid(unsafe_code)]
 
+pub use crate::token_input::cursor::CompactTokenInput;
 pub use diagnostics::ParseRefusalKind;
 pub use errors::parse_error::ParseError;
 
 use crate::declarations::items::{ParsedDeclaration, parse_item};
 use crate::token_input::cursor::Input;
 use source_text::{SourceId, SourcePosition};
+use std::sync::Arc;
 use syntax_trees::{ParsedRootItems, ParsedSource, SyntaxTrees, item::Item};
 use tokens::TokenStream;
 
@@ -36,6 +38,35 @@ pub fn parse_into(
     parse_file_items(syntax_trees, source_id, tokens, None)
 }
 
+/// Parse directly from a 5-byte/token SoA [`CompactTokenInput`] without
+/// materializing a `Vec<Token>`.
+pub fn parse_compact_into(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: Option<Arc<str>>,
+    tokens: &CompactTokenInput<'_>,
+) -> Result<ParsedRootItems, ParseError> {
+    parse_compact_file_items(syntax_trees, source_id, shared_source, tokens, None)
+}
+
+/// Parse directly from a 5-byte/token SoA [`CompactTokenInput`] with an
+/// explicit toolchain-origin flag for batch file compilation.
+pub fn parse_compact_with_origin(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: Arc<str>,
+    toolchain: Option<bool>,
+    tokens: &CompactTokenInput<'_>,
+) -> Result<ParsedRootItems, ParseError> {
+    parse_compact_file_items(
+        syntax_trees,
+        source_id,
+        Some(shared_source),
+        tokens,
+        toolchain,
+    )
+}
+
 fn parse_file_items(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
@@ -46,11 +77,36 @@ fn parse_file_items(
         toolchain,
         ..FileContext::default()
     };
-    let qualifiers = &file.qualifiers;
     let mut input = Input::new(source_id, tokens, syntax_trees);
     input.file = Some(&file);
+    parse_input_items(syntax_trees, input, &file, tokens.source_text())
+}
+
+fn parse_compact_file_items(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: Option<Arc<str>>,
+    tokens: &CompactTokenInput<'_>,
+    toolchain: Option<bool>,
+) -> Result<ParsedRootItems, ParseError> {
+    let file = FileContext {
+        toolchain,
+        ..FileContext::default()
+    };
+    let mut input = Input::new_compact(source_id, tokens, shared_source, syntax_trees);
+    input.file = Some(&file);
+    parse_input_items(syntax_trees, input, &file, tokens.source_text())
+}
+
+fn parse_input_items<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    mut input: Input<'tokens, 'source>,
+    file: &'tokens FileContext<'tokens, 'source>,
+    source_text: &str,
+) -> Result<ParsedRootItems, ParseError> {
+    let qualifiers = &file.qualifiers;
     let mut roots = ParsedRootItems::default();
-    while !input.tokens.is_empty() {
+    while !input.is_empty() {
         let (declaration, rest) = parse_item(syntax_trees, input)?;
         let region = input.source_span_until(rest).span;
         qualifiers.close_declaration(region, region, None);
@@ -80,7 +136,7 @@ fn parse_file_items(
     if let Some(site) = qualifiers.packed_instruction() {
         crate::declarations::imports::import_packed_contracts(syntax_trees, &mut roots, site);
     }
-    crate::declarations::imports::check_file_aliases(syntax_trees, &roots, tokens.source_text())?;
+    crate::declarations::imports::check_file_aliases(syntax_trees, &roots, source_text)?;
     crate::declarations::imports::mark_product_operand_imports(syntax_trees, &roots, qualifiers);
     Ok(roots)
 }
@@ -185,6 +241,7 @@ mod errors {
     pub(crate) mod parse_error;
 }
 mod token_input {
+    pub(crate) mod compact;
     pub(crate) mod cursor;
     pub(crate) mod delimiters;
     pub(crate) mod file_qualifiers;

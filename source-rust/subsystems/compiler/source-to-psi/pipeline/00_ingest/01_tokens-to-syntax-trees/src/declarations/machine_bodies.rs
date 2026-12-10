@@ -95,26 +95,21 @@ fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
     if !input.at_contextual("entry") {
         return false;
     }
-    let after_name = input.restarted(input.tokens.get(1..).unwrap_or_default());
-    if after_name
-        .tokens
-        .first()
-        .is_some_and(crate::token_input::cursor::is_identifier_token_for_parser)
-    {
+    let after_name = input.restarted_after_first();
+    if after_name.at_name_like() {
         return true;
     }
     if !after_name.at_punctuation(PunctuationKind::LeftParen) {
         return false;
     }
     let mut nesting = 0u32;
-    for (position, token) in after_name.tokens.iter().enumerate() {
+    for (position, token) in after_name.iter_tokens().enumerate() {
         match token.kind {
             tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => nesting += 1,
             tokens::TokenKind::Punctuation(PunctuationKind::RightParen) => {
                 nesting = nesting.saturating_sub(1);
                 if nesting == 0 {
-                    let tail =
-                        input.restarted(after_name.tokens.get(position + 1..).unwrap_or_default());
+                    let tail = after_name.restarted_from(position + 1);
                     return tail.at_punctuation(PunctuationKind::LeftBrace)
                         || tail.at_punctuation(PunctuationKind::Arrow)
                         || [
@@ -135,17 +130,13 @@ fn starts_retired_invariant_member(input: Input<'_, '_>) -> bool {
         return false;
     }
 
-    let after_keyword = input.restarted(input.tokens.get(1..).unwrap_or_default());
-    if !after_keyword
-        .tokens
-        .first()
-        .is_some_and(crate::token_input::cursor::is_identifier_token_for_parser)
-    {
+    let after_keyword = input.restarted_after_first();
+    if !after_keyword.at_name_like() {
         return false;
     }
 
-    input
-        .restarted(after_keyword.tokens.get(1..).unwrap_or_default())
+    after_keyword
+        .restarted_after_first()
         .at_punctuation(PunctuationKind::LeftBrace)
 }
 
@@ -155,8 +146,6 @@ fn starts_state_member(input: Input<'_, '_>) -> bool {
     }
 
     input
-        .restarted(input.tokens.get(1..).unwrap_or_default())
-        .tokens
-        .first()
-        .is_some_and(crate::token_input::cursor::is_identifier_token_for_parser)
+        .restarted_after_first()
+        .at_name_like()
 }

@@ -8,7 +8,7 @@ pub(crate) fn parse_operator_spelling<'tokens, 'source>(
     let mut symbol = String::new();
     let mut previous_end: Option<usize> = None;
     let mut rest = input;
-    while rest.tokens.first().is_some_and(|token| {
+    while rest.first_token().is_some_and(|token| {
         token.punctuation().is_some()
             && previous_end.is_none_or(|end| token.span.start == end)
             && token.punctuation() != Some(PunctuationKind::Semicolon)

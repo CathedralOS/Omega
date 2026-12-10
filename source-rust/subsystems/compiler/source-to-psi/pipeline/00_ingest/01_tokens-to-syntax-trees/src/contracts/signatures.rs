@@ -20,7 +20,7 @@ fn signature_clause_boundary(input: Input<'_, '_>) -> bool {
             || input.at_contextual("blocks")
             || input.at_contextual("crashes"))
             && !input.clause_word_is_an_operand())
-        || input.tokens.is_empty()
+        || input.is_empty()
 }
 
 pub(crate) struct SignatureClauses {
@@ -63,7 +63,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
 
     while !input.at_punctuation(PunctuationKind::Semicolon)
         && !input.at_punctuation(PunctuationKind::LeftBrace)
-        && !input.tokens.is_empty()
+        && !input.is_empty()
     {
         if input.at_same_stack_demand() {
             (admitted_same_stack_bytes, input) =
@@ -82,7 +82,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         }
         if input.at_contextual("requires")
             && input
-                .restarted(input.tokens.get(1..).unwrap_or_default())
+                .restarted_after_first()
                 .at_contextual("proposition")
         {
             break;

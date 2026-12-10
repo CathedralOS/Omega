@@ -15,7 +15,7 @@ fn escaping_text_and_literal_bytes_outlive_token_storage() {
         .as_ptr();
     let (bytes, rest) = rest.take_string_bytes().unwrap();
     assert_eq!(bytes.as_ptr(), decoded_pointer);
-    assert!(rest.tokens.is_empty());
+    assert!(rest.is_empty());
     drop(tokens);
     drop(source);
     assert_eq!(name.as_str(&syntax), "name");
