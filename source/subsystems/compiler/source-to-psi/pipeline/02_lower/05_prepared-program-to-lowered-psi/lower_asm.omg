@@ -1465,7 +1465,15 @@ machine setup_cycle_header(
     ts: @|lex|::TokenStream, base: u64, pos: u64, bidx: u64, reg: @mutable AsmRegion, fs: @mutable AsmFlagState, ir: @mutable |fir|::FlatIR
 ) -> bool
 requires bidx < MAX_ASM_BLKS terminates? {
-    let h_ok: bool = havoc_all_regs(pos, reg, ir)
+    match ir.cur_blk > 0 && ir.cur_blk < |fir|::MAX_BLOCKS {
+        true -> { ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |fir|::BLK_ASM_CYCLE_HEADER; },
+        _ -> {}
+    };
+    let old_hav_em: u8 = ir.erased_mode;
+    ir.erased_mode = |fir|::INST_ERASED;
+    let hav_ok: bool = havoc_all_regs(pos, reg, ir);
+    ir.erased_mode = old_hav_em;
+    let h_ok: bool = hav_ok
         && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].req_tok, base, |fir|::OP_ASSUME, ir);
     let rtok: u16 = reg.blks[bidx].rank_tok;
     transition {
@@ -1529,13 +1537,25 @@ machine emit_uncond_edge(
 ) -> bool terminates? {
     let back: bool = is_backedge(reg, t1);
     let ob_ok: bool = emit_edge_obligations(src, prog, mono, prov, ts, base, tpos, t1, back, reg, ir);
-    let last_i: u64 = ir.inst_count;
     transition {
         !ob_ok -> false,
-        back -> |fir|::close_block(ir, last_i, tpos),
+        back -> emit_back_jump(t1, tpos, reg, ir),
         _ -> {
             let ji: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: tpos }, tpos);
             push_fixup(reg, ji, 0, t1) && |fir|::close_block(ir, ji, tpos)
+        }
+    }
+    machine emit_back_jump(t1: u8, tpos: u64, reg: @AsmRegion, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        transition t1 > 0 && (t1 as u64) <= MAX_ASM_BLKS {
+            true -> {
+                let tb: u64 = reg.ir_blk[(t1 - 1) as u64] as u64;
+                let ji: u64 = match tb > 0 {
+                    true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: tb, arg1: 0, imm: |fir|::JUMP_ASM_BACKEDGE, src_tok: tpos }, tpos),
+                    _ -> 0
+                };
+                ji > 0 && |fir|::close_block(ir, ji, tpos)
+            },
+            _ -> false
         }
     }
 }

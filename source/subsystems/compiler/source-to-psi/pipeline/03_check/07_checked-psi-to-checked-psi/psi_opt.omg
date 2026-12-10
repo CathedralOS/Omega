@@ -508,7 +508,7 @@ public machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @muta
     machine do_tt(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
-            ins.op == |fir|::OP_JUMP -> {
+            ins.op == |fir|::OP_JUMP && ins.imm == 0 -> {
                 let nt: u64 = resolve_trampoline(ir, ins.arg0, ins.arg0, 0);
                 match nt != ins.arg0 && nt > 0 {
                     true -> {
@@ -570,10 +570,11 @@ public machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @muta
         }
     }
     machine chk_jump_term(ir: @|fir|::FlatIR, b: u64, fi: u64, end_i: u64, tidx: u64) -> u64
-    requires tidx < |fir|::MAX_INSTS terminates? {
+    requires b < |fir|::MAX_BLOCKS, tidx < |fir|::MAX_INSTS terminates? {
         let t: |fir|::Inst = ir.insts[tidx];
         let tgt: u64 = t.arg0;
-        transition t.op == |fir|::OP_JUMP && tgt > 0 && tgt <= ir.block_count && tgt < 256 && tgt != b {
+        let is_cycle_hdr: bool = (ir.block_flags[b] & |fir|::BLK_ASM_CYCLE_HEADER) != 0;
+        transition !is_cycle_hdr && t.op == |fir|::OP_JUMP && t.imm == 0 && tgt > b && tgt <= ir.block_count && tgt < 256 {
             true -> match all_nop_except(ir, fi, end_i, tidx) { true -> tgt, _ -> 0 },
             _ -> 0
         }
@@ -586,7 +587,7 @@ public machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @muta
     }
     machine step_an(ir: @|fir|::FlatIR, i: u64, end_i: u64, tidx: u64) -> bool
     requires i < |fir|::MAX_INSTS terminates? {
-        let skip: bool = i == tidx || ir.insts[i].op == |fir|::OP_NOP || (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let skip: bool = i == tidx || ir.insts[i].op == |fir|::OP_NOP;
         transition skip {
             true -> all_nop_except(ir, i + 1, end_i, tidx),
             _ -> false
@@ -1165,7 +1166,10 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         match !is_er {
             true -> handle_cp(ir, alias, pv, any_a, ins),
-            _ -> {}
+            _ -> match ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length {
+                true -> { pv[ins.dst] = 0; },
+                _ -> {}
+            }
         };
         transition { _ -> walk_i(ir, alias, pv, any_a, idx + 1, end_i) }
     }
@@ -1205,12 +1209,27 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
         let root: u64 = resolve_alias(alias, vid);
         pv[pid] = (root & 65535) as u16;
     }
+    machine is_mut_snapshot(ir: @|fir|::FlatIR, pid: u64, cur: u64) -> bool
+    requires cur < |fir|::MAX_VALS terminates? {
+        let immut_dst: bool = pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].mutable_flag == 0;
+        let di: u64 = ir.vals[cur].def_inst;
+        transition immut_dst && di > 0 && di < |fir|::MAX_INSTS {
+            true -> chk_src(ir, pid, di),
+            _ -> false
+        }
+        machine chk_src(ir: @|fir|::FlatIR, pid: u64, di: u64) -> bool
+        requires di < |fir|::MAX_INSTS terminates? {
+            let src_ins: |fir|::Inst = ir.insts[di];
+            let src_pid: u64 = src_ins.arg0;
+            src_ins.op == |fir|::OP_READ && src_pid > 0 && src_pid != pid && src_pid < |fir|::MAX_PLACES && ir.places[src_pid].mutable_flag != 0
+        }
+    }
     machine try_fwd(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, dst: u64, pid: u64)
     requires dst < |fir|::MAX_VALS, dst < alias.length, pid < pv.length terminates? {
         let cur: u64 = pv[pid] as u64;
         transition {
-            cur > 0 && cur < |fir|::MAX_VALS && cur != dst && ir.vals[dst].type_id == ir.vals[cur].type_id && ir.val_elem_types[dst] == ir.val_elem_types[cur] -> set_alias(alias, any_a, dst, cur),
-            cur == 0 -> { pv[pid] = (dst & 65535) as u16; },
+            cur > 0 && cur < |fir|::MAX_VALS && cur != dst && !is_mut_snapshot(ir, pid, cur) && ir.vals[dst].type_id == ir.vals[cur].type_id && ir.val_elem_types[dst] == ir.val_elem_types[cur] -> set_alias(alias, any_a, dst, cur),
+            cur == 0 || (cur < |fir|::MAX_VALS && is_mut_snapshot(ir, pid, cur)) -> { pv[pid] = (dst & 65535) as u16; },
             _ -> {}
         }
     }
