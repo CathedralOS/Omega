@@ -2674,6 +2674,69 @@ machine main() -> u8 terminates? {
     )
 
 
+def short_circuit_impure_left_cases():
+    pos_src = rb"""
+machine is_digit(b: u8) -> bool terminates? { b >= 48 && b <= 57 }
+machine is_plain(src: @[u8], idx: u64) -> bool
+requires idx < src.length terminates? { src[idx] != 120 }
+
+machine next_is_digit(src: @[u8], idx: u64) -> u8
+requires idx < src.length terminates? {
+    transition src[idx] == 46 && is_plain(src, idx) && idx + 1 < src.length && is_digit(src[idx + 1]) {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    next_is_digit(".5", 0)
+}
+"""
+    neg_volatile = rb"""
+data Box { count: u64; }
+machine clear_box(b: @mutable Box) -> bool terminates? { b.count = 0; true }
+
+machine bad(b: @mutable Box) -> u8 terminates? {
+    transition b.count > 0 && clear_box(b) && (b.count - 1) == 0 {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable bx: Box;
+    bx.count = 1;
+    bad(@mutable bx)
+}
+"""
+    neg_disjunction = rb"""
+machine is_digit(b: u8) -> bool terminates? { b >= 48 && b <= 57 }
+machine flag() -> bool terminates? { true }
+
+machine bad(src: @[u8], idx: u64) -> u8
+requires idx < src.length terminates? {
+    transition (flag() || idx + 1 < src.length) && is_digit(src[idx + 1]) {
+        true -> 42,
+        _ -> 1
+    }
+}
+
+machine main() -> u8 terminates? { bad(".5", 0) }
+"""
+    return (
+        [
+            ("short-circuit-impure-left-stable-conjunct",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("short-circuit-impure-left-volatile-refused",
+             encode([("app", 0)], [], [(0, neg_volatile)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("short-circuit-impure-left-disjunction-refused",
+             encode([("app", 0)], [], [(0, neg_disjunction)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -2755,4 +2818,7 @@ if __name__ == "__main__":
     sa_pos, sa_neg = sub_add_cancellation_and_guard_headroom_cases()
     programs.extend(sa_pos)
     refusals.extend(sa_neg)
+    sc_pos, sc_neg = short_circuit_impure_left_cases()
+    programs.extend(sc_pos)
+    refusals.extend(sc_neg)
     run_cases(__doc__, programs, refusals)
