@@ -1,0 +1,215 @@
+use sorted_id_tables.omg as sid;
+use storage_addresses.omg as sa;
+use guest_memory.omg as gm;
+use storage_access.omg as acc;
+
+public trait InterpreterMemoryPrimitivesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_sorted_id_tables()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable map: [|sid|::SortedMapEntry; 6];
+    let r1: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], 0u64, 3u64, 30u64);
+    assert_true(r1.new_len == 1u64 && !r1.replaced);
+    let r2: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], r1.new_len, 1u64, 10u64);
+    assert_true(r2.new_len == 2u64 && !r2.replaced);
+    let r3: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], r2.new_len, 5u64, 50u64);
+    assert_true(r3.new_len == 3u64 && !r3.replaced);
+    let r4: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], r3.new_len, 3u64, 33u64);
+    assert_true(r4.new_len == 3u64 && r4.replaced && r4.previous == 30u64);
+
+    let g3: |sid|::LookupResult = |sid|::sorted_map_get(@map[..], r4.new_len, 3u64);
+    assert_true(g3.found && g3.value == 33u64);
+    assert_true(map[0u64].key == 1u64 && map[1u64].key == 3u64 && map[2u64].key == 5u64);
+
+    let rem: |sid|::RemoveMapResult = |sid|::sorted_map_remove(@mutable map[..], r4.new_len, 3u64);
+    assert_true(rem.removed && rem.previous == 33u64 && rem.new_len == 2u64);
+    let g3_after: |sid|::LookupResult = |sid|::sorted_map_get(@map[..], rem.new_len, 3u64);
+    assert_true(!g3_after.found);
+
+    // SortedIdSet with ascending fast path & duplicate skip.
+    mutable set: [u64; 4];
+    let s1: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], 0u64, 2u64);
+    let s2: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s1.new_len, 5u64);
+    let s3: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s2.new_len, 2u64);
+    let s4: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s3.new_len, 1u64);
+    assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.new_len == 3u64);
+    assert_true(set[0u64] == 1u64 && set[1u64] == 2u64 && set[2u64] == 5u64);
+}
+
+machine test_storage_addresses_and_guest_memory()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    let path_a: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 2u64 }];
+    let r_a: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
+        namespace: 1u64,
+        root: 7u64,
+        path_start: 0u64,
+        path_len: 1u64,
+        start: 4u64,
+        end: 12u64
+    };
+    let r_b: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
+        namespace: 1u64,
+        root: 7u64,
+        path_start: 0u64,
+        path_len: 1u64,
+        start: 10u64,
+        end: 16u64
+    };
+    let r_c: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
+        namespace: 1u64,
+        root: 7u64,
+        path_start: 0u64,
+        path_len: 1u64,
+        start: 12u64,
+        end: 16u64
+    };
+    assert_true(|sa|::byte_address_range_overlaps(r_a, @path_a[..], r_b, @path_a[..]));
+    assert_true(!|sa|::byte_address_range_overlaps(r_a, @path_a[..], r_c, @path_a[..]));
+
+    // Encoding produces distinct odd non-zero words for distinct addresses.
+    let e1: |sa|::EncodeResult = |sa|::encode_storage_address(1u64, 1u64, @path_a[..], 1u64);
+    let e2: |sa|::EncodeResult = |sa|::encode_storage_address(1u64, 2u64, @path_a[..], 1u64);
+    assert_true(e1.ok && e2.ok && (e1.bits % 2u64 == 1u64) && e1.bits != e2.bits);
+
+    // Guest memory alignment, span lookup, and little-endian round-trip.
+    assert_true(|gm|::align_up_u64(13u64, 8u64) == 16u64);
+    assert_true(|gm|::align_up_u64(16u64, 8u64) == 16u64);
+    let sz_i32: |gm|::SizeAlign = |gm|::scalar_size_align(|gm|::SCALAR_KIND_INT, 32u64, 8u64);
+    assert_true(sz_i32.size == 4u64 && sz_i32.align == 4u64);
+
+    let spans: [|gm|::GuestSpanRow; 2] = [
+        |gm|::GuestSpanRow { base: 268435456u64, byte_len: 32u64 },
+        |gm|::GuestSpanRow { base: 268435504u64, byte_len: 16u64 }
+    ];
+    let f1: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435464u64, 8u64);
+    assert_true(f1.found && f1.span_idx == 0u64 && f1.offset == 8u64);
+    let f2: |gm|::FindSpanResult = |gm|::find_guest_span(@spans[..], 2u64, 268435484u64, 8u64);
+    assert_true(!f2.found);
+
+    mutable buf: [u8; 8];
+    |gm|::encode_u64_le_loop(305419896u64, 4u64, 0u64, @mutable buf[..]);
+    assert_true(|gm|::decode_u64_le(@buf[..], 4u64) == 305419896u64);
+}
+
+machine test_storage_access_authorization_and_restriction()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    let stable_rw: |acc|::FieldPermissions = |acc|::FieldPermissions {
+        observation: |acc|::OBS_STABLE,
+        read: true,
+        take: false,
+        write: true,
+        swap: true,
+        atomic_load: true,
+        atomic_store: true,
+        atomic_rmw: true,
+        atomic_cmpxchg: true
+    };
+    let volatile_rw: |acc|::FieldPermissions = |acc|::FieldPermissions {
+        observation: |acc|::OBS_VOLATILE,
+        read: true,
+        take: false,
+        write: true,
+        swap: true,
+        atomic_load: true,
+        atomic_store: true,
+        atomic_rmw: true,
+        atomic_cmpxchg: true
+    };
+
+    // Exclusive write needs both current_borrow and source_loan exclusive.
+    assert_true(|acc|::authorize_descriptor(stable_rw, |acc|::POLARITY_EXCLUSIVE, |acc|::POLARITY_EXCLUSIVE, |acc|::OP_WRITE, 0u8, 0u8) == |acc|::AUTH_OK);
+    assert_true(|acc|::authorize_descriptor(stable_rw, |acc|::POLARITY_EXCLUSIVE, |acc|::POLARITY_SHARED, |acc|::OP_WRITE, 0u8, 0u8) == |acc|::AUTH_DENIED);
+    // Volatile rejects compound mutation and swap.
+    assert_true(|acc|::authorize_descriptor(volatile_rw, |acc|::POLARITY_EXCLUSIVE, |acc|::POLARITY_EXCLUSIVE, |acc|::OP_COMPOUND_MUTATION, 0u8, 0u8) == |acc|::AUTH_DENIED);
+    // Atomic load rejects Release ordering; cmpxchg rejects Acquire failure with Relaxed success.
+    assert_true(|acc|::authorize_descriptor(stable_rw, |acc|::POLARITY_SHARED, |acc|::POLARITY_SHARED, |acc|::OP_ATOMIC_LOAD, |acc|::ORD_RELEASE, 0u8) == |acc|::AUTH_INVALID_ORDERING);
+    assert_true(|acc|::authorize_descriptor(
+        stable_rw,
+        |acc|::POLARITY_SHARED,
+        |acc|::POLARITY_SHARED,
+        |acc|::OP_ATOMIC_CMPXCHG,
+        |acc|::ORD_RELAXED,
+        |acc|::ORD_ACQUIRE
+    ) == |acc|::AUTH_INVALID_ORDERING);
+    assert_true(|acc|::authorize_descriptor(
+        stable_rw,
+        |acc|::POLARITY_SHARED,
+        |acc|::POLARITY_SHARED,
+        |acc|::OP_ATOMIC_CMPXCHG,
+        |acc|::ORD_ACQ_REL,
+        |acc|::ORD_ACQUIRE
+    ) == |acc|::AUTH_OK);
+
+    // Resource profile loan restriction.
+    let auth: |acc|::BoundProfileAuthority = |acc|::BoundProfileAuthority {
+        base: 4096u64,
+        length: 1024u64,
+        address_space: 1u64,
+        provenance: 2u64,
+        era: 3u64,
+        origin: 4u64,
+        lineage_root: 5u64,
+        required_rights_mask: 3u64
+    };
+    let loan_ok: |acc|::ExtentLoanMeta = |acc|::ExtentLoanMeta {
+        base: 4224u64,
+        length: 256u64,
+        address_space: 1u64,
+        provenance: 2u64,
+        era: 3u64,
+        origin: 4u64,
+        lineage_root: 5u64,
+        rights_mask: 7u64
+    };
+    let loan_bad_rights: |acc|::ExtentLoanMeta = |acc|::ExtentLoanMeta {
+        base: 4224u64,
+        length: 256u64,
+        address_space: 1u64,
+        provenance: 2u64,
+        era: 3u64,
+        origin: 4u64,
+        lineage_root: 5u64,
+        rights_mask: 1u64
+    };
+    let loan_oob: |acc|::ExtentLoanMeta = |acc|::ExtentLoanMeta {
+        base: 5000u64,
+        length: 256u64,
+        address_space: 1u64,
+        provenance: 2u64,
+        era: 3u64,
+        origin: 4u64,
+        lineage_root: 5u64,
+        rights_mask: 7u64
+    };
+    assert_true(|acc|::restrict_profile_to_loan(auth, loan_ok) == |acc|::RESTRICT_OK);
+    assert_true(|acc|::restrict_profile_to_loan(auth, loan_bad_rights) == |acc|::RESTRICT_LACKS_RIGHTS);
+    assert_true(|acc|::restrict_profile_to_loan(auth, loan_oob) == |acc|::RESTRICT_OUT_OF_RANGE);
+}

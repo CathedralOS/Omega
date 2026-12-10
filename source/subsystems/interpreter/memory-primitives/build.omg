@@ -1,0 +1,8 @@
+use memory_primitives_test.omg as mptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_memory_primitives" };
+    _ = builder.tests.group::<|mptest|::InterpreterMemoryPrimitivesTests::run>();
+}

@@ -73,8 +73,10 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
                 ));
             }
         }
-        groups.sort_unstable();
-        groups.dedup();
+        if groups.len() > 1 {
+            groups.sort_unstable();
+            groups.dedup();
+        }
         for (parent, key) in groups {
             self.bind_overlay_group(&key, layouts.group(parent, key.field).ok_or(malformed())?)?;
         }
