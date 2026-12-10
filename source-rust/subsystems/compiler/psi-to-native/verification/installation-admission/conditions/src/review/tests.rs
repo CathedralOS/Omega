@@ -60,7 +60,9 @@ fn reject_foreign_incomplete_and_invalid_review_records() {
     assert!(decode_installation_assumptions(&bytes).is_err());
     assert!(decode_installation_assumptions(&previous_review(2, 1)).is_err());
     assert!(decode_installation_assumptions(&previous_review(1, 0)).is_err()); // AArch64 interrupt delivery.
+    assert!(decode_installation_assumptions(&previous_review(1, 8)).is_err()); // AlphaBootstrap interrupt delivery fails closed without panicking.
     assert!(decode_installation_assumptions(&previous_review(1, 9)).is_err()); // WindowsArm64 interrupt delivery.
+    assert!(decode_installation_assumptions(&previous_review(1, 10)).is_err()); // Wasm32Wasi interrupt delivery.
     assert!(decode_installation_assumptions(&previous_review(0, PROFILES.len() as u16)).is_err());
 }
 
@@ -71,10 +73,85 @@ fn review_profile_table_covers_every_target_profile_including_windows_arm64() {
             PROFILES.contains(&profile),
             "installation review table is missing {profile:?}"
         );
+        let tag = profile_tag(profile);
+        assert_eq!(PROFILES[usize::from(tag)], profile);
     }
-    let bytes = previous_review(0, 9);
-    let rows = decode_installation_assumptions(&bytes).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].profile(), TargetProfile::WindowsArm64);
-    assert_eq!(encode_installation_assumptions(&rows).unwrap(), bytes);
+    for (tag, expected) in [
+        (9, TargetProfile::WindowsArm64),
+        (10, TargetProfile::Wasm32Wasi),
+        (14, TargetProfile::Wasm64Freestanding),
+    ] {
+        let bytes = previous_review(0, tag);
+        let rows = decode_installation_assumptions(&bytes).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].profile(), expected);
+        assert_eq!(encode_installation_assumptions(&rows).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn validate_description_and_interrupt_stack_bounds() {
+    let mut bootstrap = BootstrapEnvironmentAssumption {
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([3; 32]),
+        },
+        profile: TargetProfile::LinuxX64,
+        entry: MachineId::new(1).unwrap(),
+        installation: OperationId::new(2).unwrap(),
+        interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
+        environment_description_sha256: [0; 32],
+        source_provenance: "published machine".into(),
+        caller_provenance: "caller review".into(),
+    };
+    assert!(bootstrap.validate_description().is_err());
+    bootstrap.environment_description_sha256 = [1; 32];
+    assert!(bootstrap.validate_description().is_ok());
+
+    bootstrap.source_provenance = "   ".into();
+    assert!(bootstrap.validate_description().is_err());
+    bootstrap.source_provenance = "a\nb".into();
+    assert!(bootstrap.validate_description().is_err());
+    bootstrap.source_provenance = "\u{0085}".into();
+    assert!(bootstrap.validate_description().is_err());
+    bootstrap.source_provenance = "\u{00a0}".into();
+    assert!(bootstrap.validate_description().is_err());
+    bootstrap.source_provenance = "x".repeat(4097);
+    assert!(bootstrap.validate_description().is_err());
+
+    let mut req = crate::InstalledInterruptStackRequirement {
+        installation_machine: MachineId::new(1).unwrap(),
+        arrival: None,
+        fault_exclusion: None,
+        psi: bootstrap.psi,
+        target: target::NativeTarget::linux_x64(),
+        operation: OperationId::new(2).unwrap(),
+        placement_index: 0,
+        entry: MachineId::new(3).unwrap(),
+        entry_plan: runtime_abi::static_interrupts::InstalledInterruptEntryPlan::new(
+            runtime_abi::static_interrupts::InstalledInterruptFrame::NoErrorCode,
+        ),
+        body_bytes: 512,
+        bridge_bytes: 128,
+        call_stack_bias: 64,
+        alignment: 16,
+    };
+    assert_eq!(req.own_bytes(), Some(704));
+    assert_eq!(req.required_bytes(), Some(704));
+
+    req.arrival = Some(crate::InstalledArrivalStackDemand {
+        physical_entry: crate::InstalledPhysicalStackRoot {
+            semantic_entry: MachineId::new(3).unwrap(),
+            adapter: MachineId::new(4).unwrap(),
+        },
+        root_reserve_bytes: 0,
+        domain_bytes: 2048,
+        simultaneous_placements: Vec::new(),
+    });
+    assert_eq!(req.required_bytes(), Some(2048));
+
+    req.body_bytes = u64::MAX;
+    req.bridge_bytes = 1;
+    assert_eq!(req.own_bytes(), None);
+    assert_eq!(req.required_bytes(), None);
 }

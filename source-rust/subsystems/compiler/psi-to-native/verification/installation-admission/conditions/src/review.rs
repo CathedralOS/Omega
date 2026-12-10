@@ -10,6 +10,7 @@ use target::TargetProfile;
 
 const SCHEMA: &[u8; 8] = b"OMGINST1";
 // The native-record target tag is the index in this table, encoded as a little-endian u16.
+// Existing indices 0..=9 are preserved for wire compatibility with older OMGINST1 records.
 const PROFILES: &[TargetProfile] = &[
     TargetProfile::LinuxArm64,
     TargetProfile::LinuxX64,
@@ -21,7 +22,33 @@ const PROFILES: &[TargetProfile] = &[
     TargetProfile::LocalUnchecked,
     TargetProfile::AlphaBootstrap,
     TargetProfile::WindowsArm64,
+    TargetProfile::Wasm32Wasi,
+    TargetProfile::Wasm32Freestanding,
+    TargetProfile::Wasm32WasiP2,
+    TargetProfile::Wasm64Wasi,
+    TargetProfile::Wasm64Freestanding,
 ];
+
+#[inline]
+const fn profile_tag(profile: TargetProfile) -> u16 {
+    match profile {
+        TargetProfile::LinuxArm64 => 0,
+        TargetProfile::LinuxX64 => 1,
+        TargetProfile::MacosArm64 => 2,
+        TargetProfile::MacosX64 => 3,
+        TargetProfile::WindowsX64 => 4,
+        TargetProfile::UefiX64 => 5,
+        TargetProfile::CrossPlatformCli => 6,
+        TargetProfile::LocalUnchecked => 7,
+        TargetProfile::AlphaBootstrap => 8,
+        TargetProfile::WindowsArm64 => 9,
+        TargetProfile::Wasm32Wasi => 10,
+        TargetProfile::Wasm32Freestanding => 11,
+        TargetProfile::Wasm32WasiP2 => 12,
+        TargetProfile::Wasm64Wasi => 13,
+        TargetProfile::Wasm64Freestanding => 14,
+    }
+}
 
 impl Record for InstallationEnvironmentAssumption {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
@@ -29,11 +56,7 @@ impl Record for InstallationEnvironmentAssumption {
         let psi = self.psi();
         psi.vocabulary_marker.get().write(output)?;
         output.extend(psi.program_fingerprint.as_bytes())?;
-        let profile = PROFILES
-            .iter()
-            .position(|profile| *profile == self.profile())
-            .ok_or_else(|| output.error("unknown installation target profile"))?;
-        (profile as u16).write(output)?;
+        profile_tag(self.profile()).write(output)?;
         self.entry().get().write(output)?;
         self.installation().get().write(output)?;
         match self {

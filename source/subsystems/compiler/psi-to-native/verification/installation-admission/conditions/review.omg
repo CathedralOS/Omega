@@ -1,0 +1,735 @@
+// The OMGINST1 review envelope and the installation rows embedded in retained
+// native inputs.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/conditions/src/review.rs` 1:1
+// with O(1) profile tag mapping and zero-copy provenance decoding over the wire buffer.
+
+use {backend_target}/target_profile.omg as tp;
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+use {psi_program_identity}/identity.omg as pid;
+use environment.omg as env;
+
+// "OMGINST1"
+public const REVIEW_SCHEMA: [u8; 8] = [0x4fu8, 0x4du8, 0x47u8, 0x49u8, 0x4eu8, 0x53u8, 0x54u8, 0x31u8];
+public const REVIEW_PROFILE_COUNT: u16 = 15u16;
+public const INVALID_PROFILE_TAG: u16 = 65535u16;
+
+public const REVIEW_OK: u8 = 0u8;
+public const REVIEW_ERR_RECORD: u8 = 1u8;
+public const REVIEW_ERR_FOREIGN_SCHEMA: u8 = 2u8;
+public const REVIEW_ERR_UNKNOWN_CONDITION: u8 = 3u8;
+public const REVIEW_ERR_FOREIGN_VOCABULARY: u8 = 4u8;
+public const REVIEW_ERR_UNKNOWN_PROFILE: u8 = 5u8;
+public const REVIEW_ERR_INVALID_MACHINE_ID: u8 = 6u8;
+public const REVIEW_ERR_INVALID_OPERATION_ID: u8 = 7u8;
+public const REVIEW_ERR_UNKNOWN_INTERVAL: u8 = 8u8;
+public const REVIEW_ERR_UNKNOWN_DELIVERY: u8 = 9u8;
+public const REVIEW_ERR_INVALID_DESCRIPTION: u8 = 10u8;
+public const REVIEW_ERR_ROW_CAPACITY: u8 = 11u8;
+public const REVIEW_ERR_SPAN_OOB: u8 = 12u8;
+
+public data ReviewStatus [copy] {
+    code: u8;
+    detail: u8;
+    bytes_written: u64;
+}
+
+public data DecodeAssumptionsResult [copy] {
+    code: u8;
+    detail: u8;
+    row_count: u64;
+}
+
+machine review_ok(
+    written: u64
+) -> ReviewStatus {
+    ReviewStatus { code: REVIEW_OK, detail: 0u8, bytes_written: written }
+}
+
+machine review_err(
+    code: u8,
+    detail: u8
+) -> ReviewStatus {
+    ReviewStatus { code: code, detail: detail, bytes_written: 0u64 }
+}
+
+// O(1) mapping from canonical `TargetProfile` identity tag (1..=15) to the
+// stable OMGINST1 wire tag (0..=14), preserving legacy indices 0..=9.
+public machine profile_to_review_tag(
+    profile: u8
+) -> u16 {
+    match profile {
+        1u8 -> 0u16, // LinuxArm64
+        2u8 -> 1u16, // LinuxX64
+        3u8 -> 2u16, // MacosArm64
+        9u8 -> 3u16, // MacosX64
+        4u8 -> 4u16, // WindowsX64
+        5u8 -> 5u16, // UefiX64
+        6u8 -> 6u16, // CrossPlatformCli
+        7u8 -> 7u16, // LocalUnchecked
+        8u8 -> 8u16, // AlphaBootstrap
+        10u8 -> 9u16, // WindowsArm64
+        11u8 -> 10u16, // Wasm32Wasi
+        12u8 -> 11u16, // Wasm32Freestanding
+        13u8 -> 12u16, // Wasm32WasiP2
+        14u8 -> 13u16, // Wasm64Wasi
+        15u8 -> 14u16, // Wasm64Freestanding
+        _ -> INVALID_PROFILE_TAG
+    }
+}
+
+// O(1) mapping from stable OMGINST1 wire tag (0..=14) to canonical
+// `TargetProfile` identity tag (1..=15), or `PROFILE_NONE` (0) if out of range.
+public machine review_tag_to_profile(
+    tag: u16
+) -> u8 {
+    match tag {
+        0u16 -> |tp|::PROFILE_LINUX_ARM64,
+        1u16 -> |tp|::PROFILE_LINUX_X64,
+        2u16 -> |tp|::PROFILE_MACOS_ARM64,
+        3u16 -> |tp|::PROFILE_MACOS_X64,
+        4u16 -> |tp|::PROFILE_WINDOWS_X64,
+        5u16 -> |tp|::PROFILE_UEFI_X64,
+        6u16 -> |tp|::PROFILE_CROSS_PLATFORM_CLI,
+        7u16 -> |tp|::PROFILE_LOCAL_UNCHECKED,
+        8u16 -> |tp|::PROFILE_ALPHA_BOOTSTRAP,
+        9u16 -> |tp|::PROFILE_WINDOWS_ARM64,
+        10u16 -> |tp|::PROFILE_WASM32_WASI,
+        11u16 -> |tp|::PROFILE_WASM32_FREESTANDING,
+        12u16 -> |tp|::PROFILE_WASM32_WASI_P2,
+        13u16 -> |tp|::PROFILE_WASM64_WASI,
+        14u16 -> |tp|::PROFILE_WASM64_FREESTANDING,
+        _ -> |tp|::PROFILE_NONE
+    }
+}
+
+machine write_span_str(
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8],
+    arena: @[u8],
+    span: |env|::TextSpan
+) -> ReviewStatus
+    terminates?
+{
+    match span.start <= span.end && span.end <= arena.length {
+        true -> {
+            let sr: |lim|::RecordStatus = |rw|::rw_write_str(w, out, @arena[span.start..span.end]);
+            match sr.code == |lim|::REC_OK {
+                true -> review_ok(w.pos),
+                _ -> review_err(REVIEW_ERR_RECORD, sr.code)
+            }
+        },
+        _ -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
+    }
+}
+
+// Writes one embedded `InstallationEnvironmentAssumption` record without the
+// OMGINST1 file header or row count (mirrors `Record::write`).
+public machine write_assumption(
+    row: @|env|::InstallationEnvironmentAssumption,
+    arena: @[u8],
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> ReviewStatus
+    terminates?
+{
+    let tag: u16 = profile_to_review_tag(row.profile);
+    match tag == INVALID_PROFILE_TAG {
+        true -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8),
+        _ ->
+            match row.condition_tag <= 1u8 {
+                true -> write_fields(row, tag, arena, w, out),
+                _ -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, 0u8)
+            }
+    }
+
+    machine write_fields(
+        row: @|env|::InstallationEnvironmentAssumption,
+        tag: u16,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> ReviewStatus
+        terminates?
+    {
+        let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, row.condition_tag);
+        match s0.code == |lim|::REC_OK {
+            true -> write_psi(row, tag, arena, w, out),
+            _ -> review_err(REVIEW_ERR_RECORD, s0.code)
+        }
+    }
+
+    machine write_psi(
+        row: @|env|::InstallationEnvironmentAssumption,
+        tag: u16,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> ReviewStatus
+        terminates?
+    {
+        let s1: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, row.psi.vocabulary_marker);
+        match s1.code == |lim|::REC_OK {
+            true -> {
+                let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @row.psi.program_fingerprint.bytes[..]);
+                match s2.code == |lim|::REC_OK {
+                    true -> write_ids(row, tag, arena, w, out),
+                    _ -> review_err(REVIEW_ERR_RECORD, s2.code)
+                }
+            },
+            _ -> review_err(REVIEW_ERR_RECORD, s1.code)
+        }
+    }
+
+    machine write_ids(
+        row: @|env|::InstallationEnvironmentAssumption,
+        tag: u16,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> ReviewStatus
+        terminates?
+    {
+        let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, tag);
+        match s3.code == |lim|::REC_OK {
+            true -> {
+                let s4: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, row.entry);
+                match s4.code == |lim|::REC_OK {
+                    true -> {
+                        let s5: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, row.installation);
+                        match s5.code == |lim|::REC_OK {
+                            true -> write_interval(row, arena, w, out),
+                            _ -> review_err(REVIEW_ERR_RECORD, s5.code)
+                        }
+                    },
+                    _ -> review_err(REVIEW_ERR_RECORD, s4.code)
+                }
+            },
+            _ -> review_err(REVIEW_ERR_RECORD, s3.code)
+        }
+    }
+
+    machine write_interval(
+        row: @|env|::InstallationEnvironmentAssumption,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> ReviewStatus
+        terminates?
+    {
+        match row.interval == 0u8 {
+            true -> {
+                let s6: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+                match s6.code == |lim|::REC_OK {
+                    true ->
+                        match row.condition_tag == 1u8 {
+                            true ->
+                                match row.delivery == 0u8 {
+                                    true -> {
+                                        let s7: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
+                                        match s7.code == |lim|::REC_OK {
+                                            true -> write_tail(row, arena, w, out),
+                                            _ -> review_err(REVIEW_ERR_RECORD, s7.code)
+                                        }
+                                    },
+                                    _ -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, 0u8)
+                                },
+                            _ -> write_tail(row, arena, w, out)
+                        },
+                    _ -> review_err(REVIEW_ERR_RECORD, s6.code)
+                }
+            },
+            _ -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, 0u8)
+        }
+    }
+
+    machine write_tail(
+        row: @|env|::InstallationEnvironmentAssumption,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8]
+    ) -> ReviewStatus
+        terminates?
+    {
+        let s8: |lim|::RecordStatus = |rw|::rw_extend(w, out, @row.environment_description_sha256[..]);
+        match s8.code == |lim|::REC_OK {
+            true -> {
+                let s9: ReviewStatus = write_span_str(w, out, arena, row.source_provenance);
+                match s9.code == REVIEW_OK {
+                    true -> write_span_str(w, out, arena, row.caller_provenance),
+                    _ -> s9
+                }
+            },
+            _ -> review_err(REVIEW_ERR_RECORD, s8.code)
+        }
+    }
+}
+
+machine copy_digest_from_slice(
+    src: @[u8],
+    out: @mutable [u8; 32]
+)
+    requires src.length == 32u64
+    terminates?
+{
+    walk(src, out, 0u64)
+
+    machine walk(
+        src: @[u8],
+        out: @mutable [u8; 32],
+        i: u64
+    )
+        requires src.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                out[i] = src[i];
+                walk(src, out, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine read_digest(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [u8; 32]
+) -> |lim|::RecordStatus
+    terminates?
+{
+    // A retained digest consumes the same allocation budget as older readers.
+    let alloc: |lim|::RecordStatus = |rr|::rr_allocate(r, 32u64);
+    match alloc.code == |lim|::REC_OK {
+        true -> {
+            let tr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 32u64);
+            match tr.status.code == |lim|::REC_OK {
+                true ->
+                    match tr.start <= tr.end && tr.end <= bytes.length && tr.end - tr.start == 32u64 {
+                        true -> {
+                            copy_digest_from_slice(@bytes[tr.start..tr.end], out);
+                            tr.status
+                        },
+                        _ -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
+                    },
+                _ -> tr.status
+            }
+        },
+        _ -> alloc
+    }
+}
+
+// Reads one embedded `InstallationEnvironmentAssumption` record (mirrors `Record::read`).
+// Provenance `TextSpan`s point directly into `bytes` with zero copying.
+public machine read_assumption(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    out_row: @mutable |env|::InstallationEnvironmentAssumption
+) -> ReviewStatus
+    terminates?
+{
+    let kr: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+    match kr.status.code == |lim|::REC_OK {
+        true ->
+            match kr.value <= 1u8 {
+                true -> {
+                    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
+                    match enter.code == |lim|::REC_OK {
+                        true -> {
+                            let res: ReviewStatus = read_body(kr.value, r, bytes, out_row);
+                            |rr|::rr_leave_record(r);
+                            res
+                        },
+                        _ -> review_err(REVIEW_ERR_RECORD, enter.code)
+                    }
+                },
+                _ -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, kr.value)
+            },
+        _ -> review_err(REVIEW_ERR_RECORD, kr.status.code)
+    }
+
+    machine read_body(
+        kind: u8,
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_row: @mutable |env|::InstallationEnvironmentAssumption
+    ) -> ReviewStatus
+        terminates?
+    {
+        let vr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+        match vr.status.code == |lim|::REC_OK {
+            true ->
+                match |pid|::vocabulary_marker_is_current(vr.value) {
+                    true -> {
+                        mutable fp: [u8; 32];
+                        let df: |lim|::RecordStatus = read_digest(r, bytes, @mutable fp);
+                        match df.code == |lim|::REC_OK {
+                            true -> {
+                                out_row.condition_tag = kind;
+                                out_row.psi = |pid|::TerminalPsiIdentity {
+                                    vocabulary_marker: vr.value,
+                                    program_fingerprint: |pid|::SemanticFingerprint { bytes: fp }
+                                };
+                                read_profile_and_ids(kind, r, bytes, out_row)
+                            },
+                            _ -> review_err(REVIEW_ERR_RECORD, df.code)
+                        }
+                    },
+                    _ -> review_err(REVIEW_ERR_FOREIGN_VOCABULARY, 0u8)
+                },
+            _ -> review_err(REVIEW_ERR_RECORD, vr.status.code)
+        }
+    }
+
+    machine read_profile_and_ids(
+        kind: u8,
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_row: @mutable |env|::InstallationEnvironmentAssumption
+    ) -> ReviewStatus
+        terminates?
+    {
+        let pr: |rr|::ReadU16Res = |rr|::rr_read_u16(r, bytes);
+        match pr.status.code == |lim|::REC_OK {
+            true -> {
+                let profile: u8 = review_tag_to_profile(pr.value);
+                match profile != |tp|::PROFILE_NONE {
+                    true -> {
+                        let er: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                        match er.status.code == |lim|::REC_OK {
+                            true ->
+                                match er.value > 0u64 {
+                                    true -> {
+                                        let ir: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                        match ir.status.code == |lim|::REC_OK {
+                                            true ->
+                                                match ir.value > 0u64 {
+                                                    true -> {
+                                                        out_row.profile = profile;
+                                                        out_row.entry = er.value;
+                                                        out_row.installation = ir.value;
+                                                        read_interval_and_tail(kind, r, bytes, out_row)
+                                                    },
+                                                    _ -> review_err(REVIEW_ERR_INVALID_OPERATION_ID, 0u8)
+                                                },
+                                            _ -> review_err(REVIEW_ERR_RECORD, ir.status.code)
+                                        }
+                                    },
+                                    _ -> review_err(REVIEW_ERR_INVALID_MACHINE_ID, 0u8)
+                                },
+                            _ -> review_err(REVIEW_ERR_RECORD, er.status.code)
+                        }
+                    },
+                    _ -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8)
+                }
+            },
+            _ -> review_err(REVIEW_ERR_RECORD, pr.status.code)
+        }
+    }
+
+    machine read_interval_and_tail(
+        kind: u8,
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_row: @mutable |env|::InstallationEnvironmentAssumption
+    ) -> ReviewStatus
+        terminates?
+    {
+        let intv: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+        match intv.status.code == |lim|::REC_OK {
+            true ->
+                match intv.value == 0u8 {
+                    true ->
+                        match kind == 1u8 {
+                            true -> {
+                                let del: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+                                match del.status.code == |lim|::REC_OK {
+                                    true ->
+                                        match del.value == 0u8 {
+                                            true -> read_digest_and_provenance(r, bytes, out_row),
+                                            _ -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, del.value)
+                                        },
+                                    _ -> review_err(REVIEW_ERR_RECORD, del.status.code)
+                                }
+                            },
+                            _ -> read_digest_and_provenance(r, bytes, out_row)
+                        },
+                    _ -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, intv.value)
+                },
+            _ -> review_err(REVIEW_ERR_RECORD, intv.status.code)
+        }
+    }
+
+    machine read_digest_and_provenance(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        out_row: @mutable |env|::InstallationEnvironmentAssumption
+    ) -> ReviewStatus
+        terminates?
+    {
+        mutable desc: [u8; 32];
+        let dd: |lim|::RecordStatus = read_digest(r, bytes, @mutable desc);
+        match dd.code == |lim|::REC_OK {
+            true -> {
+                let src: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                match src.status.code == |lim|::REC_OK {
+                    true -> {
+                        let caller: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                        match caller.status.code == |lim|::REC_OK {
+                            true -> {
+                                out_row.interval = 0u8;
+                                out_row.delivery = 0u8;
+                                out_row.environment_description_sha256 = desc;
+                                out_row.source_provenance = |env|::TextSpan { start: src.start, end: src.end };
+                                out_row.caller_provenance = |env|::TextSpan { start: caller.start, end: caller.end };
+                                review_ok(r.position)
+                            },
+                            _ -> review_err(REVIEW_ERR_RECORD, caller.status.code)
+                        }
+                    },
+                    _ -> review_err(REVIEW_ERR_RECORD, src.status.code)
+                }
+            },
+            _ -> review_err(REVIEW_ERR_RECORD, dd.code)
+        }
+    }
+}
+
+// Encodes `rows[0..count]` into an `OMGINST1` review envelope after validating
+// every row's description digest, target architecture, and provenance strings.
+public machine encode_installation_assumptions(
+    rows: @[|env|::InstallationEnvironmentAssumption],
+    count: u64,
+    arena: @[u8],
+    host_fallback: |tp|::NativeTarget,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> ReviewStatus
+    requires count <= rows.length
+    terminates?
+{
+    let v_err: u8 = validate_all(rows, count, arena, host_fallback, 0u64);
+    match v_err == |env|::DESC_OK {
+        true -> {
+            |rw|::rw_init(w, |lim|::record_limits_default());
+            let sh: |lim|::RecordStatus = |rw|::rw_extend(w, out, @REVIEW_SCHEMA[..]);
+            match sh.code == |lim|::REC_OK {
+                true -> {
+                    let sq: |lim|::RecordStatus = |rw|::rw_sequence(w, out, count);
+                    match sq.code == |lim|::REC_OK {
+                        true -> write_all(rows, count, arena, w, out, 0u64),
+                        _ -> review_err(REVIEW_ERR_RECORD, sq.code)
+                    }
+                },
+                _ -> review_err(REVIEW_ERR_RECORD, sh.code)
+            }
+        },
+        _ -> review_err(REVIEW_ERR_INVALID_DESCRIPTION, v_err)
+    }
+
+    machine validate_all(
+        rows: @[|env|::InstallationEnvironmentAssumption],
+        count: u64,
+        arena: @[u8],
+        host_fallback: |tp|::NativeTarget,
+        i: u64
+    ) -> u8
+        requires count <= rows.length && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let err: u8 = |env|::validate_assumption_in_arena(@rows[i], arena, host_fallback);
+                match err == |env|::DESC_OK {
+                    true -> validate_all(rows, count, arena, host_fallback, i + 1u64),
+                    _ -> err
+                }
+            },
+            _ -> |env|::DESC_OK
+        }
+    }
+
+    machine write_all(
+        rows: @[|env|::InstallationEnvironmentAssumption],
+        count: u64,
+        arena: @[u8],
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        i: u64
+    ) -> ReviewStatus
+        requires count <= rows.length && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let st: ReviewStatus = write_assumption(@rows[i], arena, w, out);
+                match st.code == REVIEW_OK {
+                    true -> write_all(rows, count, arena, w, out, i + 1u64),
+                    _ -> st
+                }
+            },
+            _ -> review_ok(w.pos)
+        }
+    }
+}
+
+machine schema_matches(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match start <= end && end <= bytes.length && end - start == 8u64 {
+        true -> walk(@bytes[start..end], 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        hdr: @[u8],
+        i: u64
+    ) -> bool
+        requires hdr.length == 8u64 && i <= 8u64
+        terminates?
+    {
+        transition i < 8u64 {
+            true ->
+                match hdr[i] == REVIEW_SCHEMA[i] {
+                    true -> walk(hdr, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Decodes an `OMGINST1` review envelope into `out_rows` with zero-copy
+// provenance spans referencing `bytes`, verifying EOF and every row's
+// description digest, target architecture, and provenance strings.
+public machine decode_installation_assumptions(
+    bytes: @[u8],
+    host_fallback: |tp|::NativeTarget,
+    r: @mutable |rr|::RecordReader,
+    out_rows: @mutable [|env|::InstallationEnvironmentAssumption]
+) -> DecodeAssumptionsResult
+    terminates?
+{
+    let init: |lim|::RecordStatus = |rr|::rr_init(r, bytes.length, |lim|::record_limits_default());
+    match init.code == |lim|::REC_OK {
+        true -> {
+            let hdr: |rr|::TakeResult = |rr|::rr_take(r, bytes, 8u64);
+            match hdr.status.code == |lim|::REC_OK {
+                true ->
+                    match schema_matches(bytes, hdr.start, hdr.end) {
+                        true -> read_rows_seq(bytes, host_fallback, r, out_rows),
+                        _ -> DecodeAssumptionsResult {
+                                code: REVIEW_ERR_FOREIGN_SCHEMA,
+                                detail: 0u8,
+                                row_count: 0u64
+                            }
+                    },
+                _ -> DecodeAssumptionsResult {
+                        code: REVIEW_ERR_RECORD,
+                        detail: hdr.status.code,
+                        row_count: 0u64
+                    }
+            }
+        },
+        _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: init.code, row_count: 0u64 }
+    }
+
+    machine read_rows_seq(
+        bytes: @[u8],
+        host_fallback: |tp|::NativeTarget,
+        r: @mutable |rr|::RecordReader,
+        out_rows: @mutable [|env|::InstallationEnvironmentAssumption]
+    ) -> DecodeAssumptionsResult
+        terminates?
+    {
+        // Charge sequence budget (104 bytes per row slot).
+        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 104u64);
+        match seq.status.code == |lim|::REC_OK {
+            true ->
+                match seq.value <= out_rows.length {
+                    true -> read_loop(bytes, host_fallback, r, out_rows, seq.value, 0u64),
+                    _ -> DecodeAssumptionsResult { code: REVIEW_ERR_ROW_CAPACITY, detail: 0u8, row_count: 0u64 }
+                },
+            _ -> DecodeAssumptionsResult {
+                    code: REVIEW_ERR_RECORD,
+                    detail: seq.status.code,
+                    row_count: 0u64
+                }
+        }
+    }
+
+    machine read_loop(
+        bytes: @[u8],
+        host_fallback: |tp|::NativeTarget,
+        r: @mutable |rr|::RecordReader,
+        out_rows: @mutable [|env|::InstallationEnvironmentAssumption],
+        count: u64,
+        i: u64
+    ) -> DecodeAssumptionsResult
+        requires count <= out_rows.length && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let st: ReviewStatus = read_assumption(r, bytes, @mutable out_rows[i]);
+                match st.code == REVIEW_OK {
+                    true -> read_loop(bytes, host_fallback, r, out_rows, count, i + 1u64),
+                    _ -> DecodeAssumptionsResult { code: st.code, detail: st.detail, row_count: 0u64 }
+                }
+            },
+            _ -> finish_and_validate(bytes, host_fallback, r, out_rows, count)
+        }
+    }
+
+    machine finish_and_validate(
+        bytes: @[u8],
+        host_fallback: |tp|::NativeTarget,
+        r: @|rr|::RecordReader,
+        out_rows: @[|env|::InstallationEnvironmentAssumption],
+        count: u64
+    ) -> DecodeAssumptionsResult
+        requires count <= out_rows.length
+        terminates?
+    {
+        let fin: |lim|::RecordStatus = |rr|::rr_finish(r, bytes);
+        match fin.code == |lim|::REC_OK {
+            true -> validate_decoded(bytes, host_fallback, out_rows, count, 0u64),
+            _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: fin.code, row_count: 0u64 }
+        }
+    }
+
+    machine validate_decoded(
+        bytes: @[u8],
+        host_fallback: |tp|::NativeTarget,
+        out_rows: @[|env|::InstallationEnvironmentAssumption],
+        count: u64,
+        i: u64
+    ) -> DecodeAssumptionsResult
+        requires count <= out_rows.length && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let err: u8 = |env|::validate_assumption_in_arena(@out_rows[i], bytes, host_fallback);
+                match err == |env|::DESC_OK {
+                    true -> validate_decoded(bytes, host_fallback, out_rows, count, i + 1u64),
+                    _ -> DecodeAssumptionsResult {
+                            code: REVIEW_ERR_INVALID_DESCRIPTION,
+                            detail: err,
+                            row_count: 0u64
+                        }
+                }
+            },
+            _ -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
+        }
+    }
+}
