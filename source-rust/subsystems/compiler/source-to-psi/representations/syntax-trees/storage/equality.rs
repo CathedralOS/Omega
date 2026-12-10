@@ -75,12 +75,17 @@ impl<T: SyntaxEquivalent> SyntaxEquivalent for Option<T> {
         }
     }
 }
-macro_rules! indirect {
-    ($($container:ident),*) => { $(impl<T: SyntaxEquivalent + ?Sized> SyntaxEquivalent for $container<T> {
-        fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool { (**self).same_syntax(&**other,left,right) }
-    })* };
+impl<T: SyntaxEquivalent + ?Sized> SyntaxEquivalent for Box<T> {
+    fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
+        (**self).same_syntax(&**other, left, right)
+    }
 }
-indirect!(Box, Arc);
+impl<T: SyntaxEquivalent + ?Sized> SyntaxEquivalent for Arc<T> {
+    fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
+        (std::ptr::eq(left, right) && Arc::ptr_eq(self, other))
+            || (**self).same_syntax(&**other, left, right)
+    }
+}
 impl<A: SyntaxEquivalent, B: SyntaxEquivalent> SyntaxEquivalent for (A, B) {
     fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
         self.0.same_syntax(&other.0, left, right) && self.1.same_syntax(&other.1, left, right)

@@ -1,0 +1,373 @@
+// Float literal spelling with owned, source-backed, and materialized forms,
+// ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/float_spelling.rs`.
+
+use owner.omg as own;
+
+public const FLOAT_SPELLING_MAX_BYTES: u64 = 32u64;
+public const FLOAT_TEXT_SLAB_BYTES: u64 = 256u64;
+
+public const FLOAT_KIND_OWNED: u8 = 0u8;
+public const FLOAT_KIND_SOURCE_BACKED: u8 = 1u8;
+public const FLOAT_KIND_MATERIALIZED: u8 = 2u8;
+
+public const FLOAT_FMT_F32: u8 = 0u8;
+public const FLOAT_FMT_F64: u8 = 1u8;
+
+public data FloatSpelling [copy] {
+    kind: u8;
+    source_id: u32;
+    span_start: u32;
+    span_end: u32;
+    source_handle: |own|::RetainedSourceHandle;
+    format: u8;
+    presented_bits: u64;
+    owned_len: u64;
+    owned_bytes: [u8; 32];
+}
+
+public data ResolvedFloatBytes [copy] {
+    valid: bool;
+    len: u64;
+    bytes: [u8; 32];
+}
+
+public machine float_spelling_owned(
+    bytes: @[u8; 32],
+    len: u64,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> FloatSpelling {
+    let clamped: u64 = match len <= FLOAT_SPELLING_MAX_BYTES {
+        true -> len,
+        _ -> FLOAT_SPELLING_MAX_BYTES
+    };
+    FloatSpelling {
+        kind: FLOAT_KIND_OWNED,
+        source_id: source_id,
+        span_start: span_start,
+        span_end: span_end,
+        source_handle: |own|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+        format: FLOAT_FMT_F64,
+        presented_bits: 0u64,
+        owned_len: clamped,
+        owned_bytes: $bytes
+    }
+}
+
+public machine float_spelling_source_backed(
+    handle: |own|::RetainedSourceHandle,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> FloatSpelling {
+    mutable empty: [u8; 32];
+    FloatSpelling {
+        kind: FLOAT_KIND_SOURCE_BACKED,
+        source_id: source_id,
+        span_start: span_start,
+        span_end: span_end,
+        source_handle: handle,
+        format: FLOAT_FMT_F64,
+        presented_bits: 0u64,
+        owned_len: 0u64,
+        owned_bytes: empty
+    }
+}
+
+public machine float_spelling_materialized(
+    format: u8,
+    presented_bits: u64,
+    bytes: @[u8; 32],
+    len: u64,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> FloatSpelling {
+    let clamped: u64 = match len <= FLOAT_SPELLING_MAX_BYTES {
+        true -> len,
+        _ -> FLOAT_SPELLING_MAX_BYTES
+    };
+    FloatSpelling {
+        kind: FLOAT_KIND_MATERIALIZED,
+        source_id: source_id,
+        span_start: span_start,
+        span_end: span_end,
+        source_handle: |own|::RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+        format: format,
+        presented_bits: presented_bits,
+        owned_len: clamped,
+        owned_bytes: $bytes
+    }
+}
+
+public machine float_spelling_resolve_bytes(
+    sp: @FloatSpelling,
+    owner: @|own|::SyntaxTextOwner,
+    slab: @[u8; 256]
+) -> ResolvedFloatBytes
+    terminates?
+{
+    mutable out: [u8; 32];
+    transition sp.kind == FLOAT_KIND_SOURCE_BACKED {
+        false -> {
+            let n: u64 = match sp.owned_len <= FLOAT_SPELLING_MAX_BYTES {
+                true -> sp.owned_len,
+                _ -> FLOAT_SPELLING_MAX_BYTES
+            };
+            ResolvedFloatBytes { valid: true, len: n, bytes: sp.owned_bytes }
+        },
+        _ -> {
+            let found: |own|::OwnerLookupResult = |own|::owner_lookup(owner, sp.source_handle);
+            transition !found.found {
+                true -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
+                _ -> {
+                    let s_start: u64 = sp.span_start as u64;
+                    let s_end: u64 = sp.span_end as u64;
+                    let base: u64 = found.entry.text_offset as u64;
+                    let slen: u64 = found.entry.text_len as u64;
+                    transition s_start <= s_end && s_end <= slen && base <= FLOAT_TEXT_SLAB_BYTES && s_end <= FLOAT_TEXT_SLAB_BYTES - base {
+                        false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
+                        _ -> {
+                            let off: u64 = base + s_start;
+                            let n: u64 = s_end - s_start;
+                            transition off <= FLOAT_TEXT_SLAB_BYTES && n <= FLOAT_TEXT_SLAB_BYTES - off && n <= FLOAT_SPELLING_MAX_BYTES {
+                                false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
+                                _ -> {
+                                    copy_slice(slab, off, n, @mutable out, 0u64);
+                                    ResolvedFloatBytes { valid: true, len: n, bytes: out }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_slice(
+        slab: @[u8; 256],
+        offset: u64,
+        len: u64,
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires offset <= FLOAT_TEXT_SLAB_BYTES && len <= FLOAT_TEXT_SLAB_BYTES - offset && len <= FLOAT_SPELLING_MAX_BYTES
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                dst[i] = slab[offset + i];
+                copy_slice(slab, offset, len, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine bytes_eq_32(
+    a: @[u8; 32],
+    a_len: u64,
+    b: @[u8; 32],
+    b_len: u64
+) -> bool
+    terminates?
+{
+    transition a_len == b_len && a_len <= FLOAT_SPELLING_MAX_BYTES {
+        true -> step(a, b, a_len, 0u64),
+        _ -> false
+    }
+
+    machine step(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= FLOAT_SPELLING_MAX_BYTES
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> step(a, b, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Negates a materialized float by flipping its IEEE sign bit (preserving exact
+// NaN payloads), or toggles a leading `+`/`-` sign on textual spellings.
+public machine float_spelling_negated(
+    sp: @FloatSpelling,
+    owner: @|own|::SyntaxTextOwner,
+    slab: @[u8; 256],
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> FloatSpelling
+    terminates?
+{
+    transition sp.kind == FLOAT_KIND_MATERIALIZED {
+        true -> {
+            let flipped: u64 = match sp.format == FLOAT_FMT_F32 {
+                true -> sp.presented_bits ^ 2147483648u64,
+                _ -> sp.presented_bits ^ 9223372036854775808u64
+            };
+            FloatSpelling {
+                kind: FLOAT_KIND_MATERIALIZED,
+                source_id: source_id,
+                span_start: span_start,
+                span_end: span_end,
+                source_handle: sp.source_handle,
+                format: sp.format,
+                presented_bits: flipped,
+                owned_len: sp.owned_len,
+                owned_bytes: sp.owned_bytes
+            }
+        },
+        _ -> {
+            let res: ResolvedFloatBytes = float_spelling_resolve_bytes(sp, owner, slab);
+            mutable out: [u8; 32];
+            transition !res.valid || res.len == 0u64 || res.len > FLOAT_SPELLING_MAX_BYTES {
+                true -> float_spelling_owned(@out, 0u64, source_id, span_start, span_end),
+                _ -> {
+                    let first: u8 = res.bytes[0u64];
+                    transition first == 45u8 {
+                        // Strip leading '-'
+                        true -> {
+                            copy_shifted(@res.bytes, 1u64, res.len - 1u64, @mutable out, 0u64);
+                            float_spelling_owned(@out, res.len - 1u64, source_id, span_start, span_end)
+                        },
+                        _ -> {
+                            transition first == 43u8 {
+                                // Replace leading '+' with '-'
+                                true -> {
+                                    out[0u64] = 45u8;
+                                    copy_tail(@res.bytes, res.len, @mutable out, 1u64);
+                                    float_spelling_owned(@out, res.len, source_id, span_start, span_end)
+                                },
+                                // Prepend '-'
+                                _ -> {
+                                    transition res.len < FLOAT_SPELLING_MAX_BYTES {
+                                        true -> {
+                                            out[0u64] = 45u8;
+                                            prepend_copy(@res.bytes, res.len, @mutable out, 0u64);
+                                            float_spelling_owned(@out, res.len + 1u64, source_id, span_start, span_end)
+                                        },
+                                        _ -> float_spelling_owned(@res.bytes, res.len, source_id, span_start, span_end)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_shifted(
+        src: @[u8; 32],
+        src_off: u64,
+        len: u64,
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires src_off <= FLOAT_SPELLING_MAX_BYTES && len <= FLOAT_SPELLING_MAX_BYTES - src_off
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                dst[i] = src[src_off + i];
+                copy_shifted(src, src_off, len, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_tail(
+        src: @[u8; 32],
+        len: u64,
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires len <= FLOAT_SPELLING_MAX_BYTES
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                dst[i] = src[i];
+                copy_tail(src, len, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine prepend_copy(
+        src: @[u8; 32],
+        len: u64,
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires len < FLOAT_SPELLING_MAX_BYTES
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                dst[i + 1u64] = src[i];
+                prepend_copy(src, len, dst, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Syntax equivalence checking materialized variants first, short-circuiting
+// identical same-owner source spans in O(1), then comparing resolved bytes.
+public machine float_spelling_same_syntax(
+    left: @FloatSpelling,
+    right: @FloatSpelling,
+    same_owner: bool,
+    left_owner: @|own|::SyntaxTextOwner,
+    left_slab: @[u8; 256],
+    right_owner: @|own|::SyntaxTextOwner,
+    right_slab: @[u8; 256]
+) -> bool
+    terminates?
+{
+    let l_mat: bool = left.kind == FLOAT_KIND_MATERIALIZED;
+    let r_mat: bool = right.kind == FLOAT_KIND_MATERIALIZED;
+    transition l_mat || r_mat {
+        true ->
+            match l_mat && r_mat {
+                false -> false,
+                _ ->
+                    left.format == right.format && left.presented_bits == right.presented_bits && bytes_eq_32(
+                        @left.owned_bytes,
+                        left.owned_len,
+                        @right.owned_bytes,
+                        right.owned_len
+                    )
+            },
+        _ -> {
+            let fast_same: bool = same_owner && left.kind == FLOAT_KIND_SOURCE_BACKED && right.kind == FLOAT_KIND_SOURCE_BACKED && left.source_handle.arena_index == right.source_handle.arena_index
+                && left.source_handle.generation == right.source_handle.generation && left.span_start == right.span_start && left.span_end == right.span_end;
+            transition fast_same {
+                true -> true,
+                _ -> {
+                    let lb: ResolvedFloatBytes = float_spelling_resolve_bytes(left, left_owner, left_slab);
+                    let rb: ResolvedFloatBytes = float_spelling_resolve_bytes(right, right_owner, right_slab);
+                    lb.valid && rb.valid && bytes_eq_32(@lb.bytes, lb.len, @rb.bytes, rb.len)
+                }
+            }
+        }
+    }
+}

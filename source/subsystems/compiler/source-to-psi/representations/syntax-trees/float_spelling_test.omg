@@ -1,0 +1,112 @@
+// Unit & parity tests for `float_spelling.omg`.
+
+use float_spelling.omg as fs;
+use owner.omg as own;
+
+public data FloatSpellingTestBufs {
+    left_owner: |own|::SyntaxTextOwner;
+    right_owner: |own|::SyntaxTextOwner;
+    left_slab: [u8; 256];
+    right_slab: [u8; 256];
+}
+
+public trait FloatSpellingTests {
+    machine run(
+        bufs: @mutable FloatSpellingTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) crashes? Trap terminates?;
+
+public machine with_float_spelling_bufs<const Test: FloatSpellingTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: FloatSpellingTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_float_spelling_equivalence_negation_and_nan_payload(
+    bufs: @mutable FloatSpellingTestBufs
+)
+    satisfies FloatSpellingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Left slab: "1.25f32" at offset 0 (len 7).
+    bufs.left_slab[0u64] = 49u8;
+    bufs.left_slab[1u64] = 46u8;
+    bufs.left_slab[2u64] = 50u8;
+    bufs.left_slab[3u64] = 53u8;
+    bufs.left_slab[4u64] = 102u8;
+    bufs.left_slab[5u64] = 51u8;
+    bufs.left_slab[6u64] = 50u8;
+
+    // Right slab: "xx1.25f32" at offset 0 (len 9).
+    bufs.right_slab[0u64] = 120u8;
+    bufs.right_slab[1u64] = 120u8;
+    bufs.right_slab[2u64] = 49u8;
+    bufs.right_slab[3u64] = 46u8;
+    bufs.right_slab[4u64] = 50u8;
+    bufs.right_slab[5u64] = 53u8;
+    bufs.right_slab[6u64] = 102u8;
+    bufs.right_slab[7u64] = 51u8;
+    bufs.right_slab[8u64] = 50u8;
+
+    |own|::owner_init(@mutable bufs.left_owner);
+    |own|::owner_init(@mutable bufs.right_owner);
+    let h_left: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left_owner, 1u32, 0u32, 7u32);
+    let h_right: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right_owner, 2u32, 0u32, 9u32);
+
+    let authored: |fs|::FloatSpelling = |fs|::float_spelling_source_backed(h_left, 7u32, 0u32, 7u32);
+    let shifted: |fs|::FloatSpelling = |fs|::float_spelling_source_backed(h_right, 8u32, 2u32, 9u32);
+
+    // Cross-owner exact spelling matches; same-owner fast path matches.
+    require_true(|fs|::float_spelling_same_syntax(@authored, @shifted, false, @bufs.left_owner, @bufs.left_slab, @bufs.right_owner, @bufs.right_slab));
+    require_true(|fs|::float_spelling_same_syntax(@authored, @authored, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
+
+    // Owned spelling matching "1.25f32" equals source-backed; materialized with same text does NOT.
+    mutable same_text: [u8; 32];
+    same_text[0u64] = 49u8;
+    same_text[1u64] = 46u8;
+    same_text[2u64] = 50u8;
+    same_text[3u64] = 53u8;
+    same_text[4u64] = 102u8;
+    same_text[5u64] = 51u8;
+    same_text[6u64] = 50u8;
+    let owned_same: |fs|::FloatSpelling = |fs|::float_spelling_owned(@same_text, 7u64, 0u32, 0u32, 0u32);
+    require_true(|fs|::float_spelling_same_syntax(@authored, @owned_same, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
+
+    let mat_nan: |fs|::FloatSpelling = |fs|::float_spelling_materialized(|fs|::FLOAT_FMT_F32, 2139099700u64, @same_text, 7u64, 0u32, 0u32, 0u32);
+    require_true(!|fs|::float_spelling_same_syntax(@authored, @mat_nan, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
+
+    // Negating materialized NaN (0x7f80_1234) flips sign bit -> 0xff80_1234 preserving payload.
+    let neg_nan: |fs|::FloatSpelling = |fs|::float_spelling_negated(@mat_nan, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
+    require_true(neg_nan.presented_bits == 4286583348u64);
+
+    // Negating source-backed "1.25f32" produces "-1.25f32" and negating again strips '-'.
+    let neg_text: |fs|::FloatSpelling = |fs|::float_spelling_negated(@authored, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
+    require_true(neg_text.owned_len == 8u64 && neg_text.owned_bytes[0u64] == 45u8);
+    let pos_again: |fs|::FloatSpelling = |fs|::float_spelling_negated(@neg_text, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
+    require_true(|fs|::float_spelling_same_syntax(@authored, @pos_again, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
+}
