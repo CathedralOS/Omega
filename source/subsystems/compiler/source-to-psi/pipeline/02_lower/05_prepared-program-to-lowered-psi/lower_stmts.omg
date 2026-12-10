@@ -3256,7 +3256,7 @@ machine lower_let_array(
                         true -> cur + 1,
                         _ -> const_elem_end(src, ts, cur, base)
                     };
-                    match end > cur && end < |lex|::TOK_LAST {
+                    transition end > cur && end < |lex|::TOK_LAST {
                         true -> write_const_elem(src, prog, ts, base, subst, pid, ety, arr_len, cur, end, idx, pos, ir),
                         _ -> false
                     }
@@ -3281,7 +3281,7 @@ machine lower_let_array(
                 kind == |lex|::TOK_COMMA || kind == |lex|::TOK_RBRACKET -> cur,
                 kind == |lex|::TOK_INT -> {
                     let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, cur, base), |lcor|::tok_len(ts, cur));
-                    match parsed.ok && parsed.suf_kind == |lex|::INT_SUF_NONE {
+                    transition parsed.ok && parsed.suf_kind == |lex|::INT_SUF_NONE {
                         true -> const_elem_end(src, ts, cur + 1, base),
                         _ -> 0
                     }
@@ -3356,7 +3356,10 @@ machine lower_let_array(
                 true -> end + 1,
                 _ -> end
             };
-            written && write_const_array(src, prog, ts, base, subst, pid, ety, arr_len, next, idx + 1, pos, ir)
+            transition written {
+                true -> write_const_array(src, prog, ts, base, subst, pid, ety, arr_len, next, idx + 1, pos, ir),
+                _ -> false
+            }
         }
     }
     machine alloc_lit_arr(
