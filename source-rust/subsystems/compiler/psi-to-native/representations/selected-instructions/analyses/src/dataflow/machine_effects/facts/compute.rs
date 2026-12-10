@@ -43,16 +43,26 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
     }
     validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
     let declarations_by_key = {
-        let mut map = std::collections::BTreeMap::<
-            (MachineSemanticKind, register_model::RegisterConstraintKey),
-            Option<&MachineEffectDeclaration>,
-        >::new();
-        for row in &catalog.catalog().declarations {
-            map.entry((row.semantic, row.constraint))
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(row));
+        let mut entries: Vec<_> = catalog
+            .catalog()
+            .declarations
+            .iter()
+            .map(|row| ((row.semantic, row.constraint), Some(row)))
+            .collect();
+        if entries.len() > 1 {
+            entries.sort_unstable_by_key(|&(key, _)| key);
+            let mut write = 0usize;
+            for read in 1..entries.len() {
+                if entries[read].0 == entries[write].0 {
+                    entries[write].1 = None;
+                } else {
+                    write += 1;
+                    entries[write] = entries[read];
+                }
+            }
+            entries.truncate(write + 1);
         }
-        map
+        entries
     };
     let compute_one =
         |function: &SelectedFunction| -> Result<FunctionMachineEffects, MachineEffectError> {
@@ -217,10 +227,10 @@ fn compute_instruction(
     calls: &[&selected_instructions::SelectedCallContract],
     physical: &ValidatedPhysicalRegisterModel,
     constraints: &PreparedRegisterConstraintCatalog,
-    declarations_by_key: &std::collections::BTreeMap<
+    declarations_by_key: &[(
         (MachineSemanticKind, register_model::RegisterConstraintKey),
         Option<&MachineEffectDeclaration>,
-    >,
+    )],
 ) -> Result<InstructionMachineEffects, MachineEffectError> {
     if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
     {
@@ -295,14 +305,18 @@ fn compute_instruction(
 fn exact_declaration<'a>(
     machine: semantic_vocabulary::MachineId,
     instruction: &SelectedInstruction,
-    declarations_by_key: &std::collections::BTreeMap<
+    declarations_by_key: &[(
         (MachineSemanticKind, register_model::RegisterConstraintKey),
         Option<&'a MachineEffectDeclaration>,
-    >,
+    )],
 ) -> Result<&'a MachineEffectDeclaration, MachineEffectError> {
     let semantic = machine_semantic_kind(instruction.kind);
-    match declarations_by_key.get(&(semantic, instruction.constraint)) {
-        Some(Some(declaration)) => Ok(*declaration),
+    match declarations_by_key
+        .binary_search_by_key(&(semantic, instruction.constraint), |&(key, _)| key)
+        .ok()
+        .map(|pos| declarations_by_key[pos].1)
+    {
+        Some(Some(declaration)) => Ok(declaration),
         Some(None) => Err(MachineEffectError::AmbiguousDeclaration {
             instruction: instruction.id,
         }),

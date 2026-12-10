@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use register_model::{RegisterClassId, RegisterViewId};
 use selected_instructions::{SelectedBlockId, VirtualRegisterId};
 
@@ -56,11 +54,12 @@ pub(super) fn build(
     work.validation_steps(1)?;
     work.iterations(1)?;
     let mut domains = Vec::<Domain>::new();
+    let mut closing_by_block = Vec::<(SelectedBlockId, usize)>::new();
     for register in &requirements.registers {
         work.rule_evaluations(1)?;
         work.validation_steps(1)?;
         work.iterations(1)?;
-        let mut closing_by_block = BTreeMap::<SelectedBlockId, usize>::new();
+        closing_by_block.clear();
         for fragment in &register.fragments {
             let mut current = None;
             for segment in &fragment.segments {
@@ -77,13 +76,15 @@ pub(super) fn build(
                         work,
                     )?,
                     FixedPrecoloredSourceSegmentOpening::IncomingSourceEdgeV1 { connector } => {
-                        let domain = closing_by_block.get(&connector.source).copied().ok_or(
-                            FixedPrecoloredSegmentHomeError::MissingIncomingDomain {
+                        let domain = closing_by_block
+                            .binary_search_by_key(&connector.source, |&(block, _)| block)
+                            .ok()
+                            .map(|pos| closing_by_block[pos].1)
+                            .ok_or(FixedPrecoloredSegmentHomeError::MissingIncomingDomain {
                                 function,
                                 register: register.virtual_register.0,
                                 block: connector.source.0,
-                            },
-                        )?;
+                            })?;
                         intersect(
                             function,
                             register.virtual_register,
@@ -117,7 +118,10 @@ pub(super) fn build(
                 register: register.virtual_register.0,
                 segment: 0,
             })?;
-            closing_by_block.insert(fragment.block, current);
+            match closing_by_block.binary_search_by_key(&fragment.block, |&(block, _)| block) {
+                Ok(pos) => closing_by_block[pos].1 = current,
+                Err(pos) => closing_by_block.insert(pos, (fragment.block, current)),
+            }
         }
     }
     Ok(domains)

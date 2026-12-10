@@ -1,0 +1,8 @@
+use split_requirements_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "precolored_split_requirements" };
+    _ = builder.tests.group::<|test|::PrecoloredSplitTests::run>();
+}

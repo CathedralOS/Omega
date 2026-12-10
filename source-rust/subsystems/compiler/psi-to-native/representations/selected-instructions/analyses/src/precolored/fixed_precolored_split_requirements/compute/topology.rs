@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::FixedPrecoloredSplitRequirementError;
 use register_homes::{VirtualLegalitySpan, VirtualRegisterAllocationLegality};
 use selected_instructions::{LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange};
@@ -21,9 +19,14 @@ pub(super) fn tree<'a>(
             FixedPrecoloredSplitRequirementError::MissingSourceFragment { function, register },
         );
     }
-    let mut connectors = BTreeMap::new();
-    for connector in &range.edge_connectors {
-        if connectors.insert(connector.target, *connector).is_some() {
+    let mut connectors: Vec<_> = range
+        .edge_connectors
+        .iter()
+        .map(|connector| (connector.target, Some(*connector)))
+        .collect();
+    if connectors.len() > 1 {
+        connectors.sort_unstable_by_key(|&(target, _)| target);
+        if connectors.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(
                 FixedPrecoloredSplitRequirementError::UnsupportedCrossBlockRange {
                     function,
@@ -34,7 +37,7 @@ pub(super) fn tree<'a>(
     }
 
     let mut span_offset = 0usize;
-    let mut admitted = BTreeSet::new();
+    let mut admitted = Vec::with_capacity(range.fragments.len());
     let mut inputs = Vec::with_capacity(range.fragments.len());
     for fragment in &range.fragments {
         if fragment.start > fragment.end {
@@ -66,8 +69,12 @@ pub(super) fn tree<'a>(
             span_offset += 1;
         }
         let spans = &legality.spans[first_span..span_offset];
-        match connectors.remove(&fragment.block) {
-            Some(connector) if admitted.contains(&connector.source) => {
+        let incoming = connectors
+            .binary_search_by_key(&fragment.block, |&(target, _)| target)
+            .ok()
+            .and_then(|pos| connectors[pos].1.take());
+        match incoming {
+            Some(connector) if admitted.binary_search(&connector.source).is_ok() => {
                 inputs.push(FragmentInput {
                     fragment,
                     spans,
@@ -90,7 +97,9 @@ pub(super) fn tree<'a>(
                 );
             }
         }
-        admitted.insert(fragment.block);
+        if let Err(pos) = admitted.binary_search(&fragment.block) {
+            admitted.insert(pos, fragment.block);
+        }
     }
     if span_offset != legality.spans.len() {
         return Err(

@@ -3,7 +3,6 @@ use super::LiveRangeFragment;
 use super::{
     BlockPointDomain, SelectedBlockId, VirtualInterference, VirtualInterferences, VirtualLiveRange,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 struct Interval {
@@ -456,32 +455,48 @@ pub(super) fn interference_with_domains(
             pairs.sort_lower_tail(first_pair);
         }
     } else {
-        let mut blocks = BTreeMap::<SelectedBlockId, Vec<Interval>>::new();
+        let mut tagged = Vec::new();
         for (row, range) in rows.iter().enumerate() {
             for fragment in &range.fragments {
                 if fragment.start < fragment.end {
-                    blocks.entry(fragment.block).or_default().push(Interval {
-                        start: fragment.start.0,
-                        end: fragment.end.0,
-                        row: row as u32,
-                        max_end: 0,
-                    });
+                    tagged.push((
+                        fragment.block,
+                        Interval {
+                            start: fragment.start.0,
+                            end: fragment.end.0,
+                            row: row as u32,
+                            max_end: 0,
+                        },
+                    ));
                 }
             }
         }
-        for intervals in blocks.values_mut() {
-            if intervals.len() > 1 {
-                intervals.sort_unstable_by_key(|node| (node.start, node.row));
+        tagged.sort_unstable_by_key(|&(block, node)| (block, node.start, node.row));
+        let mut intervals = Vec::with_capacity(tagged.len());
+        let mut block_ranges: Vec<(SelectedBlockId, usize, usize)> = Vec::new();
+        let mut cursor = 0usize;
+        while cursor < tagged.len() {
+            let block = tagged[cursor].0;
+            let start = intervals.len();
+            while cursor < tagged.len() && tagged[cursor].0 == block {
+                intervals.push(tagged[cursor].1);
+                cursor += 1;
             }
-            prepare(intervals);
+            let end = intervals.len();
+            prepare(&mut intervals[start..end]);
+            block_ranges.push((block, start, end));
         }
         for (row, range) in rows.iter().enumerate() {
             let first_pair = pairs.len();
             let lower_reg = range.virtual_register;
             for fragment in &range.fragments {
                 if fragment.start < fragment.end {
+                    let pos = block_ranges
+                        .binary_search_by_key(&fragment.block, |&(b, _, _)| b)
+                        .expect("fragment block indexed in block_ranges");
+                    let (_, start, end) = block_ranges[pos];
                     append_overlaps(
-                        &blocks[&fragment.block],
+                        &intervals[start..end],
                         fragment.start.0,
                         fragment.end.0,
                         row,
