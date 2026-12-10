@@ -1,0 +1,180 @@
+// Pure Omega port of symbol-resolved-trees ResolvedAllocationExtension prefix validation
+// and non-truncating proof-fact source span storage.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/{continuations.rs,tables/views.rs}`
+
+public data AllocationExtensionDecision [copy] {
+    // 0 = Ok, 1 = SymbolCustodyChanged, 2 = DomainTruncated, 3 = DomainChanged, 4 = ServiceRowsChanged
+    status: u8;
+    first_changed_domain_ordinal: u64;
+    clone_symbols: bool;
+    clone_domains: bool;
+    clone_service_rows: bool;
+}
+
+public data SourceSpanRecord [copy] {
+    present: bool;
+    start: u64;
+    end: u64;
+}
+
+machine find_first_mismatch(
+    prev: @[u64],
+    next: @[u64],
+    idx: u64
+) -> u64
+    requires prev.length <= next.length
+    requires idx <= prev.length
+    terminates by prev.length - idx
+{
+    match idx == prev.length {
+        true -> prev.length,
+        false ->
+            match prev[idx] != next[idx] {
+                true -> idx,
+                false -> find_first_mismatch(prev, next, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_allocation_extension(
+    symbols_is_generated_extension: bool,
+    symbols_changed: bool,
+    prev_domains: @[u64],
+    next_domains: @[u64],
+    prev_service_rows: @[u64],
+    next_service_rows: @[u64]
+) -> AllocationExtensionDecision {
+    match symbols_is_generated_extension {
+        false ->
+            AllocationExtensionDecision {
+                status: 1u8,
+                first_changed_domain_ordinal: 0u64,
+                clone_symbols: false,
+                clone_domains: false,
+                clone_service_rows: false
+            },
+        true ->
+            match next_domains.length < prev_domains.length {
+                true ->
+                    AllocationExtensionDecision {
+                        status: 2u8,
+                        first_changed_domain_ordinal: 0u64,
+                        clone_symbols: false,
+                        clone_domains: false,
+                        clone_service_rows: false
+                    },
+                false -> {
+                    let dom_mm: u64 = find_first_mismatch(prev_domains, next_domains, 0u64);
+                    match dom_mm < prev_domains.length {
+                        true ->
+                            AllocationExtensionDecision {
+                                status: 3u8,
+                                first_changed_domain_ordinal: dom_mm + 1u64,
+                                clone_symbols: false,
+                                clone_domains: false,
+                                clone_service_rows: false
+                            },
+                        false ->
+                            match next_service_rows.length < prev_service_rows.length {
+                                true ->
+                                    AllocationExtensionDecision {
+                                        status: 4u8,
+                                        first_changed_domain_ordinal: 0u64,
+                                        clone_symbols: false,
+                                        clone_domains: false,
+                                        clone_service_rows: false
+                                    },
+                                false -> {
+                                    let sr_mm: u64 = find_first_mismatch(prev_service_rows, next_service_rows, 0u64);
+                                    match sr_mm < prev_service_rows.length {
+                                        true ->
+                                            AllocationExtensionDecision {
+                                                status: 4u8,
+                                                first_changed_domain_ordinal: 0u64,
+                                                clone_symbols: false,
+                                                clone_domains: false,
+                                                clone_service_rows: false
+                                            },
+                                        false ->
+                                            AllocationExtensionDecision {
+                                                status: 0u8,
+                                                first_changed_domain_ordinal: 0u64,
+                                                clone_symbols: symbols_changed,
+                                                clone_domains: next_domains.length != prev_domains.length,
+                                                clone_service_rows: next_service_rows.length != prev_service_rows.length
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_span_range(
+    table: @mutable [SourceSpanRecord],
+    from: u64,
+    to: u64
+)
+    requires to <= table.length
+    requires from <= to
+    terminates by to - from
+{
+    match from == to {
+        true -> {
+        },
+        false -> {
+            table[from] = SourceSpanRecord { present: false, start: 0u64, end: 0u64 };
+            clear_span_range(table, from + 1u64, to)
+        }
+    }
+}
+
+// 1-based ProofFact handle -> 0-based dense slot; grows len monotonically without truncating
+// existing slots when written out of order.
+public machine set_proof_fact_source_span(
+    table: @mutable [SourceSpanRecord],
+    cur_len: u64,
+    handle_index: u32,
+    start: u64,
+    end: u64
+) -> u64 {
+    match handle_index == 0u32 || cur_len > table.length {
+        true -> cur_len,
+        false -> {
+            let slot: u64 = (handle_index - 1u32) as u64;
+            match slot >= table.length {
+                true -> cur_len,
+                false -> {
+                    let next_len: u64 = match cur_len <= slot {
+                        true -> {
+                            clear_span_range(table, cur_len, slot);
+                            slot + 1u64
+                        },
+                        false -> cur_len
+                    };
+                    table[slot] = SourceSpanRecord { present: true, start: start, end: end };
+                    next_len
+                }
+            }
+        }
+    }
+}
+
+public machine get_proof_fact_source_span(
+    table: @[SourceSpanRecord],
+    cur_len: u64,
+    handle_index: u32
+) -> SourceSpanRecord {
+    match handle_index == 0u32 || cur_len > table.length {
+        true -> SourceSpanRecord { present: false, start: 0u64, end: 0u64 },
+        false -> {
+            let slot: u64 = (handle_index - 1u32) as u64;
+            match slot >= cur_len {
+                true -> SourceSpanRecord { present: false, start: 0u64, end: 0u64 },
+                false -> table[slot]
+            }
+        }
+    }
+}

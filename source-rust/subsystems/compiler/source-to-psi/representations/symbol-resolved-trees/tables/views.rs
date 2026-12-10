@@ -110,10 +110,11 @@ impl SymbolResolvedTrees {
         source_span: source_text::SourceSpan,
     ) {
         let index = proof_fact_source_span_index(handle);
-        self.declarations_mut()
-            .proof_fact_source_spans
-            .resize(index + 1, None);
-        self.declarations_mut().proof_fact_source_spans[index] = Some(source_span);
+        let spans = &mut self.declarations_mut().proof_fact_source_spans;
+        if spans.len() <= index {
+            spans.resize(index + 1, None);
+        }
+        spans[index] = Some(source_span);
     }
 
     pub fn domain_path_members(&self, span: HandleSpan<DiagnosticName>) -> &[DiagnosticName] {
