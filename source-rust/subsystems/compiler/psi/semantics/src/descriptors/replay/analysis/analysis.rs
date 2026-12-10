@@ -192,6 +192,9 @@ impl<'a> DescriptorAnalysis<'a> {
                             .flat_map(|edge| edge.derivations().map(|(source, _)| source)),
                     )
                     .collect::<Vec<_>>();
+                if demanded.is_empty() {
+                    return None;
+                }
                 let mut requested = slots
                     .iter()
                     .filter(|slot| {
@@ -563,6 +566,10 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         flow: std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
+        if self.flows.last().is_none_or(|(id, _)| *id < identity) {
+            self.flows.push((identity, flow));
+            return;
+        }
         match self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
             Ok(index) => self.flows[index].1 = flow,
             Err(index) => self.flows.insert(index, (identity, flow)),

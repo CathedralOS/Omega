@@ -224,32 +224,29 @@ impl<'a> DescriptorAnalysis<'a> {
         observed_at: DescriptorPosition,
         source: &DescriptorLocation,
     ) -> Option<Vec<DescriptorLocation>> {
-        let carrier = {
-            let machine = self.replay.machine(identity)?;
-            if let Some(referent_index) = source
-                .path
-                .iter()
-                .rposition(|segment| matches!(segment, DescriptorPathSegment::Referent))
-            {
-                DescriptorLocation {
-                    root: source.root,
-                    path: source.path[..referent_index].to_vec(),
-                }
-            } else if matches!(
-                machine.place_definition(source.root),
-                Some(DescriptorDefinition::Arrival { access })
-                    if *access != StructuralAccess::Owned
-            ) {
-                DescriptorLocation::whole(source.root)
-            } else {
-                return None;
+        let machine = self.replay.machine(identity)?;
+        let carrier = if let Some(referent_index) = source
+            .path
+            .iter()
+            .rposition(|segment| matches!(segment, DescriptorPathSegment::Referent))
+        {
+            DescriptorLocation {
+                root: source.root,
+                path: source.path[..referent_index].to_vec(),
             }
+        } else if matches!(
+            machine.place_definition(source.root),
+            Some(DescriptorDefinition::Arrival { access })
+                if *access != StructuralAccess::Owned
+        ) {
+            DescriptorLocation::whole(source.root)
+        } else {
+            return None;
         };
         let mut pending = self.symbolic_source_origins(identity, observed_at, &carrier)?;
         if pending.is_empty() {
             return None;
         }
-        let machine = self.replay.machine(identity)?;
         let mut residences = Vec::new();
         while let Some(origin) = pending.pop() {
             match origin {
@@ -330,8 +327,10 @@ impl<'a> DescriptorAnalysis<'a> {
                 }
             }
         }
-        residences.sort();
-        residences.dedup();
+        if residences.len() > 1 {
+            residences.sort();
+            residences.dedup();
+        }
         Some(residences)
     }
 
@@ -621,8 +620,10 @@ impl<'a> DescriptorAnalysis<'a> {
             }
             if appended_call_flow {
                 let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
-                inputs.sort_unstable();
-                inputs.dedup();
+                if inputs.len() > 1 {
+                    inputs.sort_unstable();
+                    inputs.dedup();
+                }
                 step.replace_value_inputs(inputs);
             }
         }
@@ -644,17 +645,19 @@ impl<'a> DescriptorAnalysis<'a> {
         let mut copied = Vec::new();
         let mut authority = Vec::new();
         for (source, destination) in &step.derivations {
+            if destination
+                .path
+                .contains(&DescriptorPathSegment::UnknownContents)
+            {
+                return;
+            }
             let key = (position, source.clone(), destination.clone());
             let Some(query) = machine.contents_queries.get(&key) else {
                 return;
             };
             // A subslice or fixed-array reference applies a projection to the
             // observed value. Neither copies the descriptor unchanged.
-            if machine.storage_derivations.contains(&key)
-                || machine.projections.contains_key(&key)
-                || destination
-                    .path
-                    .contains(&DescriptorPathSegment::UnknownContents)
+            if machine.storage_derivations.contains(&key) || machine.projections.contains_key(&key)
             {
                 return;
             }

@@ -45,9 +45,10 @@ impl<'a> DescriptorAnalysis<'a> {
                 }
                 _ => return false,
             };
-            machine.places.iter().any(|row| {
-                row.place == root && matches!(row.definition, DescriptorDefinition::Local)
-            })
+            matches!(
+                machine.place_definition(root),
+                Some(DescriptorDefinition::Local)
+            )
         };
         let mut any_local = false;
         let mut every_return = !returns.is_empty();
@@ -232,11 +233,11 @@ impl<'a> DescriptorAnalysis<'a> {
         parameter: usize,
         path: &[DescriptorPathSegment],
     ) -> Result<bool, &'static str> {
+        let body = self
+            .replay
+            .machine(callee)
+            .ok_or("descriptor preservation has no callee")?;
         let descriptor = {
-            let body = self
-                .replay
-                .machine(callee)
-                .ok_or("descriptor preservation has no callee")?;
             let root = exactly_one(body.places.iter(), |place| {
                 matches!(place.definition,
                 DescriptorDefinition::Parameter { position, .. } if position == parameter)
@@ -268,10 +269,6 @@ impl<'a> DescriptorAnalysis<'a> {
         if self.replay.prepare_states(callee).is_none() {
             return Ok(false);
         }
-        let body = self
-            .replay
-            .machine(callee)
-            .ok_or("descriptor preservation owner disappeared")?;
         let states = self
             .replay
             .snapshots
@@ -359,8 +356,10 @@ impl<'a> DescriptorAnalysis<'a> {
                 } => return None,
             }
         }
-        destinations.sort();
-        destinations.dedup();
+        if destinations.len() > 1 {
+            destinations.sort();
+            destinations.dedup();
+        }
         Some(destinations)
     }
 }

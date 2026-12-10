@@ -1,0 +1,114 @@
+// 1:1 Omega port of invocation effect strength, authority transfer rules,
+// and pure-call escape clearing from
+// `descriptors/replay/analysis/{invocation_flow.rs, flow_preparation.rs}`.
+// Mirrors `append_invocation_flow` strong vs weak stored-effect write check.
+public data StoredEffectWriteInfo [copy] {
+    origin_count: u64;
+    all_keep_incoming: bool;
+    any_keeps_incoming: bool;
+    target_count: u64;
+    single_target_open_storage: bool;
+}
+
+// 0 = Noop (skip), 1 = WeakWrite, 2 = StrongWrite.
+public machine classify_stored_effect_write(
+    info: StoredEffectWriteInfo
+) -> u64 {
+    transition (info.origin_count > 0u64 && info.all_keep_incoming) {
+        true -> 0u64,
+        false -> {
+            transition (!info.any_keeps_incoming && info.target_count == 1u64 && info.single_target_open_storage) {
+                true -> 2u64,
+                false -> 1u64
+            }
+        }
+    }
+}
+
+// Slot kind: 0 = Views, 1 = References, 2 = BorrowedStorage, 3 = AccessOrigins.
+// Origin kind: 0 = Parameter, 1 = IncomingSlot, 2 = IncomingContents, 3 = Other.
+public data AuthorityTransferInput [copy] {
+    spatial: bool;
+    strong: bool;
+    slot_kind: u64;
+    destination_is_reference: bool;
+    origin_kind: u64;
+    upgraded_mutability: bool;
+    has_original_descriptor_path: bool;
+    indirect: bool;
+    has_window: bool;
+    has_captured_at: bool;
+    projection_is_empty: bool;
+    within_region_enclosing: bool;
+    native_enclosing: bool;
+}
+
+// Mirrors `append_invocation_flow` authority_derivations transfer gate.
+public machine transfers_invocation_authority(
+    input: AuthorityTransferInput
+) -> bool {
+    transition (!input.spatial || !input.strong) {
+        true -> false,
+        false -> {
+            transition (input.origin_kind == 1u64) {
+                true -> true,
+                false -> {
+                    transition (input.origin_kind == 0u64) {
+                        true -> {
+                            let slot_allows: bool = input.slot_kind == 0u64 || input.slot_kind == 3u64 || (input.slot_kind == 2u64 && !input.destination_is_reference);
+                            slot_allows && !input.upgraded_mutability && input.has_original_descriptor_path && !input.indirect && !input.has_window
+                                && !input.has_captured_at
+                        },
+                        false -> {
+                            transition (input.origin_kind == 2u64) {
+                                false -> false,
+                                true -> {
+                                    input.projection_is_empty || (input.within_region_enclosing && !input.upgraded_mutability && !input.native_enclosing
+                                        && !input.indirect)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_flow` pure-checked-callee `may_escape` clearing rule.
+public data PureCallEscapeInput [copy] {
+    step_may_escape: bool;
+    is_operation_owner: bool;
+    is_direct_machine_target: bool;
+    has_projected_none_argument: bool;
+    has_result: bool;
+    summary_is_unobserved: bool;
+    summary_invalidates_contents: bool;
+    summary_observed_effects_empty: bool;
+}
+
+public machine clears_may_escape_for_pure_call(
+    input: PureCallEscapeInput
+) -> bool {
+    input.step_may_escape && input.is_operation_owner && input.is_direct_machine_target && input.has_projected_none_argument && !input.has_result
+        && !input.summary_is_unobserved && !input.summary_invalidates_contents && input.summary_observed_effects_empty
+}
+
+// Mirrors `resolve_copied_fields` early rejection checks before resolving targets.
+public data CopiedFieldStepInput [copy] {
+    step_may_escape: bool;
+    has_derivations: bool;
+    has_contents_queries: bool;
+    destination_has_unknown_contents: bool;
+    has_storage_derivation: bool;
+    has_projection: bool;
+    all_targets_open_storage: bool;
+    target_count: u64;
+}
+
+public machine can_resolve_copied_field_step(
+    input: CopiedFieldStepInput
+) -> bool {
+    input.step_may_escape && input.has_derivations && input.has_contents_queries && !input.destination_has_unknown_contents && !input.has_storage_derivation
+        && !input.has_projection && input.all_targets_open_storage && input.target_count > 0u64
+}
