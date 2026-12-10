@@ -112,7 +112,9 @@ impl<'a> PrivateInputs<'a> {
                 governed.push((formal.place, storage));
             }
         }
-        governed.sort_unstable_by_key(|(root, _)| *root);
+        if governed.len() > 1 {
+            governed.sort_unstable_by_key(|(root, _)| *root);
+        }
         Some(Self {
             types,
             graph,
@@ -250,10 +252,6 @@ pub(super) fn sites(
     let inputs = PrivateInputs::new(module, types, machine, graph)?;
     let mut candidates = Vec::new();
     let mut pending = Vec::new();
-    let mut exposed =
-        std::collections::HashSet::<DescriptorPosition, arena::BuildIndexHasher>::with_hasher(
-            arena::BuildIndexHasher,
-        );
     for block in &machine.blocks {
         // A block receiving newly qualified storage is another access subject.
         if block.structural_parameters.iter().any(|formal| {
@@ -323,6 +321,10 @@ pub(super) fn sites(
     if candidates.is_empty() {
         return None;
     }
+    let mut exposed =
+        std::collections::HashSet::<DescriptorPosition, arena::BuildIndexHasher>::with_hasher(
+            arena::BuildIndexHasher,
+        );
     while let Some(position) = pending.pop() {
         if exposed.insert(position) {
             pending.extend(
@@ -336,6 +338,8 @@ pub(super) fn sites(
         }
     }
     candidates.retain(|(position, _)| !exposed.contains(position));
-    candidates.sort_unstable();
+    if candidates.len() > 1 {
+        candidates.sort_unstable();
+    }
     (!candidates.is_empty()).then_some(candidates)
 }

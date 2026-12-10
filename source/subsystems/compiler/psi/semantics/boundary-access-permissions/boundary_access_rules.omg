@@ -1,0 +1,402 @@
+// 1:1 port of `structural/structural_qualifications/operation_permissions/boundary_accesses.rs`.
+// ScalarKind:
+//   0 = Boolean
+//   1 = IeeeFloat
+//   2 = IntegerNonAddress
+//   3 = IntegerAddress
+//   4 = Callable
+public machine non_address_scalar(
+    scalar_kind: u64
+) -> bool {
+    scalar_kind <= 2u64
+}
+
+// InlineShapeKind:
+//   0 = PrimitiveScalar (uses scalar_kind)
+//   1 = AtomicCell (uses scalar_kind)
+//   2 = ByteSequenceOwned
+//   3 = FixedArray (uses child_a)
+//   4 = PackedRecordOrSumOrMixed (uses child_a, child_b, leaf_field_ok, has_custom_storage)
+//   5 = ReferenceOrViewOrNonPackedOrOpaque
+public data InlineTypeDecl [copy] {
+    type_id: u64;
+    has_erased_lifetimes: bool;
+    shape_kind: u64;
+    scalar_kind: u64;
+    has_custom_storage: bool;
+    leaf_fields_inline_ok: bool;
+    child_a: u64;
+    child_b: u64;
+}
+
+data IdStack [copy] {
+    len: u64;
+    items: [u64; 32];
+}
+
+machine empty_stack(
+) -> IdStack
+    ensures result.len <= 32u64
+{
+    mutable arr: [u64; 32];
+    arr[0u64] = 0u64;
+    arr[1u64] = 0u64;
+    arr[2u64] = 0u64;
+    arr[3u64] = 0u64;
+    arr[4u64] = 0u64;
+    arr[5u64] = 0u64;
+    arr[6u64] = 0u64;
+    arr[7u64] = 0u64;
+    arr[8u64] = 0u64;
+    arr[9u64] = 0u64;
+    arr[10u64] = 0u64;
+    arr[11u64] = 0u64;
+    arr[12u64] = 0u64;
+    arr[13u64] = 0u64;
+    arr[14u64] = 0u64;
+    arr[15u64] = 0u64;
+    arr[16u64] = 0u64;
+    arr[17u64] = 0u64;
+    arr[18u64] = 0u64;
+    arr[19u64] = 0u64;
+    arr[20u64] = 0u64;
+    arr[21u64] = 0u64;
+    arr[22u64] = 0u64;
+    arr[23u64] = 0u64;
+    arr[24u64] = 0u64;
+    arr[25u64] = 0u64;
+    arr[26u64] = 0u64;
+    arr[27u64] = 0u64;
+    arr[28u64] = 0u64;
+    arr[29u64] = 0u64;
+    arr[30u64] = 0u64;
+    arr[31u64] = 0u64;
+    IdStack { len: 0u64, items: arr }
+}
+
+machine stack_contains_loop(
+    st: IdStack,
+    target: u64,
+    idx: u64
+) -> bool
+    requires st.len <= 32u64
+    requires idx <= st.len
+    terminates by st.len - idx
+{
+    transition (idx >= st.len) {
+        true -> false,
+        false -> {
+            transition (st.items[idx] == target) {
+                true -> true,
+                false -> stack_contains_loop(st, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine stack_push(
+    st: IdStack,
+    val: u64
+) -> IdStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (st.len >= 32u64) {
+        true -> st,
+        false -> {
+            mutable arr: [u64; 32] = st.items;
+            arr[st.len] = val;
+            IdStack { len: st.len + 1u64, items: arr }
+        }
+    }
+}
+
+machine stack_push_nonzero(
+    st: IdStack,
+    val: u64
+) -> IdStack
+    requires st.len <= 32u64
+    ensures result.len <= 32u64
+{
+    transition (val == 0u64) {
+        true -> st,
+        false -> stack_push(st, val)
+    }
+}
+
+machine find_decl_loop(
+    decls: @[InlineTypeDecl],
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition (idx >= decls.length) {
+        true -> 999u64,
+        false -> {
+            transition (decls[idx].type_id == target_id) {
+                true -> idx,
+                false -> find_decl_loop(decls, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine inline_data_loop(
+    decls: @[InlineTypeDecl],
+    pending: IdStack,
+    visited: IdStack,
+    fuel: u64
+) -> bool
+    requires pending.len <= 32u64
+    requires visited.len <= 32u64
+    terminates by fuel
+{
+    transition (pending.len == 0u64) {
+        true -> true,
+        false -> {
+            transition (fuel == 0u64 || visited.len >= 32u64) {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = pending.len - 1u64;
+                    let id: u64 = pending.items[top_idx];
+                    let popped: IdStack = IdStack { len: top_idx, items: pending.items };
+                    let next_fuel: u64 = fuel - 1u64;
+                    transition (stack_contains_loop(visited, id, 0u64)) {
+                        true -> inline_data_loop(decls, popped, visited, next_fuel),
+                        false -> {
+                            let next_visited: IdStack = stack_push(visited, id);
+                            let pos: u64 = find_decl_loop(decls, id, 0u64);
+                            transition (pos < decls.length) {
+                                false -> false,
+                                true -> {
+                                    let ty: InlineTypeDecl = decls[pos];
+                                    transition (ty.has_erased_lifetimes) {
+                                        true -> false,
+                                        false -> {
+                                            transition (ty.shape_kind) {
+                                                0u64 -> {
+                                                    transition (non_address_scalar(ty.scalar_kind)) {
+                                                        true -> inline_data_loop(decls, popped, next_visited, next_fuel),
+                                                        false -> false
+                                                    }
+                                                },
+                                                1u64 -> {
+                                                    transition (non_address_scalar(ty.scalar_kind)) {
+                                                        true -> inline_data_loop(decls, popped, next_visited, next_fuel),
+                                                        false -> false
+                                                    }
+                                                },
+                                                2u64 -> inline_data_loop(decls, popped, next_visited, next_fuel),
+                                                3u64 -> inline_data_loop(decls, stack_push_nonzero(popped, ty.child_a), next_visited, next_fuel),
+                                                4u64 -> {
+                                                    transition (ty.has_custom_storage || (!ty.leaf_fields_inline_ok)) {
+                                                        true -> false,
+                                                        false -> {
+                                                            let s1: IdStack = stack_push_nonzero(popped, ty.child_a);
+                                                            let s2: IdStack = stack_push_nonzero(s1, ty.child_b);
+                                                            inline_data_loop(decls, s2, next_visited, next_fuel)
+                                                        }
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_accesses::inline_data` with root leaf fast-path.
+public machine inline_data_is_pure(
+    decls: @[InlineTypeDecl],
+    root: u64
+) -> bool {
+    let pos: u64 = find_decl_loop(decls, root, 0u64);
+    transition (pos < decls.length) {
+        false -> false,
+        true -> {
+            let ty: InlineTypeDecl = decls[pos];
+            transition (ty.has_erased_lifetimes) {
+                true -> false,
+                false -> {
+                    transition (ty.shape_kind) {
+                        0u64 -> non_address_scalar(ty.scalar_kind),
+                        1u64 -> non_address_scalar(ty.scalar_kind),
+                        2u64 -> true,
+                        3u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 64u64),
+                        4u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 64u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// AccessOperation: 0 = Read, 1 = Write, 2 = CompoundMutation
+// FormalAccess: 0 = Owned, 1 = MutableBorrow, 2 = SharedBorrow, 3 = WriteOnlyBorrow
+public data ClassifiedBoundaryAccess [copy] {
+    ok: bool;
+    operation: u64;
+    is_borrowed_byte_view: bool;
+}
+
+// ArgShapeKind:
+//   0 = AtomicCell
+//   1 = NonCallablePrimitiveScalar
+//   2 = BorrowedByteSequence
+//   3 = SharedReadOnlyValue
+//   4 = InlineDataWithClosedEnvelope
+//   5 = Other
+public machine classify_closed_boundary_arg_access(
+    formal_access: u64,
+    arg_shape_kind: u64,
+    has_shared_mutation: bool
+) -> ClassifiedBoundaryAccess {
+    transition (arg_shape_kind >= 5u64) {
+        true -> ClassifiedBoundaryAccess { ok: false, operation: 0u64, is_borrowed_byte_view: false },
+        false -> {
+            let shared_can_write: bool = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
+            let is_bytes: bool = arg_shape_kind == 2u64;
+            transition (formal_access == 2u64 && (!shared_can_write)) {
+                true -> ClassifiedBoundaryAccess { ok: true, operation: 0u64, is_borrowed_byte_view: is_bytes },
+                false -> {
+                    transition (formal_access == 3u64) {
+                        true -> ClassifiedBoundaryAccess { ok: true, operation: 1u64, is_borrowed_byte_view: is_bytes },
+                        false -> ClassifiedBoundaryAccess { ok: true, operation: 2u64, is_borrowed_byte_view: is_bytes }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_accesses::routed_bodies` partition range on sorted (boundary, body) rows.
+public data RoutedBodyRow [copy] {
+    boundary: u64;
+    body: u64;
+}
+
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine lower_bound_routed_loop(
+    rows: @[RoutedBodyRow],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    ensures result <= rows.length
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (rows[mid].boundary < target) {
+                true -> lower_bound_routed_loop(rows, target, mid + 1u64, hi, fuel - 1u64),
+                false -> lower_bound_routed_loop(rows, target, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine upper_bound_routed_loop(
+    rows: @[RoutedBodyRow],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    ensures result <= rows.length
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (rows[mid].boundary <= target) {
+                true -> upper_bound_routed_loop(rows, target, mid + 1u64, hi, fuel - 1u64),
+                false -> upper_bound_routed_loop(rows, target, lo, mid, fuel - 1u64)
+            }
+        }
+    }
+}
+
+public machine routed_bodies_range(
+    rows: @[RoutedBodyRow],
+    boundary: u64
+) -> SliceRange {
+    let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length, 32u64);
+    let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length, 32u64);
+    SliceRange { start: start, end: end }
+}
+
+// Mirrors `boundary_accesses::witness_supplies_root` with early return on extra uses.
+public data WitnessOpRow [copy] {
+    op_id: u64;
+    is_move_from_formal: bool;
+    result_place: u64;
+    result_type_matches: bool;
+    uses_root_outside_forward: bool;
+}
+
+machine scan_witness_ops_loop(
+    ops: @[WitnessOpRow],
+    forward_op_id: u64,
+    root: u64,
+    idx: u64,
+    from_formal: bool
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition (idx >= ops.length) {
+        true -> from_formal,
+        false -> {
+            let op: WitnessOpRow = ops[idx];
+            let next_from: bool = from_formal || (op.is_move_from_formal && op.result_place == root && op.result_type_matches);
+            transition (op.op_id != forward_op_id && op.uses_root_outside_forward) {
+                true -> false,
+                false -> scan_witness_ops_loop(ops, forward_op_id, root, idx + 1u64, next_from)
+            }
+        }
+    }
+}
+
+public machine witness_supplies_root_check(
+    formal_place: u64,
+    formal_owned: bool,
+    actual_owned: bool,
+    actual_place: u64,
+    actual_path_empty: bool,
+    root: u64,
+    forward_op_id: u64,
+    ops: @[WitnessOpRow],
+    any_other_terminator_uses_root: bool
+) -> bool {
+    transition (formal_place == root) {
+        true -> true,
+        false -> {
+            transition (formal_owned && actual_owned && actual_place == root && actual_path_empty && (!any_other_terminator_uses_root)) {
+                false -> false,
+                true -> scan_witness_ops_loop(ops, forward_op_id, root, 0u64, false)
+            }
+        }
+    }
+}

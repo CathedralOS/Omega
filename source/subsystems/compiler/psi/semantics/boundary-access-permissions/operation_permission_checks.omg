@@ -1,0 +1,183 @@
+// 1:1 port of `structural/structural_qualifications/operation_permissions/operation_permissions.rs`
+// core policy-requirement matching and entry/routed-boundary classification.
+
+use boundary_access_rules.omg as bar;
+
+// Segment kind: 0 = Field(val), 1 = Referent, 2 = AllElements
+public data PathSeg [copy] {
+    kind: u64;
+    id: u64;
+}
+
+machine seg_compatible(
+    a: PathSeg,
+    b: PathSeg
+) -> bool {
+    (a.kind == b.kind && a.id == b.id) || a.kind == 2u64 || b.kind == 2u64
+}
+
+machine prefix_compatible_loop(
+    a: @[PathSeg],
+    b: @[PathSeg],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= a.length
+    requires len <= b.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (seg_compatible(a[idx], b[idx])) {
+                true -> prefix_compatible_loop(a, b, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine suffix_has_referent_loop(
+    selected: @[PathSeg],
+    idx: u64
+) -> bool
+    requires idx <= selected.length
+    terminates by selected.length - idx
+{
+    transition (idx >= selected.length) {
+        true -> false,
+        false -> {
+            transition (selected[idx].kind == 1u64) {
+                true -> true,
+                false -> suffix_has_referent_loop(selected, idx + 1u64)
+            }
+        }
+    }
+}
+
+// MatchResult:
+//   0 = NoMatch
+//   1 = Matched (relative suffix length recorded)
+//   2 = UncheckedReferentError
+public data PolicyPathMatch [copy] {
+    status: u64;
+    relative_len: u64;
+}
+
+// Mirrors `Permissions::policy_requirements` matching of `prefix` against `selected`.
+public machine match_policy_requirement_path(
+    prefix: @[PathSeg],
+    selected: @[PathSeg],
+    include_contents: bool
+) -> PolicyPathMatch {
+    transition (prefix.length <= selected.length) {
+        true -> {
+            transition (prefix_compatible_loop(prefix, selected, prefix.length, 0u64)) {
+                false -> PolicyPathMatch { status: 0u64, relative_len: 0u64 },
+                true -> {
+                    transition (suffix_has_referent_loop(selected, prefix.length)) {
+                        true -> PolicyPathMatch { status: 2u64, relative_len: 0u64 },
+                        false -> PolicyPathMatch { status: 1u64, relative_len: selected.length - prefix.length }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (include_contents && prefix_compatible_loop(prefix, selected, selected.length, 0u64)) {
+                true -> PolicyPathMatch { status: 1u64, relative_len: 0u64 },
+                false -> PolicyPathMatch { status: 0u64, relative_len: 0u64 }
+            }
+        }
+    }
+}
+
+machine bsearch_u64_loop(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = sorted[mid];
+            transition (cur == target) {
+                true -> true,
+                false -> {
+                    transition (cur < target) {
+                        true -> bsearch_u64_loop(sorted, target, mid + 1u64, hi, fuel - 1u64),
+                        false -> bsearch_u64_loop(sorted, target, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_routed_boundary_for_body_loop(
+    routed: @[|bar|::RoutedBodyRow],
+    machine_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= routed.length
+    terminates by routed.length - idx
+{
+    transition (idx >= routed.length) {
+        true -> 0u64,
+        false -> {
+            transition (routed[idx].body == machine_id) {
+                true -> routed[idx].boundary,
+                false -> find_routed_boundary_for_body_loop(routed, machine_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Permissions::uncalled_routed_boundary`: returns boundary id (0 = None).
+public machine uncalled_routed_boundary_lookup(
+    machine_id: u64,
+    has_public_input: bool,
+    is_module_entry: bool,
+    is_owner_or_literal: bool,
+    is_provider_export: bool,
+    root_is_parameter: bool,
+    sorted_incoming_callees: @[u64],
+    routed_providers: @[|bar|::RoutedBodyRow]
+) -> u64 {
+    transition (has_public_input || is_module_entry || is_owner_or_literal || is_provider_export || (!root_is_parameter) || bsearch_u64_loop(
+            sorted_incoming_callees,
+            machine_id,
+            0u64,
+            sorted_incoming_callees.length,
+            32u64
+        )) {
+        true -> 0u64,
+        false -> find_routed_boundary_for_body_loop(routed_providers, machine_id, 0u64)
+    }
+}
+
+// Mirrors `Permissions::is_entry`.
+public machine is_entry_machine(
+    module_has_entry: bool,
+    is_module_entry: bool,
+    is_callback_application: bool,
+    machine_id: u64,
+    sorted_private_helpers: @[u64],
+    uncalled_boundary: u64
+) -> bool {
+    transition ((!module_has_entry) && (!bsearch_u64_loop(sorted_private_helpers, machine_id, 0u64, sorted_private_helpers.length, 32u64))) {
+        true -> {
+            uncalled_boundary == 0u64
+        },
+        false -> {
+            is_module_entry || is_callback_application
+        }
+    }
+}

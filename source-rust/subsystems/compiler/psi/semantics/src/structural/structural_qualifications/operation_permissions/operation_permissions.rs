@@ -399,8 +399,10 @@ impl<'a> Permissions<'_, 'a> {
                 _ => {}
             }
         }
-        requirements.sort();
-        requirements.dedup();
+        if requirements.len() > 1 {
+            requirements.sort();
+            requirements.dedup();
+        }
     }
 
     fn policy_requirements<'input>(
@@ -464,8 +466,10 @@ impl<'a> Permissions<'_, 'a> {
         for row in projected {
             add(row.domain, &row.path)?;
         }
-        requirements.sort();
-        requirements.dedup();
+        if requirements.len() > 1 {
+            requirements.sort();
+            requirements.dedup();
+        }
         Ok(())
     }
     fn query(
