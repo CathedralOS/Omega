@@ -1,23 +1,39 @@
 
+; Carry equal-sized chunks together as bytes arrive. A later view can index
+; the decoded rope without walking a singleton chain from the end.
+(def epsilon_string_push ((part Bytes) (chunks EpsilonLiteralChunks)) EpsilonLiteralChunks
+  (match chunks
+    (NoEpsilonLiteralChunks (EpsilonLiteralChunk part NoEpsilonLiteralChunks))
+    ((EpsilonLiteralChunk previous rest)
+      (if (eq (bytes_length previous) (bytes_length part))
+        (epsilon_string_push (bytes_concat previous part) rest)
+        (EpsilonLiteralChunk part chunks)))))
+
+(def epsilon_string_finish ((chunks EpsilonLiteralChunks) (suffix Bytes)) Bytes
+  (match chunks
+    (NoEpsilonLiteralChunks suffix)
+    ((EpsilonLiteralChunk part rest)
+      (epsilon_string_finish rest (if (eq (bytes_length suffix) 0) part (bytes_concat part suffix))))))
+
 ; Lexical checking has already admitted every byte and escape in this span.
 ; Decode the exact byte sequence without Unicode or newline normalization.
 (def epsilon_runtime_decode_string ((source EpsilonSourceView) (cursor Int) (end Int)
-  (decoded Bytes)) Bytes
+  (chunks EpsilonLiteralChunks)) Bytes
   (if (eq cursor end)
-    decoded
+    (epsilon_string_finish chunks (bytes_empty))
     (let character Int (epsilon_source_byte source cursor)
       (if (eq character 92)
         (let escaped Int (epsilon_source_byte source (+ cursor 1))
           (if (eq escaped 120)
             (epsilon_runtime_decode_string source (+ cursor 4) end
-              (bytes_concat decoded
-                (bytes_single
-                  (+ (* (epsilon_hex_value (epsilon_source_byte source (+ cursor 2))) 16)
-                    (epsilon_hex_value (epsilon_source_byte source (+ cursor 3)))))))
+              (epsilon_string_push
+                (bytes_single (+ (* (epsilon_hex_value (epsilon_source_byte source (+ cursor 2))) 16)
+                                 (epsilon_hex_value (epsilon_source_byte source (+ cursor 3)))))
+                chunks))
             (epsilon_runtime_decode_string source (+ cursor 2) end
-              (bytes_concat decoded (bytes_single (epsilon_escape_value escaped))))))
+              (epsilon_string_push (bytes_single (epsilon_escape_value escaped)) chunks))))
         (epsilon_runtime_decode_string source (+ cursor 1) end
-          (bytes_concat decoded (bytes_single character)))))))
+          (epsilon_string_push (bytes_single character) chunks))))))
 
 (def epsilon_evaluate_string ((context EpsilonEvaluatorInvocation)
   (literal EpsilonStringLiteral) (store EpsilonRuntimeStore) (output Bytes))
@@ -29,7 +45,7 @@
         ((EpsilonStringSpan start end)
           (let decoded Bytes
             (epsilon_runtime_decode_string source (+ start 1) (- end 1)
-              (bytes_empty))
+              NoEpsilonLiteralChunks)
             (EpsilonEvaluatorValue
               (EpsilonRuntimeViewValue
                 (EpsilonRuntimeViewAt (EpsilonRuntimeLiteralBacking decoded)

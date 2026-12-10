@@ -4,7 +4,6 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -35,11 +34,10 @@ def deployment_constructor(work, packet, manifest, source_root=ROOT):
 
 
 def small_constructor_case(root):
-    builder = runpy.run_path(str(root / "tests/bootstrap/independent/construct.py"))
     source = b"machine main() -> u8 { 42 }\n"
-    stdin, _, _, _ = builder["encode"]([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
+    stdin, _, _, _ = construct.encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
     with tempfile.TemporaryDirectory() as temp:
-        guest = constructor_source(Path(temp))
+        guest = constructor_source(Path(temp), root)
     return guest, stdin, None  # The emitted program must execute on Alpha.
 
 

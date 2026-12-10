@@ -76,6 +76,9 @@ ordinary values read from their captured snapshots.
 
 Views store their underlying backing and element range, never another view
 variable. String literals decode the closed escape set into immutable bytes.
+The decoder merges equal-sized adjacent chunks as each byte arrives. The
+finished value preserves source order and has logarithmic indexing depth,
+including for a subview of an embedded deployment scanned against sealed stdin.
 `.as_slice` borrows the array place over its full range without copying; slicing
 a non-place array shares its immutable snapshot. Subviews compose offsets
 against the same backing. Slicing evaluates base, low, and high in order before
