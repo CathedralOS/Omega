@@ -1,0 +1,18 @@
+use {omega}/build/dependency.omg;
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "alias_reuse" };
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "shared" });
+    |dependency|::with_alias(@mutable description, "local_name");
+    _ = Build::dependency(builder, description);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "shared" }));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}

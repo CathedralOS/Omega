@@ -1,0 +1,14 @@
+use {local_name}/value.omg as via_alias;
+use {declared_name}/value.omg as via_default;
+
+machine main()
+    crashes? Trap
+{
+    transition |via_alias|::value() == 17u64 && |via_default|::value() == 17u64 {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
