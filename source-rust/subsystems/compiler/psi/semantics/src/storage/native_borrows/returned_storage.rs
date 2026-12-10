@@ -30,8 +30,51 @@ impl ReturnedStorage {
     pub fn classify<'a>(
         types: &[terminal_psi::StructuralTypeDeclaration],
         source: &StructuralArgument,
+        at: Position,
+        home: impl FnMut(PlaceId, Position) -> StorageHome<'a>,
+    ) -> Self {
+        let index = std::cell::OnceCell::new();
+        Self::classify_with(source, at, home, |root, ty, path| {
+            let type_index =
+                index.get_or_init(|| crate::descriptor_lifetimes::StructuralTypeIndex::new(types));
+            crate::descriptor_results::descriptor_contents_query_with_indexed(
+                type_index,
+                root,
+                ty,
+                path,
+                None,
+                |_| None,
+            )
+            .and_then(|query| query.inline_steps_indexed(type_index, ty))
+            .is_some_and(|steps| steps.iter().all(|inline| *inline))
+        })
+    }
+
+    pub(crate) fn classify_indexed<'a>(
+        type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        source: &StructuralArgument,
+        at: Position,
+        home: impl FnMut(PlaceId, Position) -> StorageHome<'a>,
+    ) -> Self {
+        Self::classify_with(source, at, home, |root, ty, path| {
+            crate::descriptor_results::descriptor_contents_query_with_indexed(
+                type_index,
+                root,
+                ty,
+                path,
+                None,
+                |_| None,
+            )
+            .and_then(|query| query.inline_steps_indexed(type_index, ty))
+            .is_some_and(|steps| steps.iter().all(|inline| *inline))
+        })
+    }
+
+    fn classify_with<'a>(
+        source: &StructuralArgument,
         mut at: Position,
         mut home: impl FnMut(PlaceId, Position) -> StorageHome<'a>,
+        mut path_is_inline: impl FnMut(PlaceId, StructuralTypeId, &[Segment]) -> bool,
     ) -> Self {
         let mut root = source.place;
         let mut path = source.path.clone();
@@ -60,13 +103,7 @@ impl ReturnedStorage {
             // A runtime index stays inside its fixed array, but its scalar
             // and bounds proof belong to this invocation. Export only the
             // enclosing path that a caller can name in its own machine.
-            if !path.is_empty()
-                && !crate::descriptor_results::descriptor_contents_query(
-                    types, root, ty, &path, None,
-                )
-                .and_then(|query| query.inline_steps(types, ty))
-                .is_some_and(|steps| steps.iter().all(|inline| *inline))
-            {
+            if !path.is_empty() && !path_is_inline(root, ty, &path) {
                 return Self::Opaque;
             }
             return match returned {

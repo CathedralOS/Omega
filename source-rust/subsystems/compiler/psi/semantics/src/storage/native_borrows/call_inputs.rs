@@ -2,9 +2,44 @@
 //! A scalar can be forwarded, compared or discarded after its owner returns.
 //! Only the operation that forms a borrow imposes a live-storage requirement.
 use super::{NativeAddressOrigin, address_origin};
+use arena::IdTable;
 use semantic_vocabulary::{BlockId, InvocationSite, MachineId, ValueId};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{StructuralArgument, TerminalMachine, TerminalModule};
+
+enum BlockLookup {
+    Dense(IdTable<BlockId, usize>),
+    Sparse(Vec<(BlockId, usize)>),
+}
+
+impl BlockLookup {
+    fn new(machine: &TerminalMachine) -> Self {
+        let max_span = machine.blocks.len().saturating_mul(4).max(64);
+        if let Ok(table) = IdTable::from_rows_with_gaps(
+            machine.blocks.iter().enumerate().map(|(i, b)| (b.id, i)),
+            max_span,
+        ) {
+            return Self::Dense(table);
+        }
+        let mut pairs: Vec<_> = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
+        pairs.sort_unstable_by_key(|&(id, _)| id);
+        Self::Sparse(pairs)
+    }
+
+    fn get(&self, id: BlockId) -> Option<usize> {
+        match self {
+            Self::Dense(table) => table.get(id).copied(),
+            Self::Sparse(pairs) => pairs
+                .binary_search_by_key(&id, |&(key, _)| key)
+                .ok()
+                .map(|i| pairs[i].1),
+        }
+    }
+}
 
 fn sole_parameter(origin: &NativeAddressOrigin<StructuralArgument>) -> Option<ValueId> {
     let [formal] = origin.parameters.as_slice() else {
@@ -20,24 +55,29 @@ fn necessary_block(machine: &TerminalMachine, block: BlockId) -> bool {
     if machine.entry == block {
         return true;
     }
-    let mut predecessors = BTreeMap::<BlockId, Vec<BlockId>>::new();
-    let mut remaining = BTreeMap::new();
-    for body in &machine.blocks {
+    let lookup = BlockLookup::new(machine);
+    let (Some(entry_idx), Some(target_idx)) = (lookup.get(machine.entry), lookup.get(block)) else {
+        return false;
+    };
+    let n = machine.blocks.len();
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut remaining = vec![0usize; n];
+    for (idx, body) in machine.blocks.iter().enumerate() {
         let successors = body.terminator.successor_targets();
-        remaining.insert(body.id, successors.len());
+        remaining[idx] = successors.len();
         for target in successors {
-            predecessors.entry(target).or_default().push(body.id);
+            if let Some(target_slot) = lookup.get(target) {
+                predecessors[target_slot].push(idx);
+            }
         }
     }
-    let mut required = vec![block];
+    let mut required = vec![target_idx];
     while let Some(known) = required.pop() {
-        for predecessor in predecessors.remove(&known).into_iter().flatten() {
-            let count = remaining
-                .get_mut(&predecessor)
-                .expect("indexed predecessor");
-            *count -= 1;
-            if *count == 0 {
-                if predecessor == machine.entry {
+        let preds = std::mem::take(&mut predecessors[known]);
+        for predecessor in preds {
+            remaining[predecessor] -= 1;
+            if remaining[predecessor] == 0 {
+                if predecessor == entry_idx {
                     return true;
                 }
                 required.push(predecessor);
@@ -59,7 +99,7 @@ pub fn receives_expired_address(
     if !necessary_block(borrower, block) {
         return false;
     }
-    let mut incoming = BTreeMap::<MachineId, Vec<_>>::new();
+    let mut incoming = Vec::new();
     for caller in &module.machines {
         for block in &caller.blocks {
             for call in block.module_invocations() {
@@ -67,25 +107,31 @@ pub fn receives_expired_address(
                     call.site,
                     InvocationSite::Operation(_) | InvocationSite::InvokeNoNormal(_)
                 ) {
-                    incoming.entry(call.inputs.callee).or_default().push((
-                        caller,
-                        block.id,
-                        call.inputs.arguments,
-                    ));
+                    incoming.push((call.inputs.callee, caller, block.id, call.inputs.arguments));
                 }
             }
         }
     }
-    let mut visited = BTreeSet::new();
+    if incoming.is_empty() {
+        return false;
+    }
+    incoming.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+    let mut visited: Vec<(MachineId, ValueId)> = Vec::new();
     let mut pending = vec![(borrower, formal)];
     while let Some((callee, formal)) = pending.pop() {
-        if !visited.insert((callee.id, formal)) {
-            continue;
+        let key = (callee.id, formal);
+        match visited.binary_search(&key) {
+            Ok(_) => continue,
+            Err(pos) => visited.insert(pos, key),
         }
         let Some(ordinal) = callee.parameters.iter().position(|p| p.id == formal) else {
             continue;
         };
-        for &(caller, block, arguments) in incoming.get(&callee.id).into_iter().flatten() {
+        let first = incoming.partition_point(|&(target, _, _, _)| target < callee.id);
+        for &(_, caller, block, arguments) in incoming[first..]
+            .iter()
+            .take_while(|&&(target, _, _, _)| target == callee.id)
+        {
             let Some(&value) = arguments.get(ordinal) else {
                 continue;
             };

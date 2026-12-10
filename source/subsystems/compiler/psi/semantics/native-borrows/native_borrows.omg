@@ -1,0 +1,830 @@
+// 1:1 port of `storage/native_borrows/{native_borrows.rs, returned_addresses.rs,
+// returned_storage.rs, call_inputs.rs}`:
+// local address tracing with opaque-vs-offset propagation, returned storage
+// home classification & prefix join, reverse-dominance necessary-block check,
+// and native borrow authority classification.
+
+public const DEF_STORAGE: u64 = 1u64;
+public const DEF_PARAMETER: u64 = 2u64;
+public const DEF_FORWARD: u64 = 3u64;
+public const DEF_ADJUST: u64 = 4u64;
+public const DEF_INCOMING: u64 = 5u64;
+public const DEF_OPAQUE: u64 = 6u64;
+
+public const HOME_FORMAL_BORROWED: u64 = 1u64;
+public const HOME_FORMAL_OWNED: u64 = 2u64;
+public const HOME_LOCAL: u64 = 3u64;
+public const HOME_FRESH_REF: u64 = 4u64;
+public const HOME_OTHER: u64 = 5u64;
+
+public const RET_BORROWED: u64 = 1u64;
+public const RET_LOCAL: u64 = 2u64;
+public const RET_OPAQUE: u64 = 3u64;
+
+public const SEG_FIELD: u64 = 1u64;
+public const SEG_CASE: u64 = 2u64;
+public const SEG_FIXED_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+public const SEG_RUNTIME_INDEX: u64 = 5u64;
+
+public const OP_UPGRADE_MUT: u64 = 1u64;
+public const OP_BORROW_AT: u64 = 2u64;
+public const OP_OTHER: u64 = 3u64;
+
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED: u64 = 2u64;
+public const ACCESS_MUTABLE: u64 = 3u64;
+
+public const AUTH_NONE: u64 = 0u64;
+public const AUTH_UPGRADE_MUT: u64 = 1u64;
+public const AUTH_RAW_READ: u64 = 2u64;
+public const AUTH_RAW_READ_WRITE: u64 = 3u64;
+public const AUTH_ERR_INVALID: u64 = 4u64;
+
+public data AddressDefRow [copy] {
+    kind: u64;
+    source_id: u64;
+    left_val: u64;
+    right_val: u64;
+    inc_start: u64;
+    inc_len: u64;
+    has_missing_inc: bool;
+}
+
+public data DepEdgeRow [copy] {
+    source_val: u64;
+    result_val: u64;
+    has_other: bool;
+    other_val: u64;
+}
+
+public data TraceResult [copy] {
+    source_count: u64;
+    param_count: u64;
+    opaque: bool;
+    exact: bool;
+    expired: bool;
+}
+
+public data HomeRow [copy] {
+    kind: u64;
+    ordinal: u64;
+    parent_place: u64;
+    parent_path_start: u64;
+    parent_path_len: u64;
+    path_is_inline: bool;
+}
+
+public data SegmentRow [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data ClassifyStorageResult [copy] {
+    kind: u64;
+    ordinal: u64;
+    portable_len: u64;
+    exact: bool;
+}
+
+public data CfgEdgeRow [copy] {
+    from_block: u64;
+    to_block: u64;
+}
+
+// =========================================================================
+// 1:1 port of `native_borrows.rs::trace_local` (opaque vs offset separation)
+// =========================================================================
+
+data WalkState [copy] {
+    work_len: u64;
+    dep_len: u64;
+    opaque_len: u64;
+    source_count: u64;
+    param_count: u64;
+    exact: bool;
+}
+
+machine push_incoming_loop(
+    inc_vals: @[u64],
+    start: u64,
+    len: u64,
+    off: u64,
+    target_val: u64,
+    work: @mutable [u64],
+    work_len: u64,
+    deps: @mutable [DepEdgeRow],
+    dep_len: u64
+) -> WalkState
+    requires off <= len && work_len <= work.length && dep_len <= deps.length
+    ensures result.work_len <= work.length && result.dep_len <= deps.length
+    terminates by len - off
+{
+    match off == len {
+        true -> WalkState {
+                work_len: work_len,
+                dep_len: dep_len,
+                opaque_len: 0u64,
+                source_count: 0u64,
+                param_count: 0u64,
+                exact: true
+            },
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < inc_vals.length && work_len < work.length && dep_len < deps.length {
+                false -> push_incoming_loop(inc_vals, start, len, off + 1u64, target_val, work, work_len, deps, dep_len),
+                true -> {
+                    let op: u64 = inc_vals[idx];
+                    work[work_len] = op;
+                    deps[dep_len] = DepEdgeRow {
+                        source_val: op,
+                        result_val: target_val,
+                        has_other: false,
+                        other_val: 0u64
+                    };
+                    push_incoming_loop(inc_vals, start, len, off + 1u64, target_val, work, work_len + 1u64, deps, dep_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine trace_walk_loop(
+    defs: @[AddressDefRow],
+    inc_vals: @[u64],
+    work: @mutable [u64],
+    visited: @mutable [bool],
+    deps: @mutable [DepEdgeRow],
+    opaque_stack: @mutable [u64],
+    st: WalkState,
+    fuel: u64
+) -> WalkState
+    requires st.work_len <= work.length && st.dep_len <= deps.length && st.opaque_len <= opaque_stack.length
+    ensures result.dep_len <= deps.length && result.opaque_len <= opaque_stack.length
+    terminates by fuel
+{
+    match fuel == 0u64 || st.work_len == 0u64 {
+        true -> st,
+        false -> {
+            let top: u64 = st.work_len - 1u64;
+            let val: u64 = work[top];
+            match val < defs.length && val < visited.length {
+                false ->
+                    trace_walk_loop(
+                        defs,
+                        inc_vals,
+                        work,
+                        visited,
+                        deps,
+                        opaque_stack,
+                        WalkState {
+                            work_len: top,
+                            dep_len: st.dep_len,
+                            opaque_len: st.opaque_len,
+                            source_count: st.source_count,
+                            param_count: st.param_count,
+                            exact: st.exact
+                        },
+                        fuel - 1u64
+                    ),
+                true ->
+                    match visited[val] {
+                        true ->
+                            trace_walk_loop(
+                                defs,
+                                inc_vals,
+                                work,
+                                visited,
+                                deps,
+                                opaque_stack,
+                                WalkState {
+                                    work_len: top,
+                                    dep_len: st.dep_len,
+                                    opaque_len: st.opaque_len,
+                                    source_count: st.source_count,
+                                    param_count: st.param_count,
+                                    exact: st.exact
+                                },
+                                fuel - 1u64
+                            ),
+                        false -> {
+                            visited[val] = true;
+                            let d: AddressDefRow = defs[val];
+                            match d.kind == DEF_STORAGE {
+                                true ->
+                                    trace_walk_loop(
+                                        defs,
+                                        inc_vals,
+                                        work,
+                                        visited,
+                                        deps,
+                                        opaque_stack,
+                                        WalkState {
+                                            work_len: top,
+                                            dep_len: st.dep_len,
+                                            opaque_len: st.opaque_len,
+                                            source_count: st.source_count +% 1u64,
+                                            param_count: st.param_count,
+                                            exact: st.exact
+                                        },
+                                        fuel - 1u64
+                                    ),
+                                false ->
+                                    match d.kind == DEF_PARAMETER {
+                                        true ->
+                                            trace_walk_loop(
+                                                defs,
+                                                inc_vals,
+                                                work,
+                                                visited,
+                                                deps,
+                                                opaque_stack,
+                                                WalkState {
+                                                    work_len: top,
+                                                    dep_len: st.dep_len,
+                                                    opaque_len: st.opaque_len,
+                                                    source_count: st.source_count,
+                                                    param_count: st.param_count +% 1u64,
+                                                    exact: st.exact
+                                                },
+                                                fuel - 1u64
+                                            ),
+                                        false ->
+                                            match d.kind == DEF_FORWARD {
+                                                true -> {
+                                                    let next_dep: u64 = match st.dep_len < deps.length {
+                                                        true -> {
+                                                            deps[st.dep_len] = DepEdgeRow {
+                                                                source_val: d.left_val,
+                                                                result_val: val,
+                                                                has_other: false,
+                                                                other_val: 0u64
+                                                            };
+                                                            st.dep_len + 1u64
+                                                        },
+                                                        false -> st.dep_len
+                                                    };
+                                                    work[top] = d.left_val;
+                                                    trace_walk_loop(
+                                                        defs,
+                                                        inc_vals,
+                                                        work,
+                                                        visited,
+                                                        deps,
+                                                        opaque_stack,
+                                                        WalkState {
+                                                            work_len: top + 1u64,
+                                                            dep_len: next_dep,
+                                                            opaque_len: st.opaque_len,
+                                                            source_count: st.source_count,
+                                                            param_count: st.param_count,
+                                                            exact: st.exact
+                                                        },
+                                                        fuel - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    match d.kind == DEF_ADJUST {
+                                                        true -> {
+                                                            let d1: u64 = match st.dep_len < deps.length {
+                                                                true -> {
+                                                                    deps[st.dep_len] = DepEdgeRow {
+                                                                        source_val: d.left_val,
+                                                                        result_val: val,
+                                                                        has_other: true,
+                                                                        other_val: d.right_val
+                                                                    };
+                                                                    st.dep_len + 1u64
+                                                                },
+                                                                false -> st.dep_len
+                                                            };
+                                                            let d2: u64 = match d1 < deps.length {
+                                                                true -> {
+                                                                    deps[d1] = DepEdgeRow {
+                                                                        source_val: d.right_val,
+                                                                        result_val: val,
+                                                                        has_other: true,
+                                                                        other_val: d.left_val
+                                                                    };
+                                                                    d1 + 1u64
+                                                                },
+                                                                false -> d1
+                                                            };
+                                                            work[top] = d.left_val;
+                                                            let w2: u64 = match top + 1u64 < work.length {
+                                                                true -> {
+                                                                    work[top + 1u64] = d.right_val;
+                                                                    top + 2u64
+                                                                },
+                                                                false -> top + 1u64
+                                                            };
+                                                            trace_walk_loop(
+                                                                defs,
+                                                                inc_vals,
+                                                                work,
+                                                                visited,
+                                                                deps,
+                                                                opaque_stack,
+                                                                WalkState {
+                                                                    work_len: w2,
+                                                                    dep_len: d2,
+                                                                    opaque_len: st.opaque_len,
+                                                                    source_count: st.source_count,
+                                                                    param_count: st.param_count,
+                                                                    exact: false
+                                                                },
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match d.kind == DEF_INCOMING {
+                                                                true -> {
+                                                                    let is_incomplete: bool = d.inc_len == 0u64 || d.has_missing_inc;
+                                                                    let next_op: u64 = match is_incomplete && st.opaque_len < opaque_stack.length {
+                                                                        true -> {
+                                                                            opaque_stack[st.opaque_len] = val;
+                                                                            st.opaque_len + 1u64
+                                                                        },
+                                                                        false -> st.opaque_len
+                                                                    };
+                                                                    let pushed: WalkState = push_incoming_loop(
+                                                                        inc_vals,
+                                                                        d.inc_start,
+                                                                        d.inc_len,
+                                                                        0u64,
+                                                                        val,
+                                                                        work,
+                                                                        top,
+                                                                        deps,
+                                                                        st.dep_len
+                                                                    );
+                                                                    trace_walk_loop(
+                                                                        defs,
+                                                                        inc_vals,
+                                                                        work,
+                                                                        visited,
+                                                                        deps,
+                                                                        opaque_stack,
+                                                                        WalkState {
+                                                                            work_len: pushed.work_len,
+                                                                            dep_len: pushed.dep_len,
+                                                                            opaque_len: next_op,
+                                                                            source_count: st.source_count,
+                                                                            param_count: st.param_count,
+                                                                            exact: st.exact && !is_incomplete
+                                                                        },
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    let next_op: u64 = match st.opaque_len < opaque_stack.length {
+                                                                        true -> {
+                                                                            opaque_stack[st.opaque_len] = val;
+                                                                            st.opaque_len + 1u64
+                                                                        },
+                                                                        false -> st.opaque_len
+                                                                    };
+                                                                    trace_walk_loop(
+                                                                        defs,
+                                                                        inc_vals,
+                                                                        work,
+                                                                        visited,
+                                                                        deps,
+                                                                        opaque_stack,
+                                                                        WalkState {
+                                                                            work_len: top,
+                                                                            dep_len: st.dep_len,
+                                                                            opaque_len: next_op,
+                                                                            source_count: st.source_count,
+                                                                            param_count: st.param_count,
+                                                                            exact: false
+                                                                        },
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_opaque_dependents_loop(
+    deps: @[DepEdgeRow],
+    dep_len: u64,
+    idx: u64,
+    operand: u64,
+    independent: @[bool],
+    opaque_stack: @mutable [u64],
+    op_len: u64
+) -> u64
+    requires idx <= dep_len && dep_len <= deps.length && op_len <= opaque_stack.length
+    ensures result <= opaque_stack.length
+    terminates by dep_len - idx
+{
+    match idx == dep_len {
+        true -> op_len,
+        false -> {
+            let e: DepEdgeRow = deps[idx];
+            let fire: bool = e.source_val == operand && (!e.has_other || (e.other_val < independent.length && independent[e.other_val]));
+            match fire && op_len < opaque_stack.length {
+                true -> {
+                    opaque_stack[op_len] = e.result_val;
+                    scan_opaque_dependents_loop(deps, dep_len, idx + 1u64, operand, independent, opaque_stack, op_len + 1u64)
+                },
+                false -> scan_opaque_dependents_loop(deps, dep_len, idx + 1u64, operand, independent, opaque_stack, op_len)
+            }
+        }
+    }
+}
+
+machine propagate_opaque_loop(
+    deps: @[DepEdgeRow],
+    dep_len: u64,
+    independent: @mutable [bool],
+    opaque_stack: @mutable [u64],
+    op_len: u64,
+    fuel: u64
+)
+    requires dep_len <= deps.length && op_len <= opaque_stack.length
+    terminates by fuel
+{
+    match fuel == 0u64 || op_len == 0u64 {
+        true -> {
+        },
+        false -> {
+            let top: u64 = op_len - 1u64;
+            let cur: u64 = opaque_stack[top];
+            match cur < independent.length && !independent[cur] {
+                false -> propagate_opaque_loop(deps, dep_len, independent, opaque_stack, top, fuel - 1u64),
+                true -> {
+                    independent[cur] = true;
+                    let next_len: u64 = scan_opaque_dependents_loop(deps, dep_len, 0u64, cur, independent, opaque_stack, top);
+                    propagate_opaque_loop(deps, dep_len, independent, opaque_stack, next_len, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine trace_local_address(
+    defs: @[AddressDefRow],
+    inc_vals: @[u64],
+    root: u64,
+    work: @mutable [u64],
+    visited: @mutable [bool],
+    deps: @mutable [DepEdgeRow],
+    opaque_stack: @mutable [u64],
+    independent: @mutable [bool],
+    fuel: u64
+) -> TraceResult
+    requires work.length > 0u64
+{
+    work[0u64] = root;
+    let init: WalkState = WalkState {
+        work_len: 1u64,
+        dep_len: 0u64,
+        opaque_len: 0u64,
+        source_count: 0u64,
+        param_count: 0u64,
+        exact: true
+    };
+    let walked: WalkState = trace_walk_loop(defs, inc_vals, work, visited, deps, opaque_stack, init, fuel);
+    match walked.opaque_len > 0u64 {
+        true -> {
+            propagate_opaque_loop(deps, walked.dep_len, independent, opaque_stack, walked.opaque_len, fuel);
+        },
+        false -> {
+        }
+    };
+    let root_indep: bool = root < independent.length && independent[root];
+    let total: u64 = walked.source_count +% walked.param_count;
+    TraceResult {
+        source_count: walked.source_count,
+        param_count: walked.param_count,
+        opaque: root_indep || (walked.source_count == 0u64 && walked.param_count == 0u64),
+        exact: walked.exact && total == 1u64,
+        expired: false
+    }
+}
+
+// =========================================================================
+// 1:1 port of `returned_storage.rs::ReturnedStorage::classify` & `StorageInput::join`
+// =========================================================================
+
+machine count_portable_prefix_loop(
+    segs: @[SegmentRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    ensures result <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> len,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < segs.length {
+                false -> off,
+                true -> {
+                    let k: u64 = segs[idx].kind;
+                    match k == SEG_FIELD || k == SEG_CASE || k == SEG_FIXED_INDEX {
+                        true -> count_portable_prefix_loop(segs, start, len, off + 1u64),
+                        false -> off
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_storage_loop(
+    homes: @[HomeRow],
+    segs: @[SegmentRow],
+    root: u64,
+    path_start: u64,
+    path_len: u64,
+    fuel: u64
+) -> ClassifyStorageResult
+    terminates by fuel
+{
+    match fuel == 0u64 || root >= homes.length {
+        true -> ClassifyStorageResult {
+                kind: RET_OPAQUE,
+                ordinal: 0u64,
+                portable_len: 0u64,
+                exact: false
+            },
+        false -> {
+            let h: HomeRow = homes[root];
+            let starts_with_ref: bool = path_len > 0u64 && path_start < segs.length && segs[path_start].kind == SEG_REFERENT;
+            match h.kind == HOME_FRESH_REF && starts_with_ref {
+                true -> classify_storage_loop(homes, segs, h.parent_place, h.parent_path_start, h.parent_path_len, fuel - 1u64),
+                false ->
+                    match h.kind == HOME_FORMAL_OWNED || h.kind == HOME_LOCAL {
+                        true ->
+                            match path_len > 0u64 && !h.path_is_inline {
+                                true -> ClassifyStorageResult {
+                                        kind: RET_OPAQUE,
+                                        ordinal: 0u64,
+                                        portable_len: 0u64,
+                                        exact: false
+                                    },
+                                false -> ClassifyStorageResult {
+                                        kind: RET_LOCAL,
+                                        ordinal: 0u64,
+                                        portable_len: 0u64,
+                                        exact: false
+                                    }
+                            },
+                        false ->
+                            match h.kind == HOME_FORMAL_BORROWED {
+                                false -> ClassifyStorageResult {
+                                        kind: RET_OPAQUE,
+                                        ordinal: 0u64,
+                                        portable_len: 0u64,
+                                        exact: false
+                                    },
+                                true ->
+                                    match path_len > 0u64 && !h.path_is_inline {
+                                        true -> ClassifyStorageResult {
+                                                kind: RET_OPAQUE,
+                                                ordinal: 0u64,
+                                                portable_len: 0u64,
+                                                exact: false
+                                            },
+                                        false -> {
+                                            let portable: u64 = count_portable_prefix_loop(segs, path_start, path_len, 0u64);
+                                            ClassifyStorageResult {
+                                                kind: RET_BORROWED,
+                                                ordinal: h.ordinal,
+                                                portable_len: portable,
+                                                exact: portable == path_len
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_returned_storage(
+    homes: @[HomeRow],
+    segs: @[SegmentRow],
+    root: u64,
+    path_start: u64,
+    path_len: u64,
+    fuel: u64
+) -> ClassifyStorageResult {
+    classify_storage_loop(homes, segs, root, path_start, path_len, fuel)
+}
+
+machine common_prefix_len_loop(
+    segs: @[SegmentRow],
+    a_start: u64,
+    b_start: u64,
+    min_len: u64,
+    off: u64
+) -> u64
+    requires off <= min_len
+    ensures result <= min_len
+    terminates by min_len - off
+{
+    match off == min_len {
+        true -> min_len,
+        false -> {
+            let ai: u64 = a_start +% off;
+            let bi: u64 = b_start +% off;
+            match ai < segs.length && bi < segs.length && segs[ai].kind == segs[bi].kind && segs[ai].value == segs[bi].value {
+                false -> off,
+                true -> common_prefix_len_loop(segs, a_start, b_start, min_len, off + 1u64)
+            }
+        }
+    }
+}
+
+public machine common_storage_prefix_len(
+    segs: @[SegmentRow],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> u64 {
+    let min_len: u64 = match a_len <= b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    common_prefix_len_loop(segs, a_start, b_start, min_len, 0u64)
+}
+
+// =========================================================================
+// 1:1 port of `call_inputs.rs::necessary_block` & `required_authority`
+// =========================================================================
+
+machine count_out_degrees_loop(
+    edges: @[CfgEdgeRow],
+    idx: u64,
+    remaining: @mutable [u64]
+)
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx == edges.length {
+        true -> {
+        },
+        false -> {
+            let src: u64 = edges[idx].from_block;
+            match src < remaining.length {
+                true -> {
+                    remaining[src] = remaining[src] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_out_degrees_loop(edges, idx + 1u64, remaining)
+        }
+    }
+}
+
+data ReqPushResult [copy] {
+    hit_entry: bool;
+    stack_len: u64;
+}
+
+machine relax_preds_loop(
+    edges: @[CfgEdgeRow],
+    idx: u64,
+    known: u64,
+    entry_block: u64,
+    remaining: @mutable [u64],
+    required: @mutable [u64],
+    stack_len: u64
+) -> ReqPushResult
+    requires idx <= edges.length && stack_len <= required.length
+    ensures result.stack_len <= required.length
+    terminates by edges.length - idx
+{
+    match idx == edges.length {
+        true -> ReqPushResult { hit_entry: false, stack_len: stack_len },
+        false -> {
+            let e: CfgEdgeRow = edges[idx];
+            match e.to_block == known && e.from_block < remaining.length {
+                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
+                true -> {
+                    let cur_rem: u64 = remaining[e.from_block];
+                    match cur_rem > 0u64 {
+                        false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
+                        true -> {
+                            let next_rem: u64 = cur_rem - 1u64;
+                            remaining[e.from_block] = next_rem;
+                            match next_rem == 0u64 {
+                                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len),
+                                true ->
+                                    match e.from_block == entry_block {
+                                        true -> ReqPushResult { hit_entry: true, stack_len: stack_len },
+                                        false ->
+                                            match stack_len < required.length {
+                                                true -> {
+                                                    required[stack_len] = e.from_block;
+                                                    relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len + 1u64)
+                                                },
+                                                false -> relax_preds_loop(edges, idx + 1u64, known, entry_block, remaining, required, stack_len)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine necessary_block_worklist_loop(
+    edges: @[CfgEdgeRow],
+    entry_block: u64,
+    remaining: @mutable [u64],
+    processed: @mutable [bool],
+    required: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> bool
+    requires stack_len <= required.length
+    terminates by fuel
+{
+    match fuel == 0u64 || stack_len == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            let known: u64 = required[top];
+            match known < processed.length && !processed[known] {
+                false -> necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, top, fuel - 1u64),
+                true -> {
+                    processed[known] = true;
+                    let pushed: ReqPushResult = relax_preds_loop(edges, 0u64, known, entry_block, remaining, required, top);
+                    match pushed.hit_entry {
+                        true -> true,
+                        false -> necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, pushed.stack_len, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine necessary_block(
+    entry_block: u64,
+    target_block: u64,
+    edges: @[CfgEdgeRow],
+    remaining: @mutable [u64],
+    processed: @mutable [bool],
+    required: @mutable [u64],
+    fuel: u64
+) -> bool
+    requires required.length > 0u64
+{
+    match entry_block == target_block {
+        true -> true,
+        false -> {
+            count_out_degrees_loop(edges, 0u64, remaining);
+            required[0u64] = target_block;
+            necessary_block_worklist_loop(edges, entry_block, remaining, processed, required, 1u64, fuel)
+        }
+    }
+}
+
+public machine required_authority_kind(
+    op_kind: u64,
+    result_is_ref: bool,
+    result_access: u64
+) -> u64 {
+    match op_kind == OP_UPGRADE_MUT {
+        true -> AUTH_UPGRADE_MUT,
+        false ->
+            match op_kind == OP_BORROW_AT {
+                false -> AUTH_NONE,
+                true ->
+                    match !result_is_ref {
+                        true -> AUTH_ERR_INVALID,
+                        false ->
+                            match result_access == ACCESS_SHARED {
+                                true -> AUTH_RAW_READ,
+                                false ->
+                                    match result_access == ACCESS_MUTABLE {
+                                        true -> AUTH_RAW_READ_WRITE,
+                                        false -> AUTH_ERR_INVALID
+                                    }
+                            }
+                    }
+            }
+    }
+}

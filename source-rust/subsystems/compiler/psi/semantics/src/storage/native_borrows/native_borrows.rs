@@ -4,6 +4,7 @@ mod returned_addresses;
 pub use call_inputs::receives_expired_address;
 mod returned_storage;
 pub use super::borrowed_storage::Position;
+use arena::IdSet;
 pub use returned_addresses::AddressReturnBody;
 pub use returned_storage::{ReturnedStorage, StorageHome};
 use semantic_vocabulary::{MachineId, ValueId};
@@ -80,7 +81,7 @@ fn trace_local<S: PartialEq>(
     mut returned: impl FnMut(&AddressCall<S>) -> returned_addresses::ReturnedActuals<S>,
 ) -> NativeAddressOrigin<S> {
     let mut work = vec![value];
-    let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+    let mut visited = IdSet::<ValueId>::new();
     let mut parameters = Vec::new();
     let mut observations = Vec::new();
     let mut sources = Vec::new();
@@ -149,26 +150,30 @@ fn trace_local<S: PartialEq>(
             }
         }
     }
-    let mut independent = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
-    dependents.sort_unstable();
-    while let Some(operand) = opaque.pop() {
-        if !independent.insert(operand) {
-            continue;
-        }
-        let first = dependents.partition_point(|(source, _, _)| *source < operand);
-        for &(_, result, other) in dependents[first..]
-            .iter()
-            .take_while(|(source, _, _)| *source == operand)
-        {
-            if other.is_none_or(|other| independent.contains(&other)) {
-                opaque.push(result);
+    let mut independent = IdSet::<ValueId>::new();
+    if !opaque.is_empty() {
+        dependents.sort_unstable();
+        while let Some(operand) = opaque.pop() {
+            if !independent.insert(operand) {
+                continue;
+            }
+            let first = dependents.partition_point(|(source, _, _)| *source < operand);
+            for &(_, result, other) in dependents[first..]
+                .iter()
+                .take_while(|(source, _, _)| *source == operand)
+            {
+                if other.is_none_or(|other| independent.contains(other)) {
+                    opaque.push(result);
+                }
             }
         }
     }
-    parameters.sort_unstable();
+    if parameters.len() > 1 {
+        parameters.sort_unstable();
+    }
     NativeAddressOrigin {
         expired,
-        opaque: independent.contains(&value)
+        opaque: independent.contains(value)
             || (observations.is_empty() && parameters.is_empty() && !expired),
         exact: exact && observations.len() + parameters.len() == 1,
         observations,
@@ -182,6 +187,7 @@ pub fn address_origin(
     machine: &TerminalMachine,
     value: ValueId,
 ) -> NativeAddressOrigin<StructuralArgument> {
+    let type_index = std::cell::OnceCell::new();
     trace_address(
         value,
         |v| terminal_definition(machine, v),
@@ -200,12 +206,23 @@ pub fn address_origin(
                 results,
                 |v| terminal_definition(body, v),
                 |source, at| {
-                    ReturnedStorage::classify(
-                        &module.types.structural_types,
-                        source,
-                        at,
-                        |place, cut| terminal_home(body, place, cut),
-                    )
+                    if source.path.is_empty() {
+                        ReturnedStorage::classify(
+                            &module.types.structural_types,
+                            source,
+                            at,
+                            |place, cut| terminal_home(body, place, cut),
+                        )
+                    } else {
+                        let types = type_index.get_or_init(|| {
+                            crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                                &module.types.structural_types,
+                            )
+                        });
+                        ReturnedStorage::classify_indexed(types, source, at, |place, cut| {
+                            terminal_home(body, place, cut)
+                        })
+                    }
                 },
             ))
         },

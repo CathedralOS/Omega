@@ -1,0 +1,317 @@
+use native_borrows.omg as nb;
+
+public trait NativeBorrowsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_trace_local_opaque_offset_separation()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    // Mirrors native_borrows::tests::separates_an_opaque_incoming_address_from_an_integer_offset:
+    // 0: Parameter (address)
+    // 1: Opaque (unknown)
+    // 2: Adjust(0, 1) -> NOT opaque (address + offset), not exact
+    // 3: Incoming([2, 1]) -> opaque (branch 1 is opaque)
+    // 4: Incoming([4, 3]) -> opaque cycle, still finds parameter 0
+    let defs: [|nb|::AddressDefRow; 5] = [
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_PARAMETER,
+            source_id: 0u64,
+            left_val: 0u64,
+            right_val: 0u64,
+            inc_start: 0u64,
+            inc_len: 0u64,
+            has_missing_inc: false
+        },
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_OPAQUE,
+            source_id: 0u64,
+            left_val: 0u64,
+            right_val: 0u64,
+            inc_start: 0u64,
+            inc_len: 0u64,
+            has_missing_inc: false
+        },
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_ADJUST,
+            source_id: 0u64,
+            left_val: 0u64,
+            right_val: 1u64,
+            inc_start: 0u64,
+            inc_len: 0u64,
+            has_missing_inc: false
+        },
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_INCOMING,
+            source_id: 0u64,
+            left_val: 0u64,
+            right_val: 0u64,
+            inc_start: 0u64,
+            inc_len: 2u64,
+            has_missing_inc: false
+        },
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_INCOMING,
+            source_id: 0u64,
+            left_val: 0u64,
+            right_val: 0u64,
+            inc_start: 2u64,
+            inc_len: 2u64,
+            has_missing_inc: false
+        }
+    ];
+    let inc_vals: [u64; 4] = [2u64, 1u64, 4u64, 3u64];
+
+    mutable work: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable deps: [|nb|::DepEdgeRow; 16] = [
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        },
+        |nb|::DepEdgeRow {
+            source_val: 0u64,
+            result_val: 0u64,
+            has_other: false,
+            other_val: 0u64
+        }
+    ];
+    mutable op_stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // Adjusted (2): not opaque, not exact, finds 1 parameter.
+    mutable v1: [bool; 5] = [false, false, false, false, false];
+    mutable i1: [bool; 5] = [false, false, false, false, false];
+    let r_adj: |nb|::TraceResult = |nb|::trace_local_address(
+        @defs[..],
+        @inc_vals[..],
+        2u64,
+        @mutable work[..],
+        @mutable v1[..],
+        @mutable deps[..],
+        @mutable op_stack[..],
+        @mutable i1[..],
+        32u64
+    );
+    require_true(!r_adj.opaque && !r_adj.exact && r_adj.param_count == 1u64);
+
+    // Cycle (4): opaque, finds 1 parameter.
+    mutable v2: [bool; 5] = [false, false, false, false, false];
+    mutable i2: [bool; 5] = [false, false, false, false, false];
+    let r_cyc: |nb|::TraceResult = |nb|::trace_local_address(
+        @defs[..],
+        @inc_vals[..],
+        4u64,
+        @mutable work[..],
+        @mutable v2[..],
+        @mutable deps[..],
+        @mutable op_stack[..],
+        @mutable i2[..],
+        32u64
+    );
+    require_true(r_cyc.opaque && r_cyc.param_count == 1u64);
+}
+
+public machine test_returned_storage_necessary_block_and_authority()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    // ReturnedStorage::classify: FreshReference chain -> FormalBorrowed with runtime index truncation.
+    let segs: [|nb|::SegmentRow; 4] = [
+        |nb|::SegmentRow { kind: |nb|::SEG_REFERENT, value: 0u64 },
+        |nb|::SegmentRow { kind: |nb|::SEG_FIELD, value: 7u64 },
+        |nb|::SegmentRow { kind: |nb|::SEG_RUNTIME_INDEX, value: 0u64 },
+        |nb|::SegmentRow { kind: |nb|::SEG_FIELD, value: 7u64 }
+    ];
+    let homes: [|nb|::HomeRow; 2] = [
+        |nb|::HomeRow {
+            kind: |nb|::HOME_FRESH_REF,
+            ordinal: 0u64,
+            parent_place: 1u64,
+            parent_path_start: 1u64,
+            parent_path_len: 2u64,
+            path_is_inline: true
+        },
+        |nb|::HomeRow {
+            kind: |nb|::HOME_FORMAL_BORROWED,
+            ordinal: 3u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        }
+    ];
+    let cs: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segs[..], 0u64, 0u64, 1u64, 8u64);
+    require_true(cs.kind == |nb|::RET_BORROWED && cs.ordinal == 3u64 && cs.portable_len == 1u64 && !cs.exact);
+    require_true(|nb|::common_storage_prefix_len(@segs[..], 1u64, 2u64, 3u64, 1u64) == 1u64);
+
+    // necessary_block: diamond 0 -> {1, 2} -> 3 makes 3 necessary from 0;
+    // adding exit branch 2 -> 4 makes 3 NOT necessary from 0.
+    let diamond: [|nb|::CfgEdgeRow; 4] = [
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 2u64 },
+        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 3u64 },
+        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 }
+    ];
+    mutable rem1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable proc1: [bool; 5] = [false, false, false, false, false];
+    mutable req1: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable rem1[..], @mutable proc1[..], @mutable req1[..], 16u64));
+
+    let escaping: [|nb|::CfgEdgeRow; 5] = [
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
+        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 2u64 },
+        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 3u64 },
+        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 },
+        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 4u64 }
+    ];
+    mutable rem2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable proc2: [bool; 5] = [false, false, false, false, false];
+    mutable req2: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable rem2[..], @mutable proc2[..], @mutable req2[..], 16u64));
+
+    // required_authority_kind.
+    require_true(|nb|::required_authority_kind(|nb|::OP_UPGRADE_MUT, false, 0u64) == |nb|::AUTH_UPGRADE_MUT);
+    require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_SHARED) == |nb|::AUTH_RAW_READ);
+    require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_MUTABLE) == |nb|::AUTH_RAW_READ_WRITE);
+    require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_OWNED) == |nb|::AUTH_ERR_INVALID);
+}

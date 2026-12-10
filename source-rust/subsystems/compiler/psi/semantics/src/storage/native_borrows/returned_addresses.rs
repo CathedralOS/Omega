@@ -5,7 +5,7 @@ use super::returned_storage::StorageInput;
 use super::{AddressCall, AddressDefinition, Position, ReturnedStorage, trace_local};
 use arena::IdSet;
 use semantic_vocabulary::{MachineId, ValueId};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use terminal_psi::{StructuralArgument, StructuralPathSegment};
 
 pub struct AddressReturnBody {
@@ -71,7 +71,7 @@ impl AddressReturnBody {
     }
 
     fn inputs(&self, summaries: &ReturnSources) -> ReturnInputs {
-        let mut parameters = BTreeSet::new();
+        let mut parameters = Vec::new();
         let mut exact = true;
         let mut storage = Vec::new();
         let mut expired = false;
@@ -114,7 +114,9 @@ impl AddressReturnBody {
             for formal in origin.parameters {
                 match self.formals.iter().position(|&id| id == formal) {
                     Some(index) => {
-                        parameters.insert(index);
+                        if let Err(pos) = parameters.binary_search(&index) {
+                            parameters.insert(pos, index);
+                        }
                     }
                     None => opaque = true,
                 }
@@ -134,7 +136,7 @@ impl AddressReturnBody {
 struct ReturnInputs {
     storage: Vec<StorageInput>,
     expired: bool,
-    parameters: BTreeSet<usize>,
+    parameters: Vec<usize>,
     exact: bool,
     opaque: bool,
 }
@@ -234,7 +236,9 @@ impl ReturnSources {
             // components start with an opaque alternative and retain every
             // known input they can contribute, including permuted arguments.
             let mut work: VecDeque<_> = (0..bodies.len()).collect();
+            let mut in_work = vec![true; bodies.len()];
             while let Some(row) = work.pop_front() {
+                in_work[row] = false;
                 let (id, machine) = &bodies[row];
                 let summary = machine.inputs(self);
                 match self.summaries.binary_search_by_key(id, |&(key, _)| key) {
@@ -244,7 +248,10 @@ impl ReturnSources {
                 }
                 let first = edges.partition_point(|(target, _)| target < id);
                 for (_, caller) in edges[first..].iter().take_while(|(target, _)| target == id) {
-                    if let Ok(row) = bodies.binary_search_by_key(caller, |&(key, _)| key) {
+                    if let Ok(row) = bodies.binary_search_by_key(caller, |&(key, _)| key)
+                        && !in_work[row]
+                    {
+                        in_work[row] = true;
                         work.push_back(row);
                     }
                 }
