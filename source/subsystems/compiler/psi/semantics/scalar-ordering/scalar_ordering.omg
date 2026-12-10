@@ -1,0 +1,803 @@
+// 1:1 Omega port of scalar ordering relation proving, unique constant inference,
+// state intersection, and edge binding validation from
+// `psi/semantics/src/scalars/scalar_ordering/scalar_ordering.rs`.
+
+public const MAX_NODES: u64 = 64u64;
+
+public data Term [copy] {
+    is_unsigned: bool;
+    val: u64;
+}
+
+public data Relation [copy] {
+    left: Term;
+    right: Term;
+    strict: bool;
+}
+
+public data LiteralEntry [copy] {
+    value_id: u64;
+    literal: u64;
+}
+
+public data StorageEntry [copy] {
+    place_id: u64;
+    has_val: bool;
+    val: u64;
+}
+
+public data KnownU64 [copy] {
+    known: bool;
+    val: u64;
+}
+
+public data EdgeParam [copy] {
+    param_id: u64;
+    scalar_type: u32;
+}
+
+public data EdgeBinding [copy] {
+    param_id: u64;
+    arg_id: u64;
+    scalar_type: u32;
+}
+
+public machine term_value(
+    id: u64
+) -> Term {
+    Term { is_unsigned: false, val: id }
+}
+
+public machine term_unsigned(
+    v: u64
+) -> Term {
+    Term { is_unsigned: true, val: v }
+}
+
+public machine term_eq(
+    a: Term,
+    b: Term
+) -> bool {
+    a.is_unsigned == b.is_unsigned && a.val == b.val
+}
+
+public machine relation_eq(
+    a: Relation,
+    b: Relation
+) -> bool {
+    term_eq(a.left, b.left) && term_eq(a.right, b.right) && a.strict == b.strict
+}
+
+/// 1:1 port of `Relation::negated`.
+public machine relation_negated(
+    rel: Relation
+) -> Relation {
+    Relation { left: rel.right, right: rel.left, strict: !rel.strict }
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+public machine is_index_term(
+    t: Term,
+    index_mask: u64
+) -> bool {
+    match t.is_unsigned {
+        true -> true,
+        _ -> (index_mask & bit_u64(t.val)) != 0u64
+    }
+}
+
+/// 1:1 port of `State::proves`: checks whether `left <= right` (or `left < right`
+/// when `strict` is true) follows transitively from `relations`, `literals`,
+/// and natural ordering on unsigned constants.
+public machine proves(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    index_mask: u64,
+    left: Term,
+    right: Term,
+    strict: bool
+) -> bool
+    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
+{
+    match is_index_term(left, index_mask) && is_index_term(right, index_mask) {
+        false -> false,
+        _ -> {
+            let empty_t: Term = term_unsigned(0u64);
+            mutable terms: [Term; 64] = [
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t,
+                empty_t
+            ];
+            let n0: u64 = add_term(@mutable terms[..], 0u64, left);
+            let n1: u64 = add_term(@mutable terms[..], n0, right);
+            let n2: u64 = add_rel_terms(relations, num_rels, @mutable terms[..], n1, 0u64);
+            let n_terms: u64 = add_lit_terms(literals, num_lits, @mutable terms[..], n2, 0u64);
+
+            // Reachability bitmasks over `terms[0..n_terms]`:
+            // `reach_le` = reachable with `<=`, `reach_lt` = reachable with `<`.
+            let start_bit: u64 = bit_u64(0u64);
+            let right_idx: u64 = find_term(@terms[..], n_terms, right, 0u64);
+            match right_idx >= n_terms {
+                true -> false,
+                _ -> relax_rounds(@terms[..], n_terms, relations, num_rels, literals, num_lits, start_bit, 0u64, right_idx, strict, 0u64)
+            }
+        }
+    }
+
+    machine find_term(
+        terms: @[Term],
+        n: u64,
+        t: Term,
+        i: u64
+    ) -> u64
+        requires n <= MAX_NODES && n <= terms.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match term_eq(terms[i], t) {
+                    true -> i,
+                    _ -> find_term(terms, n, t, i + 1u64)
+                },
+            _ -> n
+        }
+    }
+
+    machine add_term(
+        terms: @mutable [Term],
+        n: u64,
+        t: Term
+    ) -> u64
+        requires n <= MAX_NODES && terms.length == MAX_NODES
+        ensures result <= MAX_NODES
+    {
+        let idx: u64 = find_term(terms, n, t, 0u64);
+        match idx < n {
+            true -> n,
+            _ ->
+                match n < MAX_NODES {
+                    true -> {
+                        terms[n] = t;
+                        n + 1u64
+                    },
+                    _ -> n
+                }
+        }
+    }
+
+    machine add_rel_terms(
+        relations: @[Relation],
+        num_rels: u64,
+        terms: @mutable [Term],
+        n: u64,
+        i: u64
+    ) -> u64
+        requires num_rels <= relations.length && n <= MAX_NODES && terms.length == MAX_NODES && i <= num_rels
+        ensures result <= MAX_NODES
+        terminates by num_rels - i
+    {
+        transition i < num_rels {
+            true -> {
+                let r: Relation = relations[i];
+                let n1: u64 = add_term(terms, n, r.left);
+                let n2: u64 = add_term(terms, n1, r.right);
+                add_rel_terms(relations, num_rels, terms, n2, i + 1u64)
+            },
+            _ -> n
+        }
+    }
+
+    machine add_lit_terms(
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        terms: @mutable [Term],
+        n: u64,
+        i: u64
+    ) -> u64
+        requires num_lits <= literals.length && n <= MAX_NODES && terms.length == MAX_NODES && i <= num_lits
+        ensures result <= MAX_NODES
+        terminates by num_lits - i
+    {
+        transition i < num_lits {
+            true -> {
+                let l: LiteralEntry = literals[i];
+                let n1: u64 = add_term(terms, n, term_value(l.value_id));
+                let n2: u64 = add_term(terms, n1, term_unsigned(l.literal));
+                add_lit_terms(literals, num_lits, terms, n2, i + 1u64)
+            },
+            _ -> n
+        }
+    }
+
+    machine apply_relations_le(
+        terms: @[Term],
+        n_terms: u64,
+        relations: @[Relation],
+        num_rels: u64,
+        reach_le: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && i <= num_rels
+        terminates by num_rels - i
+    {
+        transition i < num_rels {
+            true -> {
+                let r: Relation = relations[i];
+                let li: u64 = find_term(terms, n_terms, r.left, 0u64);
+                let ri: u64 = find_term(terms, n_terms, r.right, 0u64);
+                let next_acc: u64 = match li < n_terms && ri < n_terms && (reach_le & bit_u64(li)) != 0u64 {
+                    true -> acc | bit_u64(ri),
+                    _ -> acc
+                };
+                apply_relations_le(terms, n_terms, relations, num_rels, reach_le, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine apply_relations_lt(
+        terms: @[Term],
+        n_terms: u64,
+        relations: @[Relation],
+        num_rels: u64,
+        reach_le: u64,
+        reach_lt: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && i <= num_rels
+        terminates by num_rels - i
+    {
+        transition i < num_rels {
+            true -> {
+                let r: Relation = relations[i];
+                let li: u64 = find_term(terms, n_terms, r.left, 0u64);
+                let ri: u64 = find_term(terms, n_terms, r.right, 0u64);
+                let src_ok: bool = li < n_terms && ri < n_terms && match r.strict {
+                    true -> (reach_le & bit_u64(li)) != 0u64,
+                    _ -> (reach_lt & bit_u64(li)) != 0u64
+                };
+                let next_acc: u64 = match src_ok {
+                    true -> acc | bit_u64(ri),
+                    _ -> acc
+                };
+                apply_relations_lt(terms, n_terms, relations, num_rels, reach_le, reach_lt, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine apply_literals(
+        terms: @[Term],
+        n_terms: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        mask: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_lits <= literals.length && i <= num_lits
+        terminates by num_lits - i
+    {
+        transition i < num_lits {
+            true -> {
+                let l: LiteralEntry = literals[i];
+                let vi: u64 = find_term(terms, n_terms, term_value(l.value_id), 0u64);
+                let ci: u64 = find_term(terms, n_terms, term_unsigned(l.literal), 0u64);
+                let next_acc: u64 = match vi < n_terms && ci < n_terms {
+                    true -> {
+                        let a1: u64 = match (mask & bit_u64(vi)) != 0u64 {
+                            true -> acc | bit_u64(ci),
+                            _ -> acc
+                        };
+                        match (mask & bit_u64(ci)) != 0u64 {
+                            true -> a1 | bit_u64(vi),
+                            _ -> a1
+                        }
+                    },
+                    _ -> acc
+                };
+                apply_literals(terms, n_terms, literals, num_lits, mask, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine apply_const_inner(
+        terms: @[Term],
+        n_terms: u64,
+        src_val: u64,
+        src_le: bool,
+        src_lt: bool,
+        want_strict: bool,
+        j: u64,
+        acc: u64
+    ) -> u64
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && j <= n_terms
+        terminates by n_terms - j
+    {
+        transition j < n_terms {
+            true -> {
+                let tj: Term = terms[j];
+                let fires: bool = tj.is_unsigned && match want_strict {
+                    true -> (src_le && src_val < tj.val) || (src_lt && src_val <= tj.val),
+                    _ -> src_le && src_val <= tj.val
+                };
+                let next_acc: u64 = match fires {
+                    true -> acc | bit_u64(j),
+                    _ -> acc
+                };
+                apply_const_inner(terms, n_terms, src_val, src_le, src_lt, want_strict, j + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine apply_consts(
+        terms: @[Term],
+        n_terms: u64,
+        reach_le: u64,
+        reach_lt: u64,
+        want_strict: bool,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && i <= n_terms
+        terminates by n_terms - i
+    {
+        transition i < n_terms {
+            true -> {
+                let ti: Term = terms[i];
+                let src_le: bool = (reach_le & bit_u64(i)) != 0u64;
+                let src_lt: bool = (reach_lt & bit_u64(i)) != 0u64;
+                let next_acc: u64 = match ti.is_unsigned && (src_le || src_lt) {
+                    true -> apply_const_inner(terms, n_terms, ti.val, src_le, src_lt, want_strict, 0u64, acc),
+                    _ -> acc
+                };
+                apply_consts(terms, n_terms, reach_le, reach_lt, want_strict, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine relax_rounds(
+        terms: @[Term],
+        n_terms: u64,
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        reach_le: u64,
+        reach_lt: u64,
+        right_idx: u64,
+        strict: bool,
+        iter: u64
+    ) -> bool
+        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && num_lits <= literals.length && iter <= n_terms
+        terminates by n_terms - iter
+    {
+        let reached_goal: bool = match strict {
+            true -> (reach_lt & bit_u64(right_idx)) != 0u64,
+            _ -> (reach_le & bit_u64(right_idx)) != 0u64
+        };
+        transition !reached_goal && iter < n_terms {
+            true -> {
+                let le1: u64 = apply_relations_le(terms, n_terms, relations, num_rels, reach_le, 0u64, reach_le);
+                let le2: u64 = apply_literals(terms, n_terms, literals, num_lits, reach_le, 0u64, le1);
+                let next_le: u64 = apply_consts(terms, n_terms, reach_le, reach_lt, false, 0u64, le2);
+
+                let lt1: u64 = apply_relations_lt(terms, n_terms, relations, num_rels, reach_le, reach_lt, 0u64, reach_lt);
+                let lt2: u64 = apply_literals(terms, n_terms, literals, num_lits, reach_lt, 0u64, lt1);
+                let next_lt: u64 = apply_consts(terms, n_terms, reach_le, reach_lt, true, 0u64, lt2);
+
+                match next_le == reach_le && next_lt == reach_lt {
+                    true -> false,
+                    _ -> relax_rounds(terms, n_terms, relations, num_rels, literals, num_lits, next_le | next_lt, next_lt, right_idx, strict, iter + 1u64)
+                }
+            },
+            _ -> reached_goal
+        }
+    }
+}
+
+/// 1:1 port of `State::known_unsigned`: returns the unique unsigned constant
+/// provably equal (`<=` and `>=`) to `value_id`, or `known: false` if 0 or >=2 match.
+public machine known_unsigned(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    index_mask: u64,
+    value_id: u64
+) -> KnownU64
+    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
+{
+    match (index_mask & bit_u64(value_id)) == 0u64 {
+        true -> KnownU64 { known: false, val: 0u64 },
+        _ -> {
+            let r1: KnownU64 = scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 0u32, 0u64);
+            match r1.known {
+                true -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 1u32, r1.val),
+                _ ->
+                    match r1.val == 2u64 {
+                        true -> KnownU64 { known: false, val: 0u64 },
+                        _ -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 0u32, 0u64)
+                    }
+            }
+        }
+    }
+
+    machine check_candidate(
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        index_mask: u64,
+        value_id: u64,
+        cand: u64
+    ) -> bool
+        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
+    {
+        proves(relations, num_rels, literals, num_lits, index_mask, term_value(value_id), term_unsigned(cand), false) && proves(
+            relations,
+            num_rels,
+            literals,
+            num_lits,
+            index_mask,
+            term_unsigned(cand),
+            term_value(value_id),
+            false
+        )
+    }
+
+    machine scan_lits(
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        index_mask: u64,
+        value_id: u64,
+        i: u64,
+        found_count: u32,
+        found_val: u64
+    ) -> KnownU64
+        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length && i <= num_lits
+        terminates by num_lits - i
+    {
+        transition i < num_lits {
+            true -> {
+                let c: u64 = literals[i].literal;
+                let already_same: bool = found_count == 1u32 && found_val == c;
+                match already_same {
+                    true -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, found_count, found_val),
+                    _ ->
+                        match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, c) {
+                            true ->
+                                match found_count == 0u32 {
+                                    true -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, 1u32, c),
+                                    _ -> KnownU64 { known: false, val: 2u64 }
+                                },
+                            _ -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, found_count, found_val)
+                        }
+                }
+            },
+            _ ->
+                match found_count == 1u32 {
+                    true -> KnownU64 { known: true, val: found_val },
+                    _ -> KnownU64 { known: false, val: 0u64 }
+                }
+        }
+    }
+
+    machine scan_rels(
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        index_mask: u64,
+        value_id: u64,
+        i: u64,
+        found_count: u32,
+        found_val: u64
+    ) -> KnownU64
+        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length && i <= num_rels
+        terminates by num_rels - i
+    {
+        transition i < num_rels {
+            true -> {
+                let r: Relation = relations[i];
+                let fc1: u32 = match r.left.is_unsigned {
+                    true ->
+                        match (found_count == 1u32 && found_val == r.left.val) {
+                            true -> found_count,
+                            _ ->
+                                match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, r.left.val) {
+                                    true ->
+                                        match found_count == 0u32 {
+                                            true -> 1u32,
+                                            _ -> 2u32
+                                        },
+                                    _ -> found_count
+                                }
+                        },
+                    _ -> found_count
+                };
+                let fv1: u64 = match found_count == 0u32 && fc1 == 1u32 {
+                    true -> r.left.val,
+                    _ -> found_val
+                };
+                match fc1 == 2u32 {
+                    true -> KnownU64 { known: false, val: 0u64 },
+                    _ -> {
+                        let fc2: u32 = match r.right.is_unsigned {
+                            true ->
+                                match (fc1 == 1u32 && fv1 == r.right.val) {
+                                    true -> fc1,
+                                    _ ->
+                                        match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, r.right.val) {
+                                            true ->
+                                                match fc1 == 0u32 {
+                                                    true -> 1u32,
+                                                    _ -> 2u32
+                                                },
+                                            _ -> fc1
+                                        }
+                                },
+                            _ -> fc1
+                        };
+                        let fv2: u64 = match fc1 == 0u32 && fc2 == 1u32 {
+                            true -> r.right.val,
+                            _ -> fv1
+                        };
+                        match fc2 == 2u32 {
+                            true -> KnownU64 { known: false, val: 0u64 },
+                            _ -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, fc2, fv2)
+                        }
+                    }
+                }
+            },
+            _ ->
+                match found_count == 1u32 {
+                    true -> KnownU64 { known: true, val: found_val },
+                    _ -> KnownU64 { known: false, val: 0u64 }
+                }
+        }
+    }
+}
+
+/// 1:1 port of the storage meet in `State::intersect`.
+public machine intersect_storage(
+    lhs: @[StorageEntry],
+    n_lhs: u64,
+    rhs: @[StorageEntry],
+    n_rhs: u64,
+    out: @mutable [StorageEntry]
+) -> u64
+    requires n_lhs <= lhs.length && n_rhs <= rhs.length && n_lhs <= out.length
+{
+    step(lhs, n_lhs, rhs, n_rhs, out, 0u64, 0u64)
+
+    machine find_place(
+        rhs: @[StorageEntry],
+        n_rhs: u64,
+        place_id: u64,
+        j: u64
+    ) -> u64
+        requires n_rhs <= rhs.length && j <= n_rhs
+        terminates by n_rhs - j
+    {
+        transition j < n_rhs {
+            true ->
+                match rhs[j].place_id == place_id {
+                    true -> j,
+                    _ -> find_place(rhs, n_rhs, place_id, j + 1u64)
+                },
+            _ -> n_rhs
+        }
+    }
+
+    machine step(
+        lhs: @[StorageEntry],
+        n_lhs: u64,
+        rhs: @[StorageEntry],
+        n_rhs: u64,
+        out: @mutable [StorageEntry],
+        i: u64,
+        k: u64
+    ) -> u64
+        requires n_lhs <= lhs.length && n_rhs <= rhs.length && n_lhs <= out.length && i <= n_lhs && k <= i
+        terminates by n_lhs - i
+    {
+        transition i < n_lhs {
+            true -> {
+                let a: StorageEntry = lhs[i];
+                let idx: u64 = find_place(rhs, n_rhs, a.place_id, 0u64);
+                match idx < n_rhs {
+                    false -> step(lhs, n_lhs, rhs, n_rhs, out, i + 1u64, k),
+                    _ -> {
+                        let b: StorageEntry = rhs[idx];
+                        let same: bool = a.has_val && b.has_val && a.val == b.val;
+                        out[k] = StorageEntry {
+                            place_id: a.place_id,
+                            has_val: same,
+                            val: match same {
+                                true -> a.val,
+                                _ -> 0u64
+                            }
+                        };
+                        step(lhs, n_lhs, rhs, n_rhs, out, i + 1u64, k + 1u64)
+                    }
+                }
+            },
+            _ -> k
+        }
+    }
+}
+
+/// 1:1 port of the zero-allocation edge binding check in `State::across`.
+public machine validate_edge_bindings(
+    params: @[EdgeParam],
+    n_params: u64,
+    bindings: @[EdgeBinding],
+    n_bindings: u64,
+    source_types: @[EdgeParam],
+    n_types: u64
+) -> bool
+    requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length
+{
+    match n_params != n_bindings {
+        true -> false,
+        _ -> check_params(params, n_params, bindings, n_bindings, source_types, n_types, 0u64)
+    }
+
+    machine has_source_type(
+        source_types: @[EdgeParam],
+        n_types: u64,
+        arg_id: u64,
+        scalar_type: u32,
+        i: u64
+    ) -> bool
+        requires n_types <= source_types.length && i <= n_types
+        terminates by n_types - i
+    {
+        transition i < n_types {
+            true ->
+                match source_types[i].param_id == arg_id && source_types[i].scalar_type == scalar_type {
+                    true -> true,
+                    _ -> has_source_type(source_types, n_types, arg_id, scalar_type, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine match_single_binding(
+        bindings: @[EdgeBinding],
+        n_bindings: u64,
+        source_types: @[EdgeParam],
+        n_types: u64,
+        param_id: u64,
+        scalar_type: u32,
+        j: u64,
+        matches_found: u32,
+        matched_ok: bool
+    ) -> bool
+        requires n_bindings <= bindings.length && n_types <= source_types.length && j <= n_bindings
+        terminates by n_bindings - j
+    {
+        transition j < n_bindings {
+            true -> {
+                let b: EdgeBinding = bindings[j];
+                match b.param_id == param_id {
+                    false -> match_single_binding(bindings, n_bindings, source_types, n_types, param_id, scalar_type, j + 1u64, matches_found, matched_ok),
+                    _ ->
+                        match matches_found > 0u32 {
+                            true -> false,
+                            _ -> {
+                                let ok: bool = b.scalar_type == scalar_type && has_source_type(source_types, n_types, b.arg_id, scalar_type, 0u64);
+                                match_single_binding(bindings, n_bindings, source_types, n_types, param_id, scalar_type, j + 1u64, 1u32, ok)
+                            }
+                        }
+                }
+            },
+            _ -> {
+                matches_found == 1u32 && matched_ok
+            }
+        }
+    }
+
+    machine check_params(
+        params: @[EdgeParam],
+        n_params: u64,
+        bindings: @[EdgeBinding],
+        n_bindings: u64,
+        source_types: @[EdgeParam],
+        n_types: u64,
+        i: u64
+    ) -> bool
+        requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length && i <= n_params
+        terminates by n_params - i
+    {
+        transition i < n_params {
+            true -> {
+                let p: EdgeParam = params[i];
+                match match_single_binding(bindings, n_bindings, source_types, n_types, p.param_id, p.scalar_type, 0u64, 0u32, false) {
+                    true -> check_params(params, n_params, bindings, n_bindings, source_types, n_types, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

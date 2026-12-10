@@ -1,0 +1,8 @@
+use scalar_ordering_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scalar_ordering" };
+    _ = builder.tests.group::<|test|::ScalarOrderingTests::run>();
+}

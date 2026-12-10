@@ -140,31 +140,28 @@ impl State {
         if !valid(left) || !valid(right) {
             return false;
         }
-        let mut relations = self.relations.clone();
-        for (value, literal) in &self.literals {
-            let Ok(literal) = u64::try_from(*literal) else {
-                continue;
-            };
-            for (left, right) in [
-                (Term::Value(*value), Term::Unsigned(literal)),
-                (Term::Unsigned(literal), Term::Value(*value)),
-            ] {
-                relations.push(Relation {
-                    left,
-                    right,
-                    strict: false,
-                });
+        let mut constants = Vec::new();
+        for relation in &self.relations {
+            if let Term::Unsigned(value) = relation.left {
+                constants.push(value);
+            }
+            if let Term::Unsigned(value) = relation.right {
+                constants.push(value);
             }
         }
-        let constants = relations
-            .iter()
-            .flat_map(|relation| [relation.left, relation.right])
-            .chain([left, right])
-            .filter_map(|term| match term {
-                Term::Unsigned(value) => Some(value),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        for (_, literal) in &self.literals {
+            if let Ok(value) = u64::try_from(*literal) {
+                constants.push(value);
+            }
+        }
+        if let Term::Unsigned(value) = left {
+            constants.push(value);
+        }
+        if let Term::Unsigned(value) = right {
+            constants.push(value);
+        }
+        constants.sort_unstable();
+        constants.dedup();
         let mut pending = vec![(left, false)];
         let mut visited = Vec::new();
         while let Some((term, already_strict)) = pending.pop() {
@@ -175,20 +172,33 @@ impl State {
                 continue;
             }
             visited.push((term, already_strict));
-            if let Term::Unsigned(literal) = term {
-                pending.extend(
-                    constants
-                        .iter()
-                        .filter(|other| literal <= **other)
-                        .map(|other| (Term::Unsigned(*other), already_strict || literal < *other)),
-                );
+            match term {
+                Term::Unsigned(literal) => {
+                    let start = constants.partition_point(|other| *other < literal);
+                    for &other in &constants[start..] {
+                        pending.push((Term::Unsigned(other), already_strict || literal < other));
+                    }
+                    for &(value, lit) in &self.literals {
+                        if u64::try_from(lit).ok() == Some(literal) {
+                            pending.push((Term::Value(value), already_strict));
+                        }
+                    }
+                }
+                Term::Value(val) => {
+                    for &(value, lit) in &self.literals {
+                        if value == val
+                            && let Ok(literal) = u64::try_from(lit)
+                        {
+                            pending.push((Term::Unsigned(literal), already_strict));
+                        }
+                    }
+                }
             }
-            pending.extend(
-                relations
-                    .iter()
-                    .filter(|relation| relation.left == term)
-                    .map(|relation| (relation.right, already_strict || relation.strict)),
-            );
+            for relation in &self.relations {
+                if relation.left == term {
+                    pending.push((relation.right, already_strict || relation.strict));
+                }
+            }
         }
         false
     }
@@ -379,17 +389,35 @@ impl State {
         }
         if edge.bindings.len() != edge.parameters.len()
             || edge.parameters.iter().any(|(parameter, scalar_type)| {
-                let bindings = edge
-                    .bindings
-                    .iter()
-                    .filter(|binding| binding.parameter == *parameter)
-                    .collect::<Vec<_>>();
-                bindings.len() != 1
-                    || bindings[0].scalar_type != *scalar_type
-                    || !source.types.contains(&(bindings[0].argument, *scalar_type))
+                let mut matched = None;
+                for binding in &edge.bindings {
+                    if binding.parameter == *parameter {
+                        if matched.is_some() {
+                            return true;
+                        }
+                        matched = Some(binding);
+                    }
+                }
+                let Some(binding) = matched else {
+                    return true;
+                };
+                binding.scalar_type != *scalar_type
+                    || !source.types.contains(&(binding.argument, *scalar_type))
             })
         {
             return Self::default();
+        }
+        if edge.parameters.is_empty() {
+            source.storage.clear();
+            source.relations.sort_unstable();
+            source.relations.dedup();
+            source.comparisons.sort_unstable();
+            source.comparisons.dedup();
+            source.types.sort_unstable();
+            source.types.dedup();
+            source.literals.sort_unstable();
+            source.literals.dedup();
+            return source;
         }
         let aliases = |value| {
             (!edge
@@ -479,14 +507,13 @@ impl ScalarOrdering {
             states: vec![None; steps.len()],
             steps,
         };
+        let mut sorted_positions = positions.clone();
+        sorted_positions.sort_unstable();
         if result.steps.iter().any(|step| {
             step.successors
                 .iter()
                 .any(|edge| edge.target >= result.steps.len())
-        }) || positions
-            .iter()
-            .enumerate()
-            .any(|(index, position)| positions[..index].contains(position))
+        }) || sorted_positions.windows(2).any(|pair| pair[0] == pair[1])
         {
             return result;
         }
