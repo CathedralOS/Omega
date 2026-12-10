@@ -1,0 +1,113 @@
+"""Compare the production Build handoff from a Git tree and its frozen hosted deployment."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+
+import construct
+import deployment_origins
+
+
+def reference_tree(snapshot, revision, destination):
+    # Preserve the complete source checkout as the control, including the
+    # compiler installation's Build vocabulary outside the Product packages.
+    archive = destination.parent / 'source.tar'
+    subprocess.run(['git', '--no-replace-objects', '-C', str(snapshot), 'archive',
+                    '--output', str(archive), revision, 'source'], check=True)
+    with tarfile.open(archive) as source:
+        source.extractall(destination, filter='data')
+    archive.unlink()
+
+
+def frozen_tree(packet, manifest, destination):
+    size = int.from_bytes(packet[32:36], 'little')
+    arena = memoryview(packet)[len(packet) - size:]
+    for row in manifest['units']:
+        path = destination / row['path']
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(arena[row['start']:row['end']])
+    for row in manifest['build_units']:
+        owner = manifest['packages'][row['supplier']]['root']
+        path = destination / owner / row['path']
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(arena[row['source_start']:row['source_end']])
+
+
+def observe(runner, directory, work, library):
+    output = work / (directory.name + '.tsv')
+    diagnostics = work / (directory.name + '.stderr')
+    with output.open('wb') as stdout, diagnostics.open('wb') as stderr:
+        result = subprocess.run([runner, directory, work / (directory.name + '-build')],
+                                env={**os.environ, 'OMEGA_LIBRARY_ROOT': str(library)},
+                                stdout=stdout, stderr=stderr)
+    if result.returncode:
+        raise ValueError(f'{directory.name} Build exited {result.returncode}: {diagnostics.read_text().strip()}')
+    return [tuple(row.split('\t')) for row in output.read_text().splitlines()]
+
+
+def check_deployment(plan, packet, manifest):
+    packages = manifest['packages']
+    size = int.from_bytes(packet[32:36], 'little')
+    arena = memoryview(packet)[len(packet) - size:]
+    edges = sorted(('edge', packages[owner]['name'], bytes(arena[lo:hi]).decode(), packages[target]['name'])
+                   for owner, target, lo, hi in manifest['edges'])
+    observed_edges = sorted(row for row in plan if row[0] == 'edge')
+    if observed_edges != edges:
+        raise ValueError(f'evaluated Product edges differ from the packet: {set(edges) ^ set(observed_edges)}')
+    # Core supplies the language implicitly. The installed system package is
+    # an ordinary resolved dependency with a stable logical installation path.
+    expected = sorted(('package', row['name'], 'installed/system' if row['role'] == 2 else row['root'])
+                      for row in packages if row['role'] != 1)
+    if sorted(row for row in plan if row[0] == 'package') != expected:
+        raise ValueError('evaluated packages differ from the Product dependency graph')
+    paths = {row['path'] for row in manifest['units']}
+    paths.update(packages[row['supplier']]['root'] + '/' + row['path'] for row in manifest['build_units'])
+    selected_paths = {row[1] for row in plan if row[0] == 'source'}
+    missing = sorted(path for path in selected_paths if not path.startswith('installed/') and path not in paths)
+    if missing:
+        raise ValueError(f'Product source selected by the Build is absent from the deployment: {missing}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('revision', help='immutable Git commit')
+    parser.add_argument('output', type=Path, help='new directory for the two source trees and reports')
+    parser.add_argument('--plan-runner', type=Path, required=True, help='bootstrap-hosted-build example binary')
+    parser.add_argument('--reader', type=Path, help='optional prebuilt Omega deployment source-row reader')
+    parser.add_argument('--omega', default='omega', help='compiler used to build the Omega source-row reader')
+    args = parser.parse_args()
+    work = args.output.resolve()
+    work.mkdir(parents=True)
+    reference, frozen = work / 'reference', work / 'frozen'
+    packet, manifest = construct.compiler_input(True, product_cli=True, revision=args.revision)
+    (work / 'product.bin').write_bytes(packet)
+    roots = [row['root'] for row in manifest['packages']]
+    deployment_origins.verify(construct.ROOT, args.revision, roots, packet,
+                              reader=args.reader, omega=args.omega)
+    reference_tree(construct.ROOT, args.revision, reference)
+    frozen_tree(packet, manifest, frozen)
+    library = reference / 'source/library'
+    runner = args.plan_runner.resolve(strict=True)
+    reference_plan = observe(runner, reference, work, library)
+    check_deployment(reference_plan, packet, manifest)
+    frozen_plan = observe(runner, frozen, work, library)
+    if reference_plan != frozen_plan:
+        raise ValueError(f'Build handoffs differ; compare {work / "reference.tsv"} and {work / "frozen.tsv"}')
+    installed_tree = deployment_origins.git_object(construct.ROOT, 'rev-parse',
+                                                  args.revision + ':source/library').decode().strip()
+    report = {'revision': args.revision, 'installed_library_tree': installed_tree,
+              'packet_sha256': manifest['input_sha256'],
+              'packet_bytes': len(packet), 'product_units': len(manifest['units']),
+              'build_files': len(manifest['build_units']), 'runner_sha256': construct.digest(runner.read_bytes()),
+              'plan_sha256': construct.digest((work / 'frozen.tsv').read_bytes()),
+              'selected_source_count': sum(row[0] == 'source' for row in frozen_plan),
+              'product_edges': len(manifest['edges']),
+              'optimization_selections': [row[1] for row in frozen_plan if row[0] == 'optimization']}
+    (work / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report))
+
+
+if __name__ == '__main__':
+    main()

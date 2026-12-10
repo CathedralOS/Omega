@@ -61,13 +61,7 @@ CONSTRUCTION_DEPENDENCIES = 'tests/bootstrap/independent/construction.dependenci
 def construction_aliases(snapshot, revision):
     # Read the explicit adapter inputs from the same revision as the sources.
     # Deployments before this list existed registered wire and system.
-    if revision is None:
-        path = snapshot / CONSTRUCTION_DEPENDENCIES
-        contents = path.read_bytes() if path.is_file() else None
-    else:
-        entry = deployment_origins.git_object(snapshot, 'ls-tree', revision, '--', CONSTRUCTION_DEPENDENCIES)
-        contents = (deployment_origins.git_object(snapshot, 'cat-file', 'blob', entry.split()[2])
-                    if entry else None)
+    contents = deployment_origins.snapshot_file(snapshot, revision, CONSTRUCTION_DEPENDENCIES)
     if contents is None:
         return ('wire', 'system')
     aliases = tuple(contents.decode('ascii').splitlines())
@@ -170,7 +164,7 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
     return wire, package_rows, edge_rows, unit_rows, build_rows
 
 
-def working_sources(snapshot, package):
+def working_sources(snapshot, package, imports=()):
     base = snapshot / package
     if not base.is_dir():
         raise FileNotFoundError(base)
@@ -181,13 +175,14 @@ def working_sources(snapshot, package):
         children[:] = [name for name in children if owned_directory(
             package, relative / name, (parent / name / 'build.omg').is_file())]
         paths.extend(relative / name for name in files if name.endswith('.omg'))
+    paths = set(paths) | {PurePosixPath(path.decode('ascii')) for path in imports}
     for path in sorted(paths):
         yield path, (base / path).read_bytes()
 
 
-def committed_sources(snapshot, revision, package):
+def committed_sources(snapshot, revision, package, imports=()):
     blobs = {PurePosixPath(path.decode('ascii')): oid for path, oid in
-             deployment_origins.package_blobs(snapshot, revision, package.as_posix().encode('ascii')).items()}
+             deployment_origins.package_blobs(snapshot, revision, package.as_posix().encode('ascii'), imports).items()}
     for path, oid in sorted(blobs.items()):
         yield path, deployment_origins.git_object(snapshot, 'cat-file', 'blob', oid)
 
@@ -196,14 +191,18 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(product_cli, snapshot=snapshot, revision=revision)
+    imports = deployment_origins.hosted_imports(snapshot, revision) if product_cli else {}
+    if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
+        raise ValueError('explicit hosted import belongs to an absent package')
     entry = package_specs[0][1] + '/main.omg'
     sources = []
     declarations = []
     build_sources = []
     for package, (_, directory, role) in enumerate(package_specs):
         root = PurePosixPath(directory)
-        files = (working_sources(snapshot, root) if revision is None else
-                 committed_sources(snapshot, revision, root))
+        extra = imports.get(directory.encode('ascii'), ())
+        files = (working_sources(snapshot, root, extra) if revision is None else
+                 committed_sources(snapshot, revision, root, extra))
         build_inputs = {PurePosixPath('build.omg')}
         if product_cli and package == 0:
             # The outer Build selects this authored interpreted Build entry.

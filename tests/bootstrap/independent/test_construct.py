@@ -52,6 +52,29 @@ class ConstructionInputTests(unittest.TestCase):
                     self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
                                     (supplier['role'] == 1 and path == 'defaults/build.omg'))
 
+    def test_named_import_reaches_one_file_below_an_independent_build(self):
+        from pathlib import PurePosixPath
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            package = PurePosixPath('source/test')
+            child = repo / package / 'child'
+            child.mkdir(parents=True)
+            for name in ('build.omg', 'selected.omg', 'unused.omg'):
+                (child / name).write_bytes(b'machine f() {}')
+            (repo / package / 'main.omg').write_bytes(b'use child/selected.omg;')
+            subprocess.run(['git', 'init', '-q', repo], check=True)
+            subprocess.run(['git', '-C', repo, 'add', '.'], check=True)
+            subprocess.run(['git', '-C', repo, '-c', 'user.name=Bootstrap',
+                            '-c', 'user.email=bootstrap@example.invalid', 'commit', '-qm', 'inputs'], check=True)
+            revision = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD']).decode().strip()
+            imported = {b'child/selected.omg'}
+            working = list(construct.working_sources(repo, package, imported))
+            pinned = list(construct.committed_sources(repo, revision, package, imported))
+            self.assertEqual(working, pinned)
+            self.assertEqual([str(path) for path, _ in pinned], ['child/selected.omg', 'main.omg'])
+            self.assertEqual([str(path) for path, _ in construct.committed_sources(repo, revision, package)],
+                             ['main.omg'])
+
     def test_deployment_uses_immutable_package_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

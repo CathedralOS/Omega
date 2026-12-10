@@ -46,6 +46,35 @@ def check_revision(snapshot, revision):
         raise ValueError('deployment revision must name a commit')
 
 
+def snapshot_file(snapshot, revision, path):
+    if revision is None:
+        file = snapshot / path
+        return file.read_bytes() if file.is_file() else None
+    entry = git_object(snapshot, 'ls-tree', revision, '--', path)
+    if not entry:
+        return None
+    mode, kind, oid = entry.split(b'\t', 1)[0].split()
+    if mode not in (b'100644', b'100755') or kind != b'blob':
+        raise ValueError(f'expected a regular deployment input at {path}')
+    return git_object(snapshot, 'cat-file', 'blob', oid)
+
+
+def hosted_imports(snapshot, revision):
+    # Explicit Product imports can reach a file below a separate Build. The
+    # ordinary planner can reproduce this list from its selected source map.
+    text = snapshot_file(snapshot, revision, 'tests/bootstrap/independent/hosted-imports.sources')
+    imports = {}
+    for line in (text or b'').splitlines():
+        root, path = line.split()
+        if not canonical_path(root) or not canonical_path(path) or not path.endswith(b'.omg'):
+            raise ValueError('invalid explicit hosted Product import')
+        paths = imports.setdefault(root, set())
+        if path in paths:
+            raise ValueError('duplicate explicit hosted Product import')
+        paths.add(path)
+    return imports
+
+
 def owned_directory(package, relative, has_build):
     """Return whether a package-relative directory belongs to the package itself."""
     # A nested Build starts a separate package. The bundled core default is
@@ -54,7 +83,7 @@ def owned_directory(package, relative, has_build):
             (not has_build or package / relative == PurePosixPath('source/library/core/defaults')))
 
 
-def package_blobs(snapshot, revision, root):
+def package_blobs(snapshot, revision, root, imports=()):
     """Return ordinary package-owned Omega source blobs and package-relative paths."""
     if not canonical_path(root):
         raise ValueError('invalid package root')
@@ -77,9 +106,11 @@ def package_blobs(snapshot, revision, root):
     owned = {}
     for relative, oid in inventory.items():
         rel_path = PurePosixPath(relative.decode('ascii'))
-        if all(owned_directory(package, parent, (parent / 'build.omg').as_posix().encode('ascii') in inventory)
+        if relative in imports or all(owned_directory(package, parent, (parent / 'build.omg').as_posix().encode('ascii') in inventory)
                for parent in rel_path.parents if parent.parts):
             owned[relative] = oid
+    if not set(imports) <= owned.keys():
+        raise ValueError(f'missing explicit hosted import at {root!r}')
     if not owned:
         raise ValueError(f'empty package source inventory at {root!r}')
     return owned
@@ -118,8 +149,11 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
             raise ValueError('authored Build file appeared among Product sources')
         supplied[owner][path] = arena[lo:hi]
 
+    imports = hosted_imports(snapshot, revision) if roots[0] == b'source/application' else {}
+    if not imports.keys() <= set(roots):
+        raise ValueError('explicit hosted import belongs to an absent package')
     for root, expected in zip(roots, supplied):
-        inventory = package_blobs(snapshot, revision, root)
+        inventory = package_blobs(snapshot, revision, root, imports.get(root, ()))
         if inventory.keys() != expected.keys():
             raise ValueError(f'package source inventory differs at {root!r}')
         for path, oid in inventory.items():
