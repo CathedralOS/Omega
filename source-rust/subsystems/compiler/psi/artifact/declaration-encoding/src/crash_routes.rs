@@ -33,8 +33,10 @@ pub fn crash_routes_are_canonical(routes: &[CrashRouteBucket]) -> bool {
         && routes.iter().all(|bucket| {
             !bucket.alternatives.is_empty()
                 && strictly_increasing(bucket.alternatives.iter())
-                && (!bucket.alternatives.contains(&CrashRouteGuard::Truth)
-                    || bucket.alternatives == [CrashRouteGuard::Truth])
+                // `CrashRouteGuard::Truth` sorts before `Predicate`, so after
+                // verifying strict order it can only appear at index 0.
+                && (!matches!(bucket.alternatives[0], CrashRouteGuard::Truth)
+                    || bucket.alternatives.len() == 1)
         })
 }
 

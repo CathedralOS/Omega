@@ -82,10 +82,12 @@ impl Writer {
         &self.bytes
     }
 
+    #[inline]
     pub fn bytes(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
 
+    #[inline]
     pub fn reserve(&mut self, additional: usize) {
         self.bytes.reserve(additional);
     }
@@ -95,24 +97,29 @@ impl Writer {
         self.closed_types.borrow_mut().merge(types);
     }
 
+    #[inline]
     pub fn u8(&mut self, value: u8) {
         self.bytes.push(value);
     }
 
+    #[inline]
     pub fn boolean(&mut self, value: bool) {
         self.u8(u8::from(value));
     }
 
+    #[inline]
     pub fn u16(&mut self, value: u16) {
         self.bytes(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
     /// Reserves a 4-byte little-endian `u32` slot in the output buffer and
     /// returns its starting byte offset for [`Self::patch_u32`].
+    #[inline]
     pub fn reserve_u32(&mut self) -> usize {
         let offset = self.bytes.len();
         self.bytes.extend_from_slice(&0_u32.to_le_bytes());
@@ -120,14 +127,17 @@ impl Writer {
     }
 
     /// Overwrites a 4-byte slot previously reserved by [`Self::reserve_u32`].
+    #[inline]
     pub fn patch_u32(&mut self, offset: usize, value: u32) {
         self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn id(&mut self, id: impl NumericId) {
         self.bytes(&id.get().to_le_bytes());
     }
@@ -160,6 +170,7 @@ impl Writer {
         values: &[I],
     ) -> Result<(), CodecError> {
         self.len(label, values.len())?;
+        self.reserve(values.len().saturating_mul(8));
         for value in values {
             self.id(*value);
         }
@@ -206,10 +217,12 @@ impl<'bytes> Reader<'bytes> {
         self.closed_types
     }
 
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.bytes.len() - self.offset
     }
 
+    #[inline]
     pub fn take(&mut self, len: usize) -> Result<&'bytes [u8], CodecError> {
         let end = self
             .offset
@@ -223,32 +236,39 @@ impl<'bytes> Reader<'bytes> {
         Ok(bytes)
     }
 
+    #[inline]
     pub fn array<const N: usize>(&mut self) -> Result<[u8; N], CodecError> {
         self.take(N)?
             .try_into()
             .map_err(|_| CodecError::UnexpectedEnd)
     }
 
+    #[inline]
     pub fn u8(&mut self) -> Result<u8, CodecError> {
         Ok(self.array::<1>()?[0])
     }
 
+    #[inline]
     pub fn u16(&mut self) -> Result<u16, CodecError> {
         Ok(u16::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn u32(&mut self) -> Result<u32, CodecError> {
         Ok(u32::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn u64(&mut self) -> Result<u64, CodecError> {
         Ok(u64::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn count(&mut self) -> Result<u32, CodecError> {
         self.u32()
     }
 
+    #[inline]
     pub fn boolean(&mut self) -> Result<bool, CodecError> {
         match self.u8()? {
             0 => Ok(false),
@@ -277,6 +297,7 @@ impl<'bytes> Reader<'bytes> {
         Ok(values)
     }
 
+    #[inline]
     pub fn id<T: NumericId>(&mut self, label: &'static str) -> Result<T, CodecError> {
         let raw = self.u64()?;
         T::new(raw).ok_or(CodecError::ZeroIdentity(label))
@@ -325,7 +346,15 @@ pub fn decode_ids<I: NumericId>(
     reader: &mut Reader<'_>,
     label: &'static str,
 ) -> Result<Vec<I>, CodecError> {
-    decode_counted(reader, |reader| reader.id(label))
+    let count = bounded_count(reader, 8)?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong(label))?;
+    for _ in 0..count {
+        values.push(reader.id(label)?);
+    }
+    Ok(values)
 }
 
 pub fn strictly_increasing<T: Ord>(values: impl IntoIterator<Item = T>) -> bool {

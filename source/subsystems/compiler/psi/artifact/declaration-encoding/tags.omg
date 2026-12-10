@@ -1,0 +1,572 @@
+// Port of wire tag codecs and core declaration record encodings from
+// `access/mode.rs`, `access/inputs.rs`, `results.rs`, `dispatch.rs`,
+// `crash_routes.rs`, and `quotients.rs`.
+
+use error.omg as err;
+use wire.omg as w;
+
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 1u8;
+public const MULTIPLICITY_AFFINE: u8 = 2u8;
+public const MULTIPLICITY_LINEAR: u8 = 3u8;
+
+public const CALL_RESULT_UNIT: u8 = 0u8;
+public const CALL_RESULT_SCALAR: u8 = 1u8;
+public const CALL_RESULT_STRUCTURAL: u8 = 2u8;
+
+public const CRASH_CAUSE_TRAP: u8 = 1u8;
+public const CRASH_CAUSE_ABORT: u8 = 2u8;
+
+public const CRASH_GUARD_TRUTH: u8 = 0u8;
+public const CRASH_GUARD_PREDICATE: u8 = 1u8;
+
+public const INVOCATION_SEG_FIELD: u8 = 1u8;
+public const INVOCATION_SEG_FIXED_INDEX: u8 = 2u8;
+public const INVOCATION_SEG_CASE: u8 = 3u8;
+public const INVOCATION_SEG_REFERENT: u8 = 4u8;
+public const INVOCATION_SEG_ELEMENT: u8 = 5u8;
+
+public const REF_ORIGIN_PARAMETER: u8 = 1u8;
+public const REF_ORIGIN_INVOCATION: u8 = 2u8;
+
+public const QUOTIENT_POS_QUOTIENT: u8 = 1u8;
+public const QUOTIENT_POS_EXACT_EQUALITY: u8 = 2u8;
+
+public const QUOTIENT_LICENSE_MINT: u8 = 1u8;
+public const QUOTIENT_LICENSE_INPUT: u8 = 2u8;
+public const QUOTIENT_LICENSE_RESULT: u8 = 3u8;
+
+public data AccessViewInputRecord {
+    machine_id: u64;
+    position: u32;
+    runtime_position: u32;
+    carrier_identity: u32;
+    source_machine_identity: u32;
+    source_state_identity: u32;
+    source_parameter_identity: u32;
+    access: u8;
+    binding_is_const: bool;
+    binding_is_mutable: bool;
+    view_identity: u32;
+    policy_identity: u32;
+    policy_plan_machine_identity: u32;
+    schema_identity: u32;
+    placement_report_fingerprint: u64;
+    placement_commitment: [u8; 32];
+}
+
+public data ReadAccessViewInputResult {
+    status: u8;
+    record: AccessViewInputRecord;
+}
+
+public data QuotientAdaptationRecord {
+    machine_id: u64;
+    copy_id: u64;
+    source_id: u64;
+    result_id: u64;
+    source_type: u64;
+    result_type: u64;
+    representation: u32;
+    license_tag: u8;
+    license_operation: u32;
+    license_position: u32;
+}
+
+public data ReadQuotientAdaptationResult {
+    status: u8;
+    record: QuotientAdaptationRecord;
+}
+
+public machine decode_structural_access_tag(
+    tag: u8
+) -> |w|::ReadU8Result
+    terminates?
+{
+    match tag >= ACCESS_OWNED && tag <= ACCESS_WRITE_ONLY_BORROW {
+        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+    }
+}
+
+public machine decode_multiplicity_tag(
+    tag: u8
+) -> |w|::ReadU8Result
+    terminates?
+{
+    match tag >= MULTIPLICITY_UNRESTRICTED && tag <= MULTIPLICITY_LINEAR {
+        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+    }
+}
+
+public machine decode_crash_cause_tag(
+    tag: u8
+) -> |w|::ReadU8Result
+    terminates?
+{
+    match tag == CRASH_CAUSE_TRAP || tag == CRASH_CAUSE_ABORT {
+        true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
+        _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+    }
+}
+
+// Mirrors `crash_routes_are_canonical` guard-list invariant: non-empty,
+// strictly ordered, and if `Truth` appears (necessarily first since tag 0 < 1)
+// it must be the sole alternative.
+public machine crash_route_guards_canonical(
+    guard_tags: @[u8],
+    predicate_keys: @[u64]
+) -> bool
+    requires guard_tags.length == predicate_keys.length
+    terminates?
+{
+    match guard_tags.length == 0u64 {
+        true -> false,
+        _ ->
+            match guard_tags[0u64] == CRASH_GUARD_TRUTH {
+                true -> {
+                    guard_tags.length == 1u64
+                },
+                _ -> check_predicates(guard_tags, predicate_keys, 0u64)
+            }
+    }
+
+    machine check_predicates(
+        guard_tags: @[u8],
+        predicate_keys: @[u64],
+        i: u64
+    ) -> bool
+        requires guard_tags.length == predicate_keys.length
+        requires i <= guard_tags.length
+        terminates?
+    {
+        transition i < guard_tags.length {
+            true ->
+                match guard_tags[i] != CRASH_GUARD_PREDICATE {
+                    true -> false,
+                    _ ->
+                        match i > 0u64 && predicate_keys[i - 1u64] >= predicate_keys[i] {
+                            true -> false,
+                            _ -> check_predicates(guard_tags, predicate_keys, i + 1u64)
+                        }
+                },
+            _ -> true
+        }
+    }
+}
+
+machine read_digest_bytes(
+    r: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable [u8; 32]
+) -> u8
+    terminates?
+{
+    match r.offset <= bytes.length && 32u64 <= bytes.length - r.offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            let off: u64 = r.offset;
+            let end: u64 = off + 32u64;
+            copy_32(@bytes[off..end], out, 0u64);
+            r.offset = end;
+            |err|::CODEC_OK
+        }
+    }
+
+    machine copy_32(
+        src: @[u8],
+        out: @mutable [u8; 32],
+        i: u64
+    )
+        requires src.length == 32u64
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                out[i] = src[i];
+                copy_32(src, out, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine encode_access_view_input(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    rec: @AccessViewInputRecord
+) -> u8
+    terminates?
+{
+    let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
+    let s1: u8 = match s0 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.position),
+        _ -> s0
+    };
+    let s2: u8 = match s1 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.runtime_position),
+        _ -> s1
+    };
+    let s3: u8 = match s2 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.carrier_identity),
+        _ -> s2
+    };
+    let s4: u8 = match s3 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.source_machine_identity),
+        _ -> s3
+    };
+    let s5: u8 = match s4 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.source_state_identity),
+        _ -> s4
+    };
+    let s6: u8 = match s5 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.source_parameter_identity),
+        _ -> s5
+    };
+    let s7: u8 = match s6 == |err|::CODEC_OK {
+        true ->
+            match decode_structural_access_tag(rec.access).status == |err|::CODEC_OK {
+                true -> |w|::write_u8(wr, buf, rec.access),
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            },
+        _ -> s6
+    };
+    let s8: u8 = match s7 == |err|::CODEC_OK {
+        true -> |w|::write_bool(wr, buf, rec.binding_is_const),
+        _ -> s7
+    };
+    let s9: u8 = match s8 == |err|::CODEC_OK {
+        true -> |w|::write_bool(wr, buf, rec.binding_is_mutable),
+        _ -> s8
+    };
+    let s10: u8 = match s9 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.view_identity),
+        _ -> s9
+    };
+    let s11: u8 = match s10 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.policy_identity),
+        _ -> s10
+    };
+    let s12: u8 = match s11 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.policy_plan_machine_identity),
+        _ -> s11
+    };
+    let s13: u8 = match s12 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.schema_identity),
+        _ -> s12
+    };
+    let s14: u8 = match s13 == |err|::CODEC_OK {
+        true -> |w|::write_u64(wr, buf, rec.placement_report_fingerprint),
+        _ -> s13
+    };
+    match s14 == |err|::CODEC_OK {
+        true -> |w|::write_bytes(wr, buf, @rec.placement_commitment[..]),
+        _ -> s14
+    }
+}
+
+public machine decode_access_view_input(
+    rd: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> ReadAccessViewInputResult
+    terminates?
+{
+    let zero_digest: [u8; 32] = "00000000000000000000000000000000";
+    let r_mid: |w|::ReadU64Result = |w|::read_id(rd, bytes);
+    let r_pos: |w|::ReadU32Result = match r_mid.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_mid.status, value: 0u32 }
+    };
+    let r_rpos: |w|::ReadU32Result = match r_pos.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_pos.status, value: 0u32 }
+    };
+    let r_car: |w|::ReadU32Result = match r_rpos.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_rpos.status, value: 0u32 }
+    };
+    let r_sm: |w|::ReadU32Result = match r_car.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_car.status, value: 0u32 }
+    };
+    let r_ss: |w|::ReadU32Result = match r_sm.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_sm.status, value: 0u32 }
+    };
+    let r_sp: |w|::ReadU32Result = match r_ss.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_ss.status, value: 0u32 }
+    };
+    let r_acc_raw: |w|::ReadU8Result = match r_sp.status == |err|::CODEC_OK {
+        true -> |w|::read_u8(rd, bytes),
+        _ -> |w|::ReadU8Result { status: r_sp.status, value: 0u8 }
+    };
+    let r_acc: |w|::ReadU8Result = match r_acc_raw.status == |err|::CODEC_OK {
+        true -> decode_structural_access_tag(r_acc_raw.value),
+        _ -> r_acc_raw
+    };
+    let r_const: |w|::ReadBoolResult = match r_acc.status == |err|::CODEC_OK {
+        true -> |w|::read_bool(rd, bytes),
+        _ -> |w|::ReadBoolResult { status: r_acc.status, value: false }
+    };
+    let r_mut: |w|::ReadBoolResult = match r_const.status == |err|::CODEC_OK {
+        true -> |w|::read_bool(rd, bytes),
+        _ -> |w|::ReadBoolResult { status: r_const.status, value: false }
+    };
+    let r_view: |w|::ReadU32Result = match r_mut.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_mut.status, value: 0u32 }
+    };
+    let r_pol: |w|::ReadU32Result = match r_view.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_view.status, value: 0u32 }
+    };
+    let r_ppm: |w|::ReadU32Result = match r_pol.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_pol.status, value: 0u32 }
+    };
+    let r_sch: |w|::ReadU32Result = match r_ppm.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r_ppm.status, value: 0u32 }
+    };
+    let r_fp: |w|::ReadU64Result = match r_sch.status == |err|::CODEC_OK {
+        true -> |w|::read_u64(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r_sch.status, value: 0u64 }
+    };
+    mutable digest: [u8; 32] = zero_digest;
+    let st: u8 = match r_fp.status == |err|::CODEC_OK {
+        true -> read_digest_bytes(rd, bytes, @mutable digest),
+        _ -> r_fp.status
+    };
+    ReadAccessViewInputResult {
+        status: st,
+        record: AccessViewInputRecord {
+            machine_id: r_mid.value,
+            position: r_pos.value,
+            runtime_position: r_rpos.value,
+            carrier_identity: r_car.value,
+            source_machine_identity: r_sm.value,
+            source_state_identity: r_ss.value,
+            source_parameter_identity: r_sp.value,
+            access: r_acc.value,
+            binding_is_const: r_const.value,
+            binding_is_mutable: r_mut.value,
+            view_identity: r_view.value,
+            policy_identity: r_pol.value,
+            policy_plan_machine_identity: r_ppm.value,
+            schema_identity: r_sch.value,
+            placement_report_fingerprint: r_fp.value,
+            placement_commitment: digest
+        }
+    }
+}
+
+public machine encode_quotient_adaptation(
+    wr: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    rec: @QuotientAdaptationRecord
+) -> u8
+    terminates?
+{
+    let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
+    let s1: u8 = match s0 == |err|::CODEC_OK {
+        true -> |w|::write_id(wr, buf, rec.copy_id),
+        _ -> s0
+    };
+    let s2: u8 = match s1 == |err|::CODEC_OK {
+        true -> |w|::write_id(wr, buf, rec.source_id),
+        _ -> s1
+    };
+    let s3: u8 = match s2 == |err|::CODEC_OK {
+        true -> |w|::write_id(wr, buf, rec.result_id),
+        _ -> s2
+    };
+    let s4: u8 = match s3 == |err|::CODEC_OK {
+        true -> |w|::write_id(wr, buf, rec.source_type),
+        _ -> s3
+    };
+    let s5: u8 = match s4 == |err|::CODEC_OK {
+        true -> |w|::write_id(wr, buf, rec.result_type),
+        _ -> s4
+    };
+    let s6: u8 = match s5 == |err|::CODEC_OK {
+        true -> |w|::write_u32(wr, buf, rec.representation),
+        _ -> s5
+    };
+    match s6 != |err|::CODEC_OK {
+        true -> s6,
+        _ ->
+            match rec.license_tag == QUOTIENT_LICENSE_MINT {
+                true -> |w|::write_u8(wr, buf, QUOTIENT_LICENSE_MINT),
+                _ ->
+                    match rec.license_tag == QUOTIENT_LICENSE_INPUT {
+                        true -> {
+                            let l0: u8 = |w|::write_u8(wr, buf, QUOTIENT_LICENSE_INPUT);
+                            let l1: u8 = match l0 == |err|::CODEC_OK {
+                                true -> |w|::write_u32(wr, buf, rec.license_operation),
+                                _ -> l0
+                            };
+                            match l1 == |err|::CODEC_OK {
+                                true -> |w|::write_u32(wr, buf, rec.license_position),
+                                _ -> l1
+                            }
+                        },
+                        _ ->
+                            match rec.license_tag == QUOTIENT_LICENSE_RESULT {
+                                true -> {
+                                    let l0: u8 = |w|::write_u8(wr, buf, QUOTIENT_LICENSE_RESULT);
+                                    match l0 == |err|::CODEC_OK {
+                                        true -> |w|::write_u32(wr, buf, rec.license_operation),
+                                        _ -> l0
+                                    }
+                                },
+                                _ -> |err|::CODEC_ERR_INVALID_TAG
+                            }
+                    }
+            }
+    }
+}
+
+public machine decode_quotient_adaptation(
+    rd: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> ReadQuotientAdaptationResult
+    terminates?
+{
+    let r0: |w|::ReadU64Result = |w|::read_id(rd, bytes);
+    let r1: |w|::ReadU64Result = match r0.status == |err|::CODEC_OK {
+        true -> |w|::read_id(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r0.status, value: 0u64 }
+    };
+    let r2: |w|::ReadU64Result = match r1.status == |err|::CODEC_OK {
+        true -> |w|::read_id(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r1.status, value: 0u64 }
+    };
+    let r3: |w|::ReadU64Result = match r2.status == |err|::CODEC_OK {
+        true -> |w|::read_id(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r2.status, value: 0u64 }
+    };
+    let r4: |w|::ReadU64Result = match r3.status == |err|::CODEC_OK {
+        true -> |w|::read_id(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r3.status, value: 0u64 }
+    };
+    let r5: |w|::ReadU64Result = match r4.status == |err|::CODEC_OK {
+        true -> |w|::read_id(rd, bytes),
+        _ -> |w|::ReadU64Result { status: r4.status, value: 0u64 }
+    };
+    let r6: |w|::ReadU32Result = match r5.status == |err|::CODEC_OK {
+        true -> |w|::read_u32(rd, bytes),
+        _ -> |w|::ReadU32Result { status: r5.status, value: 0u32 }
+    };
+    let rtag: |w|::ReadU8Result = match r6.status == |err|::CODEC_OK {
+        true -> |w|::read_u8(rd, bytes),
+        _ -> |w|::ReadU8Result { status: r6.status, value: 0u8 }
+    };
+    match rtag.status != |err|::CODEC_OK {
+        true ->
+            ReadQuotientAdaptationResult {
+                status: rtag.status,
+                record: QuotientAdaptationRecord {
+                    machine_id: 0u64,
+                    copy_id: 0u64,
+                    source_id: 0u64,
+                    result_id: 0u64,
+                    source_type: 0u64,
+                    result_type: 0u64,
+                    representation: 0u32,
+                    license_tag: 0u8,
+                    license_operation: 0u32,
+                    license_position: 0u32
+                }
+            },
+        _ ->
+            match rtag.value == QUOTIENT_LICENSE_MINT {
+                true ->
+                    ReadQuotientAdaptationResult {
+                        status: |err|::CODEC_OK,
+                        record: QuotientAdaptationRecord {
+                            machine_id: r0.value,
+                            copy_id: r1.value,
+                            source_id: r2.value,
+                            result_id: r3.value,
+                            source_type: r4.value,
+                            result_type: r5.value,
+                            representation: r6.value,
+                            license_tag: QUOTIENT_LICENSE_MINT,
+                            license_operation: 0u32,
+                            license_position: 0u32
+                        }
+                    },
+                _ ->
+                    match rtag.value == QUOTIENT_LICENSE_INPUT {
+                        true -> {
+                            let rop: |w|::ReadU32Result = |w|::read_u32(rd, bytes);
+                            let rpos: |w|::ReadU32Result = match rop.status == |err|::CODEC_OK {
+                                true -> |w|::read_u32(rd, bytes),
+                                _ -> |w|::ReadU32Result { status: rop.status, value: 0u32 }
+                            };
+                            ReadQuotientAdaptationResult {
+                                status: rpos.status,
+                                record: QuotientAdaptationRecord {
+                                    machine_id: r0.value,
+                                    copy_id: r1.value,
+                                    source_id: r2.value,
+                                    result_id: r3.value,
+                                    source_type: r4.value,
+                                    result_type: r5.value,
+                                    representation: r6.value,
+                                    license_tag: QUOTIENT_LICENSE_INPUT,
+                                    license_operation: rop.value,
+                                    license_position: rpos.value
+                                }
+                            }
+                        },
+                        _ ->
+                            match rtag.value == QUOTIENT_LICENSE_RESULT {
+                                true -> {
+                                    let rop: |w|::ReadU32Result = |w|::read_u32(rd, bytes);
+                                    ReadQuotientAdaptationResult {
+                                        status: rop.status,
+                                        record: QuotientAdaptationRecord {
+                                            machine_id: r0.value,
+                                            copy_id: r1.value,
+                                            source_id: r2.value,
+                                            result_id: r3.value,
+                                            source_type: r4.value,
+                                            result_type: r5.value,
+                                            representation: r6.value,
+                                            license_tag: QUOTIENT_LICENSE_RESULT,
+                                            license_operation: rop.value,
+                                            license_position: 0u32
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    ReadQuotientAdaptationResult {
+                                        status: |err|::CODEC_ERR_INVALID_TAG,
+                                        record: QuotientAdaptationRecord {
+                                            machine_id: 0u64,
+                                            copy_id: 0u64,
+                                            source_id: 0u64,
+                                            result_id: 0u64,
+                                            source_type: 0u64,
+                                            result_type: 0u64,
+                                            representation: 0u32,
+                                            license_tag: 0u8,
+                                            license_operation: 0u32,
+                                            license_position: 0u32
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}

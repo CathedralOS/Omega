@@ -10,12 +10,14 @@ impl EncodedIntegerTypes {
     pub(crate) fn record(&mut self, integer: IntegerType) -> Result<(), CodecError> {
         // The fixed-width catalog supplies storage descriptors. Unbounded
         // computational types carry their complete identity in the sign.
-        if integer.width().is_none() || self.0.contains_key(&integer) {
+        if integer.width().is_none() {
             return Ok(());
         }
-        let closed =
-            ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
-        self.0.insert(integer, closed);
+        if let std::collections::btree_map::Entry::Vacant(vacant) = self.0.entry(integer) {
+            let closed =
+                ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
+            vacant.insert(closed);
+        }
         Ok(())
     }
 

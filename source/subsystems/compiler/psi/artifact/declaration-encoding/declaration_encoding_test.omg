@@ -1,0 +1,413 @@
+// Unit tests for `source/subsystems/compiler/psi/artifact/declaration-encoding/`.
+
+use error.omg as err;
+use wire.omg as w;
+use tags.omg;
+
+public trait PsiDeclarationEncodingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_wire_primitives_and_bounds()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
+    require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_LOAD_WORK_EXHAUSTED));
+    require_true(!|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_UNEXPECTED_END));
+
+    mutable buf: [u8; 128] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable wr: |w|::WireWriter = |w|::writer_new();
+    let slot: |w|::ReserveU32Result = |w|::reserve_u32(@mutable wr, @mutable buf[..]);
+    require_true(slot.status == |err|::CODEC_OK && slot.slot_offset == 0u64);
+    require_true(|w|::write_bool(@mutable wr, @mutable buf[..], true) == |err|::CODEC_OK);
+    require_true(|w|::write_u16(@mutable wr, @mutable buf[..], 513u16) == |err|::CODEC_OK);
+    require_true(|w|::write_optional_id(@mutable wr, @mutable buf[..], false, 0u64) == |err|::CODEC_OK);
+    require_true(|w|::write_optional_id(@mutable wr, @mutable buf[..], true, 99u64) == |err|::CODEC_OK);
+    let label: [u8; 5] = "omega";
+    require_true(|w|::write_string(@mutable wr, @mutable buf[..], @label[..]) == |err|::CODEC_OK);
+    let ids_in: [u64; 3] = [1u64, 5u64, 12u64];
+    require_true(|w|::write_ids(@mutable wr, @mutable buf[..], @ids_in[..]) == |err|::CODEC_OK);
+    require_true(|w|::patch_u32(@mutable buf[..], slot.slot_offset, 42u32) == |err|::CODEC_OK);
+
+    // Reject zero identity on write.
+    require_true(|w|::write_id(@mutable wr, @mutable buf[..], 0u64) == |err|::CODEC_ERR_ZERO_IDENTITY);
+
+    require_true(wr.offset == 54u64);
+    mutable rd: |w|::WireReader = |w|::reader_new();
+    let r_hdr: |w|::ReadU32Result = |w|::read_u32(@mutable rd, @buf[0u64..54u64]);
+    let r_b: |w|::ReadBoolResult = |w|::read_bool(@mutable rd, @buf[0u64..54u64]);
+    let r_u16: |w|::ReadU16Result = |w|::read_u16(@mutable rd, @buf[0u64..54u64]);
+    let r_opt0: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buf[0u64..54u64]);
+    let r_opt1: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buf[0u64..54u64]);
+    let r_str: |w|::ReadSpanResult = |w|::read_string_span(@mutable rd, @buf[0u64..54u64]);
+    mutable ids_out: [u64; 3] = [0u64, 0u64, 0u64];
+    let r_ids: |w|::ReadIdsResult = |w|::read_ids(@mutable rd, @buf[0u64..54u64], @mutable ids_out[..]);
+    require_true(r_hdr.status == |err|::CODEC_OK && r_hdr.value == 42u32 && r_b.status == |err|::CODEC_OK && r_b.value && r_u16.status == |err|::CODEC_OK
+        && r_u16.value == 513u16 && r_opt0.status == |err|::CODEC_OK && !r_opt0.present && r_opt1.status == |err|::CODEC_OK && r_opt1.present
+        && r_opt1.value == 99u64 && r_str.status == |err|::CODEC_OK && r_str.len == 5u64 && r_ids.status == |err|::CODEC_OK && r_ids.count == 3u64
+        && ids_out[0u64] == 1u64 && ids_out[1u64] == 5u64 && ids_out[2u64] == 12u64 && |w|::reader_remaining(@rd, @buf[0u64..54u64]) == 0u64);
+    require_true(|w|::require_increasing_u64(@ids_out[..]) == |err|::CODEC_OK);
+    let non_inc: [u64; 2] = [5u64, 5u64];
+    require_true(|w|::require_increasing_u64(@non_inc[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    // Invalid boolean and invalid UTF-8 rejected.
+    let bad_bool: [u8; 1] = [2u8];
+    mutable rd_bad: |w|::WireReader = |w|::reader_new();
+    require_true(|w|::read_bool(@mutable rd_bad, @bad_bool[..]).status == |err|::CODEC_ERR_INVALID_BOOLEAN);
+    let bad_utf8: [u8; 6] = [2u8, 0u8, 0u8, 0u8, 255u8, 254u8];
+    mutable rd_utf8: |w|::WireReader = |w|::reader_new();
+    require_true(|w|::read_string_span(@mutable rd_utf8, @bad_utf8[..]).status == |err|::CODEC_ERR_INVALID_UTF8);
+}
+
+public machine test_declaration_record_roundtrips_and_crash_routes()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+    terminates?
+{
+    let digest: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    let view_rec: |tags|::AccessViewInputRecord = |tags|::AccessViewInputRecord {
+        machine_id: 7u64,
+        position: 1u32,
+        runtime_position: 2u32,
+        carrier_identity: 3u32,
+        source_machine_identity: 4u32,
+        source_state_identity: 5u32,
+        source_parameter_identity: 6u32,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        binding_is_const: false,
+        binding_is_mutable: true,
+        view_identity: 10u32,
+        policy_identity: 11u32,
+        policy_plan_machine_identity: 12u32,
+        schema_identity: 13u32,
+        placement_report_fingerprint: 987654321u64,
+        placement_commitment: digest
+    };
+    mutable buf: [u8; 128] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable wr: |w|::WireWriter = |w|::writer_new();
+    require_true(|tags|::encode_access_view_input(@mutable wr, @mutable buf[..], @view_rec) == |err|::CODEC_OK);
+    // Exact wire width: 8 + 6*4 + 1 + 2*1 + 4*4 + 8 + 32 = 91 bytes.
+    require_true(wr.offset == 91u64);
+    mutable rd: |w|::WireReader = |w|::reader_new();
+    let dec: |tags|::ReadAccessViewInputResult = |tags|::decode_access_view_input(@mutable rd, @buf[0u64..91u64]);
+    require_true(dec.status == |err|::CODEC_OK && dec.record.machine_id == 7u64 && dec.record.access == |tags|::ACCESS_MUTABLE_BORROW && dec.record.binding_is_mutable
+        && dec.record.placement_report_fingerprint == 987654321u64 && dec.record.placement_commitment[0u64] == 48u8 && |w|::reader_remaining(
+        @rd,
+        @buf[0u64..91u64]
+    ) == 0u64);
+
+    // Quotient adaptation roundtrip (Input license).
+    let qa: |tags|::QuotientAdaptationRecord = |tags|::QuotientAdaptationRecord {
+        machine_id: 1u64,
+        copy_id: 2u64,
+        source_id: 3u64,
+        result_id: 4u64,
+        source_type: 5u64,
+        result_type: 6u64,
+        representation: 7u32,
+        license_tag: |tags|::QUOTIENT_LICENSE_INPUT,
+        license_operation: 8u32,
+        license_position: 9u32
+    };
+    mutable wr2: |w|::WireWriter = |w|::writer_new();
+    require_true(|tags|::encode_quotient_adaptation(@mutable wr2, @mutable buf[..], @qa) == |err|::CODEC_OK);
+    // 6*8 + 4 + 1 + 4 + 4 = 61 bytes.
+    require_true(wr2.offset == 61u64);
+    mutable rd2: |w|::WireReader = |w|::reader_new();
+    let qdec: |tags|::ReadQuotientAdaptationResult = |tags|::decode_quotient_adaptation(@mutable rd2, @buf[0u64..61u64]);
+    require_true(qdec.status == |err|::CODEC_OK && qdec.record.representation == 7u32 && qdec.record.license_tag == |tags|::QUOTIENT_LICENSE_INPUT
+        && qdec.record.license_operation == 8u32 && qdec.record.license_position == 9u32);
+
+    // Crash route canonical guards.
+    let g_truth: [u8; 1] = [|tags|::CRASH_GUARD_TRUTH];
+    let k_truth: [u64; 1] = [0u64];
+    require_true(|tags|::crash_route_guards_canonical(@g_truth[..], @k_truth[..]));
+    let g_mixed: [u8; 2] = [|tags|::CRASH_GUARD_TRUTH, |tags|::CRASH_GUARD_PREDICATE];
+    let k_mixed: [u64; 2] = [0u64, 1u64];
+    require_true(!|tags|::crash_route_guards_canonical(@g_mixed[..], @k_mixed[..]));
+    let g_preds: [u8; 2] = [|tags|::CRASH_GUARD_PREDICATE, |tags|::CRASH_GUARD_PREDICATE];
+    let k_preds_ok: [u64; 2] = [10u64, 20u64];
+    let k_preds_bad: [u64; 2] = [20u64, 10u64];
+    require_true(|tags|::crash_route_guards_canonical(@g_preds[..], @k_preds_ok[..]));
+    require_true(!|tags|::crash_route_guards_canonical(@g_preds[..], @k_preds_bad[..]));
+}
