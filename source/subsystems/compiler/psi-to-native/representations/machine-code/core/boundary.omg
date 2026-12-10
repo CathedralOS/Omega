@@ -1,0 +1,368 @@
+// Boundary execution records, provider custody derivation, settlements, and CPU/fault/image origins.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/boundary/*.rs` 1:1.
+
+use calls.omg as cl;
+use layout.omg as lay;
+
+// BoundaryExecutionRecord tags.
+public const BOUNDARY_EXEC_ADMITTED_PROVIDER: u8 = 0u8;
+public const BOUNDARY_EXEC_NATIVE_BINDING: u8 = 1u8;
+public const BOUNDARY_EXEC_COMPILER_BUILTIN: u8 = 2u8;
+
+// ExternalExecutionRecord tags.
+public const EXT_EXEC_FIXED_ACTIVATION: u8 = 0u8;
+public const EXT_EXEC_COMPILER_IMPORT: u8 = 1u8;
+public const EXT_EXEC_PROVIDER: u8 = 2u8;
+public const EXT_EXEC_NATIVE_BINDING: u8 = 3u8;
+
+// BoundaryResultRecord tags.
+public const BOUNDARY_RES_UNIT: u8 = 0u8;
+public const BOUNDARY_RES_SCALAR: u8 = 1u8;
+public const BOUNDARY_RES_STRUCTURAL: u8 = 2u8;
+
+// InterruptMaskChange / ModelSpecificAccess / FaultOperation tags.
+public const INT_MASK_ENABLE: u8 = 0u8;
+public const INT_MASK_RESTORE_UNKNOWN_FLAGS: u8 = 1u8;
+public const MSR_READ: u8 = 0u8;
+public const MSR_WRITE: u8 = 1u8;
+public const FAULT_OP_MEMORY_OR_STACK: u8 = 0u8;
+public const FAULT_OP_PRIVILEGED: u8 = 1u8;
+public const FAULT_OP_CALL: u8 = 2u8;
+public const FAULT_OP_OTHER: u8 = 3u8;
+
+// ImageAddressReference kinds for `ImageAddressOrigins::indexes`.
+public const IMG_REF_BYTE_LITERAL: u8 = 0u8;
+public const IMG_REF_MACHINE_DESCRIPTOR: u8 = 1u8;
+public const IMG_REF_NATIVE_CODE_LAYOUT: u8 = 2u8;
+
+// ImageAddressOrigins::require status codes.
+public const IMG_ORIGIN_OK: u8 = 0u8;
+public const IMG_ORIGIN_ERR_MISSING: u8 = 1u8;
+public const IMG_ORIGIN_ERR_SELECTION_MISMATCH: u8 = 2u8;
+public const IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH: u8 = 3u8;
+
+public data ProviderExecutionRecord [copy] {
+    provider_plan_report_identity: u64;
+    provider_execution_report_identity: u64;
+    provider_execution_report_fingerprint: u64;
+    normalized_root_report_identity: u64;
+    boundary_contract_report_fingerprint: u64;
+}
+
+public data OptProviderExecutionRecord [copy] {
+    found: bool;
+    value: ProviderExecutionRecord;
+}
+
+public data CompletionClaimSourceView [copy] {
+    claim_id: u64;
+    source_tag: u64;
+}
+
+public data CompletionReceiptView [copy] {
+    claim_id: u64;
+    receipt_tag: u64;
+}
+
+public data CompletionProviderCustodyBinding [copy] {
+    source: CompletionClaimSourceView;
+    receipt: CompletionReceiptView;
+    provider_execution: ProviderExecutionRecord;
+}
+
+public data CustodyDeriveResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data PhysicalFunctionCpuOrigins [copy] {
+    machine: u64;
+    unmasks_interrupts: |lay|::SliceRange;
+    indirect_calls: |lay|::SliceRange;
+    model_specific_registers: |lay|::SliceRange;
+}
+
+public data PhysicalBoundarySettlementFunction [copy] {
+    machine: u64;
+    rows_ok: bool;
+    rows: |lay|::SliceRange;
+}
+
+public data ImageAddressOrigin [copy] {
+    machine: u64;
+    block: u32;
+    instruction: u32;
+    operation: u64;
+    ref_kind: u8;
+    ref_id: u64;
+    result_scalar_type: u8;
+}
+
+public data PlacedImageAddressLookup [copy] {
+    machine: u64;
+    block: u32;
+    instruction: u32;
+    operation: u64;
+    ref_kind: u8;
+    ref_id: u64;
+}
+
+// Mirrors `ProviderExecutionRecord::new`: refuses any zero identity or fingerprint.
+public machine provider_execution_record_new(
+    plan_id: u64,
+    exec_id: u64,
+    exec_fp: u64,
+    root_id: u64,
+    contract_fp: u64
+) -> OptProviderExecutionRecord {
+    let rec: ProviderExecutionRecord = ProviderExecutionRecord {
+        provider_plan_report_identity: plan_id,
+        provider_execution_report_identity: exec_id,
+        provider_execution_report_fingerprint: exec_fp,
+        normalized_root_report_identity: root_id,
+        boundary_contract_report_fingerprint: contract_fp
+    };
+    match plan_id != 0u64 && exec_id != 0u64 && exec_fp != 0u64 && root_id != 0u64 && contract_fp != 0u64 {
+        true -> OptProviderExecutionRecord { found: true, value: rec },
+        _ -> OptProviderExecutionRecord { found: false, value: rec }
+    }
+}
+
+// Mirrors `derive_completion_provider_custody`.
+public machine derive_completion_provider_custody(
+    exec_kind: u8,
+    provider_exec: ProviderExecutionRecord,
+    sources: @[CompletionClaimSourceView],
+    receipts: @[CompletionReceiptView],
+    out_bindings: @mutable [CompletionProviderCustodyBinding]
+) -> CustodyDeriveResult
+    terminates?
+{
+    match exec_kind != BOUNDARY_EXEC_ADMITTED_PROVIDER {
+        true -> CustodyDeriveResult {
+                ok: sources.length == 0u64 && receipts.length == 0u64,
+                count: 0u64
+            },
+        _ ->
+            match receipts.length > out_bindings.length {
+                true -> CustodyDeriveResult { ok: false, count: 0u64 },
+                _ -> walk(provider_exec, sources, receipts, out_bindings, 0u64)
+            }
+    }
+
+    machine walk(
+        provider_exec: ProviderExecutionRecord,
+        sources: @[CompletionClaimSourceView],
+        receipts: @[CompletionReceiptView],
+        out_bindings: @mutable [CompletionProviderCustodyBinding],
+        i: u64
+    ) -> CustodyDeriveResult
+        requires i <= receipts.length
+        requires receipts.length <= out_bindings.length
+        terminates?
+    {
+        transition i < receipts.length {
+            true -> {
+                let hit: |lay|::OptIndex = find_source(sources, receipts[i].claim_id, 0u64);
+                match hit.found && hit.index < sources.length {
+                    false -> CustodyDeriveResult { ok: false, count: 0u64 },
+                    true -> {
+                        out_bindings[i] = CompletionProviderCustodyBinding {
+                            source: sources[hit.index],
+                            receipt: receipts[i],
+                            provider_execution: provider_exec
+                        };
+                        walk(provider_exec, sources, receipts, out_bindings, i + 1u64)
+                    }
+                }
+            },
+            _ -> CustodyDeriveResult { ok: true, count: receipts.length }
+        }
+    }
+
+    machine find_source(
+        sources: @[CompletionClaimSourceView],
+        claim_id: u64,
+        j: u64
+    ) -> |lay|::OptIndex
+        requires j <= sources.length
+        terminates?
+    {
+        transition j < sources.length {
+            true ->
+                match sources[j].claim_id == claim_id {
+                    true -> |lay|::OptIndex { found: true, index: j },
+                    _ -> find_source(sources, claim_id, j + 1u64)
+                },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine boundary_result_is_unit(
+    kind: u8
+) -> bool {
+    kind == BOUNDARY_RES_UNIT
+}
+
+// Mirrors `PhysicalCpuOrigins::function` (fail-closed uniqueness).
+public machine cpu_origins_find_unique_function(
+    functions: @[PhysicalFunctionCpuOrigins],
+    machine: u64
+) -> |lay|::OptIndex
+    terminates?
+{
+    scan(functions, machine, 0u64, false, 0u64)
+
+    machine scan(
+        functions: @[PhysicalFunctionCpuOrigins],
+        machine: u64,
+        i: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> |lay|::OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true ->
+                        match found_one {
+                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            _ -> scan(functions, machine, i + 1u64, true, i)
+                        },
+                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                },
+            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+        }
+    }
+}
+
+// Mirrors `PhysicalBoundarySettlements::function` (fail-closed uniqueness).
+public machine boundary_settlements_find_unique_function(
+    functions: @[PhysicalBoundarySettlementFunction],
+    machine: u64
+) -> |cl|::UniqueFunctionResult
+    terminates?
+{
+    scan(functions, machine, 0u64, false, 0u64)
+
+    machine scan(
+        functions: @[PhysicalBoundarySettlementFunction],
+        machine: u64,
+        i: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> |cl|::UniqueFunctionResult
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true ->
+                        match found_one {
+                            true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_DUPLICATE, index: 0u64 },
+                            _ -> scan(functions, machine, i + 1u64, true, i)
+                        },
+                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                },
+            _ ->
+                match found_one {
+                    true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_OK, index: found_idx },
+                    _ -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_MISSING, index: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors `ImageAddressOrigins::indexes`.
+public machine image_address_origins_indexes(
+    ref_kind: u8
+) -> bool {
+    ref_kind == IMG_REF_MACHINE_DESCRIPTOR || ref_kind == IMG_REF_NATIVE_CODE_LAYOUT
+}
+
+machine origin_key_cmp(
+    row: @ImageAddressOrigin,
+    key: @PlacedImageAddressLookup
+) -> i8 {
+    match row.machine < key.machine {
+        true -> -1i8,
+        _ ->
+            match row.machine > key.machine {
+                true -> 1i8,
+                _ ->
+                    match row.block < key.block {
+                        true -> -1i8,
+                        _ ->
+                            match row.block > key.block {
+                                true -> 1i8,
+                                _ ->
+                                    match row.instruction < key.instruction {
+                                        true -> -1i8,
+                                        _ ->
+                                            match row.instruction > key.instruction {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `ImageAddressOrigins::require` using binary search over sorted `(machine, block, instruction)` rows.
+public machine image_address_origins_require(
+    rows: @[ImageAddressOrigin],
+    key: @PlacedImageAddressLookup,
+    check_result: bool,
+    expected_result: u8
+) -> u8
+    terminates?
+{
+    let hit: |lay|::OptIndex = bsearch(rows, key, 0u64, rows.length);
+    match hit.found && hit.index < rows.length {
+        false -> IMG_ORIGIN_ERR_MISSING,
+        true -> {
+            let row: ImageAddressOrigin = rows[hit.index];
+            match row.operation != key.operation || row.ref_kind != key.ref_kind || row.ref_id != key.ref_id {
+                true -> IMG_ORIGIN_ERR_SELECTION_MISMATCH,
+                _ ->
+                    match check_result && row.result_scalar_type != expected_result {
+                        true -> IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH,
+                        _ -> IMG_ORIGIN_OK
+                    }
+            }
+        }
+    }
+
+    machine bsearch(
+        rows: @[ImageAddressOrigin],
+        key: @PlacedImageAddressLookup,
+        lo: u64,
+        hi: u64
+    ) -> |lay|::OptIndex
+        requires lo <= hi
+        requires hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cmp: i8 = origin_key_cmp(@rows[mid], key);
+                match cmp < 0i8 {
+                    true -> bsearch(rows, key, mid + 1u64, hi),
+                    _ ->
+                        match cmp > 0i8 {
+                            true -> bsearch(rows, key, lo, mid),
+                            _ -> |lay|::OptIndex { found: true, index: mid }
+                        }
+                }
+            },
+            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        }
+    }
+}

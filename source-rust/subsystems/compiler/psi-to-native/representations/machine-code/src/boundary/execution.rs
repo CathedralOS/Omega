@@ -36,6 +36,31 @@ pub fn derive_completion_provider_custody(
     let BoundaryExecutionRecord::AdmittedProvider(provider_execution) = execution else {
         return (sources.is_empty() && receipts.is_empty()).then(Vec::new);
     };
+    if receipts.is_empty() {
+        return Some(Vec::new());
+    }
+    if receipts.len() > 1 && sources.len() > 8 {
+        let mut by_claim: Vec<(semantic_vocabulary::ClaimId, usize)> = sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| (source.claim(), index))
+            .collect();
+        by_claim.sort_unstable_by_key(|&(claim, index)| (claim, index));
+        let mut bindings = Vec::with_capacity(receipts.len());
+        for receipt in receipts {
+            let pos = by_claim.partition_point(|&(claim, _)| claim < receipt.claim);
+            let &(claim, source_index) = by_claim.get(pos)?;
+            if claim != receipt.claim {
+                return None;
+            }
+            bindings.push(CompletionProviderCustodyBinding {
+                source: sources[source_index].clone(),
+                receipt: receipt.clone(),
+                provider_execution,
+            });
+        }
+        return Some(bindings);
+    }
     receipts
         .iter()
         .map(|receipt| {
@@ -61,29 +86,29 @@ pub struct ProviderExecutionRecord {
 }
 
 impl ProviderExecutionRecord {
-    pub fn new(
+    pub const fn new(
         provider_plan_report_identity: u64,
         provider_execution_report_identity: u64,
         provider_execution_report_fingerprint: u64,
         normalized_root_report_identity: u64,
         boundary_contract_report_fingerprint: u64,
     ) -> Option<Self> {
-        [
-            provider_plan_report_identity,
-            provider_execution_report_identity,
-            provider_execution_report_fingerprint,
-            normalized_root_report_identity,
-            boundary_contract_report_fingerprint,
-        ]
-        .iter()
-        .all(|identity| *identity != 0)
-        .then_some(Self {
-            provider_plan_report_identity,
-            provider_execution_report_identity,
-            provider_execution_report_fingerprint,
-            normalized_root_report_identity,
-            boundary_contract_report_fingerprint,
-        })
+        if provider_plan_report_identity != 0
+            && provider_execution_report_identity != 0
+            && provider_execution_report_fingerprint != 0
+            && normalized_root_report_identity != 0
+            && boundary_contract_report_fingerprint != 0
+        {
+            Some(Self {
+                provider_plan_report_identity,
+                provider_execution_report_identity,
+                provider_execution_report_fingerprint,
+                normalized_root_report_identity,
+                boundary_contract_report_fingerprint,
+            })
+        } else {
+            None
+        }
     }
 }
 
@@ -123,5 +148,69 @@ impl From<ExternalExecutionBinding> for ExternalExecutionRecord {
 impl From<ProviderExecutionRecord> for ExternalExecutionRecord {
     fn from(record: ProviderExecutionRecord) -> Self {
         Self::Provider(record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{ClaimId, PlaceId};
+
+    fn claim_source(claim: u64, input: u64) -> CompletionClaimSource {
+        CompletionClaimSource {
+            claim: ClaimId::new(claim).unwrap(),
+            entry: Some(terminal_psi::EntryClaim {
+                claim: ClaimId::new(claim).unwrap(),
+                input: PlaceId::new(input).unwrap(),
+                path: Vec::new(),
+            }),
+            content: None,
+        }
+    }
+
+    fn receipt(claim: u64, arg: u32) -> CompletionReceipt {
+        CompletionReceipt {
+            claim: ClaimId::new(claim).unwrap(),
+            argument_index: arg,
+            path: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn provider_execution_and_completion_custody_cover_linear_and_sorted_paths() {
+        let pe = ProviderExecutionRecord::new(1, 2, 3, 4, 5).expect("valid");
+        assert!(ProviderExecutionRecord::new(1, 0, 3, 4, 5).is_none());
+
+        // Large (>8) unsorted source set with duplicate claim ID: sorted binary search must
+        // preserve first-match semantics (input = 100, not 999).
+        let mut sources: Vec<CompletionClaimSource> = (1u64..=10)
+            .rev()
+            .map(|id| claim_source(id, id * 10))
+            .collect();
+        sources.insert(0, claim_source(5, 100));
+        sources.push(claim_source(5, 999));
+
+        let receipts = vec![receipt(5, 0), receipt(10, 1), receipt(1, 2)];
+        let bindings = derive_completion_provider_custody(
+            BoundaryExecutionRecord::AdmittedProvider(pe),
+            &sources,
+            &receipts,
+        )
+        .expect("resolved");
+        assert_eq!(bindings.len(), 3);
+        assert_eq!(bindings[0].source.input(), PlaceId::new(100).unwrap());
+        assert_eq!(bindings[1].source.input(), PlaceId::new(100).unwrap());
+        assert_eq!(bindings[2].source.input(), PlaceId::new(10).unwrap());
+
+        // Missing claim must fail closed.
+        let missing = vec![receipt(5, 0), receipt(99, 1)];
+        assert!(
+            derive_completion_provider_custody(
+                BoundaryExecutionRecord::AdmittedProvider(pe),
+                &sources,
+                &missing,
+            )
+            .is_none()
+        );
     }
 }
