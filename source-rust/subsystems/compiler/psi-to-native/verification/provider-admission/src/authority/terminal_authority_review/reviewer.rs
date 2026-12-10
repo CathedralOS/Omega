@@ -9,8 +9,6 @@ each leaf in a review-local `TerminalIdentityTableBuilder` because provider-side
 requirement text can be absent from the program plan's identity table.
 */
 
-use std::collections::BTreeMap;
-
 use build_providers::plans::{ProviderBinding, ProviderPlanDigest, ServiceSchemaDigest};
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_authority_receipts::{
@@ -39,7 +37,7 @@ enum LeafKey {
 pub(super) struct Reviewer<'a> {
     context: ReviewContext<'a>,
     expanded: Vec<BoundaryMachineId>,
-    leaves: BTreeMap<LeafKey, TerminalAuthorityClosureLeaf>,
+    leaves: Vec<(LeafKey, TerminalAuthorityClosureLeaf)>,
     identities: terminal_psi::TerminalIdentityTableBuilder,
 }
 
@@ -49,7 +47,20 @@ impl<'a> Reviewer<'a> {
             identities: context.input.plan().identities.clone().into_builder(),
             context,
             expanded: Vec::new(),
-            leaves: BTreeMap::new(),
+            leaves: Vec::new(),
+        }
+    }
+
+    fn insert_leaf(&mut self, key: LeafKey, leaf: TerminalAuthorityClosureLeaf) -> bool {
+        match self
+            .leaves
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => self.leaves[index].1 == leaf,
+            Err(position) => {
+                self.leaves.insert(position, (key, leaf));
+                true
+            }
         }
     }
 
@@ -61,7 +72,7 @@ impl<'a> Reviewer<'a> {
         terminal_authority_receipts::TerminalAuthorityPolicyIdentity,
     ) {
         (
-            self.leaves.into_values().collect(),
+            self.leaves.into_iter().map(|(_, leaf)| leaf).collect(),
             self.identities.build(),
             self.context.physical_policy.identity(),
         )
@@ -441,9 +452,7 @@ impl<'a> Reviewer<'a> {
             format!("direct checked instruction custody is inconsistent: {error:?}")
         })?;
         let key = LeafKey::ProgramRoot(instruction.origin);
-        if let Some(previous) = self.leaves.insert(key, leaf.clone())
-            && previous != leaf
-        {
+        if !self.insert_leaf(key, leaf) {
             return Err(
                 "direct checked instruction repeats with a distinct mechanism or service".into(),
             );
@@ -518,11 +527,7 @@ impl<'a> Reviewer<'a> {
             format!("native binding exceeds its exact service permission: {error:?}")
         })?;
         let key = LeafKey::NativeBinding(schema, requirement.to_owned(), receipt, origin);
-        if self
-            .leaves
-            .insert(key, leaf.clone())
-            .is_some_and(|previous| previous != leaf)
-        {
+        if !self.insert_leaf(key, leaf) {
             return Err("native binding repeats with a different terminal mechanism".into());
         }
         Ok(())
@@ -556,9 +561,7 @@ impl<'a> Reviewer<'a> {
         })?;
         let key =
             LeafKey::SelectedRequirement(schema, requirement.to_owned(), provider_plan, origin);
-        if let Some(previous) = self.leaves.insert(key, leaf.clone())
-            && previous != leaf
-        {
+        if !self.insert_leaf(key, leaf) {
             return Err(format!(
                 "selected provider closure repeats `{requirement}` with a distinct terminal mechanism"
             ));

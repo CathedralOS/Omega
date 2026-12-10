@@ -7,6 +7,7 @@ use {compiler_foundation}/semantic-records/identity.omg as id;
 use {backend_target}/target_profile.omg as tp;
 use {native_intrinsics}/intrinsics.omg as intr;
 use mechanisms.omg as mech;
+use permission_policy_and_handle_release.omg as pphr;
 use receipt.omg as rcpt;
 
 public data AuthorityBufs {
@@ -578,4 +579,81 @@ machine test_checked_terminator_program_roots_and_mechanisms(
         permitted: no_disp
     };
     assert_true(|rcpt|::validate_leaf(bad_cb_site).error == |rcpt|::REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH);
+}
+
+machine test_permission_policy_custody_and_retained_reentry(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    let r1: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 };
+    let r2: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 20u64, disp_mask: 5u32 };
+    let accepted: [|pphr|::PermissionRow; 2] = [r1, r2];
+    let retained_ok: [|pphr|::PermissionRow; 2] = [r2, r1];
+    assert_true(|pphr|::validate_package_permission_custody(@accepted[..]) == |pphr|::PERM_OK);
+    assert_true(|pphr|::validate_retained_package_permissions(@retained_ok[..], @accepted[..]) == |pphr|::PERM_OK);
+
+    let dup_custody: [|pphr|::PermissionRow; 2] = [r1, r1];
+    assert_true(|pphr|::validate_package_permission_custody(@dup_custody[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|pphr|::validate_retained_package_permissions(@dup_custody[..], @accepted[..]) == |pphr|::PERM_DUP_RETAINED);
+
+    let altered: [|pphr|::PermissionRow; 2] = [
+        |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 7u32 },
+        r2
+    ];
+    assert_true(|pphr|::validate_retained_package_permissions(@altered[..], @accepted[..]) == |pphr|::PERM_ALTERED_DISP);
+
+    let extra: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 2u64, req_id: 99u64, disp_mask: 1u32 }];
+    assert_true(|pphr|::validate_retained_package_permissions(@extra[..], @accepted[..]) == |pphr|::PERM_MISSING_ACCEPTED);
+
+    let partial: [|pphr|::PermissionRow; 1] = [r1];
+    assert_true(|pphr|::validate_retained_package_permissions(@partial[..], @accepted[..]) == |pphr|::PERM_UNRETAINED_ACCEPTED);
+    let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
+}
+
+machine test_bounded_file_handle_release_lattice_and_refinement(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    let p0: |pphr|::HandleState = |pphr|::handle_pending(6u64, false, false);
+    // Windows requires both `!= 0` and `!= -1` before promoting to Live.
+    let p1: |pphr|::HandleState = |pphr|::refine_windows_eq(p0, true, false, false);
+    assert_true(p1.tag == |pphr|::HANDLE_PENDING && p1.not_zero && !p1.not_minus_one);
+    let live_win: |pphr|::HandleState = |pphr|::refine_windows_eq(p1, false, true, false);
+    assert_true(live_win.tag == |pphr|::HANDLE_LIVE && live_win.alias_mask == 6u64);
+    let fail_win: |pphr|::HandleState = |pphr|::refine_windows_eq(p1, false, true, true);
+    assert_true(fail_win.tag == |pphr|::HANDLE_FAILED);
+
+    // POSIX `< 0` -> Failed, `>= 0` -> Live.
+    let live_posix: |pphr|::HandleState = |pphr|::refine_posix_lt_zero(p0, false);
+    let fail_posix: |pphr|::HandleState = |pphr|::refine_posix_lt_zero(p0, true);
+    assert_true(live_posix.tag == |pphr|::HANDLE_LIVE && fail_posix.tag == |pphr|::HANDLE_FAILED);
+
+    // Lattice join rules: Live + Live intersects aliases; Released + Failed -> Done with union.
+    let live_a: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_LIVE, 14u64);
+    let live_b: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_LIVE, 6u64);
+    let j_live: |pphr|::HandleState = |pphr|::handle_state_join(live_a, live_b);
+    assert_true(j_live.tag == |pphr|::HANDLE_LIVE && j_live.alias_mask == 6u64);
+
+    let rel: |pphr|::HandleState = |pphr|::handle_with_tag(|pphr|::HANDLE_RELEASED, 2u64);
+    let j_done: |pphr|::HandleState = |pphr|::handle_state_join(rel, fail_posix);
+    assert_true(j_done.tag == |pphr|::HANDLE_DONE && j_done.alias_mask == 6u64);
+
+    // Unacquired + Released -> Done; Live + Released -> Invalid (ambiguous liveness).
+    let unacq: |pphr|::HandleState = |pphr|::handle_unacquired();
+    assert_true(|pphr|::handle_state_join(unacq, rel).tag == |pphr|::HANDLE_DONE);
+    assert_true(|pphr|::handle_state_join(live_a, rel).tag == |pphr|::HANDLE_INVALID);
+    assert_true(|pphr|::handle_state_join(live_a, unacq).tag == |pphr|::HANDLE_INVALID);
+
+    // FILE_FLAG_DELETE_ON_CLOSE bit clear check.
+    assert_true(|pphr|::proves_delete_on_close_clear(|pphr|::FILE_FLAG_DELETE_ON_CLOSE));
+    assert_true(!|pphr|::proves_delete_on_close_clear(0u64));
+    let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
 }

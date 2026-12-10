@@ -6,8 +6,6 @@ native-owned physical mechanism observations (`PortWrite`, register/descriptor
 operations, and admitted static-interrupt `Scope` installations).
 */
 
-use std::collections::BTreeMap;
-
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use arena::IdSet;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
@@ -119,7 +117,7 @@ impl<'a> AuthorityGraph<'a> {
         let mut pending = vec![entry];
         let mut visited = IdSet::default();
         let mut boundaries = Vec::new();
-        let mut checked_operations = BTreeMap::new();
+        let mut checked_operations = Vec::new();
         while let Some(root) = pending.pop() {
             // Any concrete callback passed to an unresolved callable formal is
             // already pushed to `pending` when its caller's `SelectMachine` or
@@ -435,30 +433,31 @@ impl<'a> AuthorityGraph<'a> {
         }
         Ok(ReachableAuthorityEdges {
             boundaries,
-            checked_operations: checked_operations.into_values().collect(),
+            checked_operations: checked_operations.into_iter().map(|(_, op)| op).collect(),
         })
     }
 }
 
 fn record_checked_operation(
-    operations: &mut BTreeMap<
+    operations: &mut Vec<(
         terminal_authority_receipts::CheckedRootSite,
         ReachableCheckedOperation,
-    >,
+    )>,
     instruction: ReachableCheckedOperation,
 ) -> Result<(), String> {
     let site = instruction
         .origin
         .checked_root_site()
         .ok_or_else(|| "checked operation has no machine/operation custody".to_owned())?;
-    if let Some(previous) = operations.get(&site) {
-        if previous != &instruction {
-            return Err(format!(
-                "checked operation {site:?} claims distinct mechanisms or services"
-            ));
+    match operations.binary_search_by_key(&site, |(existing, _)| *existing) {
+        Ok(index) => {
+            if operations[index].1 != instruction {
+                return Err(format!(
+                    "checked operation {site:?} claims distinct mechanisms or services"
+                ));
+            }
         }
-    } else {
-        operations.insert(site, instruction);
+        Err(position) => operations.insert(position, (site, instruction)),
     }
     Ok(())
 }
