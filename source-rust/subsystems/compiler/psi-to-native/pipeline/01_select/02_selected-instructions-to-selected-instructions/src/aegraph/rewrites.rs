@@ -34,7 +34,7 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
 
-use super::egraph::{AeGraph, EClassId, ENode};
+use super::egraph::{AeGraph, EClassId, ENode, ENodeId};
 
 /// Statically known outcome of an architectural compare immediately preceding a
 /// pure region (`CompareI64`, `CompareI64Zero`, or `CompareI64Immediate`).
@@ -102,10 +102,20 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) known_flags: Option<KnownFlagOutcome>,
 }
 
+/// Reusable scratch buffers hoisted across all saturation rounds and nodes
+/// so `saturate` avoids per-class and per-node `Vec` heap allocations.
+#[derive(Default)]
+struct RewriteScratch {
+    class_nodes: Vec<ENodeId>,
+    operand_nodes: Vec<ENodeId>,
+    other_nodes: Vec<ENodeId>,
+}
+
 /// Saturates `eg` up to `max_iters` rounds, stopping early at fixed point.
 pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usize) {
     let mut pending_equivs: Vec<(EClassId, ENode)> = Vec::new();
     let mut pending_unions: Vec<(EClassId, EClassId)> = Vec::new();
+    let mut scratch = RewriteScratch::default();
 
     for _ in 0..max_iters {
         pending_equivs.clear();
@@ -117,14 +127,17 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
             if !eg.is_canonical(class) {
                 continue;
             }
-            let node_ids: Vec<_> = eg.class_nodes(class).to_vec();
-            for nid in node_ids {
+            scratch.class_nodes.clear();
+            scratch.class_nodes.extend_from_slice(eg.class_nodes(class));
+            for &nid in &scratch.class_nodes {
                 let node = eg.node(nid);
                 collect_node_rewrites(
                     eg,
                     class,
                     node,
                     caps,
+                    &mut scratch.operand_nodes,
+                    &mut scratch.other_nodes,
                     &mut pending_equivs,
                     &mut pending_unions,
                 );
@@ -149,11 +162,14 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_node_rewrites(
     eg: &mut AeGraph,
     class: EClassId,
     node: ENode,
     caps: TargetRewriteCaps,
+    operand_scratch: &mut Vec<ENodeId>,
+    other_scratch: &mut Vec<ENodeId>,
     equivs: &mut Vec<(EClassId, ENode)>,
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
@@ -161,14 +177,16 @@ fn collect_node_rewrites(
         ENode::External(_) | ENode::Const(_) => {}
 
         ENode::Add(a, b) => {
-            if let (Some(ca), Some(cb)) = (eg.const_val(a), eg.const_val(b)) {
-                equivs.push((class, ENode::Const(ca.wrapping_add(cb))));
+            let ca = eg.const_val(a);
+            let cb = eg.const_val(b);
+            if let (Some(va), Some(vb)) = (ca, cb) {
+                equivs.push((class, ENode::Const(va.wrapping_add(vb))));
                 return;
             }
-            if eg.const_val(a) == Some(0) {
+            if ca == Some(0) {
                 unions.push((class, b));
             }
-            if eg.const_val(b) == Some(0) {
+            if cb == Some(0) {
                 unions.push((class, a));
             }
             // x + x == x << 1
@@ -176,8 +194,8 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::ShlImm(a, 1)));
             }
             // Immediate forms for `x + Const(c)`
-            for (var, c_class) in [(a, b), (b, a)] {
-                if let Some(c) = eg.const_val(c_class) {
+            for (var, c_opt) in [(a, cb), (b, ca)] {
+                if let Some(c) = c_opt {
                     if caps.has_add_imm
                         && let Ok(off) = i32::try_from(c as i64)
                     {
@@ -196,54 +214,119 @@ fn collect_node_rewrites(
             //   `(x + c1) + c2 -> AddImm(x, c1 + c2)`
             //   `(a + disp) + (b << k) -> AddImm(AddShiftedLeft(a, b, k), disp)`
             //   `(a + c1) + (b + c2) -> AddImm(Add(a, b), c1 + c2)`.
-            let mut add_imm_reassoc: Vec<(EClassId, ENode)> = Vec::new();
-            for (other, operand) in [(a, b), (b, a)] {
-                let operand_nodes: Vec<_> = eg.class_nodes(operand).to_vec();
-                for child_nid in operand_nodes {
+            if caps.max_add_shifted_left == 0
+                && !caps.has_add_imm
+                && !caps.has_shifted_alu
+                && !caps.has_madd
+            {
+                return;
+            }
+            let pairs = [(a, b), (b, a)];
+            let active_pairs = if a == b { &pairs[..1] } else { &pairs[..] };
+            for &(other, operand) in active_pairs {
+                if !caps.has_add_imm {
+                    // Read-only fast path (e.g. AArch64): no `eg.add` mutation, zero copy.
+                    for &child_nid in eg.class_nodes(operand) {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Targeted fusion patterns for Add operands; other nodes do not fuse here.
+                        match eg.node(child_nid) {
+                            ENode::ShlImm(idx, k) if k >= 1 && k <= caps.max_add_shifted_left => {
+                                equivs.push((
+                                    class,
+                                    ENode::AddShiftedLeft {
+                                        base: other,
+                                        index: idx,
+                                        shift: k,
+                                    },
+                                ));
+                            }
+                            ENode::ShrUImm(rhs, k)
+                                if caps.has_shifted_alu && (1..=63).contains(&k) =>
+                            {
+                                equivs.push((
+                                    class,
+                                    ENode::ShiftedAlu {
+                                        op: ShiftedAluOp::Add,
+                                        dir: ShiftDirection::RightUnsigned,
+                                        lhs: other,
+                                        rhs,
+                                        shift: k,
+                                    },
+                                ));
+                            }
+                            ENode::ShrSImm(rhs, k)
+                                if caps.has_shifted_alu && (1..=63).contains(&k) =>
+                            {
+                                equivs.push((
+                                    class,
+                                    ENode::ShiftedAlu {
+                                        op: ShiftedAluOp::Add,
+                                        dir: ShiftDirection::RightSigned,
+                                        lhs: other,
+                                        rhs,
+                                        shift: k,
+                                    },
+                                ));
+                            }
+                            ENode::Mul(ml, mr) if caps.has_madd => {
+                                equivs.push((
+                                    class,
+                                    ENode::Madd {
+                                        lhs: ml,
+                                        rhs: mr,
+                                        addend: other,
+                                    },
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
+                operand_scratch.clear();
+                operand_scratch.extend_from_slice(eg.class_nodes(operand));
+                for &child_nid in &*operand_scratch {
                     #[allow(clippy::wildcard_enum_match_arm)]
                     // Targeted fusion patterns for Add operands; other nodes do not fuse here.
                     match eg.node(child_nid) {
-                        ENode::ShlImm(idx, k)
-                            if k >= 1 && k <= caps.max_add_shifted_left =>
-                        {
+                        ENode::ShlImm(idx_c, k) if k >= 1 && k <= caps.max_add_shifted_left => {
                             equivs.push((
                                 class,
                                 ENode::AddShiftedLeft {
                                     base: other,
-                                    index: idx,
+                                    index: idx_c,
                                     shift: k,
                                 },
                             ));
-                            if caps.has_add_imm {
-                                let other_nodes: Vec<_> = eg.class_nodes(other).to_vec();
-                                for other_nid in other_nodes {
-                                    if let ENode::AddImm(base_inner, disp) = eg.node(other_nid) {
-                                        let scaled = eg.add(ENode::AddShiftedLeft {
-                                            base: base_inner,
-                                            index: idx,
-                                            shift: k,
-                                        });
-                                        add_imm_reassoc.push((class, ENode::AddImm(scaled, disp)));
-                                    }
+                            other_scratch.clear();
+                            other_scratch.extend_from_slice(eg.class_nodes(other));
+                            for &other_nid in &*other_scratch {
+                                if let ENode::AddImm(base_inner, disp) = eg.node(other_nid) {
+                                    let scaled = eg.add(ENode::AddShiftedLeft {
+                                        base: base_inner,
+                                        index: idx_c,
+                                        shift: k,
+                                    });
+                                    equivs.push((class, ENode::AddImm(scaled, disp)));
                                 }
                             }
                         }
-                        ENode::AddImm(inner, c1) if caps.has_add_imm => {
+                        ENode::AddImm(inner, c1) => {
                             if let Some(c2) = eg.const_val(other)
                                 && let Ok(c2_i32) = i32::try_from(c2 as i64)
                                 && let Some(sum) = c1.checked_add(c2_i32)
                             {
-                                add_imm_reassoc.push((class, ENode::AddImm(inner, sum)));
+                                equivs.push((class, ENode::AddImm(inner, sum)));
                             }
                             if other > operand {
-                                let other_nodes: Vec<_> = eg.class_nodes(other).to_vec();
-                                for other_nid in other_nodes {
+                                other_scratch.clear();
+                                other_scratch.extend_from_slice(eg.class_nodes(other));
+                                for &other_nid in &*other_scratch {
                                     if let ENode::AddImm(other_inner, c2) = eg.node(other_nid)
                                         && let Some(sum) = c1.checked_add(c2)
                                     {
                                         let inner_sum = eg.add(ENode::Add(inner, other_inner));
-                                        add_imm_reassoc
-                                            .push((class, ENode::AddImm(inner_sum, sum)));
+                                        equivs.push((class, ENode::AddImm(inner_sum, sum)));
                                     }
                                 }
                             }
@@ -286,7 +369,6 @@ fn collect_node_rewrites(
                     }
                 }
             }
-            equivs.extend(add_imm_reassoc);
         }
 
         ENode::Sub(a, b) => {
@@ -321,10 +403,13 @@ fn collect_node_rewrites(
             }
             // Constant-factor `a - (x * C)` -> `Madd(x, Const(-C), a)` on AArch64.
             if caps.has_madd {
-                let rhs_nodes: Vec<_> = eg.class_nodes(b).to_vec();
-                for child_nid in rhs_nodes {
+                operand_scratch.clear();
+                operand_scratch.extend_from_slice(eg.class_nodes(b));
+                for &child_nid in &*operand_scratch {
                     if let ENode::Mul(ml, mr) = eg.node(child_nid) {
-                        for (var, c_class) in [(ml, mr), (mr, ml)] {
+                        let pairs = [(ml, mr), (mr, ml)];
+                        let active = if ml == mr { &pairs[..1] } else { &pairs[..] };
+                        for &(var, c_class) in active {
                             if let Some(c) = eg.const_val(c_class)
                                 && c != 0
                                 && !c.is_power_of_two()
@@ -372,12 +457,16 @@ fn collect_node_rewrites(
         }
 
         ENode::Mul(a, b) => {
-            if let (Some(ca), Some(cb)) = (eg.const_val(a), eg.const_val(b)) {
-                equivs.push((class, ENode::Const(ca.wrapping_mul(cb))));
+            let ca = eg.const_val(a);
+            let cb = eg.const_val(b);
+            if let (Some(va), Some(vb)) = (ca, cb) {
+                equivs.push((class, ENode::Const(va.wrapping_mul(vb))));
                 return;
             }
-            for (var, c_class) in [(a, b), (b, a)] {
-                let Some(c) = eg.const_val(c_class) else {
+            let pairs = [(a, cb), (b, ca)];
+            let active = if a == b { &pairs[..1] } else { &pairs[..] };
+            for &(var, c_opt) in active {
+                let Some(c) = c_opt else {
                     continue;
                 };
                 if c == 0 {
@@ -503,7 +592,9 @@ fn collect_node_rewrites(
                 let shifted = match dir {
                     ShiftDirection::Left => cr.wrapping_shl(u32::from(shift)),
                     ShiftDirection::RightUnsigned => cr.wrapping_shr(u32::from(shift)),
-                    ShiftDirection::RightSigned => ((cr as i64).wrapping_shr(u32::from(shift))) as u64,
+                    ShiftDirection::RightSigned => {
+                        ((cr as i64).wrapping_shr(u32::from(shift))) as u64
+                    }
                 };
                 let folded = match op {
                     ShiftedAluOp::Add => cl.wrapping_add(shifted),
@@ -538,16 +629,16 @@ fn collect_node_rewrites(
         }
 
         ENode::Madd { lhs, rhs, addend } => {
-            if let (Some(cl), Some(cr), Some(ca)) = (
-                eg.const_val(lhs),
-                eg.const_val(rhs),
-                eg.const_val(addend),
-            ) {
+            if let (Some(cl), Some(cr), Some(ca)) =
+                (eg.const_val(lhs), eg.const_val(rhs), eg.const_val(addend))
+            {
                 equivs.push((class, ENode::Const(ca.wrapping_add(cl.wrapping_mul(cr)))));
                 return;
             }
             // Strength-reduce `addend + var * 2^k` -> `AddShiftedLeft(addend, var, k)`!
-            for (var, c_class) in [(lhs, rhs), (rhs, lhs)] {
+            let pairs = [(lhs, rhs), (rhs, lhs)];
+            let active = if lhs == rhs { &pairs[..1] } else { &pairs[..] };
+            for &(var, c_class) in active {
                 if let Some(c) = eg.const_val(c_class) {
                     if c == 0 {
                         unions.push((class, addend));
@@ -657,14 +748,7 @@ fn collect_node_rewrites(
                 }
             }
             if caps.has_shifted_alu {
-                add_shifted_bitwise_rewrites(
-                    eg,
-                    class,
-                    ShiftedAluOp::BitwiseAnd,
-                    a,
-                    b,
-                    equivs,
-                );
+                add_shifted_bitwise_rewrites(eg, class, ShiftedAluOp::BitwiseAnd, a, b, equivs);
             }
         }
 
@@ -687,14 +771,7 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(u64::MAX)));
             }
             if caps.has_shifted_alu {
-                add_shifted_bitwise_rewrites(
-                    eg,
-                    class,
-                    ShiftedAluOp::BitwiseOr,
-                    a,
-                    b,
-                    equivs,
-                );
+                add_shifted_bitwise_rewrites(eg, class, ShiftedAluOp::BitwiseOr, a, b, equivs);
             }
         }
 
@@ -714,14 +791,7 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             if caps.has_shifted_alu {
-                add_shifted_bitwise_rewrites(
-                    eg,
-                    class,
-                    ShiftedAluOp::BitwiseXor,
-                    a,
-                    b,
-                    equivs,
-                );
+                add_shifted_bitwise_rewrites(eg, class, ShiftedAluOp::BitwiseXor, a, b, equivs);
             }
         }
 
@@ -818,7 +888,9 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             if caps.has_vec_mul_add_i16x8 {
-                for (other, operand) in [(a, b), (b, a)] {
+                let pairs = [(a, b), (b, a)];
+                let active = if a == b { &pairs[..1] } else { &pairs[..] };
+                for &(other, operand) in active {
                     for &child_nid in eg.class_nodes(operand) {
                         if let ENode::VecMulI16x8(ml, mr) = eg.node(child_nid) {
                             equivs.push((
@@ -913,7 +985,9 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             if caps.has_vec_mul_add_i32x4 {
-                for (other, operand) in [(a, b), (b, a)] {
+                let pairs = [(a, b), (b, a)];
+                let active = if a == b { &pairs[..1] } else { &pairs[..] };
+                for &(other, operand) in active {
                     for &child_nid in eg.class_nodes(operand) {
                         if let ENode::VecMulI32x4(ml, mr) = eg.node(child_nid) {
                             equivs.push((
@@ -1020,7 +1094,8 @@ fn collect_node_rewrites(
             // Range-proven non-overflowing saturating add -> exact `VecAddI16x8`.
             if caps.has_vec_add_i16x8
                 && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
-                && let (Some(lo), Some(hi)) = (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
+                && let (Some(lo), Some(hi)) =
+                    (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
                 && lo >= i128::from(i16::MIN)
                 && hi <= i128::from(i16::MAX)
             {
@@ -1039,7 +1114,8 @@ fn collect_node_rewrites(
             // Range-proven non-overflowing saturating sub -> exact `VecSubI16x8`.
             if caps.has_vec_sub_i16x8
                 && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
-                && let (Some(lo), Some(hi)) = (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
+                && let (Some(lo), Some(hi)) =
+                    (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
                 && lo >= i128::from(i16::MIN)
                 && hi <= i128::from(i16::MAX)
             {
@@ -1064,11 +1140,13 @@ fn collect_node_rewrites(
             if !class_fits_in_i16(eg, lo) || !class_fits_in_i16(eg, hi) {
                 return;
             }
-            let lo_nodes: Vec<_> = eg.class_nodes(lo).to_vec();
-            let hi_nodes: Vec<_> = eg.class_nodes(hi).to_vec();
-            for &l_nid in &lo_nodes {
+            operand_scratch.clear();
+            operand_scratch.extend_from_slice(eg.class_nodes(lo));
+            other_scratch.clear();
+            other_scratch.extend_from_slice(eg.class_nodes(hi));
+            for &l_nid in &*operand_scratch {
                 let l_node = eg.node(l_nid);
-                for &h_nid in &hi_nodes {
+                for &h_nid in &*other_scratch {
                     let h_node = eg.node(h_nid);
                     #[allow(clippy::wildcard_enum_match_arm)]
                     // Only matching i32x4 arithmetic pairs narrow to 2x-throughput i16x8.
@@ -1230,7 +1308,9 @@ fn add_shifted_bitwise_rewrites(
     b: EClassId,
     equivs: &mut Vec<(EClassId, ENode)>,
 ) {
-    for (lhs, operand) in [(a, b), (b, a)] {
+    let pairs = [(a, b), (b, a)];
+    let active = if a == b { &pairs[..1] } else { &pairs[..] };
+    for &(lhs, operand) in active {
         for &child_nid in eg.class_nodes(operand) {
             #[allow(clippy::wildcard_enum_match_arm)]
             // Only immediate shifts fuse into AArch64 bitwise ShiftedAluI64.
