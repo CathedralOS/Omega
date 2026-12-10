@@ -69,8 +69,8 @@ pub struct TypedTreeTables {
 }
 
 impl TypedTreeTables {
-    /// Writes the first half of `TypedTreeTables` (excluding the three large body tables).
-    pub(crate) fn write_other_tables_first_half(
+    /// Writes the first third of `TypedTreeTables` (contracts, selections, consts, data).
+    pub(crate) fn write_other_tables_first_third(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
@@ -91,7 +91,15 @@ impl TypedTreeTables {
         self.data_type_parameters.write(output)?;
         self.declared_type_equations.write(output)?;
         self.data_members.write(output)?;
-        self.data_payload_fields.write(output)?;
+        self.data_payload_fields.write(output)
+    }
+
+    /// Writes the second third of `TypedTreeTables` (domains, proofs, propositions, math).
+    pub(crate) fn write_other_tables_second_third(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
         self.domain_definitions.write(output)?;
         self.proof_facts.write(output)?;
         self.proof_fact_source_spans.write(output)?;
@@ -101,7 +109,15 @@ impl TypedTreeTables {
         self.mathematical_parameters.write(output)?;
         self.mathematical_types.write(output)?;
         self.domain_path_members.write(output)?;
-        self.operator_path_members.write(output)?;
+        self.operator_path_members.write(output)
+    }
+
+    /// Writes the third third of `TypedTreeTables` (machines, states, traits, conformances, signatures, wire).
+    pub(crate) fn write_other_tables_third_third(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
         self.machines.write(output)?;
         self.measures.write(output)?;
         self.measure_path_members.write(output)?;
@@ -109,15 +125,7 @@ impl TypedTreeTables {
         self.machine_owned_data.write(output)?;
         self.machine_trait_conformances.write(output)?;
         self.machine_states.write(output)?;
-        self.state_parameters.write(output)
-    }
-
-    /// Writes the second half of `TypedTreeTables` (traits, conformances, applied callables, signatures, wire).
-    pub(crate) fn write_other_tables_second_half(
-        &self,
-        output: &mut record_storage::RecordWriter,
-    ) -> Result<(), record_storage::RecordError> {
-        use record_storage::Record;
+        self.state_parameters.write(output)?;
         self.traits.write(output)?;
         self.conformances.write(output)?;
         self.trait_requirements.write(output)?;
@@ -135,7 +143,7 @@ impl TypedTreeTables {
         self.wire_members.write(output)
     }
 
-    pub(crate) fn read_other_tables_first_half<Context>(
+    pub(crate) fn read_other_tables_first_third<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         use record_storage::Record;
@@ -157,6 +165,15 @@ impl TypedTreeTables {
             declared_type_equations: Record::read(input)?,
             data_members: Record::read(input)?,
             data_payload_fields: Record::read(input)?,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn read_other_tables_second_third<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        Ok(Self {
             domain_definitions: Record::read(input)?,
             proof_facts: Record::read(input)?,
             proof_fact_source_spans: Record::read(input)?,
@@ -167,6 +184,15 @@ impl TypedTreeTables {
             mathematical_types: Record::read(input)?,
             domain_path_members: Record::read(input)?,
             operator_path_members: Record::read(input)?,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn read_other_tables_third_third<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        Ok(Self {
             machines: Record::read(input)?,
             measures: Record::read(input)?,
             measure_path_members: Record::read(input)?,
@@ -175,15 +201,6 @@ impl TypedTreeTables {
             machine_trait_conformances: Record::read(input)?,
             machine_states: Record::read(input)?,
             state_parameters: Record::read(input)?,
-            ..Self::default()
-        })
-    }
-
-    pub(crate) fn read_other_tables_second_half<Context>(
-        input: &mut record_storage::RecordReader<'_, Context>,
-    ) -> Result<Self, record_storage::RecordError> {
-        use record_storage::Record;
-        Ok(Self {
             traits: Record::read(input)?,
             conformances: Record::read(input)?,
             trait_requirements: Record::read(input)?,
@@ -203,22 +220,40 @@ impl TypedTreeTables {
         })
     }
 
-    pub(crate) fn merge_second_half(&mut self, second: Self) {
-        self.traits = second.traits;
-        self.conformances = second.conformances;
-        self.trait_requirements = second.trait_requirements;
-        self.trait_machine_signatures = second.trait_machine_signatures;
-        self.trait_fields = second.trait_fields;
-        self.applied_callable_signatures = second.applied_callable_signatures;
-        self.callable_substitutions = second.callable_substitutions;
-        self.trait_application_frames = second.trait_application_frames;
-        self.callable_argument_identities = second.callable_argument_identities;
-        self.callable_arguments = second.callable_arguments;
-        self.callable_lifetime_substitutions = second.callable_lifetime_substitutions;
-        self.signature_invokes = second.signature_invokes;
-        self.signature_contracts = second.signature_contracts;
-        self.wire_schemas = second.wire_schemas;
-        self.wire_members = second.wire_members;
+    pub(crate) fn merge_second_and_third(&mut self, second: Self, third: Self) {
+        self.domain_definitions = second.domain_definitions;
+        self.proof_facts = second.proof_facts;
+        self.proof_fact_source_spans = second.proof_fact_source_spans;
+        self.propositions = second.propositions;
+        self.proposition_binders = second.proposition_binders;
+        self.mathematical_definitions = second.mathematical_definitions;
+        self.mathematical_parameters = second.mathematical_parameters;
+        self.mathematical_types = second.mathematical_types;
+        self.domain_path_members = second.domain_path_members;
+        self.operator_path_members = second.operator_path_members;
+        self.machines = third.machines;
+        self.measures = third.measures;
+        self.measure_path_members = third.measure_path_members;
+        self.operators = third.operators;
+        self.machine_owned_data = third.machine_owned_data;
+        self.machine_trait_conformances = third.machine_trait_conformances;
+        self.machine_states = third.machine_states;
+        self.state_parameters = third.state_parameters;
+        self.traits = third.traits;
+        self.conformances = third.conformances;
+        self.trait_requirements = third.trait_requirements;
+        self.trait_machine_signatures = third.trait_machine_signatures;
+        self.trait_fields = third.trait_fields;
+        self.applied_callable_signatures = third.applied_callable_signatures;
+        self.callable_substitutions = third.callable_substitutions;
+        self.trait_application_frames = third.trait_application_frames;
+        self.callable_argument_identities = third.callable_argument_identities;
+        self.callable_arguments = third.callable_arguments;
+        self.callable_lifetime_substitutions = third.callable_lifetime_substitutions;
+        self.signature_invokes = third.signature_invokes;
+        self.signature_contracts = third.signature_contracts;
+        self.wire_schemas = third.wire_schemas;
+        self.wire_members = third.wire_members;
     }
 }
 

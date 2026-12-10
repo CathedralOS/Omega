@@ -80,17 +80,17 @@ pub struct TypedTrees {
     pub type_identities: crate::source_state::type_identity::TypeIdentityTable,
 }
 
-const PARALLEL_TYPED_TREES_FORMAT: &[u8] = b"OmegaTypedTreesP2";
-const PARALLEL_SECTION_COUNT: usize = 8;
+const PARALLEL_TYPED_TREES_FORMAT: &[u8] = b"OmegaTypedTreesP3";
+const PARALLEL_SECTION_COUNT: usize = 11;
 
 impl TypedTrees {
-    /// Encodes `TypedTrees` as 8 balanced length-prefixed frames:
+    /// Encodes `TypedTrees` as 11 balanced length-prefixed frames:
     /// - 0..=2: three equal chunks of `expression_table.expressions`
-    /// - 3: `expression_table` metadata + side arenas
-    /// - 4: first half of `TypedTreeTables`
-    /// - 5: second half of `TypedTreeTables`
-    /// - 6: `symbols`
-    /// - 7: `type_reference_table` + `statement_table` + remaining `TypedTrees` metadata
+    /// - 3..=4: two halves of `expression_table` metadata + side arenas
+    /// - 5..=7: three thirds of `TypedTreeTables`
+    /// - 8: `symbols`
+    /// - 9: `type_reference_table`
+    /// - 10: `statement_table` + remaining `TypedTrees` metadata
     pub fn write_parallel_sections(
         &self,
         limits: record_storage::RecordLimits,
@@ -112,21 +112,33 @@ impl TypedTrees {
         let encode_expr0 = || encode_range(0..c1);
         let encode_expr1 = || encode_range(c1..c2);
         let encode_expr2 = || encode_range(c2..expr_len);
-        let encode_expr_side = || {
+        let encode_expr_side_a = || {
             let mut writer = record_storage::RecordWriter::new(limits);
             self.tables
                 .expression_table
-                .write_metadata_and_side_arenas(&mut writer)?;
+                .write_metadata_and_side_arenas_part_a(&mut writer)?;
+            Ok(writer.finish())
+        };
+        let encode_expr_side_b = || {
+            let mut writer = record_storage::RecordWriter::new(limits);
+            self.tables
+                .expression_table
+                .write_side_arenas_part_b(&mut writer)?;
             Ok(writer.finish())
         };
         let encode_tables_a = || {
             let mut writer = record_storage::RecordWriter::new(limits);
-            self.tables.write_other_tables_first_half(&mut writer)?;
+            self.tables.write_other_tables_first_third(&mut writer)?;
             Ok(writer.finish())
         };
         let encode_tables_b = || {
             let mut writer = record_storage::RecordWriter::new(limits);
-            self.tables.write_other_tables_second_half(&mut writer)?;
+            self.tables.write_other_tables_second_third(&mut writer)?;
+            Ok(writer.finish())
+        };
+        let encode_tables_c = || {
+            let mut writer = record_storage::RecordWriter::new(limits);
+            self.tables.write_other_tables_third_third(&mut writer)?;
             Ok(writer.finish())
         };
         let encode_symbols = || {
@@ -138,9 +150,13 @@ impl TypedTrees {
                 record_storage::encode(&self.symbols, limits)
             }
         };
-        let encode_tail = || {
+        let encode_type_ref = || {
             let mut writer = record_storage::RecordWriter::new(limits);
             self.tables.type_reference_table.write(&mut writer)?;
+            Ok(writer.finish())
+        };
+        let encode_stmt_and_tree = || {
+            let mut writer = record_storage::RecordWriter::new(limits);
             self.tables.statement_table.write(&mut writer)?;
             self.write_without_tables_and_symbols(&mut writer)?;
             Ok(writer.finish())
@@ -148,31 +164,45 @@ impl TypedTrees {
 
         let frames: [Result<Vec<u8>, record_storage::RecordError>; PARALLEL_SECTION_COUNT] =
             if worker_budget::current_workers() > 1 {
-                let (((f0, f1), (f2, f3)), ((f4, f5), (f6, f7))) = worker_budget::join(
-                    || {
-                        worker_budget::join(
-                            || worker_budget::join(encode_expr0, encode_expr1),
-                            || worker_budget::join(encode_expr2, encode_expr_side),
-                        )
-                    },
-                    || {
-                        worker_budget::join(
-                            || worker_budget::join(encode_tables_a, encode_tables_b),
-                            || worker_budget::join(encode_symbols, encode_tail),
-                        )
-                    },
-                );
-                [f0, f1, f2, f3, f4, f5, f6, f7]
+                let ((((f0, f1), (f2, f3)), (f4, f5)), (((f6, f7), f8), (f9, f10))) =
+                    worker_budget::join(
+                        || {
+                            worker_budget::join(
+                                || {
+                                    worker_budget::join(
+                                        || worker_budget::join(encode_expr0, encode_expr1),
+                                        || worker_budget::join(encode_expr2, encode_expr_side_a),
+                                    )
+                                },
+                                || worker_budget::join(encode_expr_side_b, encode_tables_a),
+                            )
+                        },
+                        || {
+                            worker_budget::join(
+                                || {
+                                    worker_budget::join(
+                                        || worker_budget::join(encode_tables_b, encode_tables_c),
+                                        encode_symbols,
+                                    )
+                                },
+                                || worker_budget::join(encode_type_ref, encode_stmt_and_tree),
+                            )
+                        },
+                    );
+                [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10]
             } else {
                 [
                     encode_expr0(),
                     encode_expr1(),
                     encode_expr2(),
-                    encode_expr_side(),
+                    encode_expr_side_a(),
+                    encode_expr_side_b(),
                     encode_tables_a(),
                     encode_tables_b(),
+                    encode_tables_c(),
                     encode_symbols(),
-                    encode_tail(),
+                    encode_type_ref(),
+                    encode_stmt_and_tree(),
                 ]
             };
 
@@ -193,7 +223,7 @@ impl TypedTrees {
     }
 
     /// Decodes a `TypedTrees` encoded by [`Self::write_parallel_sections`],
-    /// running all 8 balanced section decoders in parallel when worker threads are available.
+    /// running all 11 balanced section decoders in parallel when worker threads are available.
     pub fn read_parallel_sections<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
         limits: record_storage::RecordLimits,
@@ -226,32 +256,50 @@ impl TypedTrees {
             || record_storage::decode::<Vec<expression::StoredExpression>>(slices[1], limits);
         let decode_expr2 =
             || record_storage::decode::<Vec<expression::StoredExpression>>(slices[2], limits);
-        let decode_expr_side = || {
+        let decode_expr_side_a = || {
             let mut reader = record_storage::RecordReader::<()>::new(slices[3], limits)?;
-            let out = expression::ExpressionTable::read_metadata_and_side_arenas(&mut reader)?;
+            let out =
+                expression::ExpressionTable::read_metadata_and_side_arenas_part_a(&mut reader)?;
+            reader.finish()?;
+            Ok(out)
+        };
+        let decode_expr_side_b = || {
+            let mut reader = record_storage::RecordReader::<()>::new(slices[4], limits)?;
+            let out = expression::ExpressionTable::read_side_arenas_part_b(&mut reader)?;
             reader.finish()?;
             Ok(out)
         };
         let decode_tables_a = || {
-            let mut reader = record_storage::RecordReader::<()>::new(slices[4], limits)?;
-            let tables = TypedTreeTables::read_other_tables_first_half(&mut reader)?;
+            let mut reader = record_storage::RecordReader::<()>::new(slices[5], limits)?;
+            let tables = TypedTreeTables::read_other_tables_first_third(&mut reader)?;
             reader.finish()?;
             Ok(tables)
         };
         let decode_tables_b = || {
-            let mut reader = record_storage::RecordReader::<()>::new(slices[5], limits)?;
-            let tables = TypedTreeTables::read_other_tables_second_half(&mut reader)?;
+            let mut reader = record_storage::RecordReader::<()>::new(slices[6], limits)?;
+            let tables = TypedTreeTables::read_other_tables_second_third(&mut reader)?;
             reader.finish()?;
             Ok(tables)
         };
-        let decode_symbols = || record_storage::decode::<SymbolTable>(slices[6], limits);
-        let decode_tail = || {
+        let decode_tables_c = || {
             let mut reader = record_storage::RecordReader::<()>::new(slices[7], limits)?;
+            let tables = TypedTreeTables::read_other_tables_third_third(&mut reader)?;
+            reader.finish()?;
+            Ok(tables)
+        };
+        let decode_symbols = || record_storage::decode::<SymbolTable>(slices[8], limits);
+        let decode_type_ref = || {
+            let mut reader = record_storage::RecordReader::<()>::new(slices[9], limits)?;
             let type_ref = types::TypeReferenceTable::read(&mut reader)?;
+            reader.finish()?;
+            Ok(type_ref)
+        };
+        let decode_stmt_and_tree = || {
+            let mut reader = record_storage::RecordReader::<()>::new(slices[10], limits)?;
             let stmt = crate::source_state::statement::StatementTable::read(&mut reader)?;
             let tree = Self::read_without_tables_and_symbols(&mut reader)?;
             reader.finish()?;
-            Ok((type_ref, stmt, tree))
+            Ok((stmt, tree))
         };
 
         let (
@@ -259,46 +307,64 @@ impl TypedTrees {
             e1,
             e2,
             (expr_header, mut expr_table),
+            expr_side_b,
             mut tables_a,
             tables_b,
+            tables_c,
             symbols,
-            (type_ref, stmt, mut tree),
+            type_ref,
+            (stmt, mut tree),
         ) = if worker_budget::current_workers() > 1 {
-            let (((r0, r1), (r2, r3)), ((r4, r5), (r6, r7))) = worker_budget::join(
-                || {
-                    worker_budget::join(
-                        || worker_budget::join(decode_expr0, decode_expr1),
-                        || worker_budget::join(decode_expr2, decode_expr_side),
-                    )
-                },
-                || {
-                    worker_budget::join(
-                        || worker_budget::join(decode_tables_a, decode_tables_b),
-                        || worker_budget::join(decode_symbols, decode_tail),
-                    )
-                },
-            );
-            (r0?, r1?, r2?, r3?, r4?, r5?, r6?, r7?)
+            let ((((r0, r1), (r2, r3)), (r4, r5)), (((r6, r7), r8), (r9, r10))) =
+                worker_budget::join(
+                    || {
+                        worker_budget::join(
+                            || {
+                                worker_budget::join(
+                                    || worker_budget::join(decode_expr0, decode_expr1),
+                                    || worker_budget::join(decode_expr2, decode_expr_side_a),
+                                )
+                            },
+                            || worker_budget::join(decode_expr_side_b, decode_tables_a),
+                        )
+                    },
+                    || {
+                        worker_budget::join(
+                            || {
+                                worker_budget::join(
+                                    || worker_budget::join(decode_tables_b, decode_tables_c),
+                                    decode_symbols,
+                                )
+                            },
+                            || worker_budget::join(decode_type_ref, decode_stmt_and_tree),
+                        )
+                    },
+                );
+            (r0?, r1?, r2?, r3?, r4?, r5?, r6?, r7?, r8?, r9?, r10?)
         } else {
             (
                 decode_expr0()?,
                 decode_expr1()?,
                 decode_expr2()?,
-                decode_expr_side()?,
+                decode_expr_side_a()?,
+                decode_expr_side_b()?,
                 decode_tables_a()?,
                 decode_tables_b()?,
+                decode_tables_c()?,
                 decode_symbols()?,
-                decode_tail()?,
+                decode_type_ref()?,
+                decode_stmt_and_tree()?,
             )
         };
 
         e0.reserve(e1.len() + e2.len());
         e0.extend(e1);
         e0.extend(e2);
+        expr_table.merge_side_arenas_part_b(expr_side_b);
         expr_table
             .install_stored_expressions(expr_header, e0)
             .map_err(|reason| input.error(reason))?;
-        tables_a.merge_second_half(tables_b);
+        tables_a.merge_second_and_third(tables_b, tables_c);
         tables_a.expression_table = expr_table;
         tables_a.statement_table = stmt;
         tables_a.type_reference_table = type_ref;
