@@ -1,0 +1,1553 @@
+// Declarative equivalence rewrite rules for `AeGraph`.
+//
+// 1:1 port of `collect_node_rewrites`, `match_widen_pair`,
+// `add_shifted_bitwise_rewrites`, and range-proven scalar/SIMD rules from
+// `source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/rewrites.rs`.
+
+use capabilities.omg as cap;
+
+public data EmitCounts [copy] {
+    equiv_len: u64;
+    union_len: u64;
+}
+
+public machine push_equiv(
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    class_id: u64,
+    node: |cap|::ENode
+) -> EmitCounts {
+    transition counts.equiv_len < out_equivs.length {
+        true -> {
+            out_equivs[counts.equiv_len] = |cap|::PendingEquiv { class_id: class_id, node: node };
+            EmitCounts {
+                equiv_len: counts.equiv_len + 1u64,
+                union_len: counts.union_len
+            }
+        },
+        false -> counts
+    }
+}
+
+public machine push_union(
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts,
+    lhs: u64,
+    rhs: u64
+) -> EmitCounts {
+    transition counts.union_len < out_unions.length {
+        true -> {
+            out_unions[counts.union_len] = |cap|::PendingUnion { lhs: lhs, rhs: rhs };
+            EmitCounts {
+                equiv_len: counts.equiv_len,
+                union_len: counts.union_len + 1u64
+            }
+        },
+        false -> counts
+    }
+}
+
+machine class_has_const(
+    const_has: @[bool],
+    c: u64
+) -> bool {
+    transition c < const_has.length {
+        true -> const_has[c],
+        false -> false
+    }
+}
+
+machine class_const_val(
+    const_val: @[u64],
+    c: u64
+) -> u64 {
+    transition c < const_val.length {
+        true -> const_val[c],
+        false -> 0u64
+    }
+}
+
+machine class_is_vec_zero(
+    is_vec_zero: @[bool],
+    c: u64
+) -> bool {
+    transition c < is_vec_zero.length {
+        true -> is_vec_zero[c],
+        false -> false
+    }
+}
+
+machine class_range(
+    ranges: @[|cap|::ValueRange],
+    c: u64
+) -> |cap|::ValueRange {
+    transition c < ranges.length {
+        true -> ranges[c],
+        false -> |cap|::range_none()
+    }
+}
+
+machine class_head_at(
+    class_head: @[u64],
+    c: u64
+) -> u64 {
+    transition c < class_head.length {
+        true -> class_head[c],
+        false -> |cap|::EMPTY_ID
+    }
+}
+
+// ---------- Main Rewrite Dispatcher ----------
+
+public machine collect_node_rewrites(
+    class_id: u64,
+    node: |cap|::ENode,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    is_vec_zero: @[bool],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition node.kind {
+        3u8 -> rewrite_add(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        4u8 -> rewrite_sub(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        5u8 -> rewrite_mul(class_id, node.a, node.b, caps, const_has, const_val, out_equivs, out_unions, counts),
+        6u8 -> rewrite_add_imm(class_id, node.a, node.imm, const_has, const_val, out_equivs, out_unions, counts),
+        7u8 -> rewrite_sub_imm(class_id, node.a, node.imm, const_has, const_val, out_equivs, out_unions, counts),
+        11u8 -> rewrite_shl_imm(class_id, node.a, node.imm, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, counts),
+        12u8 -> rewrite_shr_u_imm(class_id, node.a, node.imm, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, counts),
+        13u8 -> rewrite_shr_s_imm(class_id, node.a, node.imm, caps, nodes, class_head, node_next, ranges, out_equivs, counts),
+        14u8 -> rewrite_and(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        15u8 -> rewrite_or(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        16u8 -> rewrite_xor(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        17u8 -> rewrite_not(class_id, node.a, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
+        18u8 -> rewrite_and_mask(class_id, node.a, node.imm, const_has, const_val, ranges, out_equivs, out_unions, counts),
+        19u8 -> rewrite_zext(class_id, node.a, node.imm, const_has, const_val, ranges, out_equivs, out_unions, counts),
+        20u8 -> rewrite_sext(class_id, node.a, node.imm, ranges, out_unions, counts),
+        21u8 -> rewrite_select(class_id, node.aux, node.a, node.b, caps, out_unions, counts),
+        24u8 -> rewrite_vec_add_i16x8(class_id, node.a, node.b, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, out_unions, counts),
+        25u8 -> rewrite_vec_sub_i16x8(class_id, node.a, node.b, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, out_unions, counts),
+        30u8 -> rewrite_vec_narrow(class_id, node.a, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, counts),
+        54u8 -> rewrite_vec_sat_add_i16x8(class_id, node.a, node.b, caps, is_vec_zero, ranges, out_equivs, out_unions, counts),
+        55u8 -> rewrite_vec_sat_sub_i16x8(class_id, node.a, node.b, caps, is_vec_zero, ranges, out_equivs, out_unions, counts),
+        52u8 ->
+            rewrite_vec_pack_i32x4_to_i16x8(class_id, node.a, node.b, caps, nodes, class_head, node_next, is_vec_zero, ranges, out_equivs, out_unions, counts),
+        _ -> counts
+    }
+}
+
+// ---------- Scalar Arithmetic & Strength-Reduction Rules ----------
+
+machine rewrite_add(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ha: bool = class_has_const(const_has, a);
+    let hb: bool = class_has_const(const_has, b);
+    transition ha && hb {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::wrap_add_u64(class_const_val(const_val, a), class_const_val(const_val, b)))),
+        false -> {
+            let c1: EmitCounts = push_union_if(ha && class_const_val(const_val, a) == 0u64, out_unions, counts, class_id, b);
+            let c2: EmitCounts = push_union_if(hb && class_const_val(const_val, b) == 0u64, out_unions, c1, class_id, a);
+            let c3: EmitCounts = push_equiv_if(
+                a == b && caps.can_introduce_shift_or_mask,
+                out_equivs,
+                c2,
+                class_id,
+                |cap|::enode_unary(|cap|::ENODE_SHL_IMM, a, 1u64)
+            );
+            let c4: EmitCounts = rewrite_add_imm_side(class_id, a, b, caps, const_has, const_val, out_equivs, c3);
+            let c5: EmitCounts = rewrite_add_imm_side_if(a != b, class_id, b, a, caps, const_has, const_val, out_equivs, c4);
+            let c6: EmitCounts = rewrite_add_fuse_side(class_id, a, b, caps, nodes, class_head, node_next, out_equivs, c5);
+            rewrite_add_fuse_side_if(a != b, class_id, b, a, caps, nodes, class_head, node_next, out_equivs, c6)
+        }
+    }
+}
+
+machine push_union_if(
+    cond: bool,
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts,
+    lhs: u64,
+    rhs: u64
+) -> EmitCounts {
+    transition cond {
+        true -> push_union(out_unions, counts, lhs, rhs),
+        false -> counts
+    }
+}
+
+machine push_equiv_if(
+    cond: bool,
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    class_id: u64,
+    node: |cap|::ENode
+) -> EmitCounts {
+    transition cond {
+        true -> push_equiv(out_equivs, counts, class_id, node),
+        false -> counts
+    }
+}
+
+machine rewrite_add_imm_side_if(
+    cond: bool,
+    class_id: u64,
+    var: u64,
+    c_class: u64,
+    caps: |cap|::TargetRewriteCaps,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition cond {
+        true -> rewrite_add_imm_side(class_id, var, c_class, caps, const_has, const_val, out_equivs, counts),
+        false -> counts
+    }
+}
+
+machine rewrite_add_imm_side(
+    class_id: u64,
+    var: u64,
+    c_class: u64,
+    caps: |cap|::TargetRewriteCaps,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition class_has_const(const_has, c_class) {
+        false -> counts,
+        true -> {
+            let c: u64 = class_const_val(const_val, c_class);
+            let c1: EmitCounts = push_equiv_if(
+                caps.has_add_imm && |cap|::fits_i32_bits(c),
+                out_equivs,
+                counts,
+                class_id,
+                |cap|::enode_unary(|cap|::ENODE_ADD_IMM, var, c)
+            );
+            let neg: u64 = |cap|::wrap_neg_u64(c);
+            push_equiv_if(caps.has_sub_imm_u12 && neg >= 1u64 && neg <= 4095u64, out_equivs, c1, class_id, |cap|::enode_unary(|cap|::ENODE_SUB_IMM, var, neg))
+        }
+    }
+}
+
+machine rewrite_add_fuse_side_if(
+    cond: bool,
+    class_id: u64,
+    other: u64,
+    operand: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition cond {
+        true -> rewrite_add_fuse_side(class_id, other, operand, caps, nodes, class_head, node_next, out_equivs, counts),
+        false -> counts
+    }
+}
+
+machine rewrite_add_fuse_side(
+    class_id: u64,
+    other: u64,
+    operand: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let any_cap: bool = caps.max_add_shifted_left > 0u8 || caps.has_shifted_alu || caps.has_madd;
+    transition any_cap {
+        false -> counts,
+        true -> rewrite_add_fuse_loop(class_id, other, class_head_at(class_head, operand), caps, nodes, node_next, out_equivs, counts, nodes.length)
+    }
+}
+
+machine rewrite_add_fuse_loop(
+    class_id: u64,
+    other: u64,
+    nid: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = rewrite_add_fuse_node(class_id, other, n, caps, out_equivs, counts);
+            rewrite_add_fuse_loop(class_id, other, node_next[nid], caps, nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine rewrite_add_fuse_node(
+    class_id: u64,
+    other: u64,
+    n: |cap|::ENode,
+    caps: |cap|::TargetRewriteCaps,
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    let max_asl: u64 = caps.max_add_shifted_left as u64;
+    transition n.kind {
+        11u8 -> {
+            transition n.imm >= 1u64 && n.imm <= max_asl {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_add_shifted_left(other, n.a, n.imm as u8)),
+                false -> counts
+            }
+        },
+        12u8 -> {
+            transition caps.has_shifted_alu && n.imm >= 1u64 && n.imm <= 63u64 {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_shifted_alu(|cap|::SALU_ADD, |cap|::SHIFT_RIGHT_U, other, n.a, n.imm as u8)),
+                false -> counts
+            }
+        },
+        13u8 -> {
+            transition caps.has_shifted_alu && n.imm >= 1u64 && n.imm <= 63u64 {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_shifted_alu(|cap|::SALU_ADD, |cap|::SHIFT_RIGHT_S, other, n.a, n.imm as u8)),
+                false -> counts
+            }
+        },
+        5u8 -> {
+            transition caps.has_madd {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_ternary(|cap|::ENODE_MADD, n.a, n.b, other)),
+                false -> counts
+            }
+        },
+        _ -> counts
+    }
+}
+
+machine rewrite_sub(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ha: bool = class_has_const(const_has, a);
+    let hb: bool = class_has_const(const_has, b);
+    transition ha && hb {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::wrap_sub_u64(class_const_val(const_val, a), class_const_val(const_val, b)))),
+        false -> {
+            transition a == b {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(0u64)),
+                false -> {
+                    let cb: u64 = class_const_val(const_val, b);
+                    let c1: EmitCounts = push_union_if(hb && cb == 0u64, out_unions, counts, class_id, a);
+                    let c2: EmitCounts = push_equiv_if(
+                        hb && caps.has_sub_imm_u12 && cb >= 1u64 && cb <= 4095u64,
+                        out_equivs,
+                        c1,
+                        class_id,
+                        |cap|::enode_unary(|cap|::ENODE_SUB_IMM, a, cb)
+                    );
+                    let neg_cb: u64 = |cap|::wrap_neg_u64(cb);
+                    let c3: EmitCounts = push_equiv_if(
+                        hb && caps.has_add_imm && |cap|::fits_i32_bits(neg_cb),
+                        out_equivs,
+                        c2,
+                        class_id,
+                        |cap|::enode_unary(|cap|::ENODE_ADD_IMM, a, neg_cb)
+                    );
+                    rewrite_shifted_sub_loop(caps.has_shifted_alu, class_id, a, class_head_at(class_head, b), nodes, node_next, out_equivs, c3, nodes.length)
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_shifted_sub_loop(
+    enabled: bool,
+    class_id: u64,
+    lhs: u64,
+    nid: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition !enabled || nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = emit_shifted_alu_from_node(class_id, |cap|::SALU_SUB, lhs, n, out_equivs, counts);
+            rewrite_shifted_sub_loop(enabled, class_id, lhs, node_next[nid], nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine emit_shifted_alu_from_node(
+    class_id: u64,
+    op: u8,
+    lhs: u64,
+    n: |cap|::ENode,
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition n.imm >= 1u64 && n.imm <= 63u64 {
+        false -> counts,
+        true -> {
+            transition n.kind {
+                11u8 -> push_equiv(out_equivs, counts, class_id, |cap|::enode_shifted_alu(op, |cap|::SHIFT_LEFT, lhs, n.a, n.imm as u8)),
+                12u8 -> push_equiv(out_equivs, counts, class_id, |cap|::enode_shifted_alu(op, |cap|::SHIFT_RIGHT_U, lhs, n.a, n.imm as u8)),
+                13u8 -> push_equiv(out_equivs, counts, class_id, |cap|::enode_shifted_alu(op, |cap|::SHIFT_RIGHT_S, lhs, n.a, n.imm as u8)),
+                _ -> counts
+            }
+        }
+    }
+}
+
+machine rewrite_mul(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let c1: EmitCounts = rewrite_mul_side(class_id, a, b, caps, const_has, const_val, out_equivs, out_unions, counts);
+    transition a != b {
+        true -> rewrite_mul_side(class_id, b, a, caps, const_has, const_val, out_equivs, out_unions, c1),
+        false -> c1
+    }
+}
+
+machine rewrite_mul_side(
+    class_id: u64,
+    var: u64,
+    c_class: u64,
+    caps: |cap|::TargetRewriteCaps,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, c_class) {
+        false -> counts,
+        true -> {
+            let c: u64 = class_const_val(const_val, c_class);
+            transition c == 0u64 {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(0u64)),
+                false -> {
+                    transition c == 1u64 {
+                        true -> push_union(out_unions, counts, class_id, var),
+                        false -> {
+                            transition |cap|::is_power_of_two_u64(c) {
+                                true -> {
+                                    let k: u8 = |cap|::trailing_zeros_u64(c);
+                                    push_equiv_if(
+                                        k >= 1u8 && k <= 63u8 && caps.can_introduce_shift_or_mask,
+                                        out_equivs,
+                                        counts,
+                                        class_id,
+                                        |cap|::enode_unary(|cap|::ENODE_SHL_IMM, var, k as u64)
+                                    )
+                                },
+                                false -> {
+                                    // `c == 2^k + 1` -> `AddShiftedLeft(var, var, k)` (3, 5, 9, ...)
+                                    let delta: u64 = c - 1u64;
+                                    transition |cap|::is_power_of_two_u64(delta) {
+                                        true -> {
+                                            let k: u8 = |cap|::trailing_zeros_u64(delta);
+                                            push_equiv_if(
+                                                k >= 1u8 && k <= caps.max_add_shifted_left,
+                                                out_equivs,
+                                                counts,
+                                                class_id,
+                                                |cap|::enode_add_shifted_left(var, var, k)
+                                            )
+                                        },
+                                        false -> counts
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_add_imm(
+    class_id: u64,
+    a: u64,
+    off: u64,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition off == 0u64 {
+        true -> push_union(out_unions, counts, class_id, a),
+        false -> {
+            transition class_has_const(const_has, a) {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::wrap_add_u64(class_const_val(const_val, a), off))),
+                false -> counts
+            }
+        }
+    }
+}
+
+machine rewrite_sub_imm(
+    class_id: u64,
+    a: u64,
+    imm: u64,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition imm == 0u64 {
+        true -> push_union(out_unions, counts, class_id, a),
+        false -> {
+            transition class_has_const(const_has, a) {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::wrap_sub_u64(class_const_val(const_val, a), imm))),
+                false -> counts
+            }
+        }
+    }
+}
+
+// ---------- Shift, Bitwise, Range-Elision & Select Rules ----------
+
+machine rewrite_shl_imm(
+    class_id: u64,
+    a: u64,
+    c2: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, a) && c2 <= 63u64 {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::shl_u64_wrap(class_const_val(const_val, a), c2 as u8))),
+        false ->
+            fuse_shift_chain_loop(|cap|::ENODE_SHL_IMM, class_id, c2, class_head_at(class_head, a), caps, nodes, node_next, out_equivs, counts, nodes.length)
+    }
+}
+
+machine rewrite_shr_u_imm(
+    class_id: u64,
+    a: u64,
+    c2: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, a) && c2 <= 63u64 {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::shr_u64(class_const_val(const_val, a), c2 as u8))),
+        false ->
+            fuse_shift_chain_loop(|cap|::ENODE_SHR_U_IMM, class_id, c2, class_head_at(class_head, a), caps, nodes, node_next, out_equivs, counts, nodes.length)
+    }
+}
+
+machine fuse_shift_chain_loop(
+    shift_kind: u8,
+    class_id: u64,
+    c2: u64,
+    nid: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = fuse_one_shift_node(shift_kind, class_id, c2, n, caps, out_equivs, counts);
+            fuse_shift_chain_loop(shift_kind, class_id, c2, node_next[nid], caps, nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine fuse_one_shift_node(
+    shift_kind: u8,
+    class_id: u64,
+    c2: u64,
+    n: |cap|::ENode,
+    caps: |cap|::TargetRewriteCaps,
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition n.kind == shift_kind && n.imm <= 63u64 && c2 <= 63u64 {
+        false -> counts,
+        true -> {
+            let sum: u64 = n.imm + c2;
+            transition sum >= 64u64 {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(0u64)),
+                false -> push_equiv_if(caps.can_introduce_shift_or_mask, out_equivs, counts, class_id, |cap|::enode_unary(shift_kind, n.a, sum))
+            }
+        }
+    }
+}
+
+machine rewrite_shr_s_imm(
+    class_id: u64,
+    a: u64,
+    c2: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ra: |cap|::ValueRange = class_range(ranges, a);
+    let non_neg: bool = ra.has && ra.min_v >= 0i64 && caps.can_introduce_shift_or_mask;
+    let c1: EmitCounts = push_equiv_if(non_neg, out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_SHR_U_IMM, a, c2));
+    fuse_shrs_chain_loop(class_id, c2, class_head_at(class_head, a), caps, nodes, node_next, out_equivs, c1, nodes.length)
+}
+
+machine fuse_shrs_chain_loop(
+    class_id: u64,
+    c2: u64,
+    nid: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = fuse_one_shrs_node(class_id, c2, n, caps, out_equivs, counts);
+            fuse_shrs_chain_loop(class_id, c2, node_next[nid], caps, nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine fuse_one_shrs_node(
+    class_id: u64,
+    c2: u64,
+    n: |cap|::ENode,
+    caps: |cap|::TargetRewriteCaps,
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition n.kind == |cap|::ENODE_SHR_S_IMM && n.imm <= 63u64 && c2 <= 63u64 && caps.can_introduce_shift_or_mask {
+        false -> counts,
+        true -> {
+            let raw: u64 = n.imm + c2;
+            let clamped: u64 = min_u64(raw, 63u64);
+            push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_SHR_S_IMM, n.a, clamped))
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine rewrite_and(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ha: bool = class_has_const(const_has, a);
+    let hb: bool = class_has_const(const_has, b);
+    transition ha && hb {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(class_const_val(const_val, a) & class_const_val(const_val, b))),
+        false -> {
+            transition a == b {
+                true -> push_union(out_unions, counts, class_id, a),
+                false -> {
+                    let c1: EmitCounts = rewrite_and_const_side(class_id, a, b, caps, const_has, const_val, out_equivs, out_unions, counts);
+                    let c2: EmitCounts = rewrite_and_const_side(class_id, b, a, caps, const_has, const_val, out_equivs, out_unions, c1);
+                    add_shifted_bitwise_rewrites(caps.has_shifted_alu, class_id, |cap|::SALU_AND, a, b, nodes, class_head, node_next, out_equivs, c2)
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_and_const_side(
+    class_id: u64,
+    var: u64,
+    c_class: u64,
+    caps: |cap|::TargetRewriteCaps,
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, c_class) {
+        false -> counts,
+        true -> {
+            let c: u64 = class_const_val(const_val, c_class);
+            transition c == 0u64 {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(0u64)),
+                false -> {
+                    transition c == 18446744073709551615u64 {
+                        true -> push_union(out_unions, counts, class_id, var),
+                        false -> {
+                            let next: u64 = c + 1u64;
+                            transition |cap|::is_power_of_two_u64(next) {
+                                true -> {
+                                    let w: u8 = |cap|::trailing_zeros_u64(next);
+                                    push_equiv_if(
+                                        w >= 1u8 && w <= 63u8 && caps.can_introduce_shift_or_mask,
+                                        out_equivs,
+                                        counts,
+                                        class_id,
+                                        |cap|::enode_unary(|cap|::ENODE_AND_MASK, var, w as u64)
+                                    )
+                                },
+                                false -> counts
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_or(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ha: bool = class_has_const(const_has, a);
+    let hb: bool = class_has_const(const_has, b);
+    transition ha && hb {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(class_const_val(const_val, a) | class_const_val(const_val, b))),
+        false -> {
+            transition a == b {
+                true -> push_union(out_unions, counts, class_id, a),
+                false -> {
+                    let ca: u64 = class_const_val(const_val, a);
+                    let cb: u64 = class_const_val(const_val, b);
+                    let c1: EmitCounts = push_union_if(ha && ca == 0u64, out_unions, counts, class_id, b);
+                    let c2: EmitCounts = push_union_if(hb && cb == 0u64, out_unions, c1, class_id, a);
+                    let all_ones: u64 = 18446744073709551615u64;
+                    let c3: EmitCounts = push_equiv_if((ha && ca == all_ones) || (hb && cb == all_ones), out_equivs, c2, class_id, |cap|::enode_const(all_ones));
+                    add_shifted_bitwise_rewrites(caps.has_shifted_alu, class_id, |cap|::SALU_OR, a, b, nodes, class_head, node_next, out_equivs, c3)
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_xor(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let ha: bool = class_has_const(const_has, a);
+    let hb: bool = class_has_const(const_has, b);
+    transition ha && hb {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(class_const_val(const_val, a) ^ class_const_val(const_val, b))),
+        false -> {
+            transition a == b {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(0u64)),
+                false -> {
+                    let c1: EmitCounts = push_union_if(ha && class_const_val(const_val, a) == 0u64, out_unions, counts, class_id, b);
+                    let c2: EmitCounts = push_union_if(hb && class_const_val(const_val, b) == 0u64, out_unions, c1, class_id, a);
+                    add_shifted_bitwise_rewrites(caps.has_shifted_alu, class_id, |cap|::SALU_XOR, a, b, nodes, class_head, node_next, out_equivs, c2)
+                }
+            }
+        }
+    }
+}
+
+machine add_shifted_bitwise_rewrites(
+    enabled: bool,
+    class_id: u64,
+    op: u8,
+    a: u64,
+    b: u64,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition enabled {
+        false -> counts,
+        true -> {
+            let c1: EmitCounts = shifted_bitwise_loop(class_id, op, a, class_head_at(class_head, b), nodes, node_next, out_equivs, counts, nodes.length);
+            transition a != b {
+                true -> shifted_bitwise_loop(class_id, op, b, class_head_at(class_head, a), nodes, node_next, out_equivs, c1, nodes.length),
+                false -> c1
+            }
+        }
+    }
+}
+
+machine shifted_bitwise_loop(
+    class_id: u64,
+    op: u8,
+    lhs: u64,
+    nid: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let next_counts: EmitCounts = emit_shifted_alu_from_node(class_id, op, lhs, nodes[nid], out_equivs, counts);
+            shifted_bitwise_loop(class_id, op, lhs, node_next[nid], nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine rewrite_not(
+    class_id: u64,
+    a: u64,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    const_has: @[bool],
+    const_val: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, a) {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(18446744073709551615u64 ^ class_const_val(const_val, a))),
+        false -> double_not_loop(class_id, class_head_at(class_head, a), nodes, node_next, out_unions, counts, nodes.length)
+    }
+}
+
+machine double_not_loop(
+    class_id: u64,
+    nid: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = push_union_if(n.kind == |cap|::ENODE_NOT, out_unions, counts, class_id, n.a);
+            double_not_loop(class_id, node_next[nid], nodes, node_next, out_unions, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine rewrite_and_mask(
+    class_id: u64,
+    a: u64,
+    w: u64,
+    const_has: @[bool],
+    const_val: @[u64],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, a) && w >= 1u64 && w <= 63u64 {
+        true -> {
+            let mask: u64 = |cap|::wrap_sub_u64(|cap|::shl_u64_wrap(1u64, w as u8), 1u64);
+            push_equiv(out_equivs, counts, class_id, |cap|::enode_const(class_const_val(const_val, a) & mask))
+        },
+        false -> {
+            let ubits: u8 = |cap|::range_unsigned_bit_width(class_range(ranges, a));
+            push_union_if(ubits != 255u8 && (ubits as u64) <= w, out_unions, counts, class_id, a)
+        }
+    }
+}
+
+machine rewrite_zext(
+    class_id: u64,
+    a: u64,
+    bits: u64,
+    const_has: @[bool],
+    const_val: @[u64],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_has_const(const_has, a) && bits >= 1u64 && bits <= 63u64 {
+        true -> {
+            let mask: u64 = |cap|::wrap_sub_u64(|cap|::shl_u64_wrap(1u64, bits as u8), 1u64);
+            push_equiv(out_equivs, counts, class_id, |cap|::enode_const(class_const_val(const_val, a) & mask))
+        },
+        false -> {
+            let ubits: u8 = |cap|::range_unsigned_bit_width(class_range(ranges, a));
+            push_union_if(ubits != 255u8 && (ubits as u64) <= bits, out_unions, counts, class_id, a)
+        }
+    }
+}
+
+machine rewrite_sext(
+    class_id: u64,
+    a: u64,
+    bits: u64,
+    ranges: @[|cap|::ValueRange],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition bits == 8u64 || bits == 16u64 || bits == 32u64 {
+        false -> counts,
+        true -> {
+            let fits: bool = |cap|::range_fits_signed_bits(class_range(ranges, a), bits as u8);
+            push_union_if(fits, out_unions, counts, class_id, a)
+        }
+    }
+}
+
+machine rewrite_select(
+    class_id: u64,
+    cond: u8,
+    true_val: u64,
+    false_val: u64,
+    caps: |cap|::TargetRewriteCaps,
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition true_val == false_val {
+        true -> push_union(out_unions, counts, class_id, true_val),
+        false -> {
+            transition caps.known_flags.has {
+                false -> counts,
+                true -> {
+                    transition |cap|::known_flags_eval(caps.known_flags, cond) {
+                        true -> push_union(out_unions, counts, class_id, true_val),
+                        false -> push_union(out_unions, counts, class_id, false_val)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- SIMD Vector Rewrites & Width Narrowing ----------
+
+machine rewrite_vec_add_i16x8(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    is_vec_zero: @[bool],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    let c1: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, a), out_unions, counts, class_id, b);
+    let c2: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, b), out_unions, c1, class_id, a);
+    transition caps.has_vec_mul_add_i16x8 {
+        false -> c2,
+        true -> {
+            let c3: EmitCounts = fuse_vec_mla_loop(
+                |cap|::ENODE_VEC_MUL_I16X8,
+                |cap|::ENODE_VEC_MUL_ADD_I16X8,
+                class_id,
+                a,
+                class_head_at(class_head, b),
+                nodes,
+                node_next,
+                out_equivs,
+                c2,
+                nodes.length
+            );
+            transition a != b {
+                true ->
+                    fuse_vec_mla_loop(
+                        |cap|::ENODE_VEC_MUL_I16X8,
+                        |cap|::ENODE_VEC_MUL_ADD_I16X8,
+                        class_id,
+                        b,
+                        class_head_at(class_head, a),
+                        nodes,
+                        node_next,
+                        out_equivs,
+                        c3,
+                        nodes.length
+                    ),
+                false -> c3
+            }
+        }
+    }
+}
+
+machine rewrite_vec_sub_i16x8(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    is_vec_zero: @[bool],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition a == b && caps.has_vec_zero {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
+        false -> {
+            let c1: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, b), out_unions, counts, class_id, a);
+            transition caps.has_vec_mul_add_i16x8 {
+                false -> c1,
+                true ->
+                    fuse_vec_mla_loop(
+                        |cap|::ENODE_VEC_MUL_I16X8,
+                        |cap|::ENODE_VEC_MUL_SUB_I16X8,
+                        class_id,
+                        a,
+                        class_head_at(class_head, b),
+                        nodes,
+                        node_next,
+                        out_equivs,
+                        c1,
+                        nodes.length
+                    )
+            }
+        }
+    }
+}
+
+machine fuse_vec_mla_loop(
+    mul_kind: u8,
+    fused_kind: u8,
+    class_id: u64,
+    acc: u64,
+    nid: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let next_counts: EmitCounts = push_equiv_if(n.kind == mul_kind, out_equivs, counts, class_id, |cap|::enode_ternary(fused_kind, n.a, n.b, acc));
+            fuse_vec_mla_loop(mul_kind, fused_kind, class_id, acc, node_next[nid], nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine rewrite_vec_narrow(
+    class_id: u64,
+    a: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    is_vec_zero: @[bool],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_is_vec_zero(is_vec_zero, a) && caps.has_vec_zero {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
+        false -> {
+            transition caps.has_vec_sra_narrow_u8x8 {
+                false -> counts,
+                true -> fuse_sra_narrow_loop(class_id, class_head_at(class_head, a), nodes, node_next, out_equivs, counts, nodes.length)
+            }
+        }
+    }
+}
+
+machine fuse_sra_narrow_loop(
+    class_id: u64,
+    nid: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let n: |cap|::ENode = nodes[nid];
+            let ok: bool = n.kind == |cap|::ENODE_VEC_SRA_I16X8 && n.imm >= 1u64 && n.imm <= 8u64;
+            let next_counts: EmitCounts = push_equiv_if(
+                ok,
+                out_equivs,
+                counts,
+                class_id,
+                |cap|::enode_unary(|cap|::ENODE_VEC_SRA_NARROW_I16X8_U8X8_SAT, n.a, n.imm)
+            );
+            fuse_sra_narrow_loop(class_id, node_next[nid], nodes, node_next, out_equivs, next_counts, fuel - 1u64)
+        }
+    }
+}
+
+machine rewrite_vec_sat_add_i16x8(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    is_vec_zero: @[bool],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    let c1: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, a), out_unions, counts, class_id, b);
+    let c2: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, b), out_unions, c1, class_id, a);
+    let ra: |cap|::ValueRange = class_range(ranges, a);
+    let rb: |cap|::ValueRange = class_range(ranges, b);
+    let a_lo: i64 = ra.min_v;
+    let a_hi: i64 = ra.max_v;
+    let b_lo: i64 = rb.min_v;
+    let b_hi: i64 = rb.max_v;
+    let safe_bounds: bool = caps.has_vec_add_i16x8 && ra.has && rb.has && a_lo >= -32768i64 && a_lo <= 32767i64 && a_hi >= -32768i64 && a_hi <= 32767i64
+        && b_lo >= -32768i64 && b_lo <= 32767i64 && b_hi >= -32768i64 && b_hi <= 32767i64;
+    transition safe_bounds {
+        false -> c2,
+        true ->
+            push_equiv_if(a_lo + b_lo >= -32768i64 && a_hi + b_hi <= 32767i64, out_equivs, c2, class_id, |cap|::enode_binary(|cap|::ENODE_VEC_ADD_I16X8, a, b))
+    }
+}
+
+machine rewrite_vec_sat_sub_i16x8(
+    class_id: u64,
+    a: u64,
+    b: u64,
+    caps: |cap|::TargetRewriteCaps,
+    is_vec_zero: @[bool],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts {
+    transition a == b && caps.has_vec_zero {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
+        false -> {
+            let c1: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, b), out_unions, counts, class_id, a);
+            let ra: |cap|::ValueRange = class_range(ranges, a);
+            let rb: |cap|::ValueRange = class_range(ranges, b);
+            let a_lo: i64 = ra.min_v;
+            let a_hi: i64 = ra.max_v;
+            let b_lo: i64 = rb.min_v;
+            let b_hi: i64 = rb.max_v;
+            let safe_bounds: bool = caps.has_vec_sub_i16x8 && ra.has && rb.has && a_lo >= -32768i64 && a_lo <= 32767i64 && a_hi >= -32768i64 && a_hi <= 32767i64
+                && b_lo >= -32768i64 && b_lo <= 32767i64 && b_hi >= -32768i64 && b_hi <= 32767i64;
+            transition safe_bounds {
+                false -> c1,
+                true ->
+                    push_equiv_if(
+                        a_lo - b_hi >= -32768i64 && a_hi - b_lo <= 32767i64,
+                        out_equivs,
+                        c1,
+                        class_id,
+                        |cap|::enode_binary(|cap|::ENODE_VEC_SUB_I16X8, a, b)
+                    )
+            }
+        }
+    }
+}
+
+public machine match_widen_pair(
+    lo: u64,
+    hi: u64,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64]
+) -> u64
+    terminates?
+{
+    match_widen_lo_loop(class_head_at(class_head, lo), class_head_at(class_head, hi), nodes, node_next, nodes.length)
+}
+
+machine match_widen_lo_loop(
+    l_nid: u64,
+    hi_head: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    fuel: u64
+) -> u64
+    terminates?
+{
+    transition l_nid == |cap|::EMPTY_ID || fuel == 0u64 || l_nid >= nodes.length || l_nid >= node_next.length {
+        true -> |cap|::EMPTY_ID,
+        false -> {
+            let ln: |cap|::ENode = nodes[l_nid];
+            transition ln.kind == |cap|::ENODE_VEC_WIDEN_LOW_I16X8_I32X4 {
+                true -> {
+                    let hit: u64 = match_widen_hi_loop(hi_head, ln.a, nodes, node_next, nodes.length);
+                    transition hit != |cap|::EMPTY_ID {
+                        true -> hit,
+                        false -> match_widen_lo_loop(node_next[l_nid], hi_head, nodes, node_next, fuel - 1u64)
+                    }
+                },
+                false -> match_widen_lo_loop(node_next[l_nid], hi_head, nodes, node_next, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine match_widen_hi_loop(
+    h_nid: u64,
+    target_x: u64,
+    nodes: @[|cap|::ENode],
+    node_next: @[u64],
+    fuel: u64
+) -> u64
+    terminates?
+{
+    transition h_nid == |cap|::EMPTY_ID || fuel == 0u64 || h_nid >= nodes.length || h_nid >= node_next.length {
+        true -> |cap|::EMPTY_ID,
+        false -> {
+            let hn: |cap|::ENode = nodes[h_nid];
+            transition hn.kind == |cap|::ENODE_VEC_WIDEN_HIGH_I16X8_I32X4 && hn.a == target_x {
+                true -> target_x,
+                false -> match_widen_hi_loop(node_next[h_nid], target_x, nodes, node_next, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine rewrite_vec_pack_i32x4_to_i16x8(
+    class_id: u64,
+    lo: u64,
+    hi: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    is_vec_zero: @[bool],
+    ranges: @[|cap|::ValueRange],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    out_unions: @mutable [|cap|::PendingUnion],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition class_is_vec_zero(is_vec_zero, lo) && class_is_vec_zero(is_vec_zero, hi) && caps.has_vec_zero {
+        true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
+        false -> {
+            let roundtrip: u64 = match_widen_pair(lo, hi, nodes, class_head, node_next);
+            transition roundtrip != |cap|::EMPTY_ID {
+                true -> push_union(out_unions, counts, class_id, roundtrip),
+                false -> {
+                    let both_fit: bool = |cap|::fits_in_i16(class_range(ranges, lo)) && |cap|::fits_in_i16(class_range(ranges, hi));
+                    transition both_fit {
+                        false -> counts,
+                        true ->
+                            narrow_pack_lo_loop(
+                                class_id,
+                                class_head_at(class_head, lo),
+                                class_head_at(class_head, hi),
+                                caps,
+                                nodes,
+                                class_head,
+                                node_next,
+                                out_equivs,
+                                counts,
+                                nodes.length
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine narrow_pack_lo_loop(
+    class_id: u64,
+    l_nid: u64,
+    hi_head: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition l_nid == |cap|::EMPTY_ID || fuel == 0u64 || l_nid >= nodes.length || l_nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let c1: EmitCounts = narrow_pack_hi_loop(class_id, nodes[l_nid], hi_head, caps, nodes, class_head, node_next, out_equivs, counts, nodes.length);
+            narrow_pack_lo_loop(class_id, node_next[l_nid], hi_head, caps, nodes, class_head, node_next, out_equivs, c1, fuel - 1u64)
+        }
+    }
+}
+
+machine narrow_pack_hi_loop(
+    class_id: u64,
+    l_node: |cap|::ENode,
+    h_nid: u64,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts,
+    fuel: u64
+) -> EmitCounts
+    terminates?
+{
+    transition h_nid == |cap|::EMPTY_ID || fuel == 0u64 || h_nid >= nodes.length || h_nid >= node_next.length {
+        true -> counts,
+        false -> {
+            let c1: EmitCounts = narrow_pack_pair(class_id, l_node, nodes[h_nid], caps, nodes, class_head, node_next, out_equivs, counts);
+            narrow_pack_hi_loop(class_id, l_node, node_next[h_nid], caps, nodes, class_head, node_next, out_equivs, c1, fuel - 1u64)
+        }
+    }
+}
+
+machine narrow_pack_pair(
+    class_id: u64,
+    l_node: |cap|::ENode,
+    h_node: |cap|::ENode,
+    caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition l_node.kind != h_node.kind {
+        true -> counts,
+        false -> {
+            transition l_node.kind {
+                32u8 ->
+                    narrow_commutative_binary(
+                        caps.has_vec_add_i16x8,
+                        |cap|::ENODE_VEC_ADD_I16X8,
+                        class_id,
+                        l_node,
+                        h_node,
+                        nodes,
+                        class_head,
+                        node_next,
+                        out_equivs,
+                        counts
+                    ),
+                34u8 ->
+                    narrow_commutative_binary(
+                        caps.has_vec_mul_i16x8,
+                        |cap|::ENODE_VEC_MUL_I16X8,
+                        class_id,
+                        l_node,
+                        h_node,
+                        nodes,
+                        class_head,
+                        node_next,
+                        out_equivs,
+                        counts
+                    ),
+                33u8 -> {
+                    transition caps.has_vec_sub_i16x8 {
+                        false -> counts,
+                        true -> {
+                            let a16: u64 = match_widen_pair(l_node.a, h_node.a, nodes, class_head, node_next);
+                            let b16: u64 = match_widen_pair(l_node.b, h_node.b, nodes, class_head, node_next);
+                            push_equiv_if(
+                                a16 != |cap|::EMPTY_ID && b16 != |cap|::EMPTY_ID,
+                                out_equivs,
+                                counts,
+                                class_id,
+                                |cap|::enode_binary(|cap|::ENODE_VEC_SUB_I16X8, a16, b16)
+                            )
+                        }
+                    }
+                },
+                53u8 -> {
+                    transition caps.has_vec_sra_i16x8 && l_node.imm == h_node.imm && l_node.imm >= 1u64 && l_node.imm <= 15u64 {
+                        false -> counts,
+                        true -> {
+                            let a16: u64 = match_widen_pair(l_node.a, h_node.a, nodes, class_head, node_next);
+                            push_equiv_if(a16 != |cap|::EMPTY_ID, out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_SRA_I16X8, a16, l_node.imm))
+                        }
+                    }
+                },
+                _ -> counts
+            }
+        }
+    }
+}
+
+machine narrow_commutative_binary(
+    enabled: bool,
+    out_kind: u8,
+    class_id: u64,
+    l_node: |cap|::ENode,
+    h_node: |cap|::ENode,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
+    out_equivs: @mutable [|cap|::PendingEquiv],
+    counts: EmitCounts
+) -> EmitCounts
+    terminates?
+{
+    transition enabled {
+        false -> counts,
+        true -> {
+            let a16: u64 = match_widen_pair(l_node.a, h_node.a, nodes, class_head, node_next);
+            let b16: u64 = match_widen_pair(l_node.b, h_node.b, nodes, class_head, node_next);
+            transition a16 != |cap|::EMPTY_ID && b16 != |cap|::EMPTY_ID {
+                true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_binary(out_kind, a16, b16)),
+                false -> {
+                    let sa16: u64 = match_widen_pair(l_node.a, h_node.b, nodes, class_head, node_next);
+                    let sb16: u64 = match_widen_pair(l_node.b, h_node.a, nodes, class_head, node_next);
+                    push_equiv_if(sa16 != |cap|::EMPTY_ID && sb16 != |cap|::EMPTY_ID, out_equivs, counts, class_id, |cap|::enode_binary(out_kind, sa16, sb16))
+                }
+            }
+        }
+    }
+}
