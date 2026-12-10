@@ -135,14 +135,10 @@ pub(in crate::names) fn assign_machine_symbols(
             conformance_scopes.parameters(machine.symbol),
         );
 
+        let owner = data_definitions.by_symbol_with_first_generic(machine.attached_data_symbol);
         if machine.attached_data_application.is_none() {
-        machine.attached_data_application = data_definitions
-            .iter()
-            .find(|definition| {
-                machine.attached_data_symbol.is_valid()
-                    && definition.symbol == machine.attached_data_symbol
-                    && !definition.type_parameters.is_empty()
-            })
+        machine.attached_data_application = owner
+            .and_then(|(_, generic)| generic)
             .and_then(|definition| {
                 let arguments = data_type_parameters
                     .span_or_empty(definition.type_parameters)
@@ -180,9 +176,7 @@ pub(in crate::names) fn assign_machine_symbols(
             });
         }
 
-        if let Some(owner) = data_definitions.iter().find(|definition| {
-            definition.symbol == machine.attached_data_symbol
-        }) {
+        if let Some((owner, _)) = owner {
             local_type_parameters = crate::names::scopes::declaration_type_scope(
                 &local_type_parameters,
                 data_type_parameters.span_or_empty(owner.type_parameters),
@@ -507,4 +501,113 @@ pub(in crate::names) fn assign_machine_symbols(
         }
     });
     diagnostics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_resolved::types::{GenericTypeReference, TypeReference};
+
+    fn resolved_machine() -> SymbolResolvedTrees {
+        crate::resolve(crate::tests::source_request(
+            "data Plain {} data Owner<T> {}
+             machine probe<T>(value: T) -> T { value }",
+        ))
+        .unwrap()
+        .into_trees()
+    }
+
+    fn attach_to_owner(program: &mut SymbolResolvedTrees) -> SymbolHandle {
+        let owner = &program.data_definitions[1];
+        let symbol = owner.symbol;
+        let name = owner.name.clone();
+        program.roots.machines.for_each_mut(|machine| {
+            machine.attached_data = Some(name.clone());
+        });
+        symbol
+    }
+
+    fn assign(program: &mut SymbolResolvedTrees) {
+        let symbols = program.symbols.clone();
+        // The fixture attaches a machine after parsing, so assignment can also
+        // emit the ordinary data-owned machine refusal.
+        let _ = assign_machine_symbols(program, &symbols);
+    }
+
+    fn assert_generic_application(
+        program: &SymbolResolvedTrees,
+        owner: SymbolHandle,
+    ) -> &GenericTypeReference {
+        let machine = &program.machines[0];
+        assert_eq!(machine.attached_data_symbol, owner);
+        let Some(TypeReference::Generic(application)) = &machine.attached_data_application else {
+            panic!("expected an implicit generic owner application");
+        };
+        assert_eq!(application.base_symbol, owner);
+        let [TypeReference::Named { symbol, .. }] =
+            program.child_type_references(application.arguments)
+        else {
+            panic!("expected the machine binder as the owner argument");
+        };
+        assert_eq!(*symbol, program.machine_type_parameters(machine)[0].symbol);
+        application
+    }
+
+    #[test]
+    fn attached_generic_machine_gets_an_implicit_owner_application() {
+        let mut program = resolved_machine();
+        let owner = attach_to_owner(&mut program);
+        assign(&mut program);
+        assert_generic_application(&program, owner);
+    }
+
+    #[test]
+    fn unattached_machine_has_no_owner_application() {
+        let mut program = resolved_machine();
+        assign(&mut program);
+        let machine = &program.machines[0];
+        assert!(!machine.attached_data_symbol.is_valid());
+        assert!(machine.attached_data_application.is_none());
+    }
+
+    #[test]
+    fn duplicate_owner_uses_the_first_generic_for_the_application() {
+        let mut program = resolved_machine();
+        let owner = attach_to_owner(&mut program);
+        program.roots.data_definitions.set_symbol(0, owner);
+        let mut later_generic = program.data_definitions[1].clone();
+        let lifetime = later_generic.name.clone();
+        later_generic.lifetime_parameters.push(lifetime);
+        program.roots.data_definitions.push(later_generic);
+
+        assign(&mut program);
+
+        let application = assert_generic_application(&program, owner);
+        let (first, generic) = program
+            .data_definitions
+            .by_symbol_with_first_generic(owner)
+            .unwrap();
+        assert!(first.type_parameters.is_empty());
+        assert!(std::ptr::eq(generic.unwrap(), &program.data_definitions[1]));
+        assert!(application.lifetime_arguments.is_empty());
+    }
+
+    #[test]
+    fn invalid_data_declaration_is_not_an_owner() {
+        let mut program = resolved_machine();
+        program
+            .roots
+            .data_definitions
+            .set_symbol(1, SymbolHandle::invalid());
+        assign(&mut program);
+        let machine = &program.machines[0];
+        assert!(!machine.attached_data_symbol.is_valid());
+        assert!(
+            program
+                .data_definitions
+                .by_symbol_with_first_generic(machine.attached_data_symbol)
+                .is_none()
+        );
+        assert!(machine.attached_data_application.is_none());
+    }
 }

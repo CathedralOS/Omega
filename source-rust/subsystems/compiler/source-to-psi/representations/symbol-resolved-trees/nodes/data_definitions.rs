@@ -10,8 +10,14 @@ use symbols::SymbolHandle;
 #[derive(Clone, Default)]
 pub struct DataDefinitions {
     arena: OrderedRootArena<DataDefinition>,
-    // Maps each valid data symbol to `(first_position, has_duplicate)`.
-    positions: Arc<HandleKeyMap<SymbolHandle, (u32, bool)>>,
+    positions: Arc<HandleKeyMap<SymbolHandle, DeclarationPositions>>,
+}
+
+#[derive(Clone, Copy)]
+struct DeclarationPositions {
+    first: u32,
+    first_generic: Option<u32>,
+    has_duplicate: bool,
 }
 
 impl PartialEq for DataDefinitions {
@@ -70,9 +76,15 @@ impl DataDefinitions {
     pub fn push(&mut self, definition: DataDefinition) -> Handle<DataDefinition> {
         let position = self.arena.len() as u32;
         let symbol = definition.symbol;
+        let is_generic = !definition.type_parameters.is_empty();
         let handle = self.arena.push(definition);
         if symbol.is_valid() {
-            Self::record_position(Arc::make_mut(&mut self.positions), symbol, position);
+            Self::record_position(
+                Arc::make_mut(&mut self.positions),
+                symbol,
+                position,
+                is_generic,
+            );
         }
         handle
     }
@@ -86,25 +98,23 @@ impl DataDefinitions {
     }
 
     pub fn for_each_mut(&mut self, mut visit: impl FnMut(&mut DataDefinition)) {
-        let mut symbols_changed = false;
+        let mut positions_changed = false;
         self.arena.for_each_mut(|definition| {
-            let before = definition.symbol;
+            let before = Self::index_key(definition);
             visit(definition);
-            if definition.symbol != before {
-                symbols_changed = true;
-            }
+            positions_changed |= Self::index_key(definition) != before;
         });
-        if symbols_changed {
+        if positions_changed {
             self.rebuild_positions();
         }
     }
 
     pub fn mutate_at(&mut self, position: usize, visit: impl FnOnce(&mut DataDefinition)) {
-        let before = self.arena[position].symbol;
+        let before = Self::index_key(&self.arena[position]);
         visit(&mut self.arena[position]);
-        let after = self.arena[position].symbol;
+        let after = Self::index_key(&self.arena[position]);
         if after != before {
-            self.update_symbol_at(position as u32, before, after);
+            self.update_position(position as u32, before.0, after.0, after.1);
         }
     }
 
@@ -117,9 +127,9 @@ impl DataDefinitions {
         handle: Handle<DataDefinition>,
         visit: impl FnOnce(&mut DataDefinition),
     ) {
-        let before = self.arena.get(handle).symbol;
+        let before = Self::index_key(self.arena.get(handle));
         visit(self.arena.get_mut(handle));
-        if self.arena.get(handle).symbol != before {
+        if Self::index_key(self.arena.get(handle)) != before {
             self.rebuild_positions();
         }
     }
@@ -134,15 +144,28 @@ impl DataDefinitions {
     }
 
     pub fn symbol_position(&self, symbol: SymbolHandle) -> Option<(u32, bool)> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.positions.get(&symbol).copied()
+        self.declaration_positions(symbol)
+            .map(|positions| (positions.first, positions.has_duplicate))
     }
 
     pub fn by_symbol(&self, symbol: SymbolHandle) -> Option<&DataDefinition> {
         self.position_by_symbol(symbol)
             .map(|position| &self.arena[position as usize])
+    }
+
+    /// Returns the first declaration and the first declaration with type parameters
+    /// in arena order. The two positions can differ for duplicate symbols.
+    pub fn by_symbol_with_first_generic(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(&DataDefinition, Option<&DataDefinition>)> {
+        let positions = self.declaration_positions(symbol)?;
+        Some((
+            &self.arena[positions.first as usize],
+            positions
+                .first_generic
+                .map(|position| &self.arena[position as usize]),
+        ))
     }
 
     pub fn unique_by_symbol(&self, symbol: SymbolHandle) -> Option<&DataDefinition> {
@@ -151,10 +174,25 @@ impl DataDefinitions {
             .map(|(position, _)| &self.arena[position as usize])
     }
 
+    fn declaration_positions(&self, symbol: SymbolHandle) -> Option<&DeclarationPositions> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        self.positions.get(&symbol)
+    }
+
+    fn index_key(definition: &DataDefinition) -> (SymbolHandle, bool) {
+        (
+            definition.symbol,
+            definition.symbol.is_valid() && !definition.type_parameters.is_empty(),
+        )
+    }
+
     fn record_position(
-        positions: &mut HandleKeyMap<SymbolHandle, (u32, bool)>,
+        positions: &mut HandleKeyMap<SymbolHandle, DeclarationPositions>,
         symbol: SymbolHandle,
         position: u32,
+        is_generic: bool,
     ) {
         if !symbol.is_valid() {
             return;
@@ -162,34 +200,45 @@ impl DataDefinitions {
         positions
             .entry(symbol)
             .and_modify(|entry| {
-                entry.0 = entry.0.min(position);
-                entry.1 = true;
+                entry.first = entry.first.min(position);
+                entry.has_duplicate = true;
+                if is_generic {
+                    entry.first_generic = Some(
+                        entry
+                            .first_generic
+                            .map_or(position, |first| first.min(position)),
+                    );
+                }
             })
-            .or_insert((position, false));
+            .or_insert(DeclarationPositions {
+                first: position,
+                first_generic: is_generic.then_some(position),
+                has_duplicate: false,
+            });
     }
 
     fn rebuild_positions(&mut self) {
-        if let Some(positions) = Arc::get_mut(&mut self.positions) {
-            positions.clear();
-            for (position, definition) in self.arena.iter().enumerate() {
-                Self::record_position(positions, definition.symbol, position as u32);
-            }
-        } else {
-            let mut positions = HandleKeyMap::default();
-            for (position, definition) in self.arena.iter().enumerate() {
-                Self::record_position(&mut positions, definition.symbol, position as u32);
-            }
-            self.positions = Arc::new(positions);
+        if Arc::get_mut(&mut self.positions).is_none() {
+            self.positions = Arc::default();
+        }
+        let positions = Arc::make_mut(&mut self.positions);
+        positions.clear();
+        for (position, definition) in self.arena.iter().enumerate() {
+            let (symbol, is_generic) = Self::index_key(definition);
+            Self::record_position(positions, symbol, position as u32, is_generic);
         }
     }
 
-    fn update_symbol_at(&mut self, position: u32, before: SymbolHandle, after: SymbolHandle) {
-        if before == after {
-            return;
-        }
+    fn update_position(
+        &mut self,
+        position: u32,
+        before: SymbolHandle,
+        after: SymbolHandle,
+        is_generic: bool,
+    ) {
         if before.is_valid() {
             let needs_rebuild = match self.positions.get(&before).copied() {
-                Some((recorded, false)) if recorded == position => {
+                Some(entry) if !entry.has_duplicate && entry.first == position => {
                     Arc::make_mut(&mut self.positions).remove(&before);
                     false
                 }
@@ -202,7 +251,12 @@ impl DataDefinitions {
             }
         }
         if after.is_valid() {
-            Self::record_position(Arc::make_mut(&mut self.positions), after, position);
+            Self::record_position(
+                Arc::make_mut(&mut self.positions),
+                after,
+                position,
+                is_generic,
+            );
         }
     }
 }
@@ -211,7 +265,7 @@ impl DataDefinitions {
 mod tests {
     use super::DataDefinitions;
     use crate::source_resolved::data::DataDefinition;
-    use arena::OrderedRootArena;
+    use arena::{Handle, HandleSpan, OrderedRootArena};
     use symbols::SymbolHandle;
 
     fn definition(symbol: SymbolHandle, is_public: bool) -> DataDefinition {
@@ -220,6 +274,32 @@ mod tests {
             is_public,
             ..DataDefinition::default()
         }
+    }
+
+    #[test]
+    fn generic_positions_follow_parameter_edits_and_retention() {
+        let symbol = SymbolHandle::from_parts(3, 1);
+        let generic_span = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
+        let mut definitions = DataDefinitions::default();
+        let first = definitions.push(definition(symbol, false));
+        definitions.push(definition(symbol, true));
+
+        definitions.mutate_at(1, |data| data.type_parameters = generic_span);
+        let (first_data, first_generic) = definitions.by_symbol_with_first_generic(symbol).unwrap();
+        assert!(!first_data.is_public);
+        assert!(first_generic.unwrap().is_public);
+
+        definitions.mutate_handle(first, |data| data.type_parameters = generic_span);
+        let (_, first_generic) = definitions.by_symbol_with_first_generic(symbol).unwrap();
+        assert!(!first_generic.unwrap().is_public);
+
+        definitions.retain(|data| data.is_public);
+        let (first_data, first_generic) = definitions.by_symbol_with_first_generic(symbol).unwrap();
+        assert!(std::ptr::eq(first_data, first_generic.unwrap()));
+
+        definitions.for_each_mut(|data| data.type_parameters = HandleSpan::empty());
+        let (_, first_generic) = definitions.by_symbol_with_first_generic(symbol).unwrap();
+        assert!(first_generic.is_none());
     }
 
     #[test]

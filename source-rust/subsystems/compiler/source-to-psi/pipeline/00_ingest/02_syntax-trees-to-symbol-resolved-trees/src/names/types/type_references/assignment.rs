@@ -142,8 +142,7 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     for machine in program.machines.iter() {
         let attached = program
             .data_definitions
-            .iter()
-            .find(|data| data.symbol == machine.attached_data_symbol)
+            .by_symbol(machine.attached_data_symbol)
             .map_or(&[][..], |data| {
                 program.data_type_parameters(data.type_parameters)
             });
