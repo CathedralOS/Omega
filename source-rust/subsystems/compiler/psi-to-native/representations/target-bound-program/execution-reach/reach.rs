@@ -24,8 +24,12 @@ impl ExecutionReach {
         mut boundaries: Vec<BoundaryMachineId>,
         callbacks: Vec<ReachedCallback>,
     ) -> Self {
-        machines.sort_unstable();
-        boundaries.sort_unstable();
+        if machines.len() > 1 {
+            machines.sort_unstable();
+        }
+        if boundaries.len() > 1 {
+            boundaries.sort_unstable();
+        }
         Self {
             machines,
             boundaries,
@@ -51,5 +55,32 @@ impl ExecutionReach {
 
     pub fn callbacks(&self) -> &[ReachedCallback] {
         &self.callbacks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execution_reach_sorts_identities_for_binary_search() {
+        let m = |id| MachineId::new(id).unwrap();
+        let b = |id| BoundaryMachineId::new(id).unwrap();
+        let cb = ReachedCallback {
+            application_index: 1,
+            terminal_operation: OperationId::new(100).unwrap(),
+        };
+        let reach = ExecutionReach::new(vec![m(30), m(10), m(20)], vec![b(9), b(3)], vec![cb]);
+        assert_eq!(reach.machines(), &[m(10), m(20), m(30)]);
+        assert!(reach.contains_machine(m(20)));
+        assert!(!reach.contains_machine(m(25)));
+        assert_eq!(reach.boundaries(), &[b(3), b(9)]);
+        assert!(reach.contains_boundary(b(9)));
+        assert!(!reach.contains_boundary(b(6)));
+        assert_eq!(reach.callbacks(), &[cb]);
+
+        let empty = ExecutionReach::new(Vec::new(), Vec::new(), Vec::new());
+        assert!(!empty.contains_machine(m(10)));
+        assert!(!empty.contains_boundary(b(3)));
     }
 }

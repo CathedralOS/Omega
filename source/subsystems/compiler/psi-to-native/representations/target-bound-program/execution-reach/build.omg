@@ -1,0 +1,8 @@
+use reach_test.omg as rtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_execution_reach" };
+    _ = builder.tests.group::<|rtest|::ExecutionReachTests::run, |rtest|::with_reach_bufs>();
+}
