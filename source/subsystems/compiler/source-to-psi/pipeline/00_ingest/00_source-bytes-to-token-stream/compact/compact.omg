@@ -1,0 +1,432 @@
+// Compact Structure-of-Arrays (SoA) token stream (`5 bytes/token`: `1B kind + 4B start`)
+// and lossless 1-byte `CompactTokenKind` codec (`120` dense codes `0..120`), ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/compact.rs`.
+
+public const COMPACT_MAX_TOKENS: u64 = 128u64;
+public const COMPACT_MAX_STARTS: u64 = 129u64;
+public const COMPACT_MAX_LITERALS: u64 = 16u64;
+public const COMPACT_MAX_LITERAL_BYTES: u64 = 256u64;
+
+public const KIND_IDENTIFIER: u8 = 0u8;
+public const KIND_STRING_LITERAL: u8 = 1u8;
+public const KIND_WHITESPACE: u8 = 2u8;
+public const KIND_COMMENT_LINE: u8 = 3u8;
+public const KIND_COMMENT_BLOCK: u8 = 4u8;
+
+// Keywords: 5..33 (28 variants)
+public const KEYWORD_BASE: u8 = 5u8;
+public const KEYWORD_COUNT: u8 = 28u8;
+
+// Punctuation: 33..96 (63 variants)
+public const PUNCT_BASE: u8 = 33u8;
+public const PUNCT_COUNT: u8 = 63u8;
+
+// Integer literals: 96..112 (4 bases * 2 empty_digits * 2 has_suffix = 16 variants)
+public const INT_BASE: u8 = 96u8;
+public const INT_COUNT: u8 = 16u8;
+
+// Float literals: 112..120 (2 has_exponent * 2 empty_exponent * 2 has_suffix = 8 variants)
+public const FLOAT_BASE: u8 = 112u8;
+public const FLOAT_COUNT: u8 = 8u8;
+public const COMPACT_KIND_COUNT: u8 = 120u8;
+
+public const NUM_BASE_BINARY: u8 = 0u8;
+public const NUM_BASE_OCTAL: u8 = 1u8;
+public const NUM_BASE_DECIMAL: u8 = 2u8;
+public const NUM_BASE_HEXADECIMAL: u8 = 3u8;
+
+public const TAG_INVALID: u8 = 255u8;
+public const TAG_IDENTIFIER: u8 = 0u8;
+public const TAG_STRING_LITERAL: u8 = 1u8;
+public const TAG_WHITESPACE: u8 = 2u8;
+public const TAG_COMMENT_LINE: u8 = 3u8;
+public const TAG_COMMENT_BLOCK: u8 = 4u8;
+public const TAG_KEYWORD: u8 = 5u8;
+public const TAG_PUNCTUATION: u8 = 6u8;
+public const TAG_INT_LITERAL: u8 = 7u8;
+public const TAG_FLOAT_LITERAL: u8 = 8u8;
+
+public data DecodedTokenKind [copy] {
+    tag: u8;
+    sub_id: u8;
+    num_base: u8;
+    flag_a: bool;
+    flag_b: bool;
+    flag_c: bool;
+}
+
+public data TokenSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data DecodedLiteralEntry [copy] {
+    token_index: u32;
+    byte_start: u32;
+    byte_end: u32;
+}
+
+public data LiteralBytesSlice [copy] {
+    found: bool;
+    byte_start: u32;
+    byte_end: u32;
+}
+
+public data CompactTokenStream {
+    token_len: u64;
+    source_len: u32;
+    finished: bool;
+    kinds: [u8; 128];
+    starts: [u32; 129];
+    decoded_len: u64;
+    decoded_entries: [DecodedLiteralEntry; 16];
+    decoded_byte_len: u64;
+    decoded_bytes: [u8; 256];
+}
+
+// --- O(1) category predicates directly on the 1-byte compact code ---
+
+public machine compact_is_trivia(
+    code: u8
+) -> bool {
+    code >= KIND_WHITESPACE && code <= KIND_COMMENT_BLOCK
+}
+
+public machine compact_is_keyword(
+    code: u8
+) -> bool {
+    code >= KEYWORD_BASE && code < PUNCT_BASE
+}
+
+public machine compact_is_punctuation(
+    code: u8
+) -> bool {
+    code >= PUNCT_BASE && code < INT_BASE
+}
+
+public machine compact_is_numeric(
+    code: u8
+) -> bool {
+    code >= INT_BASE && code < COMPACT_KIND_COUNT
+}
+
+// --- Lossless encode / decode covering all 120 dense variants ---
+
+public machine compact_encode_keyword(
+    kw_index: u8
+) -> u8 {
+    match kw_index < KEYWORD_COUNT {
+        true -> KEYWORD_BASE + kw_index,
+        _ -> TAG_INVALID
+    }
+}
+
+public machine compact_encode_punctuation(
+    punct_index: u8
+) -> u8 {
+    match punct_index < PUNCT_COUNT {
+        true -> PUNCT_BASE + punct_index,
+        _ -> TAG_INVALID
+    }
+}
+
+public machine compact_encode_int(
+    base: u8,
+    empty_digits: bool,
+    has_suffix: bool
+) -> u8 {
+    match base < 4u8 {
+        false -> TAG_INVALID,
+        _ -> {
+            let e: u8 = match empty_digits {
+                true -> 2u8,
+                _ -> 0u8
+            };
+            let s: u8 = match has_suffix {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            INT_BASE + base * 4u8 + e + s
+        }
+    }
+}
+
+public machine compact_encode_float(
+    has_exponent: bool,
+    empty_exponent: bool,
+    has_suffix: bool
+) -> u8 {
+    let h: u8 = match has_exponent {
+        true -> 4u8,
+        _ -> 0u8
+    };
+    let e: u8 = match empty_exponent {
+        true -> 2u8,
+        _ -> 0u8
+    };
+    let s: u8 = match has_suffix {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    FLOAT_BASE + h + e + s
+}
+
+public machine compact_decode(
+    code: u8
+) -> DecodedTokenKind {
+    match code < KEYWORD_BASE {
+        true -> DecodedTokenKind {
+                tag: code,
+                sub_id: 0u8,
+                num_base: 0u8,
+                flag_a: false,
+                flag_b: false,
+                flag_c: false
+            },
+        _ ->
+            match code < PUNCT_BASE {
+                true -> DecodedTokenKind {
+                        tag: TAG_KEYWORD,
+                        sub_id: code - KEYWORD_BASE,
+                        num_base: 0u8,
+                        flag_a: false,
+                        flag_b: false,
+                        flag_c: false
+                    },
+                _ ->
+                    match code < INT_BASE {
+                        true -> DecodedTokenKind {
+                                tag: TAG_PUNCTUATION,
+                                sub_id: code - PUNCT_BASE,
+                                num_base: 0u8,
+                                flag_a: false,
+                                flag_b: false,
+                                flag_c: false
+                            },
+                        _ ->
+                            match code < FLOAT_BASE {
+                                true -> {
+                                    let f: u8 = code - INT_BASE;
+                                    DecodedTokenKind {
+                                        tag: TAG_INT_LITERAL,
+                                        sub_id: 0u8,
+                                        num_base: f / 4u8,
+                                        flag_a: ((f / 2u8) % 2u8) != 0u8,
+                                        flag_b: (f % 2u8) != 0u8,
+                                        flag_c: false
+                                    }
+                                },
+                                _ ->
+                                    match code < COMPACT_KIND_COUNT {
+                                        true -> {
+                                            let f: u8 = code - FLOAT_BASE;
+                                            DecodedTokenKind {
+                                                tag: TAG_FLOAT_LITERAL,
+                                                sub_id: 0u8,
+                                                num_base: 0u8,
+                                                flag_a: (f / 4u8) != 0u8,
+                                                flag_b: ((f / 2u8) % 2u8) != 0u8,
+                                                flag_c: (f % 2u8) != 0u8
+                                            }
+                                        },
+                                        _ -> DecodedTokenKind {
+                                                tag: TAG_INVALID,
+                                                sub_id: 0u8,
+                                                num_base: 0u8,
+                                                flag_a: false,
+                                                flag_b: false,
+                                                flag_c: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine compact_reencode(
+    d: DecodedTokenKind
+) -> u8 {
+    match d.tag < KEYWORD_BASE {
+        true -> d.tag,
+        _ ->
+            match d.tag == TAG_KEYWORD {
+                true -> compact_encode_keyword(d.sub_id),
+                _ ->
+                    match d.tag == TAG_PUNCTUATION {
+                        true -> compact_encode_punctuation(d.sub_id),
+                        _ ->
+                            match d.tag == TAG_INT_LITERAL {
+                                true -> compact_encode_int(d.num_base, d.flag_a, d.flag_b),
+                                _ ->
+                                    match d.tag == TAG_FLOAT_LITERAL {
+                                        true -> compact_encode_float(d.flag_a, d.flag_b, d.flag_c),
+                                        _ -> TAG_INVALID
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// --- CompactTokenStream operations ---
+
+public machine stream_init(
+    s: @mutable CompactTokenStream,
+    source_len: u32
+) {
+    s.token_len = 0u64;
+    s.source_len = source_len;
+    s.finished = false;
+    s.decoded_len = 0u64;
+    s.decoded_byte_len = 0u64;
+}
+
+public machine stream_push_raw(
+    s: @mutable CompactTokenStream,
+    kind_u8: u8,
+    start: u32
+) -> bool {
+    let n: u64 = s.token_len;
+    match !s.finished && n < COMPACT_MAX_TOKENS && kind_u8 < COMPACT_KIND_COUNT {
+        true -> {
+            s.kinds[n] = kind_u8;
+            s.starts[n] = start;
+            s.token_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine stream_push_string_literal(
+    s: @mutable CompactTokenStream,
+    start: u32,
+    bytes: @[u8; 32],
+    byte_len: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = s.token_len;
+    let dlen: u64 = s.decoded_len;
+    let blen: u64 = s.decoded_byte_len;
+    transition !s.finished && n < COMPACT_MAX_TOKENS && dlen < COMPACT_MAX_LITERALS && byte_len <= 32u64 && blen <= COMPACT_MAX_LITERAL_BYTES
+            && byte_len <= COMPACT_MAX_LITERAL_BYTES - blen {
+        false -> false,
+        _ -> {
+            copy_bytes(s, blen, bytes, byte_len, 0u64);
+            s.decoded_entries[dlen] = DecodedLiteralEntry {
+                token_index: n as u32,
+                byte_start: blen as u32,
+                byte_end: (blen + byte_len) as u32
+            };
+            s.decoded_len = dlen + 1u64;
+            s.decoded_byte_len = blen + byte_len;
+            s.kinds[n] = KIND_STRING_LITERAL;
+            s.starts[n] = start;
+            s.token_len = n + 1u64;
+            true
+        }
+    }
+
+    machine copy_bytes(
+        s: @mutable CompactTokenStream,
+        base: u64,
+        bytes: @[u8; 32],
+        len: u64,
+        i: u64
+    )
+        requires base <= COMPACT_MAX_LITERAL_BYTES && len <= COMPACT_MAX_LITERAL_BYTES - base && len <= 32u64
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                s.decoded_bytes[base + i] = bytes[i];
+                copy_bytes(s, base, bytes, len, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine stream_finish(
+    s: @mutable CompactTokenStream
+) {
+    let n: u64 = s.token_len;
+    match !s.finished && n <= COMPACT_MAX_TOKENS {
+        true -> {
+            s.starts[n] = s.source_len;
+            s.finished = true;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine stream_span(
+    s: @CompactTokenStream,
+    index: u64
+) -> TokenSpan {
+    match s.finished && index < s.token_len && s.token_len <= COMPACT_MAX_TOKENS {
+        true -> TokenSpan { start: s.starts[index], end: s.starts[index + 1u64] },
+        _ -> TokenSpan { start: 0u32, end: 0u32 }
+    }
+}
+
+// Fail-closed O(log k) binary search for a string literal's decoded byte slice.
+public machine stream_literal_bytes(
+    s: @CompactTokenStream,
+    index: u64
+) -> LiteralBytesSlice
+    terminates?
+{
+    let n: u64 = match s.token_len <= COMPACT_MAX_TOKENS {
+        true -> s.token_len,
+        _ -> COMPACT_MAX_TOKENS
+    };
+    let dlen: u64 = match s.decoded_len <= COMPACT_MAX_LITERALS {
+        true -> s.decoded_len,
+        _ -> COMPACT_MAX_LITERALS
+    };
+    transition index < n && dlen > 0u64 {
+        false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
+        _ -> {
+            transition s.kinds[index] == KIND_STRING_LITERAL {
+                false -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 },
+                _ -> bsearch(s, 0u64, dlen, index as u32)
+            }
+        }
+    }
+
+    machine bsearch(
+        s: @CompactTokenStream,
+        lo: u64,
+        hi: u64,
+        target: u32
+    ) -> LiteralBytesSlice
+        requires lo <= hi && hi <= COMPACT_MAX_LITERALS
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u32 = s.decoded_entries[mid].token_index;
+                transition cur == target {
+                    true -> LiteralBytesSlice {
+                            found: true,
+                            byte_start: s.decoded_entries[mid].byte_start,
+                            byte_end: s.decoded_entries[mid].byte_end
+                        },
+                    _ -> {
+                        transition cur < target {
+                            true -> bsearch(s, mid + 1u64, hi, target),
+                            _ -> bsearch(s, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 }
+        }
+    }
+}

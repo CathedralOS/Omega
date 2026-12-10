@@ -72,6 +72,30 @@ impl CompactTokenKind {
     pub const fn to_token_kind(self) -> TokenKind {
         DECODE_TOKEN_KIND[self.0 as usize]
     }
+
+    /// Returns `true` for whitespace and line/block comment tokens in O(1) without decoding.
+    #[inline(always)]
+    pub const fn is_trivia(self) -> bool {
+        self.0 >= KIND_WHITESPACE && self.0 <= KIND_COMMENT_BLOCK
+    }
+
+    /// Returns `true` for keyword tokens in O(1) without decoding.
+    #[inline(always)]
+    pub const fn is_keyword(self) -> bool {
+        self.0 >= KEYWORD_BASE && self.0 < PUNCT_BASE
+    }
+
+    /// Returns `true` for punctuation tokens in O(1) without decoding.
+    #[inline(always)]
+    pub const fn is_punctuation(self) -> bool {
+        self.0 >= PUNCT_BASE && self.0 < INT_BASE
+    }
+
+    /// Returns `true` for integer or floating-point literal tokens in O(1) without decoding.
+    #[inline(always)]
+    pub const fn is_numeric(self) -> bool {
+        self.0 >= INT_BASE && self.0 < FLOAT_BASE + 8
+    }
 }
 
 const fn encode_keyword(kw: KeywordKind) -> u8 {
@@ -497,7 +521,8 @@ impl<'source> CompactTokenStream<'source> {
     /// Returns the decoded bytes of a quoted string literal token, or `None` for other tokens.
     #[inline]
     pub fn literal_bytes(&self, index: usize) -> Option<&[u8]> {
-        if self.kinds[index] != COMPACT_STRING_LITERAL {
+        if self.kinds.get(index) != Some(&COMPACT_STRING_LITERAL) || self.decoded_entries.is_empty()
+        {
             return None;
         }
         let pos = self
@@ -511,7 +536,15 @@ impl<'source> CompactTokenStream<'source> {
     /// Iterates `(TokenKind, Span)` for every token in source order.
     #[inline]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (TokenKind, Span)> + '_ {
-        (0..self.len()).map(move |i| (self.kind(i), self.span(i)))
+        self.kinds
+            .iter()
+            .zip(self.starts.windows(2))
+            .map(|(&kind, window)| {
+                (
+                    CompactTokenKind(kind).to_token_kind(),
+                    Span::new(window[0] as usize, window[1] as usize),
+                )
+            })
     }
 }
 
@@ -669,6 +702,54 @@ mod tests {
             );
             seen[encoded.0 as usize] = true;
             assert_eq!(encoded.to_token_kind(), kind);
+            assert_eq!(
+                encoded.is_trivia(),
+                matches!(kind, TokenKind::Whitespace | TokenKind::Comment(_))
+            );
+            assert_eq!(encoded.is_keyword(), matches!(kind, TokenKind::Keyword(_)));
+            assert_eq!(
+                encoded.is_punctuation(),
+                matches!(kind, TokenKind::Punctuation(_))
+            );
+            assert_eq!(
+                encoded.is_numeric(),
+                matches!(kind, TokenKind::NumericLiteral(_))
+            );
         }
+    }
+
+    #[test]
+    fn compact_stream_iter_and_literal_bytes_handle_empty_and_oob() {
+        let mut scratch = CompactTokenScratch::default();
+        let source = "let s = \"hi\";";
+        let mut stream = CompactTokenStream::with_scratch(source, 8, &mut scratch);
+        stream.push_kind(TokenKind::Keyword(KeywordKind::Let), 0);
+        stream.push_kind(TokenKind::Whitespace, 3);
+        stream
+            .try_push_decoded(8, |buf| {
+                buf.extend_from_slice(b"hi");
+                Ok::<Span, ()>(Span::new(8, 12))
+            })
+            .unwrap();
+        stream.push_kind(TokenKind::Punctuation(PunctuationKind::Semicolon), 12);
+        stream.finish();
+
+        let collected: Vec<_> = stream.iter().collect();
+        assert_eq!(collected.len(), 4);
+        assert_eq!(
+            collected[0],
+            (TokenKind::Keyword(KeywordKind::Let), Span::new(0, 3))
+        );
+        assert_eq!(collected[2], (TokenKind::StringLiteral, Span::new(8, 12)));
+        assert_eq!(
+            collected[3],
+            (
+                TokenKind::Punctuation(PunctuationKind::Semicolon),
+                Span::new(12, 13)
+            )
+        );
+        assert_eq!(stream.literal_bytes(2), Some(&b"hi"[..]));
+        assert_eq!(stream.literal_bytes(0), None);
+        assert_eq!(stream.literal_bytes(99), None);
     }
 }

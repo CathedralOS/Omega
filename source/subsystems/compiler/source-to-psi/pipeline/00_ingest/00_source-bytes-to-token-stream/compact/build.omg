@@ -1,0 +1,8 @@
+use compact_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_lexer_compact" };
+    _ = builder.tests.group::<|ctest|::CompactTests::run, |ctest|::with_compact_bufs>();
+}
