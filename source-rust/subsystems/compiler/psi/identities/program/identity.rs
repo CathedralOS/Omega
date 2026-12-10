@@ -42,10 +42,14 @@ impl std::fmt::Debug for SemanticFingerprint {
 
 impl std::fmt::Display for SemanticFingerprint {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut buf = [0u8; 64];
+        for (i, &byte) in self.0.iter().enumerate() {
+            buf[i * 2] = HEX[(byte >> 4) as usize];
+            buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
         }
-        Ok(())
+        // SAFETY: `HEX` contains only ASCII bytes.
+        formatter.write_str(std::str::from_utf8(&buf).expect("ASCII hex digits"))
     }
 }
 

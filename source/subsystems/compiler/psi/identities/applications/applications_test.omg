@@ -1,0 +1,133 @@
+// Unit tests for `source/subsystems/compiler/psi/identities/applications/`.
+
+use {wire}/digest_encoder.omg as dde;
+use opaque_representations.omg as orep;
+use conformance_identity.omg as ci;
+use callback_declarations.omg as cb;
+
+public data AppIdTestBufs {
+    dde: |dde|::DomainDigestEncoder;
+}
+
+public trait PsiApplicationIdentityTests {
+    machine run(
+        bufs: @mutable AppIdTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data AppIdTestFn = machine(bufs: @mutable AppIdTestBufs) crashes? Trap terminates?;
+
+public machine with_app_id_bufs<const Test: AppIdTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AppIdTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_source_v4_and_callback_validation(
+    bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let preimage: [u8; 12] = "PickSlotData";
+    let c1: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(@mutable bufs.dde, @preimage[..]);
+    require_true(|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 4u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
+    // Rejects flipped byte in preimage.
+    mutable tampered: [u8; 12] = preimage;
+    tampered[0u64] = tampered[0u64] ^ 1u8;
+    require_true(!|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 4u64, c1.report_fingerprint, c1.commitment, @tampered[..]));
+    // Rejects missing requirement identity.
+    require_true(!|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 0u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
+    // Opaque representation selected commitment differs by copy disposition.
+    let o_place: [u8; 32] = |orep|::selected_application_commitment(
+        @mutable bufs.dde,
+        c1.commitment,
+        |orep|::OPAQUE_LIFECYCLE_INERT,
+        |orep|::OPAQUE_COPY_PLACEMENT_ONLY,
+        |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
+    );
+    let o_copy: [u8; 32] = |orep|::selected_application_commitment(
+        @mutable bufs.dde,
+        c1.commitment,
+        |orep|::OPAQUE_LIFECYCLE_INERT,
+        |orep|::OPAQUE_COPY_CHECKED_SEMANTIC,
+        |orep|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
+    );
+    require_true(!digest_eq(o_place, o_copy));
+}
+
+public machine test_requirement_application_commitments(
+    bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let callable: [u8; 8] = "template";
+    let pool: [u8; 10] = "u8Handler1";
+    let args_type: [|ci|::MachineOperandArgView; 2] = [
+        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_TYPE, start: 0u64, len: 2u64 },
+        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_MACHINE, start: 2u64, len: 8u64 }
+    ];
+    let args_val: [|ci|::MachineOperandArgView; 2] = [
+        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_CONST, start: 0u64, len: 2u64 },
+        |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_MACHINE, start: 2u64, len: 8u64 }
+    ];
+    let r1: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_type[..], @pool[..]);
+    let r2: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_val[..], @pool[..]);
+    require_true(r1.ok && r2.ok && !digest_eq(r1.commitment, r2.commitment));
+
+    // Rejects empty callable.
+    let empty: [u8; 0] = [];
+    require_true(!|ci|::requirement_application_commitment(@mutable bufs.dde, @empty[..], @args_type[..], @pool[..]).ok);
+}

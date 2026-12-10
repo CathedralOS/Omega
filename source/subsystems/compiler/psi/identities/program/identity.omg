@@ -1,0 +1,102 @@
+// Portable Psi vocabulary marker and 32-byte semantic program fingerprint.
+// Mirrors `source-rust/subsystems/compiler/psi/identities/program/identity.rs` 1:1.
+
+public const VOCABULARY_MARKER_CURRENT: u16 = 143u16;
+
+const HEX_LOWER: [u8; 16] = "0123456789abcdef";
+
+public data SemanticFingerprint [copy] {
+    bytes: [u8; 32];
+}
+
+public data TerminalPsiIdentity [copy] {
+    vocabulary_marker: u16;
+    program_fingerprint: SemanticFingerprint;
+}
+
+public machine vocabulary_marker_is_current(
+    raw: u16
+) -> bool {
+    raw == VOCABULARY_MARKER_CURRENT
+}
+
+public machine fingerprint_eq(
+    a: SemanticFingerprint,
+    b: SemanticFingerprint
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: SemanticFingerprint,
+        b: SemanticFingerprint,
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a.bytes[i] == b.bytes[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine terminal_psi_identity_eq(
+    a: TerminalPsiIdentity,
+    b: TerminalPsiIdentity
+) -> bool
+    terminates?
+{
+    a.vocabulary_marker == b.vocabulary_marker && fingerprint_eq(a.program_fingerprint, b.program_fingerprint)
+}
+
+// Formats all 32 fingerprint bytes into 64 lowercase ASCII hex digits.
+public machine fingerprint_format_hex(
+    fp: SemanticFingerprint
+) -> [u8; 64]
+    terminates?
+{
+    mutable out: [u8; 64];
+    fill_hex(fp, @mutable out, 0u64);
+    out
+
+    machine fill_hex(
+        fp: SemanticFingerprint,
+        out: @mutable [u8; 64],
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> write_one(fp, out, i),
+            _ -> done()
+        }
+    }
+
+    machine write_one(
+        fp: SemanticFingerprint,
+        out: @mutable [u8; 64],
+        i: u64
+    )
+        requires i < 32u64
+        terminates?
+    {
+        let b: u8 = fp.bytes[i];
+        let hi: u64 = ((b >> 4u8) & 15u8) as u64;
+        let lo: u64 = (b & 15u8) as u64;
+        let pos: u64 = i * 2u64;
+        out[pos] = HEX_LOWER[hi];
+        out[pos + 1u64] = HEX_LOWER[lo];
+        fill_hex(fp, out, i + 1u64)
+    }
+
+    machine done() {
+    }
+}

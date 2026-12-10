@@ -62,13 +62,54 @@ pub struct ConformanceRowIdentity<'identity> {
     pub requirement_signature: Option<Vec<u8>>,
 }
 
+trait ConformanceByteSink {
+    fn push_byte(&mut self, byte: u8);
+    fn push_bytes(&mut self, bytes: &[u8]);
+}
+
+impl ConformanceByteSink for Vec<u8> {
+    #[inline]
+    fn push_byte(&mut self, byte: u8) {
+        self.push(byte);
+    }
+
+    #[inline]
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+struct StreamingCommitments {
+    report: Fnv1a,
+    commitment: DomainDigestEncoder,
+}
+
+impl ConformanceByteSink for StreamingCommitments {
+    #[inline]
+    fn push_byte(&mut self, byte: u8) {
+        self.report.byte(byte);
+        self.commitment.raw(&[byte]);
+    }
+
+    #[inline]
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        self.report.bytes(bytes);
+        self.commitment.raw(bytes);
+    }
+}
+
 impl ConformanceIdentityDescription<'_> {
     pub fn encoded_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
+        self.encode_into(&mut bytes);
+        bytes
+    }
+
+    fn encode_into(&self, sink: &mut impl ConformanceByteSink) {
         for singleton in [self.declaration, self.trait_name] {
-            bytes.extend(1u64.to_le_bytes());
-            append_text(&mut bytes, singleton);
-            bytes.push(0xff);
+            sink.push_bytes(&1u64.to_le_bytes());
+            append_text(sink, singleton);
+            sink.push_byte(0xff);
         }
         for lane in [
             self.lifetime_arguments,
@@ -76,13 +117,13 @@ impl ConformanceIdentityDescription<'_> {
             self.trait_lifetime_arguments,
             self.trait_arguments,
         ] {
-            bytes.extend((lane.len() as u64).to_le_bytes());
+            sink.push_bytes(&(lane.len() as u64).to_le_bytes());
             for item in lane {
-                append_text(&mut bytes, item);
+                append_text(sink, item);
             }
-            bytes.push(0xff);
+            sink.push_byte(0xff);
         }
-        bytes.extend((self.const_arguments.len() as u64).to_le_bytes());
+        sink.push_bytes(&(self.const_arguments.len() as u64).to_le_bytes());
         for argument in &self.const_arguments {
             match argument {
                 ConformanceConstIdentity::Evaluated {
@@ -91,14 +132,14 @@ impl ConformanceIdentityDescription<'_> {
                     value_type,
                     value_encoding,
                 } => {
-                    bytes.push(0);
+                    sink.push_byte(0);
                     for identity in [
                         parameter_carrier.as_str(),
                         declared_carrier.as_str(),
                         value_type,
                         value_encoding,
                     ] {
-                        append_text(&mut bytes, identity);
+                        append_text(sink, identity);
                     }
                 }
                 ConformanceConstIdentity::CallerBinder {
@@ -106,49 +147,52 @@ impl ConformanceIdentityDescription<'_> {
                     binder_carrier,
                     binder_identity,
                 } => {
-                    bytes.push(1);
+                    sink.push_byte(1);
                     for identity in [parameter_carrier, binder_carrier, binder_identity] {
-                        append_text(&mut bytes, identity);
+                        append_text(sink, identity);
                     }
                 }
                 ConformanceConstIdentity::CallerExpression {
                     parameter_carrier,
                     expression_identity,
                 } => {
-                    bytes.push(2);
-                    append_text(&mut bytes, parameter_carrier);
-                    append_text(&mut bytes, expression_identity);
+                    sink.push_byte(2);
+                    append_text(sink, parameter_carrier);
+                    append_text(sink, expression_identity);
                 }
             }
-            bytes.push(0xfd);
+            sink.push_byte(0xfd);
         }
         for machine in &self.machine_arguments {
-            append_text(&mut bytes, machine);
+            append_text(sink, machine);
         }
-        bytes.extend((self.machine_operands.len() as u64).to_le_bytes());
+        sink.push_bytes(&(self.machine_operands.len() as u64).to_le_bytes());
         for operand in &self.machine_operands {
-            operand.encode(&mut bytes);
+            operand.encode_into(sink);
         }
         for row in &self.rows {
             for identity in [row.declaring_trait, row.requirement, row.realization] {
-                append_text(&mut bytes, identity);
+                append_text(sink, identity);
             }
             match &row.requirement_signature {
                 Some(signature) => {
-                    bytes.push(1);
-                    bytes.extend((signature.len() as u64).to_le_bytes());
-                    bytes.extend(signature);
+                    sink.push_byte(1);
+                    sink.push_bytes(&(signature.len() as u64).to_le_bytes());
+                    sink.push_bytes(signature);
                 }
-                None => bytes.push(0),
+                None => sink.push_byte(0),
             }
-            bytes.push(0xfe);
+            sink.push_byte(0xfe);
         }
-        bytes
     }
 
     pub fn fingerprint_and_commitment(&self) -> (u64, [u8; 32]) {
-        let bytes = self.encoded_bytes();
-        source_identity_commitments(&bytes)
+        let mut sink = StreamingCommitments {
+            report: Fnv1a::new(),
+            commitment: DomainDigestEncoder::new(b"omega.psi.closed-conformance-application.v4\0"),
+        };
+        self.encode_into(&mut sink);
+        (sink.report.finish(), sink.commitment.finish())
     }
 }
 
@@ -270,35 +314,35 @@ pub fn source_identity_commitments(bytes: &[u8]) -> (u64, [u8; 32]) {
 }
 
 impl MachineOperandIdentity {
-    fn encode(&self, bytes: &mut Vec<u8>) {
+    fn encode_into(&self, sink: &mut impl ConformanceByteSink) {
         let (tag, identity) = match &self.selection {
             MachineOperandSelectionIdentity::Const(identity) => (1, identity),
             MachineOperandSelectionIdentity::Type(identity) => (2, identity),
             MachineOperandSelectionIdentity::Conformance(identity) => (3, identity),
             MachineOperandSelectionIdentity::Machine(identity) => (4, identity),
         };
-        bytes.push(tag);
-        append_text(bytes, identity);
+        sink.push_byte(tag);
+        append_text(sink, identity);
         match &self.application {
             Some(application) => {
-                bytes.push(1);
-                bytes.extend((application.lifetime_arguments.len() as u64).to_le_bytes());
+                sink.push_byte(1);
+                sink.push_bytes(&(application.lifetime_arguments.len() as u64).to_le_bytes());
                 for lifetime in &application.lifetime_arguments {
-                    append_text(bytes, lifetime);
+                    append_text(sink, lifetime);
                 }
-                bytes.extend((application.arguments.len() as u64).to_le_bytes());
+                sink.push_bytes(&(application.arguments.len() as u64).to_le_bytes());
                 for argument in &application.arguments {
-                    argument.encode(bytes);
+                    argument.encode_into(sink);
                 }
             }
-            None => bytes.push(0),
+            None => sink.push_byte(0),
         }
     }
 }
 
-fn append_text(bytes: &mut Vec<u8>, text: &str) {
-    bytes.extend((text.len() as u64).to_le_bytes());
-    bytes.extend(text.as_bytes());
+fn append_text(sink: &mut impl ConformanceByteSink, text: &str) {
+    sink.push_bytes(&(text.len() as u64).to_le_bytes());
+    sink.push_bytes(text.as_bytes());
 }
 
 #[cfg(test)]
