@@ -350,3 +350,24 @@ fn transparent_refinement_removes_only_the_authored_operational_possibilities() 
         assert!(report.contains("found keyword"), "{report}");
     }
 }
+
+#[test]
+fn materialized_refinement_preserves_a_base_effect_until_explicitly_removed() {
+    for (clause, effect, accepted) in [
+        ("reaches none", "blocks?", true),
+        ("blocks false", "", true),
+        ("blocks false", "blocks?", false),
+    ] {
+        let source = format!(
+            "trait Base {{ machine slow() reaches none blocks?; }}
+             trait Refined = Base {{ machine slow {clause}; }}
+             Choice satisfies Base {{ machine slow() reaches none {effect} {{}} }}
+             machine main() {{ let value: Refined = Refined {{ slow: Choice::slow }}; }}"
+        );
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{source}\n{report}");
+        if !accepted {
+            assert!(report.contains("outside the callable contract"), "{report}");
+        }
+    }
+}
