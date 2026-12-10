@@ -54,10 +54,22 @@ pub mod optimization_selections {
         LoopInvariantScalarMotion = 9,
     }
 
-    #[derive(Debug, Clone, Default, Eq)]
+    #[derive(Debug, Clone, Eq)]
     pub struct PsiOptimizationSelections {
-        mask: u16,                      // Bit `1 << (opt as u8)` for each selected optimization.
-        selected: Vec<PsiOptimization>, // Canonical ascending-tag duplicate-free selections.
+        mask: u16, // Bit `1 << (opt as u8)` for each selected optimization.
+        len: u8,   // Active prefix length in `selected` (`0..=PsiOptimization::ALL.len()`).
+        selected: [PsiOptimization; PsiOptimization::ALL.len()], // Canonical ascending-tag duplicate-free selections.
+    }
+
+    impl Default for PsiOptimizationSelections {
+        #[inline]
+        fn default() -> Self {
+            Self {
+                mask: 0,
+                len: 0,
+                selected: [PsiOptimization::ControlFlowCleanup; PsiOptimization::ALL.len()],
+            }
+        }
     }
 
     impl PartialEq for PsiOptimizationSelections {
@@ -69,17 +81,21 @@ pub mod optimization_selections {
 
     impl PsiOptimizationSelections {
         fn from_mask(mask: u16) -> Self {
-            let mut selected = Vec::with_capacity(mask.count_ones() as usize);
+            let mut result = Self {
+                mask,
+                ..Self::default()
+            };
             let mut bits = mask;
+            let mut count = 0usize;
             while bits != 0 {
                 let tag = bits.trailing_zeros() as u8;
-                selected.push(
-                    PsiOptimization::from_tag(tag)
-                        .expect("set bits in PsiOptimizationSelections mask are valid tags"),
-                );
+                result.selected[count] = PsiOptimization::from_tag(tag)
+                    .expect("set bits in PsiOptimizationSelections mask are valid tags");
+                count += 1;
                 bits &= bits - 1;
             }
-            Self { mask, selected }
+            result.len = count as u8;
+            result
         }
 
         pub fn new(
@@ -104,8 +120,9 @@ pub mod optimization_selections {
             Ok(Self::from_mask(mask))
         }
 
+        #[inline]
         pub fn as_slice(&self) -> &[PsiOptimization] {
-            &self.selected
+            &self.selected[..usize::from(self.len)]
         }
 
         #[inline]
@@ -119,13 +136,14 @@ pub mod optimization_selections {
         }
 
         pub fn encode(&self) -> Vec<u8> {
-            let count = u32::try_from(self.selected.len())
+            let slice = self.as_slice();
+            let count = u32::try_from(slice.len())
                 .expect("the closed Psi optimization vocabulary fits in u32");
-            let mut encoded = Vec::with_capacity(16 + self.selected.len());
+            let mut encoded = Vec::with_capacity(16 + slice.len());
             encoded.extend_from_slice(ENCODING_MAGIC);
             ::wire::codec_bytes::push_encoded(&mut encoded, ENCODING_VERSION.to_le_bytes());
             ::wire::codec_bytes::push_encoded(&mut encoded, count.to_le_bytes());
-            encoded.extend(self.selected.iter().map(|optimization| *optimization as u8));
+            encoded.extend(slice.iter().map(|optimization| *optimization as u8));
             encoded
         }
 
@@ -157,9 +175,8 @@ pub mod optimization_selections {
             }
 
             let mut previous = None;
-            let mut mask = 0u16;
-            let mut selected = Vec::with_capacity(count);
-            for tag in &encoded[16..] {
+            let mut result = Self::default();
+            for (index, tag) in encoded[16..].iter().enumerate() {
                 let optimization = PsiOptimization::from_tag(*tag)?;
                 if let Some(previous) = previous {
                     if optimization == previous {
@@ -170,21 +187,23 @@ pub mod optimization_selections {
                     }
                 }
                 previous = Some(optimization);
-                mask |= optimization.bit();
-                selected.push(optimization);
+                result.mask |= optimization.bit();
+                result.selected[index] = optimization;
             }
-            Ok(Self { mask, selected })
+            result.len = count as u8;
+            Ok(result)
         }
 
         pub fn identity(&self) -> PsiOptimizationSelectionIdentity {
+            let slice = self.as_slice();
             let mut encoded = [0u8; 16 + PsiOptimization::ALL.len()];
-            let len = 16 + self.selected.len();
+            let len = 16 + slice.len();
             encoded[..8].copy_from_slice(ENCODING_MAGIC);
             encoded[8..12].copy_from_slice(&ENCODING_VERSION.to_le_bytes());
-            let count = u32::try_from(self.selected.len())
+            let count = u32::try_from(slice.len())
                 .expect("the closed Psi optimization vocabulary fits in u32");
             encoded[12..16].copy_from_slice(&count.to_le_bytes());
-            for (slot, optimization) in encoded[16..len].iter_mut().zip(self.selected.iter()) {
+            for (slot, optimization) in encoded[16..len].iter_mut().zip(slice.iter()) {
                 *slot = *optimization as u8;
             }
             let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(IDENTITY_DOMAIN);
@@ -309,6 +328,17 @@ pub mod optimization_selections {
             assert_eq!(
                 PsiOptimizationSelections::decode(&trailing),
                 Err(PsiOptimizationSelectionDecodeError::TrailingBytes)
+            );
+
+            let all = PsiOptimizationSelections::new(PsiOptimization::ALL).unwrap();
+            let mut ten_tags = all.encode();
+            ten_tags[12..16].copy_from_slice(&10_u32.to_le_bytes());
+            ten_tags.push(PsiOptimization::LoopInvariantScalarMotion as u8);
+            assert_eq!(
+                PsiOptimizationSelections::decode(&ten_tags),
+                Err(PsiOptimizationSelectionDecodeError::Duplicate(
+                    PsiOptimization::LoopInvariantScalarMotion
+                ))
             );
         }
     }
