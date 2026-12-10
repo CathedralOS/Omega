@@ -687,24 +687,111 @@ fn declaration(
     })
 }
 
+struct MachineEffectUnits {
+    sp_view: register_model::RegisterViewId,
+    x30_view: register_model::RegisterViewId,
+    fpcr: Box<[register_model::RegisterUnitId]>,
+    nzcv: Box<[register_model::RegisterUnitId]>,
+    pc: Box<[register_model::RegisterUnitId]>,
+    sp: Box<[register_model::RegisterUnitId]>,
+    x30: Box<[register_model::RegisterUnitId]>,
+    q0: Box<[register_model::RegisterUnitId]>,
+    q1: Box<[register_model::RegisterUnitId]>,
+    q2: Box<[register_model::RegisterUnitId]>,
+    q3: Box<[register_model::RegisterUnitId]>,
+    q4: Box<[register_model::RegisterUnitId]>,
+    q28: Box<[register_model::RegisterUnitId]>,
+    q29: Box<[register_model::RegisterUnitId]>,
+    q30: Box<[register_model::RegisterUnitId]>,
+    q31: Box<[register_model::RegisterUnitId]>,
+}
+
+fn cached_effect_units() -> &'static MachineEffectUnits {
+    static CACHE: std::sync::OnceLock<MachineEffectUnits> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let physical = crate::aarch64_physical_register_model_ref();
+        let u = |name: &str| {
+            physical
+                .view_named(name)
+                .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
+                .units
+                .clone()
+                .into_boxed_slice()
+        };
+        let v = |name: &str| {
+            physical
+                .view_named(name)
+                .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
+                .id
+        };
+        MachineEffectUnits {
+            sp_view: v("sp"),
+            x30_view: v("x30"),
+            fpcr: u("fpcr"),
+            nzcv: u("nzcv"),
+            pc: u("pc"),
+            sp: u("sp"),
+            x30: u("x30"),
+            q0: u("q0"),
+            q1: u("q1"),
+            q2: u("q2"),
+            q3: u("q3"),
+            q4: u("q4"),
+            q28: u("q28"),
+            q29: u("q29"),
+            q30: u("q30"),
+            q31: u("q31"),
+        }
+    })
+}
+
 /// Classifies operands and implicit effects together, including explicit flag-transparent forms.
 fn encoded_effects(
     semantic: MachineSemanticKind,
     has_dotprod: bool,
 ) -> Result<MachineEncodedEffects, Aarch64MachineEffectCatalogValidationError> {
     use MachineSemanticKind as S;
-    let physical = crate::aarch64_physical_register_model_ref();
-    let units = |name: &str| {
-        physical
-            .view_named(name)
-            .map(|view| view.units.clone())
-            .ok_or(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
+    let cached = cached_effect_units();
+    let units = |name: &str| -> Result<
+        Vec<register_model::RegisterUnitId>,
+        Aarch64MachineEffectCatalogValidationError,
+    > {
+        let slice: &[register_model::RegisterUnitId] = match name {
+            "fpcr" => &cached.fpcr,
+            "nzcv" => &cached.nzcv,
+            "pc" => &cached.pc,
+            "sp" => &cached.sp,
+            "x30" => &cached.x30,
+            "q0" => &cached.q0,
+            "q1" => &cached.q1,
+            "q2" => &cached.q2,
+            "q3" => &cached.q3,
+            "q4" => &cached.q4,
+            "q28" => &cached.q28,
+            "q29" => &cached.q29,
+            "q30" => &cached.q30,
+            "q31" => &cached.q31,
+            _ => {
+                return crate::aarch64_physical_register_model_ref()
+                    .view_named(name)
+                    .map(|view| view.units.clone())
+                    .ok_or(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
+            }
+        };
+        Ok(slice.to_vec())
     };
-    let view = |name: &str| {
-        physical
-            .view_named(name)
-            .map(|view| view.id)
-            .ok_or(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch)
+    let view = |name: &str| -> Result<
+        register_model::RegisterViewId,
+        Aarch64MachineEffectCatalogValidationError,
+    > {
+        match name {
+            "sp" => Ok(cached.sp_view),
+            "x30" => Ok(cached.x30_view),
+            _ => crate::aarch64_physical_register_model_ref()
+                .view_named(name)
+                .map(|view| view.id)
+                .ok_or(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch),
+        }
     };
     let plain = MachineEncodedEffects::fallthrough_v1;
     let memory = |reads, writes, memory| {

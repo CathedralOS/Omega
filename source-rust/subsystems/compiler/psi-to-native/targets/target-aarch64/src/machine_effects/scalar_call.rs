@@ -61,7 +61,7 @@ pub fn aarch64_normalized_foreign_call_declaration(
         if Some(callback.terminal_operation) != record.invocation_site.operation() {
             return None;
         }
-        match callback.destination.clone() {
+        match &callback.destination {
             calling_conventions::NativePlace::Parameter(_) => {
                 if !matches!(
                     callback.application.placement.locations.as_slice(),
@@ -168,15 +168,11 @@ pub fn normalized_foreign_constraint(
     let target = record.call.binding.native_target()?;
     let abi = super::aarch64_selected_abi(target).ok()?;
     let key = if record.call.binding.system_call().is_some() {
-        *crate::aarch64_linux_system_call_keys().first()?
+        RegisterConstraintKey::system_call(100)
     } else {
         match abi {
-            super::Aarch64SelectedAbi::Aapcs64 => {
-                *crate::aarch64_aapcs64_normalized_foreign_call_keys().first()?
-            }
-            super::Aarch64SelectedAbi::Darwin => {
-                *crate::aarch64_darwin_normalized_foreign_call_keys().first()?
-            }
+            super::Aarch64SelectedAbi::Aapcs64 => RegisterConstraintKey::call(3000),
+            super::Aarch64SelectedAbi::Darwin => RegisterConstraintKey::call(3300),
         }
     };
     let physical = crate::validated_aarch64_physical_register_model();

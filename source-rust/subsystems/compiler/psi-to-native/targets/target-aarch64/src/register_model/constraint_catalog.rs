@@ -254,6 +254,11 @@ pub fn aarch64_register_constraint_catalog(
     };
 
     let call_defs = units(&["x30", "pc"]);
+    let nzcv_units = units(&["nzcv"]);
+    let pc_units = units(&["pc"]);
+    let sp_units = units(&["sp"]);
+    let sp_x30_units = units(&["sp", "x30"]);
+    let sp_pc_units = units(&["sp", "pc"]);
     let call_clobbers = |convention: &PreservationConvention, defs: &[&str]| {
         convention
             .caller_saved
@@ -275,6 +280,8 @@ pub fn aarch64_register_constraint_catalog(
     let common_fixed = units(&["sp", "xzr", "fpcr", "fpsr", "pc"]);
     let aapcs = convention("aapcs64");
     let darwin = convention("darwin-aapcs64");
+    let aapcs_x0_clobbers = call_clobbers(aapcs, &["x0"]);
+    let darwin_x0_clobbers = call_clobbers(darwin, &["x0"]);
     let instruction_row = |id: RegisterConstraintId,
                            key: RegisterConstraintKey,
                            operands: Vec<RegisterOperandConstraint>| {
@@ -288,32 +295,38 @@ pub fn aarch64_register_constraint_catalog(
         }
     };
     let nzcv_defining_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_defs: units(&["nzcv"]),
+        implicit_defs: nzcv_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let nzcv_clobbering_row = |id, key, operands| RegisterInstructionConstraint {
-        clobbers: units(&["nzcv"]),
+        clobbers: nzcv_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let return_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_uses: units(&["sp", "x30"]),
-        implicit_defs: units(&["pc"]),
+        implicit_uses: sp_x30_units.clone(),
+        implicit_defs: pc_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let jump_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_uses: units(&["pc"]),
-        implicit_defs: units(&["pc"]),
+        implicit_uses: pc_units.clone(),
+        implicit_defs: pc_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let sp_use_row = |id, key, operands| RegisterInstructionConstraint {
-        implicit_uses: units(&["sp"]),
+        implicit_uses: sp_units.clone(),
         ..instruction_row(id, key, operands)
     };
     let call_row =
         |id, key, operands, convention: &PreservationConvention| RegisterInstructionConstraint {
-            implicit_uses: units(&["sp", "pc"]),
-            implicit_defs: units(&["x30", "pc"]),
-            clobbers: call_clobbers(convention, &["x0"]),
+            implicit_uses: sp_pc_units.clone(),
+            implicit_defs: call_defs.clone(),
+            clobbers: if std::ptr::eq(convention, aapcs) {
+                aapcs_x0_clobbers.clone()
+            } else if std::ptr::eq(convention, darwin) {
+                darwin_x0_clobbers.clone()
+            } else {
+                call_clobbers(convention, &["x0"])
+            },
             ..instruction_row(id, key, operands)
         };
     let register_call_row = |key, convention, args: &[&str], defs: &[&str]| {
@@ -329,8 +342,8 @@ pub fn aarch64_register_constraint_catalog(
                     fixed((arity + index) as u16, RegisterOperandAccess::Def, name)
                 }))
                 .collect(),
-            implicit_uses: units(&["sp", "pc"]),
-            implicit_defs: units(&["x30", "pc"]),
+            implicit_uses: sp_pc_units.clone(),
+            implicit_defs: call_defs.clone(),
             clobbers: call_clobbers(convention, defs),
         }
     };
@@ -517,10 +530,10 @@ pub fn aarch64_register_constraint_catalog(
             allocatable(2, RegisterOperandAccess::Use, GPR64),
         ],
     ));
-    const Q0: &[&str] = &["q0"];
-    const Q0_1: &[&str] = &["q0", "q1"];
-    const Q0_2: &[&str] = &["q0", "q1", "q2"];
-    const Q0_3: &[&str] = &["q0", "q1", "q2", "q3"];
+    let q0_units = units(&["q0"]);
+    let q0_1_units = units(&["q0", "q1"]);
+    let q0_2_units = units(&["q0", "q1", "q2"]);
+    let q0_3_units = units(&["q0", "q1", "q2", "q3"]);
     const PACKED_3USE_Q01_KEYS: &[RegisterConstraintKey] = &[
         AARCH64_PACKED_ADD_I16X8,
         AARCH64_PACKED_SUB_I16X8,
@@ -609,7 +622,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0_1),
+            clobbers: q0_1_units.clone(),
         });
     }
     for key in [
@@ -627,7 +640,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0_3),
+            clobbers: q0_3_units.clone(),
         });
     }
     constraints.push(RegisterInstructionConstraint {
@@ -641,7 +654,7 @@ pub fn aarch64_register_constraint_catalog(
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: units(Q0_2),
+        clobbers: q0_2_units.clone(),
     });
     for key in [
         AARCH64_PACKED_MOVEMASK_U8X16,
@@ -658,7 +671,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0_1),
+            clobbers: q0_1_units.clone(),
         });
     }
     for key in [
@@ -675,7 +688,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0_2),
+            clobbers: q0_2_units.clone(),
         });
     }
     for key in [
@@ -696,7 +709,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0_2),
+            clobbers: q0_2_units.clone(),
         });
     }
     const PACKED_2USE_Q0_KEYS: &[RegisterConstraintKey] = &[
@@ -738,18 +751,21 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(Q0),
+            clobbers: q0_units.clone(),
         });
     }
     for (key, clobbers) in [
-        (AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16, Q0_1),
-        (AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16, Q0_1),
-        (AARCH64_PACKED_SHUFFLE_U32X4, Q0_1),
-        (AARCH64_PACKED_DEINTERLEAVE3_U8X16, Q0_2),
-        (AARCH64_PACKED_INTERLEAVE3_U8X16, Q0_2),
-        (AARCH64_PACKED_DEINTERLEAVE4_U8X16, Q0_3),
-        (AARCH64_PACKED_INTERLEAVE4_U8X16, Q0_3),
-        (AARCH64_PACKED_INTERLEAVE4_U8X8, Q0_3),
+        (AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16, q0_1_units.as_slice()),
+        (
+            AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16,
+            q0_1_units.as_slice(),
+        ),
+        (AARCH64_PACKED_SHUFFLE_U32X4, q0_1_units.as_slice()),
+        (AARCH64_PACKED_DEINTERLEAVE3_U8X16, q0_2_units.as_slice()),
+        (AARCH64_PACKED_INTERLEAVE3_U8X16, q0_2_units.as_slice()),
+        (AARCH64_PACKED_DEINTERLEAVE4_U8X16, q0_3_units.as_slice()),
+        (AARCH64_PACKED_INTERLEAVE4_U8X16, q0_3_units.as_slice()),
+        (AARCH64_PACKED_INTERLEAVE4_U8X8, q0_3_units.as_slice()),
     ] {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -760,7 +776,7 @@ pub fn aarch64_register_constraint_catalog(
             ],
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(clobbers),
+            clobbers: clobbers.to_vec(),
         });
     }
     for (key, operands) in [
