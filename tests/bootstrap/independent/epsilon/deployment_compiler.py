@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Publish a seed-derived Epsilon compiler or its generated application with the deployed input budget."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
+from independent.construct import digest
+from independent.epsilon.composition import compiler_source, linked_program
+from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
+
+
+def compile_controls(stock, deployed, limit):
+    console = (ROOT / "tests/bootstrap/independent/epsilon/console.epsilon").read_bytes()
+    source = console + b"data Main {console: Console;} machine Main::main(@mutable self) {self.console.exit_process(42);}\n"
+    expected = execute(stock, source)
+    if expected[0] != 0 or not linked_program(expected[1]):
+        raise ValueError("stock Epsilon compiler did not emit a linkable module")
+    # Trailing whitespace keeps all declaration coordinates stable.
+    padded = source.ljust((8 << 20) + 1, b" ")
+    invalid = b"\xff"
+    rejected = execute(stock, invalid)
+    if rejected[0] != 0 or not rejected[1].startswith(b"rejected "):
+        raise ValueError("expected an Epsilon source diagnostic")
+    for name, data, normal, wide in [
+        ("short compiler source", source, expected, expected),
+        ("exact stock limit", padded[:-1], expected, expected),
+        ("over stock limit", padded, (253, b""), expected),
+        ("exact deployment limit", invalid.ljust(limit, b" "), (253, b""), rejected),
+        ("over deployment limit", invalid.ljust(limit + 1, b" "), (253, b""), (253, b"")),
+    ]:
+        if execute(stock, data) != normal or execute(deployed, data) != wide:
+            raise ValueError(f"{name}: compiler or adapter result differs")
+        yield {"case": name, "input_bytes": len(data), "deployed_exit": wide[0],
+               "deployed_output_sha256": digest(wide[1])}
+
+
+def check_application(compiler, delta, gamma, support, limit, work):
+    console = (ROOT / "tests/bootstrap/independent/epsilon/console.epsilon").read_bytes()
+    source = console + b"""data Main { console: Console; }
+machine Main::main(@mutable self) { self.finish(self.console.remaining_input); }
+machine Main::finish(@mutable self, input: @[u8]) {
+    transition input.len > 0 {
+        true -> self.console.exit_process(input[input.len - 1])
+        _ -> self.console.exit_process(0)
+    }
+}
+"""
+    status, observation = execute(compiler, source)
+    if status:
+        raise ValueError(f"application source compiler exited {status}")
+    original = produce(delta, delta_request(linked_program(observation), support, profile=2),
+                       work / "customer.gamma", None)
+    stock, _ = gamma_program("linux", gamma, original, work / "customer-stock", None)
+    deployed, _ = gamma_program("linux", gamma, deployment_input_gamma(original, limit),
+                                work / "customer-deployed", None)
+    for size, byte in [(1, 7), (8 << 20, 42), ((8 << 20) + 1, 19)]:
+        data = bytes(size - 1) + bytes([byte])
+        expected = (0, bytes([0, byte, 0, 0, 0]))
+        stock_expected = expected if size <= (8 << 20) else (253, b"")
+        if execute(deployed, data) != expected or execute(stock, data) != stock_expected:
+            raise ValueError(f"generated Epsilon application did not observe guest byte {size - 1}")
+        yield {"input_bytes": size, "guest_exit": byte}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stages", type=Path, help="offline Linux directory with program and gamma-compiler")
+    parser.add_argument("output", type=Path, help="new output directory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--source", type=Path, help="also compile and link this complete Epsilon source")
+    mode.add_argument("--application", type=Path, help="publish this generated profile-2 Gamma application instead")
+    args = parser.parse_args()
+    work = args.output.resolve()
+    work.mkdir(parents=True)
+    gamma = (args.stages / "gamma-compiler").resolve(strict=True)
+    limit = deployment_input_limit()
+    report = {"gamma_compiler_sha256": digest(gamma.read_bytes()), "deployed_input_limit": limit}
+    if args.application:
+        original = args.application.read_bytes()
+    else:
+        delta = (args.stages / "program").resolve(strict=True)
+        source = compiler_source()
+        support = pack("bootstrap/delta/compiler/support/support.gamma.sources", work / "support.bin")
+        request = delta_request(source, support, profile=2)
+        original = produce(delta, request, work / "compiler.gamma", None)
+        report.update(delta_compiler_sha256=digest(delta.read_bytes()), epsilon_compiler_source_sha256=digest(source),
+                      delta_request_sha256=digest(request))
+    selected = deployment_input_gamma(original, limit)
+    (work / "deployed.gamma").write_bytes(selected)
+    product, _ = gamma_program("linux", gamma, selected, work / "deployed", None)
+    report.update(original_gamma_sha256=digest(original), deployed_gamma_sha256=digest(selected),
+                  executable_sha256=digest(product.read_bytes()))
+    if not args.application:
+        stock, _ = gamma_program("linux", gamma, original, work / "stock", None)
+        report["stock_sha256"] = digest(stock.read_bytes())
+        report["controls"] = list(compile_controls(stock, product, limit))
+        report["application_controls"] = list(check_application(product, delta, gamma, support, limit, work))
+    if args.source:
+        data = args.source.read_bytes()
+        outcome, observation = execute(product, data)
+        (work / "module.out").write_bytes(observation)
+        report.update(customer_source_sha256=digest(data), customer_source_bytes=len(data), customer_exit=outcome,
+                      customer_observation_sha256=digest(observation))
+    (work / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+    if args.source:
+        if outcome:
+            raise SystemExit(f"Epsilon compiler exited {outcome}; see result.json")
+        try:
+            program = linked_program(observation)
+        except ValueError as error:
+            raise SystemExit(f"Epsilon compiler did not publish a module: {error}; see module.out") from error
+        (work / "linked.delta").write_bytes(program)
+
+
+if __name__ == "__main__":
+    main()

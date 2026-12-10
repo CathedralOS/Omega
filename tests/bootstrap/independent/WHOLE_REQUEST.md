@@ -248,6 +248,39 @@ label layout. At exactly 128 MiB and 256 MiB, respectively, the stock and
 wide publishers produced ELF images that ran and wrote byte 42. One extra
 byte made each publisher exit 254 with zero output.
 
+### Compile Epsilon on the deployment input profile
+
+The compiled Epsilon compiler normally admits 8 MiB of source. A frozen
+constructor contains the package's approved input as a quoted literal in that
+source. Independently, the resulting application must be able to receive the
+complete guest request at invocation. The optional deployment profile uses
+the same 64 MiB input allowance as the Epsilon interpreter at either boundary.
+Its generated Gamma retains the checked Delta program and the 128 MiB output
+allowance. The ordinary 8 MiB executable remains available for comparison.
+
+```sh
+python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+  "$work/compiled" "$work/deployment-compiler" --source "$work/whole.epsilon"
+python3 tests/bootstrap/independent/whole_request.py "$work" \
+  --frame-result "$work/deployment-compiler/module.out"
+python3 tests/bootstrap/independent/delta_literal_compiler.py \
+  "$work/compiled" "$work/packed" --controls --request "$work/omega.dcreq"
+python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+  "$work/compiled" "$work/deployment-program" --application "$work/packed/product.gamma"
+"$work/deployment-program/deployed" < "$work/product.bin" > "$work/constructed.out"
+```
+
+The seed-derived deployed compiler at `88e4fccf041f` measured 875,898
+bytes (SHA-256 `7f5ac833a08ba62349ae3c6f884746faeaed12efdb428845734c4582b0068f28`).
+Short source and the valid 8,388,609-byte source produced identical linkable
+Delta modules. The stock compiler returned 253 on the latter. The deployed
+compiler issued the source diagnostic at exactly 64 MiB and returned 253 on
+one further byte. A generated Epsilon application then read the final guest
+byte at indices 0, 8,388,607, and 8,388,608, returning 7, 42, and 19. Application publication requires the original complete construction
+support member to occur exactly once. Its wider transport leaves the
+constructor responsible for comparing the approved deployment against the
+separate invocation bytes before reading its Build or Product.
+
 ### Packed Delta literals on the compiled construction route
 
 Of the 7,946 top-level definitions in the historical 116,084,761-byte Gamma

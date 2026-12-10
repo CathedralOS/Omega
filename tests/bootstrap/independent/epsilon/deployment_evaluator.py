@@ -15,6 +15,22 @@ from independent.epsilon.wide_output import replace_member
 from interpreted.delta.interpreter import checked_evaluator, evaluator_deployment_cases, source_payload_case
 
 
+def deployment_input_limit():
+    config = (ROOT / "bootstrap/delta/interpreter/epsilon_deployment.gamma").read_bytes()
+    limits = re.findall(rb"^\(def di_input_limit \(\) Int ([0-9]+)\)$", config, re.MULTILINE)
+    if len(limits) != 1:
+        raise ValueError("expected one application input extent in the Epsilon deployment profile")
+    return int(limits[0])
+
+
+def deployment_input_gamma(program, limit):
+    # Keep the checked Delta subject and its output budget. Only the complete
+    # generated application input guard is replaced at this optional edge.
+    helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
+    replacement = replace_member(helper, b"(lt 8388608 (input))", f"(lt {limit} (input))".encode("ascii"))
+    return replace_member(program, helper, replacement)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stages", type=Path, help="offline Linux bootstrap directory with Delta and Gamma compilers")
@@ -31,15 +47,8 @@ def main():
     request = delta_request(evaluator, support, profile=2)
     original = produce(delta, request, work / "evaluator.gamma", None)
 
-    # Select only the generated application's stdin guard. The retained Delta
-    # source checks, EEREQ identity, guest source and result budget are shared.
-    helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
-    config = (ROOT / "bootstrap/delta/interpreter/epsilon_deployment.gamma").read_bytes()
-    limits = re.findall(rb"^\(def di_input_limit \(\) Int ([0-9]+)\)$", config, re.MULTILINE)
-    if len(limits) != 1:
-        raise ValueError("expected one application input extent in the Epsilon deployment profile")
-    replacement = replace_member(helper, b"(lt 8388608 (input))", b"(lt " + limits[0] + b" (input))")
-    selected = replace_member(original, helper, replacement)
+    limit = deployment_input_limit()
+    selected = deployment_input_gamma(original, limit)
     (work / "deployed-evaluator.gamma").write_bytes(selected)
     stock, _ = gamma_program("linux", gamma, original, work / "evaluator", None)
     wide, _ = gamma_program("linux", gamma, selected, work / "deployed-evaluator", None)
@@ -54,7 +63,7 @@ def main():
                        [source_payload_case(closure, path.read_bytes())] for path in args.deployment_controls)
         cases = chain(chain.from_iterable(deployments), epsilon_literal_index_cases(closure, 586))
         for label, envelope, expected in cases:
-            if len(envelope) > int(limits[0]):
+            if len(envelope) > limit:
                 raise ValueError(f"{label}: request exceeds the selected deployment input budget")
             baseline = (253, b"") if len(envelope) > 8388608 else expected
             if execute(stock, envelope) != baseline or execute(wide, envelope) != expected:
