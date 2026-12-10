@@ -1,0 +1,262 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_qualifications/access_policies.rs`.
+
+public const ATOM_BOOL: u8 = 0u8;
+public const ATOM_ADDRESS: u8 = 1u8;
+public const ATOM_FIXED_INT: u8 = 2u8;
+public const ATOM_F32: u8 = 3u8;
+public const ATOM_F64: u8 = 4u8;
+public const ATOM_UNSUPPORTED: u8 = 5u8;
+
+public const CARRIER_BOOL: u8 = 0u8;
+public const CARRIER_INT: u8 = 1u8;
+public const CARRIER_F32: u8 = 2u8;
+public const CARRIER_F64: u8 = 3u8;
+public const CARRIER_CALLABLE: u8 = 4u8;
+
+public const POLICY_OK: u8 = 0u8;
+public const POLICY_FIELD_ROSTER_MISMATCH: u8 = 1u8;
+public const POLICY_CASE_OWNER_MISMATCH: u8 = 2u8;
+public const POLICY_RELEVANCE_MISMATCH: u8 = 3u8;
+public const POLICY_BAD_REGION_PATH: u8 = 4u8;
+public const POLICY_BAD_CALLER_ROUTE: u8 = 5u8;
+
+public const NO_CASE: u32 = 4294967295u32;
+
+public data PolicyFieldRow [copy] {
+    member_id: u32;
+    owner_case: u32;
+    erased: bool;
+    storage_field_id: u32;
+}
+
+public data RegionCoordRow [copy] {
+    is_root: bool;
+    member_id: u32;
+    has_path: bool;
+    path_len: u8;
+    seg0_case: u32;
+    seg_field: u32;
+}
+
+public data CallerRouteRow [copy] {
+    desc_is_boundary: bool;
+    is_exact_machine: bool;
+    has_nonempty_identities: bool;
+}
+
+// Mirrors `scalar_type_atom`.
+public machine classify_scalar_type_atom(
+    carrier_kind: u8,
+    is_address: bool,
+    is_signed: bool,
+    has_fixed_bits: bool
+) -> u8
+    terminates?
+{
+    transition carrier_kind {
+        0u8 -> ATOM_BOOL,
+        1u8 -> {
+            transition is_address {
+                true -> {
+                    transition !is_signed {
+                        true -> ATOM_ADDRESS,
+                        false -> ATOM_UNSUPPORTED
+                    }
+                },
+                false -> {
+                    transition has_fixed_bits {
+                        true -> ATOM_FIXED_INT,
+                        false -> ATOM_UNSUPPORTED
+                    }
+                }
+            }
+        },
+        2u8 -> ATOM_F32,
+        3u8 -> ATOM_F64,
+        _ -> ATOM_UNSUPPORTED
+    }
+}
+
+// Binary search on sorted `PolicyFieldRow` by `member_id`.
+machine bsearch_policy_field_step(
+    fields: @[PolicyFieldRow],
+    lo: u64,
+    hi: u64,
+    member_id: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= fields.length
+    terminates?
+{
+    transition lo == hi {
+        true -> fields.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> fields.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u32 = fields[mid].member_id;
+                    transition mid_id == member_id {
+                        true -> mid,
+                        false -> {
+                            transition mid_id < member_id {
+                                true -> bsearch_policy_field_step(fields, mid + 1u64, hi, member_id),
+                                false -> bsearch_policy_field_step(fields, lo, mid, member_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass roster + case owner + relevance verification (mirrors optimized `validate_access_policy`).
+machine check_governed_fields_step(
+    carrier_fields: @[PolicyFieldRow],
+    carrier_len: u64,
+    governed: @[PolicyFieldRow],
+    idx: u64,
+    gov_len: u64
+) -> u8
+    requires carrier_len <= carrier_fields.length
+    requires idx <= gov_len
+    requires gov_len <= governed.length
+    terminates?
+{
+    transition idx == gov_len {
+        true -> POLICY_OK,
+        false -> {
+            let g: PolicyFieldRow = governed[idx];
+            let pos: u64 = bsearch_policy_field_step(carrier_fields, 0u64, carrier_len, g.member_id);
+            transition pos < carrier_fields.length {
+                false -> POLICY_FIELD_ROSTER_MISMATCH,
+                true -> {
+                    let f: PolicyFieldRow = carrier_fields[pos];
+                    transition g.owner_case != f.owner_case {
+                        true -> POLICY_CASE_OWNER_MISMATCH,
+                        false -> {
+                            transition g.erased != f.erased {
+                                true -> POLICY_RELEVANCE_MISMATCH,
+                                false -> check_governed_fields_step(carrier_fields, carrier_len, governed, idx + 1u64, gov_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_region_coords_step(
+    carrier_fields: @[PolicyFieldRow],
+    carrier_len: u64,
+    coords: @[RegionCoordRow],
+    idx: u64,
+    coord_len: u64
+) -> u8
+    requires carrier_len <= carrier_fields.length
+    requires idx <= coord_len
+    requires coord_len <= coords.length
+    terminates?
+{
+    transition idx == coord_len {
+        true -> POLICY_OK,
+        false -> {
+            let c: RegionCoordRow = coords[idx];
+            transition c.is_root {
+                true -> {
+                    transition c.has_path && c.path_len == 0u8 {
+                        false -> POLICY_BAD_REGION_PATH,
+                        true -> check_region_coords_step(carrier_fields, carrier_len, coords, idx + 1u64, coord_len)
+                    }
+                },
+                false -> {
+                    let pos: u64 = bsearch_policy_field_step(carrier_fields, 0u64, carrier_len, c.member_id);
+                    transition pos < carrier_fields.length {
+                        false -> POLICY_BAD_REGION_PATH,
+                        true -> {
+                            let f: PolicyFieldRow = carrier_fields[pos];
+                            transition f.erased {
+                                true -> {
+                                    transition !c.has_path {
+                                        false -> POLICY_BAD_REGION_PATH,
+                                        true -> check_region_coords_step(carrier_fields, carrier_len, coords, idx + 1u64, coord_len)
+                                    }
+                                },
+                                false -> {
+                                    let rec_ok: bool = f.owner_case == NO_CASE && c.has_path && c.path_len == 1u8 && c.seg_field == f.storage_field_id;
+                                    let case_ok: bool = f.owner_case != NO_CASE && c.has_path && c.path_len == 2u8 && c.seg0_case == f.owner_case
+                                        && c.seg_field == f.storage_field_id;
+                                    transition rec_ok || case_ok {
+                                        false -> POLICY_BAD_REGION_PATH,
+                                        true -> check_region_coords_step(carrier_fields, carrier_len, coords, idx + 1u64, coord_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_access_policy_members(
+    carrier_fields: @[PolicyFieldRow],
+    carrier_len: u64,
+    governed: @[PolicyFieldRow],
+    gov_len: u64,
+    coords: @[RegionCoordRow],
+    coord_len: u64
+) -> u8
+    requires carrier_len <= carrier_fields.length
+    requires gov_len <= governed.length
+    requires coord_len <= coords.length
+    terminates?
+{
+    transition gov_len != carrier_len {
+        true -> POLICY_FIELD_ROSTER_MISMATCH,
+        false -> {
+            let st: u8 = check_governed_fields_step(carrier_fields, carrier_len, governed, 0u64, gov_len);
+            transition st != POLICY_OK {
+                true -> st,
+                false -> check_region_coords_step(carrier_fields, carrier_len, coords, 0u64, coord_len)
+            }
+        }
+    }
+}
+
+machine check_caller_routes_step(
+    routes: @[CallerRouteRow],
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len
+    requires len <= routes.length
+    terminates?
+{
+    transition idx == len {
+        true -> POLICY_OK,
+        false -> {
+            let r: CallerRouteRow = routes[idx];
+            // description.0 == !ExactMachine, plus non-empty identities.
+            transition r.desc_is_boundary == !r.is_exact_machine && r.has_nonempty_identities {
+                false -> POLICY_BAD_CALLER_ROUTE,
+                true -> check_caller_routes_step(routes, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine validate_access_caller_routes(
+    routes: @[CallerRouteRow],
+    len: u64
+) -> u8
+    requires len <= routes.length
+    terminates?
+{
+    check_caller_routes_step(routes, 0u64, len)
+}

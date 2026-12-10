@@ -1,0 +1,384 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_effect/{element_extent.rs, byte_predicate.rs}`.
+
+public const EE_SEG_FIELD: u8 = 0u8;
+public const EE_SEG_FIXED_INDEX: u8 = 1u8;
+public const EE_SEG_RUNTIME_INDEX: u8 = 2u8;
+public const EE_SEG_OTHER: u8 = 3u8;
+
+public const EE_SHAPE_PRIMITIVE: u8 = 0u8;
+public const EE_SHAPE_RECORD: u8 = 1u8;
+public const EE_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const EE_SHAPE_BYTE_SEQUENCE: u8 = 3u8;
+public const EE_SHAPE_OTHER: u8 = 4u8;
+
+public const EE_SCALAR_NONE: u8 = 0u8;
+public const EE_SCALAR_BOOL: u8 = 1u8;
+public const EE_SCALAR_INT: u8 = 2u8;
+public const EE_SCALAR_FLOAT: u8 = 3u8;
+
+public const EE_RESTR_NONE: u8 = 0u8;
+public const EE_RESTR_BOUNDED: u8 = 1u8;
+public const EE_RESTR_REFINED_MATCH: u8 = 2u8;
+public const EE_RESTR_INVALID: u8 = 3u8;
+
+public const EE_FIELD_STRUCTURAL: u8 = 0u8;
+public const EE_FIELD_SCALAR: u8 = 1u8;
+public const EE_FIELD_BOUNDED: u8 = 2u8;
+public const EE_FIELD_REFINED: u8 = 3u8;
+public const EE_FIELD_FLOAT: u8 = 4u8;
+public const EE_FIELD_BYTE_SEQ: u8 = 5u8;
+public const EE_FIELD_OTHER: u8 = 6u8;
+
+public data ElemPathSeg [copy] {
+    kind: u8;
+    id_or_index: u64;
+}
+
+public data ElemTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    scalar_kind: u8;
+    restriction: u8;
+    child_type: u32;
+    has_literal_len: bool;
+    literal_len: u64;
+    is_fixed_byte_array: bool;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data ElemFieldRow [copy] {
+    identity: u32;
+    erased: bool;
+    field_kind: u8;
+    scalar_kind: u8;
+    child_type: u32;
+}
+
+public data ElemLeafResult [copy] {
+    valid: bool;
+    scalar_kind: u8;
+    has_restriction: bool;
+}
+
+machine find_elem_type_step(
+    types: @[ElemTypeRow],
+    idx: u64,
+    type_id: u32
+) -> u64
+    requires idx <= types.length
+    terminates?
+{
+    transition idx == types.length {
+        true -> types.length,
+        false -> {
+            transition types[idx].type_id == type_id {
+                true -> idx,
+                false -> find_elem_type_step(types, idx + 1u64, type_id)
+            }
+        }
+    }
+}
+
+machine find_live_field_step(
+    fields: @[ElemFieldRow],
+    idx: u64,
+    end: u64,
+    identity: u64
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> fields.length,
+        false -> {
+            let f: ElemFieldRow = fields[idx];
+            transition !f.erased && (f.identity as u64) == identity {
+                true -> idx,
+                false -> find_live_field_step(fields, idx + 1u64, end, identity)
+            }
+        }
+    }
+}
+
+machine check_allowed_segs_step(
+    path: @[ElemPathSeg],
+    idx: u64,
+    len: u64,
+    allow_runtime: bool
+) -> bool
+    requires idx <= len
+    requires len <= path.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let k: u8 = path[idx].kind;
+            let ok: bool = k == EE_SEG_FIELD || k == EE_SEG_FIXED_INDEX || (allow_runtime && k == EE_SEG_RUNTIME_INDEX);
+            transition ok {
+                false -> false,
+                true -> check_allowed_segs_step(path, idx + 1u64, len, allow_runtime)
+            }
+        }
+    }
+}
+
+machine resolve_primitive_leaf(
+    types: @[ElemTypeRow],
+    type_id: u32
+) -> ElemLeafResult
+    terminates?
+{
+    let pos: u64 = find_elem_type_step(types, 0u64, type_id);
+    transition pos < types.length {
+        false -> ElemLeafResult {
+                valid: false,
+                scalar_kind: EE_SCALAR_NONE,
+                has_restriction: false
+            },
+        true -> {
+            let row: ElemTypeRow = types[pos];
+            transition row.shape != EE_SHAPE_PRIMITIVE || row.restriction == EE_RESTR_INVALID {
+                true -> ElemLeafResult {
+                        valid: false,
+                        scalar_kind: EE_SCALAR_NONE,
+                        has_restriction: false
+                    },
+                false -> ElemLeafResult {
+                        valid: true,
+                        scalar_kind: row.scalar_kind,
+                        has_restriction: row.restriction != EE_RESTR_NONE
+                    }
+            }
+        }
+    }
+}
+
+machine walk_prefix_step(
+    types: @[ElemTypeRow],
+    fields: @[ElemFieldRow],
+    current: u32,
+    path: @[ElemPathSeg],
+    idx: u64,
+    prefix_len: u64
+) -> u64
+    requires idx <= prefix_len
+    requires prefix_len <= path.length
+    terminates?
+{
+    let tpos: u64 = find_elem_type_step(types, 0u64, current);
+    transition tpos < types.length {
+        false -> types.length,
+        true -> {
+            transition idx == prefix_len {
+                true -> tpos,
+                false -> {
+                    let ty: ElemTypeRow = types[tpos];
+                    let seg: ElemPathSeg = path[idx];
+                    transition seg.kind == EE_SEG_FIELD {
+                        true -> {
+                            transition ty.shape != EE_SHAPE_RECORD {
+                                true -> types.length,
+                                false -> {
+                                    transition ty.fields_start <= fields.length {
+                                        false -> types.length,
+                                        true -> {
+                                            transition ty.fields_len <= fields.length - ty.fields_start {
+                                                false -> types.length,
+                                                true -> {
+                                                    let fpos: u64 = find_live_field_step(
+                                                        fields,
+                                                        ty.fields_start,
+                                                        ty.fields_start + ty.fields_len,
+                                                        seg.id_or_index
+                                                    );
+                                                    transition fpos < fields.length {
+                                                        false -> types.length,
+                                                        true -> {
+                                                            let f: ElemFieldRow = fields[fpos];
+                                                            transition f.field_kind == EE_FIELD_STRUCTURAL {
+                                                                false -> types.length,
+                                                                true -> walk_prefix_step(types, fields, f.child_type, path, idx + 1u64, prefix_len)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let fixed_ok: bool = seg.kind == EE_SEG_FIXED_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY && ty.has_literal_len && seg.id_or_index < ty.literal_len;
+                            let rt_ok: bool = seg.kind == EE_SEG_RUNTIME_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY;
+                            transition fixed_ok || rt_ok {
+                                false -> types.length,
+                                true -> walk_prefix_step(types, fields, ty.child_type, path, idx + 1u64, prefix_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `element_view_leaf`.
+public machine element_view_leaf(
+    types: @[ElemTypeRow],
+    fields: @[ElemFieldRow],
+    element: u32,
+    path: @[ElemPathSeg],
+    len: u64
+) -> ElemLeafResult
+    requires len <= path.length
+    terminates?
+{
+    transition !check_allowed_segs_step(path, 0u64, len, true) {
+        true -> ElemLeafResult {
+                valid: false,
+                scalar_kind: EE_SCALAR_NONE,
+                has_restriction: false
+            },
+        false -> {
+            transition len == 0u64 {
+                true -> resolve_primitive_leaf(types, element),
+                false -> {
+                    let prefix_len: u64 = len - 1u64;
+                    let last: ElemPathSeg = path[prefix_len];
+                    let parent_pos: u64 = walk_prefix_step(types, fields, element, path, 0u64, prefix_len);
+                    transition parent_pos < types.length {
+                        false -> ElemLeafResult {
+                                valid: false,
+                                scalar_kind: EE_SCALAR_NONE,
+                                has_restriction: false
+                            },
+                        true -> {
+                            let parent: ElemTypeRow = types[parent_pos];
+                            transition last.kind == EE_SEG_FIELD && parent.shape == EE_SHAPE_RECORD {
+                                true -> {
+                                    transition parent.fields_start <= fields.length {
+                                        false -> ElemLeafResult {
+                                                valid: false,
+                                                scalar_kind: EE_SCALAR_NONE,
+                                                has_restriction: false
+                                            },
+                                        true -> {
+                                            transition parent.fields_len <= fields.length - parent.fields_start {
+                                                false -> ElemLeafResult {
+                                                        valid: false,
+                                                        scalar_kind: EE_SCALAR_NONE,
+                                                        has_restriction: false
+                                                    },
+                                                true -> {
+                                                    let fpos: u64 = find_live_field_step(
+                                                        fields,
+                                                        parent.fields_start,
+                                                        parent.fields_start + parent.fields_len,
+                                                        last.id_or_index
+                                                    );
+                                                    transition fpos < fields.length {
+                                                        false -> ElemLeafResult {
+                                                                valid: false,
+                                                                scalar_kind: EE_SCALAR_NONE,
+                                                                has_restriction: false
+                                                            },
+                                                        true -> {
+                                                            let f: ElemFieldRow = fields[fpos];
+                                                            transition f.field_kind {
+                                                                0u8 -> resolve_primitive_leaf(types, f.child_type),
+                                                                1u8 -> ElemLeafResult {
+                                                                        valid: true,
+                                                                        scalar_kind: f.scalar_kind,
+                                                                        has_restriction: false
+                                                                    },
+                                                                2u8 -> ElemLeafResult {
+                                                                        valid: true,
+                                                                        scalar_kind: EE_SCALAR_INT,
+                                                                        has_restriction: true
+                                                                    },
+                                                                3u8 -> ElemLeafResult {
+                                                                        valid: true,
+                                                                        scalar_kind: f.scalar_kind,
+                                                                        has_restriction: true
+                                                                    },
+                                                                4u8 -> ElemLeafResult {
+                                                                        valid: true,
+                                                                        scalar_kind: EE_SCALAR_FLOAT,
+                                                                        has_restriction: false
+                                                                    },
+                                                                _ -> ElemLeafResult {
+                                                                        valid: false,
+                                                                        scalar_kind: EE_SCALAR_NONE,
+                                                                        has_restriction: false
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let fixed_ok: bool = last.kind == EE_SEG_FIXED_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY && parent.has_literal_len
+                                        && last.id_or_index < parent.literal_len;
+                                    let rt_ok: bool = last.kind == EE_SEG_RUNTIME_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY;
+                                    transition fixed_ok || rt_ok {
+                                        true -> resolve_primitive_leaf(types, parent.child_type),
+                                        false -> ElemLeafResult {
+                                                valid: false,
+                                                scalar_kind: EE_SCALAR_NONE,
+                                                has_restriction: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `element_view_read_scalar` (static Field/FixedIndex segments only).
+public machine element_view_read_scalar(
+    types: @[ElemTypeRow],
+    fields: @[ElemFieldRow],
+    element: u32,
+    path: @[ElemPathSeg],
+    len: u64
+) -> ElemLeafResult
+    requires len <= path.length
+    terminates?
+{
+    transition !check_allowed_segs_step(path, 0u64, len, false) {
+        true -> ElemLeafResult {
+                valid: false,
+                scalar_kind: EE_SCALAR_NONE,
+                has_restriction: false
+            },
+        false -> element_view_leaf(types, fields, element, path, len)
+    }
+}
+
+// Mirrors `byte_predicate_equation` target operand admissibility.
+public machine byte_predicate_whole_admitted(
+    types: @[ElemTypeRow],
+    tip_type: u32
+) -> bool
+    terminates?
+{
+    let pos: u64 = find_elem_type_step(types, 0u64, tip_type);
+    transition pos < types.length {
+        false -> false,
+        true -> {
+            let row: ElemTypeRow = types[pos];
+            row.shape == EE_SHAPE_BYTE_SEQUENCE || (row.shape == EE_SHAPE_FIXED_ARRAY && row.is_fixed_byte_array)
+        }
+    }
+}

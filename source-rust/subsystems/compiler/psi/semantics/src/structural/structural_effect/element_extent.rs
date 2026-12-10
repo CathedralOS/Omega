@@ -28,33 +28,35 @@ pub(crate) fn element_view_leaf(
         restriction: None,
     };
     let primitive = |identity: StructuralTypeId| {
-        types
-            .iter()
-            .find(|row| row.id == identity)
-            .and_then(|row| match row.shape {
-                StructuralTypeShape::PrimitiveScalar(scalar) => match &row.scalar_restriction {
-                    None => Some(plain(scalar)),
-                    Some(StructuralFieldType::BoundedInteger(bounds)) => Some(ElementViewLeaf {
+        terminal_psi::find_structural_type(types, identity).and_then(|row| match row.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => match &row.scalar_restriction {
+                None => Some(plain(scalar)),
+                Some(StructuralFieldType::BoundedInteger(bounds)) => Some(ElementViewLeaf {
+                    scalar_type: scalar,
+                    restriction: Some(StructuralFieldType::BoundedInteger(*bounds)),
+                }),
+                Some(restriction @ StructuralFieldType::RefinedScalar(_))
+                    if restriction.scalar_type() == Some(scalar) =>
+                {
+                    Some(ElementViewLeaf {
                         scalar_type: scalar,
-                        restriction: Some(StructuralFieldType::BoundedInteger(*bounds)),
-                    }),
-                    Some(restriction @ StructuralFieldType::RefinedScalar(_))
-                        if restriction.scalar_type() == Some(scalar) =>
-                    {
-                        Some(ElementViewLeaf {
-                            scalar_type: scalar,
-                            restriction: Some(restriction.clone()),
-                        })
-                    }
-                    _ => None,
-                },
+                        restriction: Some(restriction.clone()),
+                    })
+                }
                 _ => None,
-            })
+            },
+            _ => None,
+        })
     };
     let Some((last, prefix)) = path.split_last() else {
         return primitive(element);
     };
-    let parent = crate::runtime_structural_path_tip(types.iter(), element, prefix)?;
+    let parent = if prefix.is_empty() {
+        terminal_psi::find_structural_type(types, element)?
+    } else {
+        let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        crate::runtime_structural_path_tip(&type_index, element, prefix)?
+    };
     match (last, &parent.shape) {
         (StructuralPathSegment::Field(identity), StructuralTypeShape::Record { fields, .. }) => {
             let field = terminal_psi::live_field_by_identity(fields, *identity)?;
@@ -105,7 +107,6 @@ pub fn element_view_read_scalar(
     element: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ScalarType> {
-    terminal_psi::find_structural_type(types, element)?;
     if !path.iter().all(|segment| {
         matches!(
             segment,
