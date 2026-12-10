@@ -1,0 +1,187 @@
+use operations.omg as ops;
+use byte_sequence_predicates.omg as bsp;
+
+public trait PsiSemanticsOperationRowsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine operation_semantic_row_o1_and_uniqueness_test()
+    satisfies PsiSemanticsOperationRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable table: [|ops|::OperationSemanticRow; 4];
+    table[0u64] = |ops|::OperationSemanticRow {
+        tag: |ops|::TAG_READ_SCALAR_APP,
+        custody: |ops|::CUSTODY_LEAF_DENOTATION,
+        has_goal_free_leaf: false
+    };
+    table[1u64] = |ops|::OperationSemanticRow {
+        tag: |ops|::TAG_CALL,
+        custody: |ops|::CUSTODY_CALL_COMPOSITION,
+        has_goal_free_leaf: false
+    };
+    table[2u64] = |ops|::OperationSemanticRow {
+        tag: |ops|::TAG_CALL_UNIT,
+        custody: |ops|::CUSTODY_CALL_COMPOSITION,
+        has_goal_free_leaf: false
+    };
+    table[3u64] = |ops|::OperationSemanticRow {
+        tag: |ops|::TAG_BOUNDARY_CALL,
+        custody: |ops|::CUSTODY_CALL_COMPOSITION,
+        has_goal_free_leaf: false
+    };
+
+    let o1: |ops|::OperationRowLookup = |ops|::operation_semantic_row_dense(@table[..], |ops|::TAG_CALL);
+    expect(o1.status == |ops|::OP_ROW_OK && o1.row.custody == |ops|::CUSTODY_CALL_COMPOSITION);
+
+    let oob: |ops|::OperationRowLookup = |ops|::operation_semantic_row_dense(@table[..], |ops|::TAG_WRAPPING_ADD);
+    expect(oob.status == |ops|::OP_ROW_MISSING);
+
+    let ex_ok: |ops|::OperationRowLookup = |ops|::exact_operation_semantic_row_in(|ops|::TAG_BOUNDARY_CALL, @table[..], 4u64);
+    expect(ex_ok.status == |ops|::OP_ROW_OK && ex_ok.row.tag == |ops|::TAG_BOUNDARY_CALL);
+
+    // Duplicate tag in arbitrary slice returns OP_ROW_DUPLICATE.
+    table[2u64] = |ops|::OperationSemanticRow {
+        tag: |ops|::TAG_CALL,
+        custody: |ops|::CUSTODY_CALL_COMPOSITION,
+        has_goal_free_leaf: false
+    };
+    expect(|ops|::exact_operation_semantic_row_in(|ops|::TAG_CALL, @table[..], 4u64).status == |ops|::OP_ROW_DUPLICATE);
+}
+
+machine byte_predicate_implication_and_theory_match_test()
+    satisfies PsiSemanticsOperationRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    expect(|bsp|::byte_predicates_implied(3u64, 7u64));
+    expect(!|bsp|::byte_predicates_implied(9u64, 7u64));
+    expect(|bsp|::byte_predicate_missing_mask(9u64, 7u64) == 8u64);
+
+    let good_direct: |bsp|::ByteDomainRow = |bsp|::ByteDomainRow {
+        domain_id: 1u32,
+        carrier_type_id: 10u32,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: 2u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_no_required_memberships: true,
+        theory_kind: |bsp|::THEORY_DIRECT_BYTE_PRED,
+        theory_subject: 4u32,
+        theory_pred_bit: 2u64,
+        theory_root: 4u32,
+        theory_path_empty: true
+    };
+    expect(|bsp|::primitive_byte_domain_theory_matches(good_direct));
+
+    // Non-empty path in theory predicate must fail.
+    let bad_path: |bsp|::ByteDomainRow = |bsp|::ByteDomainRow {
+        domain_id: 1u32,
+        carrier_type_id: 10u32,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: 2u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_no_required_memberships: true,
+        theory_kind: |bsp|::THEORY_DIRECT_BYTE_PRED,
+        theory_subject: 4u32,
+        theory_pred_bit: 2u64,
+        theory_root: 4u32,
+        theory_path_empty: false
+    };
+    expect(!|bsp|::primitive_byte_domain_theory_matches(bad_path));
+}
+
+machine byte_qualification_predicates_and_carrier_test()
+    satisfies PsiSemanticsOperationRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable domains: [|bsp|::ByteDomainRow; 2];
+    domains[0u64] = |bsp|::ByteDomainRow {
+        domain_id: 10u32,
+        carrier_type_id: 1u32,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: 1u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_no_required_memberships: true,
+        theory_kind: |bsp|::THEORY_TRUTH,
+        theory_subject: 0u32,
+        theory_pred_bit: 0u64,
+        theory_root: 0u32,
+        theory_path_empty: true
+    };
+    domains[1u64] = |bsp|::ByteDomainRow {
+        domain_id: 20u32,
+        carrier_type_id: 1u32,
+        complete_predicate_theory: true,
+        has_byte_predicate: true,
+        byte_predicate_bit: 4u64,
+        has_content_projection: false,
+        has_establishment_routes: false,
+        has_no_required_memberships: true,
+        theory_kind: |bsp|::THEORY_NONE,
+        theory_subject: 0u32,
+        theory_pred_bit: 0u64,
+        theory_root: 0u32,
+        theory_path_empty: true
+    };
+    mutable quals: [u32; 2];
+    quals[0u64] = 10u32;
+    quals[1u64] = 20u32;
+
+    let ok: |bsp|::ByteQualPredicatesResult = |bsp|::byte_qualification_predicates_in(@domains[..], 2u64, 1u32, @quals[..], 2u64);
+    expect(ok.ok && ok.predicates_mask == 5u64);
+
+    // Unsorted qualifications rejected.
+    quals[0u64] = 20u32;
+    quals[1u64] = 10u32;
+    expect(!|bsp|::byte_qualification_predicates_in(@domains[..], 2u64, 1u32, @quals[..], 2u64).ok);
+
+    // Byte predicate carrier: ByteSequence and FixedArray(u8) accepted; FixedArray(other) rejected.
+    mutable types: [|bsp|::ByteCarrierTypeRow; 4];
+    types[0u64] = |bsp|::ByteCarrierTypeRow {
+        type_id: 1u32,
+        shape: |bsp|::CARRIER_SHAPE_BYTE_SEQ,
+        elem_type_id: 0u32
+    };
+    types[1u64] = |bsp|::ByteCarrierTypeRow {
+        type_id: 2u32,
+        shape: |bsp|::CARRIER_SHAPE_U8_SCALAR,
+        elem_type_id: 0u32
+    };
+    types[2u64] = |bsp|::ByteCarrierTypeRow {
+        type_id: 3u32,
+        shape: |bsp|::CARRIER_SHAPE_FIXED_ARRAY,
+        elem_type_id: 2u32
+    };
+    types[3u64] = |bsp|::ByteCarrierTypeRow {
+        type_id: 4u32,
+        shape: |bsp|::CARRIER_SHAPE_FIXED_ARRAY,
+        elem_type_id: 1u32
+    };
+    expect(|bsp|::byte_predicate_carrier(@types[..], 4u64, 1u32));
+    expect(|bsp|::byte_predicate_carrier(@types[..], 4u64, 3u32));
+    expect(!|bsp|::byte_predicate_carrier(@types[..], 4u64, 4u32));
+}

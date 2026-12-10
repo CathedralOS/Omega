@@ -1,0 +1,8 @@
+use operation_rows_test.omg as ortest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_operation_rows" };
+    _ = builder.tests.group::<|ortest|::PsiSemanticsOperationRowsTests::run>();
+}

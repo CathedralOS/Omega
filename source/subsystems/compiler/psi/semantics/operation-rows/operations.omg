@@ -1,0 +1,105 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/execution/operations.rs`.
+
+public const CUSTODY_LEAF_DENOTATION: u8 = 0u8;
+public const CUSTODY_CALL_COMPOSITION: u8 = 1u8;
+
+public const OP_ROW_OK: u8 = 0u8;
+public const OP_ROW_MISSING: u8 = 1u8;
+public const OP_ROW_DUPLICATE: u8 = 2u8;
+
+// Representative dense tag ordinals matching `OperationSemanticTag`.
+public const TAG_READ_SCALAR_APP: u16 = 0u16;
+public const TAG_CALL: u16 = 1u16;
+public const TAG_CALL_UNIT: u16 = 2u16;
+public const TAG_BOUNDARY_CALL: u16 = 3u16;
+public const TAG_CALL_MACHINE: u16 = 4u16;
+public const TAG_INTEGER_CONST: u16 = 5u16;
+public const TAG_BOOLEAN_NOT: u16 = 6u16;
+public const TAG_WRAPPING_ADD: u16 = 7u16;
+
+public data OperationSemanticRow [copy] {
+    tag: u16;
+    custody: u8;
+    has_goal_free_leaf: bool;
+}
+
+public data OperationRowLookup [copy] {
+    status: u8;
+    row: OperationSemanticRow;
+}
+
+machine empty_op_row(
+) -> OperationSemanticRow
+    terminates?
+{
+    OperationSemanticRow {
+        tag: 0u16,
+        custody: CUSTODY_LEAF_DENOTATION,
+        has_goal_free_leaf: false
+    }
+}
+
+// Mirrors O(1) direct-indexed `operation_semantic_row` over a canonical dense table.
+public machine operation_semantic_row_dense(
+    canonical_rows: @[OperationSemanticRow],
+    tag: u16
+) -> OperationRowLookup
+    terminates?
+{
+    let idx: u64 = tag as u64;
+    transition idx < canonical_rows.length {
+        false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() },
+        true -> {
+            let row: OperationSemanticRow = canonical_rows[idx];
+            transition row.tag == tag {
+                true -> OperationRowLookup { status: OP_ROW_OK, row: row },
+                false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() }
+            }
+        }
+    }
+}
+
+machine exact_row_scan_step(
+    rows: @[OperationSemanticRow],
+    idx: u64,
+    len: u64,
+    tag: u16,
+    found_count: u64,
+    first_idx: u64
+) -> OperationRowLookup
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found_count == 1u64 && first_idx < len {
+                true -> OperationRowLookup { status: OP_ROW_OK, row: rows[first_idx] },
+                false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() }
+            }
+        },
+        false -> {
+            transition rows[idx].tag != tag {
+                true -> exact_row_scan_step(rows, idx + 1u64, len, tag, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> exact_row_scan_step(rows, idx + 1u64, len, tag, 1u64, idx),
+                        false -> OperationRowLookup { status: OP_ROW_DUPLICATE, row: empty_op_row() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exact_operation_semantic_row_in(tag, rows)` for arbitrary unindexed slices.
+public machine exact_operation_semantic_row_in(
+    tag: u16,
+    rows: @[OperationSemanticRow],
+    len: u64
+) -> OperationRowLookup
+    requires len <= rows.length
+    terminates?
+{
+    exact_row_scan_step(rows, 0u64, len, tag, 0u64, 0u64)
+}

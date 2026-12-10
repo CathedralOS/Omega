@@ -290,6 +290,7 @@ operation_semantic_rows! {
     FxState => ("schema:operation:fx-state", LeafDenotation, None),
 }
 
+#[cfg(test)]
 pub(crate) fn exact_operation_semantic_row_in(
     tag: OperationSemanticTag,
     rows: &[OperationSemanticRow],
@@ -303,13 +304,19 @@ pub(crate) fn exact_operation_semantic_row_in(
     )
 }
 
+const _: () = {
+    let mut index = 0;
+    while index < OperationSemanticRow::ALL.len() {
+        assert!(OperationSemanticRow::ALL[index].tag as usize == index);
+        index += 1;
+    }
+};
+
 pub(crate) fn operation_semantic_row(
     operation: &OperationKind,
 ) -> Result<&'static OperationSemanticRow, OperationSemanticError> {
-    exact_operation_semantic_row_in(
-        OperationSemanticTag::for_operation(operation),
-        &OperationSemanticRow::ALL,
-    )
+    let tag = OperationSemanticTag::for_operation(operation);
+    Ok(&OperationSemanticRow::ALL[tag as usize])
 }
 
 pub(crate) fn exactly_one_row_for_tag<R>(
@@ -381,3 +388,28 @@ macro_rules! operation_semantic_cohort {
 }
 
 pub(crate) use operation_semantic_cohort;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_semantic_rows_direct_index_matches_exact_lookup() {
+        for tag in OperationSemanticTag::ALL {
+            let direct = &OperationSemanticRow::ALL[tag as usize];
+            let exact = exact_operation_semantic_row_in(tag, &OperationSemanticRow::ALL)
+                .expect("every operation semantic tag must have exactly one canonical row");
+            assert_eq!(direct, exact);
+        }
+
+        let first = OperationSemanticRow::ALL[0];
+        assert_eq!(
+            exact_operation_semantic_row_in(first.tag, &[]),
+            Err(OperationSemanticError::MissingRow(first.tag))
+        );
+        assert_eq!(
+            exact_operation_semantic_row_in(first.tag, &[first, first]),
+            Err(OperationSemanticError::DuplicateRow(first.tag))
+        );
+    }
+}
