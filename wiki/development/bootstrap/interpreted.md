@@ -44,6 +44,57 @@ sources. That reuse grants this architecture no preferred or selected status.
 across Alpha, Beta, Gamma, Delta, Epsilon, and `omega-*` customers.
 [Optional proof research](../../../tests/bootstrap/proofs/README.md) does not gate construction.
 
+## Build Delta from the Alpha seed on Linux x86-64
+
+The cold launcher embeds the audited Alpha executable and the separately admitted
+Beta compiler tape. The Linux kernel runs the launcher. A reviewer can reproduce
+the launcher with GCC and binutils and the Alpha executable with the assembler
+and linker. The cold run itself needs only that launcher, the source inputs and
+a fresh output directory on an executable filesystem. [Launcher source and rebuild](../../../tests/bootstrap/linux_x86_64/README.md#audit-the-native-entry) · [Alpha seed](../../../bootstrap/alpha/README.md) · [Beta tape audit](../../../bootstrap/beta/AUDIT.md)
+
+Run these commands from the checkout on Linux x86-64. Each output directory
+must be new.
+
+```sh
+env -i PATH= tests/bootstrap/linux_x86_64/bootstrap --delta . /tmp/delta-native
+env -i PATH= tests/bootstrap/linux_x86_64/bootstrap --alpha --delta . /tmp/delta-alpha
+```
+
+Each run rebuilds Beta, compares every tape byte with the admitted tape, then
+executes the rebuilt Beta on the Gamma evaluator source. From there the
+evaluator can run the packed Delta source directly. For compiled Delta, the
+evaluator builds a Gamma compiler for the chosen backend. Two subsequent
+self-rebuilds reproduce its bytes before it compiles Delta. The native run
+uses the default cumulative pair policy. Each source-only run starts with
+the Beta compiler source, the Gamma evaluator source, the shared Gamma frontend
+and lowering, and the selected backend. Delta adds its entry, manifest and 67
+Gamma members at this revision.
+
+| Artifact at `b71933efe1c` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Rebuilt Beta tape | 1,773 | `4b1572a5ce406fc5b194e047ac6c5c601c1860261933381443a08c9041b77361` |
+| Beta-built Gamma evaluator tape | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
+| Native Gamma compiler, all three generations | 55,002 | `6ac5a73107d1d61b3c92a1719ed9d8a8c3099567d5a61774dc73fdd6acfe08e3` |
+| Gamma compiler Alpha tape, all three generations | 211,137 | `d494ba8914becd29898d114b6b02f45ab6e328075f7c5bbc912ca2477ba5213a` |
+| Packed Delta compiler source for all three modes | 152,411 | `24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6` |
+| Native Delta compiler | 107,223 | `6fd5c2b37029ae30c577f96b7caeb91a43a7a4a76c9d8410abe9e78c870369b5` |
+| Delta compiler Alpha tape | 491,064 | `f0a9cb35a646006c497e3d71f5a91bf6437baddc4f6ba10ba99b71838ce42b3d` |
+
+The native and Alpha-tape runs to Delta took 59 and 107 seconds respectively
+on a shared Linux host. The interpreted check reused the freshly built
+`gamma-evaluator` and `program.gamma`. Its stdin was the four-byte little-endian
+source length, then that source, then the same Delta request passed directly to
+each compiled executable.
+
+All three modes compiled the profile-1 byte-doubling program to 3,082 identical
+Gamma bytes (SHA-256 `bbd8d7fa746c4801a7ba810f85792fb89bbe6d78481664e7bd869f482f9cce99`).
+Running that Gamma on the three input bytes `41 00 42` produced
+`41 00 42 41 00 42`. Each mode also exited 1 with an identical 40-byte
+refusal for the truncated header `DCR` and another for a function declared
+to return `Bytes` that returned `42`. The cold construction tests rerun the
+byte-doubling customer on empty, embedded-NUL and all-256-byte payloads.
+[Construction tests and customer](../../../tests/bootstrap/linux-seed-construction.py)
+
 ## Earlier Delta compiler measurements
 
 ```text
