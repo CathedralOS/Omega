@@ -10,6 +10,7 @@ use provider_and_boundary_validation.omg as pbv;
 use calling_and_representation.omg as cr;
 use public_and_callable_validation.omg as pcv;
 use framing_and_operator_policy.omg as fop;
+use text_encoder_and_membership.omg as tem;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -1374,4 +1375,231 @@ public machine test_operator_policy_named_callable_matching(
         @mutable out_buf[..]
     );
     assert_true(!ex_bad.ok);
+}
+
+public machine test_policy_text_writer_render_measure_and_verify(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Label validation checks.
+    assert_true(|tem|::label_is_valid("field_1"));
+    assert_true(!|tem|::label_is_valid(""));
+    assert_true(!|tem|::label_is_valid("1abc"));
+    assert_true(!|tem|::label_is_valid("Field"));
+    assert_true(!|tem|::label_is_valid("a-b"));
+
+    mutable out: [u8; 512];
+    let empty_exp: [u8; 0] = [];
+    let digest: [u8; 32] = [
+        0x01u8,
+        0x23u8,
+        0x45u8,
+        0x67u8,
+        0x89u8,
+        0xabu8,
+        0xcdu8,
+        0xefu8,
+        0x00u8,
+        0x11u8,
+        0x22u8,
+        0x33u8,
+        0x44u8,
+        0x55u8,
+        0x66u8,
+        0x77u8,
+        0x88u8,
+        0x99u8,
+        0xaau8,
+        0xbbu8,
+        0xccu8,
+        0xddu8,
+        0xeeu8,
+        0xffu8,
+        0x10u8,
+        0x20u8,
+        0x30u8,
+        0x40u8,
+        0x50u8,
+        0x60u8,
+        0x70u8,
+        0x80u8
+    ];
+    let quoted_val: [u8; 7] = [97u8, 34u8, 98u8, 92u8, 10u8, 99u8, 100u8];
+
+    // Write canonical document.
+    mutable w: |tem|::PolicyTextWriter = |tem|::text_writer_init(|tem|::TW_MODE_WRITE, 512u64, false, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_RECORD, "policy");
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "flag");
+    |tem|::text_writer_boolean(@mutable w, @mutable out[..], @empty_exp[..], true);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "version");
+    |tem|::text_writer_number_u64(@mutable w, @mutable out[..], @empty_exp[..], "u32", 12u64);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "kind");
+    |tem|::text_writer_tag(@mutable w, @mutable out[..], @empty_exp[..], "package", 3u8);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "id");
+    |tem|::text_writer_bytes(@mutable w, @mutable out[..], @empty_exp[..], "fixed", @digest[..]);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "items");
+    |tem|::text_writer_sequence(@mutable w, @mutable out[..], @empty_exp[..], 1u64);
+    |tem|::text_writer_item(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_bytes(@mutable w, @mutable out[..], @empty_exp[..], "text", @quoted_val[..]);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable w, @mutable out[..], @empty_exp[..], |tem|::SCOPE_FIELD, "opt");
+    |tem|::text_writer_option(@mutable w, @mutable out[..], @empty_exp[..], false);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable w, @mutable out[..], @empty_exp[..]);
+    assert_true(|tem|::text_writer_finish(w, @empty_exp[..]) == |tem|::TW_OK);
+    let written_len: u64 = w.position;
+    assert_true(written_len > 100u64 && written_len <= 512u64);
+
+    // Verify mode accepts identical bytes.
+    mutable dummy: [u8; 1];
+    mutable v: |tem|::PolicyTextWriter = |tem|::text_writer_init(|tem|::TW_MODE_VERIFY, 512u64, false, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_RECORD, "policy");
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "flag");
+    |tem|::text_writer_boolean(@mutable v, @mutable dummy[..], @out[0..written_len], true);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "version");
+    |tem|::text_writer_number_u64(@mutable v, @mutable dummy[..], @out[0..written_len], "u32", 12u64);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "kind");
+    |tem|::text_writer_tag(@mutable v, @mutable dummy[..], @out[0..written_len], "package", 3u8);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "id");
+    |tem|::text_writer_bytes(@mutable v, @mutable dummy[..], @out[0..written_len], "fixed", @digest[..]);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "items");
+    |tem|::text_writer_sequence(@mutable v, @mutable dummy[..], @out[0..written_len], 1u64);
+    |tem|::text_writer_item(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_bytes(@mutable v, @mutable dummy[..], @out[0..written_len], "text", @quoted_val[..]);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_scope(@mutable v, @mutable dummy[..], @out[0..written_len], |tem|::SCOPE_FIELD, "opt");
+    |tem|::text_writer_option(@mutable v, @mutable dummy[..], @out[0..written_len], false);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    |tem|::text_writer_end(@mutable v, @mutable dummy[..], @out[0..written_len]);
+    assert_true(|tem|::text_writer_finish(v, @out[0..written_len]) == |tem|::TW_OK);
+
+    // Measure mode returns identical length without writing.
+    mutable m: |tem|::PolicyTextWriter = |tem|::text_writer_init(|tem|::TW_MODE_MEASURE, 512u64, false, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_RECORD, "policy");
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "flag");
+    |tem|::text_writer_boolean(@mutable m, @mutable dummy[..], @empty_exp[..], true);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "version");
+    |tem|::text_writer_number_u64(@mutable m, @mutable dummy[..], @empty_exp[..], "u32", 12u64);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "kind");
+    |tem|::text_writer_tag(@mutable m, @mutable dummy[..], @empty_exp[..], "package", 3u8);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "id");
+    |tem|::text_writer_bytes(@mutable m, @mutable dummy[..], @empty_exp[..], "fixed", @digest[..]);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "items");
+    |tem|::text_writer_sequence(@mutable m, @mutable dummy[..], @empty_exp[..], 1u64);
+    |tem|::text_writer_item(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_bytes(@mutable m, @mutable dummy[..], @empty_exp[..], "text", @quoted_val[..]);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable m, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "opt");
+    |tem|::text_writer_option(@mutable m, @mutable dummy[..], @empty_exp[..], false);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_end(@mutable m, @mutable dummy[..], @empty_exp[..]);
+    assert_true(|tem|::text_writer_finish(m, @empty_exp[..]) == |tem|::TW_OK && m.position == written_len);
+
+    // Double scalar in one field -> TW_ERR_COMPOUND_NEEDS_FIELD.
+    mutable bad: |tem|::PolicyTextWriter = |tem|::text_writer_init(|tem|::TW_MODE_MEASURE, 512u64, false, @mutable dummy[..], @empty_exp[..]);
+    |tem|::text_writer_scope(@mutable bad, @mutable dummy[..], @empty_exp[..], |tem|::SCOPE_FIELD, "x");
+    |tem|::text_writer_boolean(@mutable bad, @mutable dummy[..], @empty_exp[..], false);
+    |tem|::text_writer_boolean(@mutable bad, @mutable dummy[..], @empty_exp[..], true);
+    assert_true(bad.error == |tem|::TW_ERR_COMPOUND_NEEDS_FIELD);
+}
+
+public machine test_membership_framing_owner_labels_and_topology(
+    bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.key_pool[0];
+    // Fields::next and ordinal tests.
+    let f0: |tem|::FieldSliceResult = |tem|::fields_next("5:hello3:bye", 0u64);
+    assert_true(f0.ok && f0.start == 2u64 && f0.end == 7u64 && f0.next_pos == 7u64);
+    let f1: |tem|::FieldSliceResult = |tem|::fields_next("5:hello3:bye", f0.next_pos);
+    assert_true(f1.ok && f1.start == 9u64 && f1.end == 12u64 && f1.next_pos == 12u64);
+    // Leading zero length rejected.
+    assert_true(!|tem|::fields_next("01:a", 0u64).ok);
+    // Ordinals.
+    assert_true(|tem|::parse_ordinal("0"));
+    assert_true(|tem|::parse_ordinal("4294967295"));
+    assert_true(!|tem|::parse_ordinal("00"));
+    assert_true(!|tem|::parse_ordinal("4294967296"));
+
+    // Owner labels: valid package, zero package (rejected), toolchain-source.
+    let pkg_lbl: @[u8] = "package:1111111111111111111111111111111111111111111111111111111111111111";
+    let pkg_res: |tem|::OwnerLabelResult = |tem|::parse_owner_label(pkg_lbl);
+    assert_true(pkg_res.kind == |tem|::LABEL_OWNER_PACKAGE && pkg_res.digest[0] == 0x11u8 && pkg_res.digest[31] == 0x11u8);
+    let zero_pkg_lbl: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
+    assert_true(|tem|::parse_owner_label(zero_pkg_lbl).kind == |tem|::LABEL_OWNER_INVALID);
+    let tc_lbl: @[u8] = "toolchain-source:0000000000000000000000000000000000000000000000000000000000000000";
+    assert_true(|tem|::parse_owner_label(tc_lbl).kind == |tem|::LABEL_OWNER_TOOLCHAIN_SOURCE);
+
+    let allowed: [[u8; 32]; 1] = [pkg_res.digest];
+    let lim: |tem|::MembershipLimits = |tem|::membership_limits_bounded(|tem|::MembershipLimits {
+        maximum_owned_bytes: 100000000u64,
+        maximum_identity_nodes: 1024u64,
+        maximum_depth: 32u64
+    });
+    assert_true(lim.maximum_owned_bytes == |tem|::MAX_MEMBERSHIP_OWNED_BYTES);
+
+    mutable st: |tem|::MembershipState = |tem|::MembershipState {
+        limits: lim,
+        owned_bytes: 0u64,
+        identity_nodes: 0u64,
+        depth: 0u64
+    };
+
+    // Valid framed name: `conformance-caller-binder` with in-graph package owner.
+    let cb_ok: @[u8] = "25:conformance-caller-binder72:package:11111111111111111111111111111111111111111111111111111111111111114:Item";
+    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cb_ok) == |tem|::MEM_OK);
+    assert_true(st.depth == 0u64);
+
+    // Out-of-graph package owner -> MEM_ERR_UNKNOWN_PACKAGE.
+    let cb_unknown: @[u8] = "25:conformance-caller-binder72:package:22222222222222222222222222222222222222222222222222222222222222224:Item";
+    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cb_unknown) == |tem|::MEM_ERR_UNKNOWN_PACKAGE);
+
+    // Valid `callback-static-parameter` and invalid leading-zero ordinal.
+    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], "25:callback-static-parameter4:Host1:0") == |tem|::MEM_OK);
+    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], "25:callback-static-parameter4:Host2:01") == |tem|::MEM_ERR_MALFORMED_IDENTITY);
+
+    // Valid `conformance-callable` with one parameter and `result-none`.
+    // `9:parameter` (11) + `3:u32` (5) + `1:x` (3) = 19 bytes.
+    let cc_ok: @[u8] = "20:conformance-callable1:a1:b1:c1:d19:9:parameter3:u321:x14:11:result-none";
+    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cc_ok) == |tem|::MEM_OK);
+
+    // Valid topologies: `named`, `binder:0`, `reference`, `generic`, `constrained` with `compiler-domain`.
+    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "named") == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "binder:0") == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "9:reference6:elided5:named") == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "7:generic5:named8:binder:1") == |tem|::MEM_OK);
+    // Constrained with compiler-domain("core", "NonZero") applied to `named`:
+    // label = `15:compiler-domain4:core7:NonZero` (18 + 6 + 9 = 33 bytes)
+    // constraint = `33:15:compiler-domain4:core7:NonZero5:named` (3 + 33 + 7 = 43 bytes)
+    let topo_constrained: @[u8] = "11:constrained5:named43:33:15:compiler-domain4:core7:NonZero5:named";
+    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], topo_constrained) == |tem|::MEM_OK);
+
+    // Excerpt window bounds check (stopped at 300 in 600-byte identity -> 108..364).
+    let win: |tem|::ExcerptWindow = |tem|::compute_malformed_excerpt_window(600u64, true, 300u64);
+    assert_true(win.start == 108u64 && win.end == 364u64 && win.has_stopped && win.stopped == 300u64);
 }

@@ -1,0 +1,1738 @@
+// Canonical policy text writer and framed semantic identity / package membership
+// grammar validator.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{encoder/text.rs,membership/membership.rs}` 1:1.
+
+use framing_and_operator_policy.omg as fop;
+
+// Text writer modes and status codes.
+public const TW_MODE_WRITE: u8 = 0u8;
+public const TW_MODE_MEASURE: u8 = 1u8;
+public const TW_MODE_VERIFY: u8 = 2u8;
+
+public const TW_OK: u8 = 0u8;
+public const TW_ERR_BYTE_CEILING: u8 = 1u8;
+public const TW_ERR_NOT_CANONICAL: u8 = 2u8;
+public const TW_ERR_OUT_CAPACITY: u8 = 3u8;
+public const TW_ERR_MARKUP_DEPTH: u8 = 4u8;
+public const TW_ERR_SCOPE_UNDERFLOW: u8 = 5u8;
+public const TW_ERR_INVALID_LABEL: u8 = 6u8;
+public const TW_ERR_SCALAR_NO_FIELD: u8 = 7u8;
+public const TW_ERR_COMPOUND_NEEDS_FIELD: u8 = 8u8;
+public const TW_ERR_TRAILING_STRUCTURE: u8 = 9u8;
+
+// Scope kinds (`field` permits scalar; `record` does not).
+public const SCOPE_FIELD: u8 = 0u8;
+public const SCOPE_RECORD: u8 = 1u8;
+
+// Membership verification status codes (`PackagePolicyMembershipError`).
+public const MEM_OK: u8 = 0u8;
+public const MEM_ERR_UNKNOWN_PACKAGE: u8 = 1u8;
+public const MEM_ERR_OWNED_BYTES_LIMIT: u8 = 2u8;
+public const MEM_ERR_IDENTITY_NODE_LIMIT: u8 = 3u8;
+public const MEM_ERR_NESTING_LIMIT: u8 = 4u8;
+public const MEM_ERR_MALFORMED_IDENTITY: u8 = 5u8;
+public const MEM_ERR_INVALID_POLICY: u8 = 6u8;
+
+// Owner label kinds (`package:` vs `toolchain-source:`).
+public const LABEL_OWNER_INVALID: u8 = 0u8;
+public const LABEL_OWNER_PACKAGE: u8 = 1u8;
+public const LABEL_OWNER_TOOLCHAIN_SOURCE: u8 = 2u8;
+
+public const MAX_MARKUP_DEPTH: u64 = 64u64;
+public const MAX_MEMBERSHIP_OWNED_BYTES: u64 = 67108864u64;
+public const MAX_MEMBERSHIP_IDENTITY_NODES: u64 = 268435456u64;
+public const MAX_MEMBERSHIP_DEPTH: u64 = 128u64;
+public const MAX_IDENTITY_BYTES: u64 = 4194304u64;
+public const EXCERPT_WINDOW_BEFORE_STOP: u64 = 192u64;
+public const EXCERPT_WINDOW: u64 = 256u64;
+
+const TW_HEADER: [u8; 28] = "omega_package_policy_text 1\n";
+const TW_ROW_HEADER: [u8; 32] = "omega_package_policy_row_text 1\n";
+const TW_SPACES_32: [u8; 32] = "                                ";
+const TW_HEX: [u8; 16] = "0123456789abcdef";
+const TW_OPEN_BRACE: [u8; 3] = " {\n";
+const TW_CLOSE_BRACE: [u8; 2] = "}\n";
+const TW_FIELD_KW: [u8; 6] = "field ";
+const TW_RECORD_KW: [u8; 7] = "record ";
+const TW_BOOL_TRUE: [u8; 10] = "bool true\n";
+const TW_BOOL_FALSE: [u8; 11] = "bool false\n";
+const TW_TAG_KW: [u8; 4] = "tag ";
+const TW_SEQ_KW: [u8; 9] = "sequence ";
+const TW_ITEM_KW: [u8; 4] = "item";
+const TW_OPT_SOME: [u8; 11] = "option some";
+const TW_OPT_NONE: [u8; 12] = "option none\n";
+const TW_DIGEST_KW: [u8; 7] = "digest ";
+const TW_FIXED_KW: [u8; 5] = "fixed";
+const TW_QUOTE_OPEN: [u8; 2] = " \"";
+const TW_QUOTE_CLOSE: [u8; 2] = "\"\n";
+const TW_ESC_QUOTE: [u8; 2] = "\\\"";
+const TW_ESC_BSLASH: [u8; 2] = "\\\\";
+const TW_SPACE_1: [u8; 1] = " ";
+
+public data TextScope [copy] {
+    permits_scalar: bool;
+    has_scalar: bool;
+}
+
+public data PolicyTextWriter [copy] {
+    mode: u8;
+    position: u64;
+    maximum: u64;
+    depth: u64;
+    error: u8;
+    scopes: [TextScope; 64];
+}
+
+// Mirrors `encoder/text.rs::label`: non-empty, <= 64 bytes, starts with lowercase ASCII,
+// contains only lowercase ASCII, digits, or `_`.
+public machine label_is_valid(
+    value: @[u8]
+) -> bool
+    reaches none
+{
+    match value.length == 0u64 || value.length > 64u64 {
+        true -> false,
+        false -> {
+            let b0: u8 = value[0];
+            match b0 >= 97u8 && b0 <= 122u8 {
+                false -> false,
+                true -> check_rest(value, 1u64)
+            }
+        }
+    }
+
+    machine check_rest(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> true,
+            true -> {
+                let b: u8 = s[i];
+                let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+                match ok {
+                    false -> false,
+                    true -> check_rest(s, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine slices_equal(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    match a.length != b.length {
+        true -> false,
+        false -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> bool
+        requires x.length == y.length && i <= x.length
+        terminates by x.length - i
+    {
+        transition i < x.length {
+            false -> true,
+            true ->
+                match x[i] != y[i] {
+                    true -> false,
+                    false -> cmp(x, y, i + 1u64)
+                }
+        }
+    }
+}
+
+machine writer_fail(
+    w: @mutable PolicyTextWriter,
+    code: u8
+)
+    reaches none
+{
+    match w.error == TW_OK {
+        true -> {
+            w.error = code;
+        },
+        false -> {
+        }
+    }
+}
+
+machine writer_append(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    chunk: @[u8]
+)
+    reaches none
+{
+    match w.error != TW_OK {
+        true -> {
+        },
+        false ->
+            match w.position > w.maximum || chunk.length > w.maximum - w.position {
+                true -> {
+                    writer_fail(w, TW_ERR_BYTE_CEILING);
+                },
+                false -> {
+                    let end: u64 = w.position + chunk.length;
+                    match w.mode == TW_MODE_VERIFY {
+                        true ->
+                            match end <= expected.length && cmp_range(expected, w.position, chunk, 0u64) {
+                                true -> {
+                                    w.position = end;
+                                },
+                                false -> {
+                                    writer_fail(w, TW_ERR_NOT_CANONICAL);
+                                }
+                            },
+                        false ->
+                            match w.mode == TW_MODE_MEASURE {
+                                true -> {
+                                    w.position = end;
+                                },
+                                false ->
+                                    match end <= out.length {
+                                        false -> {
+                                            writer_fail(w, TW_ERR_OUT_CAPACITY);
+                                        },
+                                        true -> {
+                                            copy_range(out, w.position, chunk, 0u64);
+                                            w.position = end;
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine cmp_range(
+        exp: @[u8],
+        base: u64,
+        c: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= c.length && base <= exp.length && c.length <= exp.length - base
+        terminates by c.length - i
+    {
+        transition i < c.length {
+            false -> true,
+            true ->
+                match exp[base + i] != c[i] {
+                    true -> false,
+                    false -> cmp_range(exp, base, c, i + 1u64)
+                }
+        }
+    }
+
+    machine copy_range(
+        dst: @mutable [u8],
+        base: u64,
+        c: @[u8],
+        i: u64
+    )
+        requires i <= c.length && base <= dst.length && c.length <= dst.length - base
+        terminates by c.length - i
+    {
+        transition i < c.length {
+            false -> {
+            },
+            true -> {
+                dst[base + i] = c[i];
+                copy_range(dst, base, c, i + 1u64)
+            }
+        }
+    }
+}
+
+// Emits `depth * 2` spaces in chunks of up to 32 bytes.
+machine writer_indent(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8]
+)
+    reaches none
+{
+    match w.depth <= MAX_MARKUP_DEPTH {
+        false -> {
+            writer_fail(w, TW_ERR_MARKUP_DEPTH);
+        },
+        true -> {
+            let spaces: u64 = w.depth * 2u64;
+            emit_spaces(w, out, expected, spaces)
+        }
+    }
+
+    machine emit_spaces(
+        w: @mutable PolicyTextWriter,
+        out: @mutable [u8],
+        expected: @[u8],
+        rem: u64
+    )
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> {
+            },
+            true -> {
+                let n: u64 = match rem > 32u64 {
+                    true -> 32u64,
+                    false -> rem
+                };
+                writer_append(w, out, expected, @TW_SPACES_32[0..n]);
+                emit_spaces(w, out, expected, rem - n)
+            }
+        }
+    }
+}
+
+machine writer_open(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    permits_scalar: bool
+)
+    reaches none
+{
+    writer_append(w, out, expected, @TW_OPEN_BRACE[..]);
+    match w.depth >= MAX_MARKUP_DEPTH {
+        true -> {
+            writer_fail(w, TW_ERR_MARKUP_DEPTH);
+        },
+        false -> {
+            w.scopes[w.depth] = TextScope { permits_scalar: permits_scalar, has_scalar: false };
+            w.depth = w.depth + 1u64;
+        }
+    }
+}
+
+machine writer_scalar(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8]
+)
+    reaches none
+{
+    match w.depth == 0u64 || w.depth > MAX_MARKUP_DEPTH {
+        true -> {
+            writer_fail(w, TW_ERR_SCALAR_NO_FIELD);
+        },
+        false -> {
+            let idx: u64 = w.depth - 1u64;
+            let sc: TextScope = w.scopes[idx];
+            match !sc.permits_scalar || sc.has_scalar {
+                true -> {
+                    writer_fail(w, TW_ERR_COMPOUND_NEEDS_FIELD);
+                },
+                false -> {
+                    w.scopes[idx] = TextScope { permits_scalar: sc.permits_scalar, has_scalar: true };
+                    writer_indent(w, out, expected);
+                }
+            }
+        }
+    }
+}
+
+machine writer_append_u64(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    value: u64,
+    with_newline: bool
+)
+    reaches none
+{
+    mutable buf: [u8; 21];
+    buf[20] = 10u8;
+    let end: u64 = match with_newline {
+        true -> 21u64,
+        false -> 20u64
+    };
+    let start: u64 = match value == 0u64 {
+        true -> {
+            buf[19] = 48u8;
+            19u64
+        },
+        false -> fill_digits(@mutable buf, value, 20u64)
+    };
+    writer_append(w, out, expected, @buf[start..end]);
+
+    machine fill_digits(
+        b: @mutable [u8; 21],
+        v: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= 20u64
+        ensures result <= pos
+        terminates by pos
+    {
+        transition v > 0u64 && pos > 0u64 {
+            false -> pos,
+            true -> {
+                let d: u8 = (v % 10u64) as u8;
+                let np: u64 = pos - 1u64;
+                b[np] = 48u8 + d;
+                fill_digits(b, v / 10u64, np)
+            }
+        }
+    }
+}
+
+public machine text_writer_init(
+    mode: u8,
+    maximum: u64,
+    row_header: bool,
+    out: @mutable [u8],
+    expected: @[u8]
+) -> PolicyTextWriter
+    reaches none
+{
+    mutable w: PolicyTextWriter;
+    w.mode = mode;
+    w.position = 0u64;
+    w.maximum = maximum;
+    w.depth = 0u64;
+    w.error = TW_OK;
+    match row_header {
+        true -> {
+            writer_append(@mutable w, out, expected, @TW_ROW_HEADER[..]);
+        },
+        false -> {
+            writer_append(@mutable w, out, expected, @TW_HEADER[..]);
+        }
+    };
+    w
+}
+
+public machine text_writer_scope(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    scope_kind: u8,
+    name: @[u8]
+)
+    reaches none
+{
+    match !label_is_valid(name) {
+        true -> {
+            writer_fail(w, TW_ERR_INVALID_LABEL);
+        },
+        false -> {
+        }
+    };
+    writer_indent(w, out, expected);
+    match scope_kind == SCOPE_FIELD {
+        true -> {
+            writer_append(w, out, expected, @TW_FIELD_KW[..]);
+            writer_append(w, out, expected, name);
+            writer_open(w, out, expected, true);
+        },
+        false -> {
+            writer_append(w, out, expected, @TW_RECORD_KW[..]);
+            writer_append(w, out, expected, name);
+            writer_open(w, out, expected, false);
+        }
+    }
+}
+
+public machine text_writer_end(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8]
+)
+    reaches none
+{
+    match w.depth == 0u64 {
+        true -> {
+            writer_fail(w, TW_ERR_SCOPE_UNDERFLOW);
+        },
+        false -> {
+            w.depth = w.depth - 1u64;
+            writer_indent(w, out, expected);
+            writer_append(w, out, expected, @TW_CLOSE_BRACE[..]);
+        }
+    }
+}
+
+public machine text_writer_boolean(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    value: bool
+)
+    reaches none
+{
+    writer_scalar(w, out, expected);
+    match value {
+        true -> {
+            writer_append(w, out, expected, @TW_BOOL_TRUE[..]);
+        },
+        false -> {
+            writer_append(w, out, expected, @TW_BOOL_FALSE[..]);
+        }
+    }
+}
+
+public machine text_writer_number_u64(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    kind: @[u8],
+    value: u64
+)
+    reaches none
+{
+    writer_scalar(w, out, expected);
+    writer_append(w, out, expected, kind);
+    writer_append(w, out, expected, @TW_SPACE_1[..]);
+    writer_append_u64(w, out, expected, value, true);
+}
+
+public machine text_writer_tag(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    name: @[u8],
+    value: u8
+)
+    reaches none
+{
+    match !label_is_valid(name) {
+        true -> {
+            writer_fail(w, TW_ERR_INVALID_LABEL);
+        },
+        false -> {
+        }
+    };
+    writer_scalar(w, out, expected);
+    writer_append(w, out, expected, @TW_TAG_KW[..]);
+    writer_append(w, out, expected, name);
+    writer_append(w, out, expected, @TW_SPACE_1[..]);
+    writer_append_u64(w, out, expected, value as u64, true);
+}
+
+public machine text_writer_sequence(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    count: u64
+)
+    reaches none
+{
+    writer_scalar(w, out, expected);
+    writer_append(w, out, expected, @TW_SEQ_KW[..]);
+    writer_append_u64(w, out, expected, count, false);
+    writer_open(w, out, expected, false);
+}
+
+public machine text_writer_item(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8]
+)
+    reaches none
+{
+    writer_indent(w, out, expected);
+    writer_append(w, out, expected, @TW_ITEM_KW[..]);
+    writer_open(w, out, expected, true);
+}
+
+public machine text_writer_option(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    present: bool
+)
+    reaches none
+{
+    writer_scalar(w, out, expected);
+    match present {
+        true -> {
+            writer_append(w, out, expected, @TW_OPT_SOME[..]);
+            writer_open(w, out, expected, true);
+        },
+        false -> {
+            writer_append(w, out, expected, @TW_OPT_NONE[..]);
+        }
+    }
+}
+
+// Mirrors `encoder/text.rs::Writer::bytes`: formats 32-byte `fixed` as `digest <64-hex>\n`,
+// and batches contiguous unescaped printable ASCII runs in quoted payloads.
+public machine text_writer_bytes(
+    w: @mutable PolicyTextWriter,
+    out: @mutable [u8],
+    expected: @[u8],
+    kind: @[u8],
+    value: @[u8]
+)
+    reaches none
+{
+    writer_scalar(w, out, expected);
+    match value.length == 32u64 && slices_equal(kind, @TW_FIXED_KW[..]) {
+        true -> {
+            writer_append(w, out, expected, @TW_DIGEST_KW[..]);
+            mutable hex: [u8; 65];
+            fill_digest(value, @mutable hex, 0u64);
+            hex[64] = 10u8;
+            writer_append(w, out, expected, @hex[..]);
+        },
+        false -> {
+            writer_append(w, out, expected, kind);
+            writer_append(w, out, expected, @TW_QUOTE_OPEN[..]);
+            emit_quoted(w, out, expected, value, 0u64, 0u64);
+            writer_append(w, out, expected, @TW_QUOTE_CLOSE[..]);
+        }
+    }
+
+    machine fill_digest(
+        src: @[u8],
+        dst: @mutable [u8; 65],
+        i: u64
+    )
+        requires src.length == 32u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> {
+            },
+            true -> {
+                let b: u8 = src[i];
+                let hi: u64 = (b >> 4u8) as u64;
+                let lo: u64 = (b & 15u8) as u64;
+                match hi < 16u64 && lo < 16u64 {
+                    true -> {
+                        dst[i * 2u64] = TW_HEX[hi];
+                        dst[i * 2u64 + 1u64] = TW_HEX[lo];
+                    },
+                    false -> {
+                    }
+                };
+                fill_digest(src, dst, i + 1u64)
+            }
+        }
+    }
+
+    machine needs_escape(
+        b: u8
+    ) -> bool {
+        b == 34u8 || b == 92u8 || b < 32u8 || b > 126u8
+    }
+
+    machine emit_quoted(
+        w: @mutable PolicyTextWriter,
+        out: @mutable [u8],
+        expected: @[u8],
+        val: @[u8],
+        run_start: u64,
+        idx: u64
+    )
+        requires run_start <= idx && idx <= val.length
+        terminates by val.length - idx
+    {
+        transition idx < val.length {
+            false ->
+                match run_start < val.length {
+                    true -> {
+                        writer_append(w, out, expected, @val[run_start..val.length]);
+                    },
+                    false -> {
+                    }
+                },
+            true -> {
+                let b: u8 = val[idx];
+                match needs_escape(b) {
+                    false -> emit_quoted(w, out, expected, val, run_start, idx + 1u64),
+                    true -> {
+                        match run_start < idx {
+                            true -> {
+                                writer_append(w, out, expected, @val[run_start..idx]);
+                            },
+                            false -> {
+                            }
+                        };
+                        match b == 34u8 {
+                            true -> {
+                                writer_append(w, out, expected, @TW_ESC_QUOTE[..]);
+                            },
+                            false ->
+                                match b == 92u8 {
+                                    true -> {
+                                        writer_append(w, out, expected, @TW_ESC_BSLASH[..]);
+                                    },
+                                    false -> {
+                                        let hi: u64 = (b >> 4u8) as u64;
+                                        let lo: u64 = (b & 15u8) as u64;
+                                        mutable esc: [u8; 4];
+                                        esc[0] = 92u8;
+                                        esc[1] = 120u8;
+                                        match hi < 16u64 && lo < 16u64 {
+                                            true -> {
+                                                esc[2] = TW_HEX[hi];
+                                                esc[3] = TW_HEX[lo];
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        writer_append(w, out, expected, @esc[..]);
+                                    }
+                                }
+                        };
+                        emit_quoted(w, out, expected, val, idx + 1u64, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine text_writer_finish(
+    w: PolicyTextWriter,
+    expected: @[u8]
+) -> u8
+    reaches none
+{
+    match w.error != TW_OK {
+        true -> w.error,
+        false ->
+            match w.depth != 0u64 || (w.mode == TW_MODE_VERIFY && w.position != expected.length) {
+                true -> TW_ERR_TRAILING_STRUCTURE,
+                false -> TW_OK
+            }
+    }
+}
+
+// --- Framed identity reader and package membership verification (`membership/membership.rs`) ---
+
+public data FieldSliceResult [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+    next_pos: u64;
+}
+
+public data OwnerLabelResult [copy] {
+    kind: u8;
+    digest: [u8; 32];
+}
+
+public data MembershipLimits [copy] {
+    maximum_owned_bytes: u64;
+    maximum_identity_nodes: u64;
+    maximum_depth: u64;
+}
+
+public data MembershipState [copy] {
+    limits: MembershipLimits;
+    owned_bytes: u64;
+    identity_nodes: u64;
+    depth: u64;
+}
+
+public data ExcerptWindow [copy] {
+    start: u64;
+    end: u64;
+    has_stopped: bool;
+    stopped: u64;
+}
+
+public machine membership_limits_bounded(
+    limits: MembershipLimits
+) -> MembershipLimits
+    reaches none
+{
+    let ob: u64 = match limits.maximum_owned_bytes > MAX_MEMBERSHIP_OWNED_BYTES {
+        true -> MAX_MEMBERSHIP_OWNED_BYTES,
+        false -> limits.maximum_owned_bytes
+    };
+    let nodes: u64 = match limits.maximum_identity_nodes > MAX_MEMBERSHIP_IDENTITY_NODES {
+        true -> MAX_MEMBERSHIP_IDENTITY_NODES,
+        false -> limits.maximum_identity_nodes
+    };
+    let dep: u64 = match limits.maximum_depth > MAX_MEMBERSHIP_DEPTH {
+        true -> MAX_MEMBERSHIP_DEPTH,
+        false -> limits.maximum_depth
+    };
+    MembershipLimits {
+        maximum_owned_bytes: ob,
+        maximum_identity_nodes: nodes,
+        maximum_depth: dep
+    }
+}
+
+// Mirrors `membership.rs::Fields::next`: parses `<len>:<len bytes>` with no leading zeros.
+public machine fields_next(
+    input: @[u8],
+    pos: u64
+) -> FieldSliceResult
+    reaches none
+{
+    let fail: FieldSliceResult = FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: pos };
+    match pos >= input.length {
+        true -> fail,
+        false -> parse_len(input, pos, pos, 0u64)
+    }
+
+    machine parse_len(
+        s: @[u8],
+        start: u64,
+        i: u64,
+        acc: u64
+    ) -> FieldSliceResult
+        requires start <= i && i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
+            true -> {
+                let b: u8 = s[i];
+                match b == 58u8 {
+                    true -> {
+                        let digits: u64 = i - start;
+                        match digits == 0u64 || (digits > 1u64 && s[start] == 48u8) {
+                            true -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
+                            false -> {
+                                let payload_start: u64 = i + 1u64;
+                                match acc <= 18446744073709551615u64 - payload_start && payload_start + acc <= s.length {
+                                    false -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
+                                    true -> {
+                                        let payload_end: u64 = payload_start + acc;
+                                        FieldSliceResult {
+                                            ok: true,
+                                            start: payload_start,
+                                            end: payload_end,
+                                            next_pos: payload_end
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match b >= 48u8 && b <= 57u8 {
+                            false -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
+                            true -> {
+                                let d: u64 = (b - 48u8) as u64;
+                                match acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && d > 5u64) {
+                                    true -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
+                                    false -> parse_len(s, start, i + 1u64, acc * 10u64 + d)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `membership.rs::ordinal`: single-pass non-empty u32 decimal without leading zeros.
+public machine parse_ordinal(
+    value: @[u8]
+) -> bool
+    reaches none
+{
+    match value.length == 0u64 || (value.length > 1u64 && value[0] == 48u8) {
+        true -> false,
+        false -> scan(value, 0u64, 0u64)
+    }
+
+    machine scan(
+        s: @[u8],
+        i: u64,
+        acc: u64
+    ) -> bool
+        requires i <= s.length && acc <= 4294967295u64
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> true,
+            true -> {
+                let b: u8 = s[i];
+                match b >= 48u8 && b <= 57u8 {
+                    false -> false,
+                    true -> {
+                        let d: u64 = (b - 48u8) as u64;
+                        let next: u64 = acc * 10u64 + d;
+                        match next > 4294967295u64 {
+                            true -> false,
+                            false -> scan(s, i + 1u64, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const LIT_PACKAGE_PREFIX: [u8; 8] = "package:";
+const LIT_TOOLCHAIN_SOURCE_PREFIX: [u8; 17] = "toolchain-source:";
+
+machine has_prefix(
+    s: @[u8],
+    pref: @[u8]
+) -> bool
+    reaches none
+{
+    match s.length < pref.length {
+        true -> false,
+        false -> slices_equal(@s[0..pref.length], pref)
+    }
+}
+
+// Mirrors `membership.rs::Visitor::owner_label`: parses `package:<64-hex>` (non-zero digest)
+// or `toolchain-source:<64-hex>`.
+public machine parse_owner_label(
+    label: @[u8]
+) -> OwnerLabelResult
+    reaches none
+{
+    mutable zero_digest: [u8; 32];
+    let invalid: OwnerLabelResult = OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: zero_digest };
+    let is_pkg: bool = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
+    let is_tc: bool = label.length == 81u64 && has_prefix(label, @LIT_TOOLCHAIN_SOURCE_PREFIX[..]);
+    match is_pkg {
+        true -> decode_hex(@label[8..72], LABEL_OWNER_PACKAGE),
+        false ->
+            match is_tc {
+                true -> decode_hex(@label[17..81], LABEL_OWNER_TOOLCHAIN_SOURCE),
+                false -> invalid
+            }
+    }
+
+    machine decode_hex(
+        hex: @[u8],
+        kind: u8
+    ) -> OwnerLabelResult
+        requires hex.length == 64u64
+    {
+        mutable out: [u8; 32];
+        let status: u8 = fill(hex, @mutable out, kind, 0u64, false);
+        match status == 1u8 {
+            true -> OwnerLabelResult { kind: kind, digest: out },
+            false -> {
+                mutable z: [u8; 32];
+                OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: z }
+            }
+        }
+
+        // Returns 1 if valid (and non-zero for LABEL_OWNER_PACKAGE), 0 otherwise.
+        machine fill(
+            h: @[u8],
+            dst: @mutable [u8; 32],
+            k: u8,
+            i: u64,
+            any_nonzero: bool
+        ) -> u8
+            requires h.length == 64u64 && i <= 32u64
+            terminates by 32u64 - i
+        {
+            transition i < 32u64 {
+                false ->
+                    match k == LABEL_OWNER_PACKAGE && !any_nonzero {
+                        true -> 0u8,
+                        false -> 1u8
+                    },
+                true -> {
+                    let hi: u8 = |fop|::hex_nibble(h[i * 2u64]);
+                    let lo: u8 = |fop|::hex_nibble(h[i * 2u64 + 1u64]);
+                    match hi < 16u8 && lo < 16u8 {
+                        false -> 0u8,
+                        true -> {
+                            let val: u8 = (hi << 4u8) | lo;
+                            dst[i] = val;
+                            fill(h, dst, k, i + 1u64, any_nonzero || val != 0u8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const LIT_NAMED: [u8; 5] = "named";
+const LIT_UNIT: [u8; 4] = "unit";
+const LIT_DYNAMIC_TRAIT: [u8; 13] = "dynamic-trait";
+const LIT_CONST_EXPR: [u8; 16] = "const-expression";
+const LIT_ELIDED: [u8; 6] = "elided";
+const LIT_BINDER_PREFIX: [u8; 7] = "binder:";
+const LIT_REFERENCE: [u8; 9] = "reference";
+const LIT_ARRAY: [u8; 5] = "array";
+const LIT_SLICE: [u8; 5] = "slice";
+const LIT_GENERIC: [u8; 7] = "generic";
+const LIT_CONSTRAINED: [u8; 11] = "constrained";
+const LIT_DECLARED_DOMAIN: [u8; 15] = "declared-domain";
+const LIT_COMPILER_DOMAIN: [u8; 15] = "compiler-domain";
+const LIT_CONF_CALLER_BINDER: [u8; 25] = "conformance-caller-binder";
+const LIT_CB_STATIC_PARAM: [u8; 25] = "callback-static-parameter";
+const LIT_BOUNDARY_OP_POLICY: [u8; 24] = "boundary-operator-policy";
+const LIT_CONF_CALLABLE: [u8; 20] = "conformance-callable";
+const LIT_PARAMETER: [u8; 9] = "parameter";
+const LIT_RESULT_TYPE: [u8; 11] = "result-type";
+const LIT_RESULT_NONE: [u8; 11] = "result-none";
+
+machine digest_in_list(
+    digest: @[u8; 32],
+    allowed: @[[u8; 32]]
+) -> bool
+    reaches none
+{
+    scan(digest, allowed, 0u64)
+
+    machine scan(
+        d: @[u8; 32],
+        list: @[[u8; 32]],
+        i: u64
+    ) -> bool
+        requires i <= list.length
+        terminates by list.length - i
+    {
+        transition i < list.length {
+            false -> false,
+            true ->
+                match eq32(d, @list[i], 0u64) {
+                    true -> true,
+                    false -> scan(d, list, i + 1u64)
+                }
+        }
+    }
+
+    machine eq32(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> true,
+            true ->
+                match a[i] != b[i] {
+                    true -> false,
+                    false -> eq32(a, b, i + 1u64)
+                }
+        }
+    }
+}
+
+const FRAME_NAME: u8 = 0u8;
+const FRAME_TOPO: u8 = 1u8;
+const FRAME_TOPO_LIST: u8 = 2u8;
+const FRAME_CONSTRAINT_LIST: u8 = 3u8;
+const FRAME_CONSTRAINT: u8 = 4u8;
+
+data WorkFrame [copy] {
+    kind: u8;
+    start: u64;
+    end: u64;
+    pos: u64;
+    depth: u64;
+}
+
+machine membership_charge_node(
+    st: @mutable MembershipState,
+    depth: u64
+) -> u8
+    reaches none
+{
+    match st.identity_nodes >= st.limits.maximum_identity_nodes {
+        true -> MEM_ERR_IDENTITY_NODE_LIMIT,
+        false ->
+            match depth >= st.limits.maximum_depth {
+                true -> MEM_ERR_NESTING_LIMIT,
+                false -> {
+                    st.identity_nodes = st.identity_nodes + 1u64;
+                    MEM_OK
+                }
+            }
+    }
+}
+
+machine membership_check_owner_label(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    label: @[u8],
+    depth: u64
+) -> u8
+    reaches none
+{
+    let parsed: OwnerLabelResult = parse_owner_label(label);
+    match parsed.kind == LABEL_OWNER_TOOLCHAIN_SOURCE {
+        true -> MEM_OK,
+        false ->
+            match parsed.kind != LABEL_OWNER_PACKAGE {
+                true -> MEM_ERR_MALFORMED_IDENTITY,
+                false -> {
+                    let ent: u8 = membership_charge_node(st, depth);
+                    match ent != MEM_OK {
+                        true -> ent,
+                        false ->
+                            match digest_in_list(@parsed.digest, allowed) {
+                                true -> MEM_OK,
+                                false -> MEM_ERR_UNKNOWN_PACKAGE
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine check_callable_header(
+    s: @[u8],
+    pos: u64,
+    idx: u64
+) -> u8
+    requires idx <= 4u64 && pos <= s.length
+    terminates by 4u64 - idx
+    reaches none
+{
+    transition idx < 4u64 {
+        false -> check_callable_clauses(s, pos, s.length - pos),
+        true -> {
+            let f: FieldSliceResult = fields_next(s, pos);
+            match !f.ok || f.start == f.end || f.next_pos > s.length {
+                true -> MEM_ERR_MALFORMED_IDENTITY,
+                false -> check_callable_header(s, f.next_pos, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_callable_clauses(
+    s: @[u8],
+    pos: u64,
+    rem: u64
+) -> u8
+    requires pos <= s.length
+    terminates by rem
+    reaches none
+{
+    match rem == 0u64 {
+        true -> MEM_ERR_MALFORMED_IDENTITY,
+        false -> {
+            let cf: FieldSliceResult = fields_next(s, pos);
+            match !cf.ok || cf.end > s.length || cf.start > cf.end || cf.next_pos <= pos || cf.next_pos > s.length {
+                true -> MEM_ERR_MALFORMED_IDENTITY,
+                false -> {
+                    let child: @[u8] = @s[cf.start..cf.end];
+                    let ct: FieldSliceResult = fields_next(child, 0u64);
+                    match !ct.ok || ct.end > child.length || ct.start > ct.end {
+                        true -> MEM_ERR_MALFORMED_IDENTITY,
+                        false -> {
+                            let ctag: @[u8] = @child[ct.start..ct.end];
+                            match slices_equal(ctag, @LIT_PARAMETER[..]) {
+                                true -> {
+                                    let p0: FieldSliceResult = fields_next(child, ct.next_pos);
+                                    match !p0.ok {
+                                        true -> MEM_ERR_MALFORMED_IDENTITY,
+                                        false -> {
+                                            let p1: FieldSliceResult = fields_next(child, p0.next_pos);
+                                            match !p1.ok || p1.start == p1.end || p1.next_pos != child.length {
+                                                true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                false -> check_callable_clauses(s, cf.next_pos, rem - 1u64)
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match slices_equal(ctag, @LIT_RESULT_TYPE[..]) {
+                                        true -> {
+                                            let r0: FieldSliceResult = fields_next(child, ct.next_pos);
+                                            match r0.ok && r0.next_pos == child.length && cf.next_pos == s.length {
+                                                true -> MEM_OK,
+                                                false -> MEM_ERR_MALFORMED_IDENTITY
+                                            }
+                                        },
+                                        false ->
+                                            match slices_equal(ctag, @LIT_RESULT_NONE[..]) {
+                                                true ->
+                                                    match ct.next_pos == child.length && cf.next_pos == s.length {
+                                                        true -> MEM_OK,
+                                                        false -> MEM_ERR_MALFORMED_IDENTITY
+                                                    },
+                                                false -> MEM_ERR_MALFORMED_IDENTITY
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unified iterative stack machine for framed names, topologies, and domain constraints.
+machine run_membership_worklist(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    input: @[u8],
+    initial_kind: u8
+) -> u8
+    reaches none
+{
+    mutable stack: [WorkFrame; 128];
+    stack[0] = WorkFrame {
+        kind: initial_kind,
+        start: 0u64,
+        end: input.length,
+        pos: 0u64,
+        depth: st.depth
+    };
+    let max_steps: u64 = match st.limits.maximum_identity_nodes <= 1048576u64 {
+        true -> st.limits.maximum_identity_nodes * 4u64 + 64u64,
+        false -> 4194368u64
+    };
+    step(st, allowed, input, @mutable stack, 1u64, max_steps)
+
+    machine step(
+        st: @mutable MembershipState,
+        allowed: @[[u8; 32]],
+        input: @[u8],
+        stack: @mutable [WorkFrame; 128],
+        sp: u64,
+        fuel: u64
+    ) -> u8
+        requires sp <= 128u64
+        terminates by fuel
+    {
+        transition sp > 0u64 && fuel > 0u64 {
+            false ->
+                match sp == 0u64 {
+                    true -> MEM_OK,
+                    false -> MEM_ERR_IDENTITY_NODE_LIMIT
+                },
+            true -> {
+                let top_idx: u64 = sp - 1u64;
+                let fr: WorkFrame = stack[top_idx];
+                match fr.start <= fr.end && fr.end <= input.length && fr.depth <= MAX_MEMBERSHIP_DEPTH {
+                    false -> MEM_ERR_MALFORMED_IDENTITY,
+                    true -> {
+                        let s: @[u8] = @input[fr.start..fr.end];
+                        let next_depth: u64 = fr.depth + 1u64;
+                        match fr.kind == FRAME_NAME {
+                            true -> {
+                                let ent: u8 = membership_charge_node(st, fr.depth);
+                                match ent != MEM_OK {
+                                    true -> ent,
+                                    false ->
+                                        match s.length == 0u64 || s[0] < 48u8 || s[0] > 57u8 {
+                                            true -> step(st, allowed, input, stack, top_idx, fuel - 1u64),
+                                            false -> {
+                                                let f0: FieldSliceResult = fields_next(s, 0u64);
+                                                match !f0.ok || f0.end > s.length || f0.start > f0.end {
+                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                    false -> {
+                                                        let tag: @[u8] = @s[f0.start..f0.end];
+                                                        match slices_equal(tag, @LIT_CONF_CALLER_BINDER[..]) {
+                                                            true -> {
+                                                                let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                match !f1.ok || f1.end > s.length || f1.start > f1.end {
+                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                    false -> {
+                                                                        let f2: FieldSliceResult = fields_next(s, f1.next_pos);
+                                                                        match !f2.ok || f2.end > s.length || f2.start > f2.end || f2.next_pos != s.length {
+                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                            false -> {
+                                                                                let r1: u8 = membership_check_owner_label(
+                                                                                    st,
+                                                                                    allowed,
+                                                                                    @s[f1.start..f1.end],
+                                                                                    next_depth
+                                                                                );
+                                                                                match r1 != MEM_OK {
+                                                                                    true -> r1,
+                                                                                    false -> {
+                                                                                        stack[top_idx] = WorkFrame {
+                                                                                            kind: FRAME_NAME,
+                                                                                            start: fr.start + f2.start,
+                                                                                            end: fr.start + f2.end,
+                                                                                            pos: 0u64,
+                                                                                            depth: next_depth
+                                                                                        };
+                                                                                        step(st, allowed, input, stack, sp, fuel - 1u64)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match slices_equal(tag, @LIT_CB_STATIC_PARAM[..]) {
+                                                                    true -> {
+                                                                        let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                        match !f1.ok || f1.end > s.length || f1.start > f1.end {
+                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                            false -> {
+                                                                                let f2: FieldSliceResult = fields_next(s, f1.next_pos);
+                                                                                match !f2.ok || f2.end > s.length || f2.start > f2.end || f2.next_pos != s.length {
+                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                    false ->
+                                                                                        match parse_ordinal(@s[f2.start..f2.end]) {
+                                                                                            false -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                            true -> {
+                                                                                                stack[top_idx] = WorkFrame {
+                                                                                                    kind: FRAME_NAME,
+                                                                                                    start: fr.start + f1.start,
+                                                                                                    end: fr.start + f1.end,
+                                                                                                    pos: 0u64,
+                                                                                                    depth: next_depth
+                                                                                                };
+                                                                                                step(st, allowed, input, stack, sp, fuel - 1u64)
+                                                                                            }
+                                                                                        }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    false ->
+                                                                        match slices_equal(tag, @LIT_BOUNDARY_OP_POLICY[..]) {
+                                                                            true -> {
+                                                                                let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                                match !f1.ok || f1.end > s.length || f1.start > f1.end {
+                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                    false -> {
+                                                                                        let f2: FieldSliceResult = fields_next(s, f1.next_pos);
+                                                                                        match !f2.ok {
+                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                            false -> {
+                                                                                                let f3: FieldSliceResult = fields_next(s, f2.next_pos);
+                                                                                                match !f3.ok || f3.next_pos != s.length {
+                                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                    false -> {
+                                                                                                        stack[top_idx] = WorkFrame {
+                                                                                                            kind: FRAME_NAME,
+                                                                                                            start: fr.start + f1.start,
+                                                                                                            end: fr.start + f1.end,
+                                                                                                            pos: 0u64,
+                                                                                                            depth: next_depth
+                                                                                                        };
+                                                                                                        step(st, allowed, input, stack, sp, fuel - 1u64)
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                            false ->
+                                                                                match slices_equal(tag, @LIT_CONF_CALLABLE[..]) && f0.next_pos <= s.length {
+                                                                                    true -> {
+                                                                                        let rc: u8 = check_callable_header(s, f0.next_pos, 0u64);
+                                                                                        match rc != MEM_OK {
+                                                                                            true -> rc,
+                                                                                            false -> step(st, allowed, input, stack, top_idx, fuel - 1u64)
+                                                                                        }
+                                                                                    },
+                                                                                    false -> MEM_ERR_MALFORMED_IDENTITY
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            false ->
+                                match fr.kind == FRAME_TOPO {
+                                    true -> {
+                                        let ent: u8 = membership_charge_node(st, fr.depth);
+                                        match ent != MEM_OK {
+                                            true -> ent,
+                                            false ->
+                                                match slices_equal(s, @LIT_NAMED[..]) || slices_equal(s, @LIT_UNIT[..]) || slices_equal(
+                                                        s,
+                                                        @LIT_DYNAMIC_TRAIT[..]
+                                                    ) || slices_equal(s, @LIT_CONST_EXPR[..]) || slices_equal(s, @LIT_ELIDED[..]) {
+                                                    true -> step(st, allowed, input, stack, top_idx, fuel - 1u64),
+                                                    false ->
+                                                        match has_prefix(s, @LIT_BINDER_PREFIX[..]) && s.length >= 7u64 {
+                                                            true ->
+                                                                match parse_ordinal(@s[7..s.length]) {
+                                                                    true -> step(st, allowed, input, stack, top_idx, fuel - 1u64),
+                                                                    false -> MEM_ERR_MALFORMED_IDENTITY
+                                                                },
+                                                            false -> {
+                                                                let f0: FieldSliceResult = fields_next(s, 0u64);
+                                                                match !f0.ok || f0.end > s.length || f0.start > f0.end || f0.next_pos > s.length {
+                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                    false -> {
+                                                                        let tag: @[u8] = @s[f0.start..f0.end];
+                                                                        match slices_equal(tag, @LIT_REFERENCE[..]) {
+                                                                            true -> {
+                                                                                let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                                match !f1.ok || f1.end > s.length || f1.start > f1.end {
+                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                    false -> {
+                                                                                        let f2: FieldSliceResult = fields_next(s, f1.next_pos);
+                                                                                        match !f2.ok || f2.end > s.length || f2.start > f2.end
+                                                                                                || f2.next_pos != s.length {
+                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                            false ->
+                                                                                                match sp >= 128u64 {
+                                                                                                    true -> MEM_ERR_NESTING_LIMIT,
+                                                                                                    false -> {
+                                                                                                        stack[top_idx] = WorkFrame {
+                                                                                                            kind: FRAME_TOPO,
+                                                                                                            start: fr.start + f2.start,
+                                                                                                            end: fr.start + f2.end,
+                                                                                                            pos: 0u64,
+                                                                                                            depth: next_depth
+                                                                                                        };
+                                                                                                        stack[sp] = WorkFrame {
+                                                                                                            kind: FRAME_TOPO,
+                                                                                                            start: fr.start + f1.start,
+                                                                                                            end: fr.start + f1.end,
+                                                                                                            pos: 0u64,
+                                                                                                            depth: next_depth
+                                                                                                        };
+                                                                                                        step(st, allowed, input, stack, sp + 1u64, fuel - 1u64)
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                            false ->
+                                                                                match slices_equal(tag, @LIT_ARRAY[..]) || slices_equal(tag, @LIT_SLICE[..]) {
+                                                                                    true -> {
+                                                                                        let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                                        match !f1.ok || f1.end > s.length || f1.start > f1.end
+                                                                                                || f1.next_pos != s.length {
+                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                            false -> {
+                                                                                                stack[top_idx] = WorkFrame {
+                                                                                                    kind: FRAME_TOPO,
+                                                                                                    start: fr.start + f1.start,
+                                                                                                    end: fr.start + f1.end,
+                                                                                                    pos: 0u64,
+                                                                                                    depth: next_depth
+                                                                                                };
+                                                                                                step(st, allowed, input, stack, sp, fuel - 1u64)
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                    false ->
+                                                                                        match slices_equal(tag, @LIT_GENERIC[..]) {
+                                                                                            true -> {
+                                                                                                stack[top_idx] = WorkFrame {
+                                                                                                    kind: FRAME_TOPO_LIST,
+                                                                                                    start: fr.start,
+                                                                                                    end: fr.end,
+                                                                                                    pos: f0.next_pos,
+                                                                                                    depth: next_depth
+                                                                                                };
+                                                                                                step(st, allowed, input, stack, sp, fuel - 1u64)
+                                                                                            },
+                                                                                            false ->
+                                                                                                match slices_equal(tag, @LIT_CONSTRAINED[..]) {
+                                                                                                    true -> {
+                                                                                                        let f1: FieldSliceResult = fields_next(s, f0.next_pos);
+                                                                                                        match !f1.ok || f1.end > s.length || f1.start > f1.end
+                                                                                                                || f1.next_pos > s.length {
+                                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                            false ->
+                                                                                                                match sp >= 128u64 {
+                                                                                                                    true -> MEM_ERR_NESTING_LIMIT,
+                                                                                                                    false -> {
+                                                                                                                        stack[top_idx] = WorkFrame {
+                                                                                                                            kind: FRAME_CONSTRAINT_LIST,
+                                                                                                                            start: fr.start,
+                                                                                                                            end: fr.end,
+                                                                                                                            pos: f1.next_pos,
+                                                                                                                            depth: next_depth
+                                                                                                                        };
+                                                                                                                        stack[sp] = WorkFrame {
+                                                                                                                            kind: FRAME_TOPO,
+                                                                                                                            start: fr.start + f1.start,
+                                                                                                                            end: fr.start + f1.end,
+                                                                                                                            pos: 0u64,
+                                                                                                                            depth: next_depth
+                                                                                                                        };
+                                                                                                                        step(
+                                                                                                                            st,
+                                                                                                                            allowed,
+                                                                                                                            input,
+                                                                                                                            stack,
+                                                                                                                            sp + 1u64,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false -> MEM_ERR_MALFORMED_IDENTITY
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    false ->
+                                        match fr.kind == FRAME_TOPO_LIST || fr.kind == FRAME_CONSTRAINT_LIST {
+                                            true ->
+                                                match fr.pos >= s.length {
+                                                    true -> step(st, allowed, input, stack, top_idx, fuel - 1u64),
+                                                    false -> {
+                                                        let f: FieldSliceResult = fields_next(s, fr.pos);
+                                                        match !f.ok || f.end > s.length || f.start > f.end || f.next_pos <= fr.pos || f.next_pos > s.length {
+                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                            false ->
+                                                                match sp >= 128u64 {
+                                                                    true -> MEM_ERR_NESTING_LIMIT,
+                                                                    false -> {
+                                                                        let child_kind: u8 = match fr.kind == FRAME_TOPO_LIST {
+                                                                            true -> FRAME_TOPO,
+                                                                            false -> FRAME_CONSTRAINT
+                                                                        };
+                                                                        stack[top_idx] = WorkFrame {
+                                                                            kind: fr.kind,
+                                                                            start: fr.start,
+                                                                            end: fr.end,
+                                                                            pos: f.next_pos,
+                                                                            depth: fr.depth
+                                                                        };
+                                                                        stack[sp] = WorkFrame {
+                                                                            kind: child_kind,
+                                                                            start: fr.start + f.start,
+                                                                            end: fr.start + f.end,
+                                                                            pos: 0u64,
+                                                                            depth: fr.depth
+                                                                        };
+                                                                        step(st, allowed, input, stack, sp + 1u64, fuel - 1u64)
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            false -> {
+                                                // FRAME_CONSTRAINT
+                                                let ent: u8 = membership_charge_node(st, fr.depth);
+                                                match ent != MEM_OK {
+                                                    true -> ent,
+                                                    false -> {
+                                                        let f_lbl: FieldSliceResult = fields_next(s, 0u64);
+                                                        match !f_lbl.ok || f_lbl.end > s.length || f_lbl.start > f_lbl.end || f_lbl.next_pos > s.length {
+                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                            false -> {
+                                                                let lbl_abs_start: u64 = fr.start + f_lbl.start;
+                                                                let lbl: @[u8] = @s[f_lbl.start..f_lbl.end];
+                                                                let l0: FieldSliceResult = fields_next(lbl, 0u64);
+                                                                match !l0.ok || l0.end > lbl.length || l0.start > l0.end {
+                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                    false -> {
+                                                                        let ltag: @[u8] = @lbl[l0.start..l0.end];
+                                                                        let a0: FieldSliceResult = fields_next(s, f_lbl.next_pos);
+                                                                        match !a0.ok || a0.end > s.length || a0.start > a0.end || a0.next_pos > s.length {
+                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                            false ->
+                                                                                match slices_equal(ltag, @LIT_DECLARED_DOMAIN[..]) {
+                                                                                    true -> {
+                                                                                        let l1: FieldSliceResult = fields_next(lbl, l0.next_pos);
+                                                                                        match !l1.ok || l1.end > lbl.length || l1.start > l1.end {
+                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                            false -> {
+                                                                                                let l2: FieldSliceResult = fields_next(lbl, l1.next_pos);
+                                                                                                match !l2.ok || l2.end > lbl.length || l2.start > l2.end
+                                                                                                        || l2.next_pos != lbl.length {
+                                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                    false -> {
+                                                                                                        let r1: u8 = membership_check_owner_label(
+                                                                                                            st,
+                                                                                                            allowed,
+                                                                                                            @lbl[l1.start..l1.end],
+                                                                                                            next_depth
+                                                                                                        );
+                                                                                                        match r1 != MEM_OK {
+                                                                                                            true -> r1,
+                                                                                                            false ->
+                                                                                                                match sp >= 127u64 {
+                                                                                                                    true -> MEM_ERR_NESTING_LIMIT,
+                                                                                                                    false ->
+                                                                                                                        match lbl_abs_start <= MAX_IDENTITY_BYTES
+                                                                                                                                && l2.end <= MAX_IDENTITY_BYTES {
+                                                                                                                            false -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                                            true -> {
+                                                                                                                                stack[top_idx] = WorkFrame {
+                                                                                                                                    kind: FRAME_TOPO_LIST,
+                                                                                                                                    start: fr.start,
+                                                                                                                                    end: fr.end,
+                                                                                                                                    pos: a0.next_pos,
+                                                                                                                                    depth: next_depth
+                                                                                                                                };
+                                                                                                                                stack[sp] = WorkFrame {
+                                                                                                                                    kind: FRAME_TOPO,
+                                                                                                                                    start: fr.start + a0.start,
+                                                                                                                                    end: fr.start + a0.end,
+                                                                                                                                    pos: 0u64,
+                                                                                                                                    depth: next_depth
+                                                                                                                                };
+                                                                                                                                stack[sp + 1u64] = WorkFrame {
+                                                                                                                                    kind: FRAME_NAME,
+                                                                                                                                    start: lbl_abs_start + l2.start,
+                                                                                                                                    end: lbl_abs_start + l2.end,
+                                                                                                                                    pos: 0u64,
+                                                                                                                                    depth: next_depth
+                                                                                                                                };
+                                                                                                                                step(
+                                                                                                                                    st,
+                                                                                                                                    allowed,
+                                                                                                                                    input,
+                                                                                                                                    stack,
+                                                                                                                                    sp + 2u64,
+                                                                                                                                    fuel - 1u64
+                                                                                                                                )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                    false ->
+                                                                                        match slices_equal(ltag, @LIT_COMPILER_DOMAIN[..]) {
+                                                                                            true -> {
+                                                                                                let l1: FieldSliceResult = fields_next(lbl, l0.next_pos);
+                                                                                                match !l1.ok || l1.start == l1.end {
+                                                                                                    true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                    false -> {
+                                                                                                        let l2: FieldSliceResult = fields_next(lbl, l1.next_pos);
+                                                                                                        match !l2.ok || l2.start == l2.end || l2.next_pos != lbl.length {
+                                                                                                            true -> MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                            false ->
+                                                                                                                match sp >= 128u64 {
+                                                                                                                    true -> MEM_ERR_NESTING_LIMIT,
+                                                                                                                    false -> {
+                                                                                                                        stack[top_idx] = WorkFrame {
+                                                                                                                            kind: FRAME_TOPO_LIST,
+                                                                                                                            start: fr.start,
+                                                                                                                            end: fr.end,
+                                                                                                                            pos: a0.next_pos,
+                                                                                                                            depth: next_depth
+                                                                                                                        };
+                                                                                                                        stack[sp] = WorkFrame {
+                                                                                                                            kind: FRAME_TOPO,
+                                                                                                                            start: fr.start + a0.start,
+                                                                                                                            end: fr.start + a0.end,
+                                                                                                                            pos: 0u64,
+                                                                                                                            depth: next_depth
+                                                                                                                        };
+                                                                                                                        step(
+                                                                                                                            st,
+                                                                                                                            allowed,
+                                                                                                                            input,
+                                                                                                                            stack,
+                                                                                                                            sp + 1u64,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            },
+                                                                                            false -> MEM_ERR_MALFORMED_IDENTITY
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `membership.rs::Visitor::visit_name`.
+public machine validate_framed_name(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    name: @[u8]
+) -> u8
+    reaches none
+{
+    match name.length > MAX_IDENTITY_BYTES {
+        true -> MEM_ERR_INVALID_POLICY,
+        false -> run_membership_worklist(st, allowed, name, FRAME_NAME)
+    }
+}
+
+// Mirrors `membership.rs::Visitor::topology` and `constraint`.
+public machine validate_topology(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    topology: @[u8]
+) -> u8
+    reaches none
+{
+    match topology.length > MAX_IDENTITY_BYTES {
+        true -> MEM_ERR_INVALID_POLICY,
+        false -> run_membership_worklist(st, allowed, topology, FRAME_TOPO)
+    }
+}
+
+// Mirrors `membership.rs::MalformedIdentityExcerpt::new` bounded window computation
+// (for ASCII/byte inputs; caller adjusts to UTF-8 char boundaries when needed).
+public machine compute_malformed_excerpt_window(
+    identity_len: u64,
+    has_stopped: bool,
+    stopped: u64
+) -> ExcerptWindow
+    reaches none
+{
+    let clamped_stop: u64 = match has_stopped {
+        true ->
+            match stopped > identity_len {
+                true -> identity_len,
+                false -> stopped
+            },
+        false -> 0u64
+    };
+    let start: u64 = match has_stopped {
+        true ->
+            match clamped_stop > EXCERPT_WINDOW_BEFORE_STOP {
+                true -> clamped_stop - EXCERPT_WINDOW_BEFORE_STOP,
+                false -> 0u64
+            },
+        false -> 0u64
+    };
+    let end: u64 = match identity_len - start > EXCERPT_WINDOW {
+        true -> start + EXCERPT_WINDOW,
+        false -> identity_len
+    };
+    ExcerptWindow {
+        start: start,
+        end: end,
+        has_stopped: has_stopped,
+        stopped: clamped_stop
+    }
+}
