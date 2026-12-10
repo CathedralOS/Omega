@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use layout_test.omg as ltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_layout" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = builder.tests.group::<|ltest|::TargetLayoutTests::run, |ltest|::with_layout_test_bufs>();
+}
