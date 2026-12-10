@@ -1,15 +1,18 @@
 machine hot_loop(buf: @mutable [u8], work: @mutable [u8], i: u64, acc: u64) -> u64
-requires buf.length >= 64u64 && work.length >= 64u64 && i < 64u64 {
+requires buf.length >= 64u64 && work.length >= 64u64 && i < 64u64 terminates? {
     let a: u64 = buf[i] as u64;
     let b: u64 = work[i] as u64;
     buf[i] = ((a + b) & 255u64) as u8;
+    let next: u64 = acc +% a +% b;
     transition i == 0u64 {
-        true -> acc +% a +% b,
-        false -> hot_loop(buf, work, i - 1u64, acc +% a +% b),
+        true -> next,
+        false -> hot_loop(buf, work, i - 1u64, next)
     }
 }
 
-machine main() crashes? Trap {
+public trait RecursiveViewTests { machine run() crashes? Trap terminates?; }
+
+public machine main() satisfies RecursiveViewTests::run crashes? Trap terminates? {
     mutable buf: [u8; 64];
     mutable work: [u8; 64];
     buf[0] = 1;

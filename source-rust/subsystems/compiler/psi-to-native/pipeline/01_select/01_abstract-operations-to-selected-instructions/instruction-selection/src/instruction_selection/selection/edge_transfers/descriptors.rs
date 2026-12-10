@@ -52,7 +52,7 @@ pub(crate) fn snapshot(
                 lineage_place: binding.semantic.argument.place,
                 lineage_offset: source_byte_offset,
                 read_binding: Some(binding),
-                write_local: None,
+                write_local: Some((binding.semantic.argument.place, slot)),
             },
         )?;
         snapshots.push(Snapshot {

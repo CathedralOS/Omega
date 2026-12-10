@@ -706,7 +706,7 @@ fn reuses_view_ptr_in_successor_block_through_entry_copy() {
 }
 
 #[test]
-fn hoists_loop_descriptor_loads_to_entry_block() {
+fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
     let place = PlaceId::new(1).unwrap();
     let entry_instructions = vec![inst(
         0,
@@ -742,6 +742,17 @@ fn hoists_loop_descriptor_loads_to_entry_block() {
                 op(2, 4, RegisterOperandAccess::Def),
             ],
         ),
+        inst(
+            6,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 1,
+            },
+            vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 4, RegisterOperandAccess::Use),
+            ],
+        ),
     ];
     let mut vregs = vec![vreg(
         0,
@@ -760,6 +771,20 @@ fn hoists_loop_descriptor_loads_to_entry_block() {
         ));
     }
     let accesses = vec![
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(6),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+            place,
+            role: SelectedMemoryAccessRole::WriteByteSpan {
+                length: ValueId::new(3).unwrap(),
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            byte_offset: 0,
+            byte_count: 1,
+        },
         SelectedMemoryAccess {
             instruction: SelectedInstructionId(2),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),

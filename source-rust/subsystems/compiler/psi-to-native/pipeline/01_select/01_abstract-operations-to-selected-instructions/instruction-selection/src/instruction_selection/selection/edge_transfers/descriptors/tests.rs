@@ -92,13 +92,16 @@ fn emitted_with_vector_policy(
             .filter(|access| access.role == SelectedMemoryAccessRole::ReadPlace)
             .all(|access| access.instruction.0 < capture_end as u32)
     );
-    assert!(
-        emission
-            .memory
-            .iter()
-            .filter(|access| matches!(access.role, SelectedMemoryAccessRole::WriteLocal { .. }))
-            .all(|access| access.instruction.0 >= capture_end as u32)
-    );
+    for access in emission.memory.iter() {
+        if let SelectedMemoryAccessRole::WriteLocal { slot } = access.role {
+            let expected = if access.instruction.0 < capture_end as u32 {
+                slots[0].id
+            } else {
+                destination
+            };
+            assert_eq!(slot, expected);
+        }
+    }
     assert_eq!(slots.len(), 1);
     assert_eq!(slots[0].byte_size, byte_size.max(1));
     assert_eq!(slots[0].alignment, 16);
@@ -182,7 +185,14 @@ fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
                 .collect();
             let writes: Vec<_> = memory
                 .iter()
-                .filter(|access| matches!(access.role, SelectedMemoryAccessRole::WriteLocal { .. }))
+                .filter(|access| {
+                    matches!(
+                        access.role,
+                        SelectedMemoryAccessRole::WriteLocal {
+                            slot: LocalStorageSlotId::StructuralBlockParameter { .. }
+                        }
+                    )
+                })
                 .collect();
             assert_eq!(reads.len(), chunks);
             assert_eq!(writes.len(), chunks);
@@ -263,7 +273,7 @@ fn huge_edge_copy_emission_is_bounded_and_retains_offset_count_and_private_homes
                 .find(|access| matches!(access.role, SelectedMemoryAccessRole::WriteLocal { .. }))
                 .unwrap();
             assert_eq!((write.byte_offset, write.byte_count), (0, size));
-            assert_eq!(memory.len(), 3);
+            assert_eq!(memory.len(), 4);
         }
     }
 }
