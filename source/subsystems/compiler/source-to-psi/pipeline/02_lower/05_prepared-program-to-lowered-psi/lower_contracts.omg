@@ -9,6 +9,87 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 
+// A policy removal is a same-carrier operation on the actual SSA value.
+machine lower_operand_cast(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    lhs: |lcor|::ExprResult,
+    expected: u16,
+    owner: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires lhs.next_tok < 4093
+    terminates?
+{
+    let i: u64 = lhs.next_tok;
+    transition |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_MINUS {
+        true -> {
+            match i < 4089 && lhs.val_id > 0 && lhs.val_id < |fir|::MAX_VALS {
+                true -> remove_policy(src, prog, ts, lhs.val_id, i + 2, expected, owner, base, ir),
+                _ -> |lcor|::err_expr_d(ir, 113, |lcor|::ctok_abs_start(ts, i, base))
+            }
+        },
+        _ -> |llfp|::lower_contract_cast(src, prog, ts, lhs, expected, base, ir)
+    }
+
+    machine remove_policy(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        value: u64,
+        first: u64,
+        expected: u16,
+        owner: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires first <= 4090, value < |fir|::MAX_VALS
+        terminates?
+    {
+        let a: u16 = |lcor|::ctok_kind(ts, first);
+        let qualified: bool = a == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, first + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, first + 2) == |lex|::TOK_PIPE
+            && |lcor|::ctok_kind(ts, first + 3) == |lex|::TOK_COLON2;
+        let last: u64 = match qualified {
+            true -> first + 4,
+            _ -> first
+        };
+        let start: u64 = |lcor|::ctok_abs_start(ts, first, base);
+        let tail: u64 = |lcor|::ctok_abs_start(ts, last, base);
+        let tail_len: u64 = |lcor|::ctok_len(ts, last);
+        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].file_id,
+            _ -> prog.mods.active_fid
+        };
+        let source_ty: u16 = ir.vals[value].type_id;
+        let carrier: u16 = |fir|::strip_domains(prog, source_ty);
+        let source_mask: u64 = |fir|::type_domain_mask(prog, source_ty);
+        let bit: u8 = match |lcor|::ctok_kind(ts, last) == |lex|::TOK_IDENT && start <= tail && tail <= src.length && tail_len <= src.length - tail {
+            true -> |fir|::lookup_domain_bit_checked(src, prog, carrier, start, tail + tail_len - start, file),
+            _ -> 0
+        };
+        let removed: u64 = match {
+            bit == |arena|::DOM_BIT_WRAPPING -> |arena|::DOM_MASK_WRAPPING,
+            bit == |arena|::DOM_BIT_SATURATING -> |arena|::DOM_MASK_SATURATING,
+            bit == |arena|::DOM_BIT_TRAPPING -> |arena|::DOM_MASK_TRAPPING,
+            _ -> 0
+        };
+        let suffix: u16 = |lcor|::ctok_kind(ts, last + 1);
+        let dst_ty: u16 = |fir|::lookup_qual_type(prog, carrier, source_mask & (~removed));
+        let vid: u64 = match removed != 0 && (source_mask & removed) == removed && |fir|::int_bit_width(carrier) > 0 && carrier != |fir|::TY_BOOL
+                && dst_ty != |fir|::TY_NONE && (expected == |fir|::TY_NONE || |lcor|::domain_expectation_matches(prog, dst_ty, expected)) && suffix != |lex|::TOK_MINUS
+                && suffix != |lex|::TOK_PLUS && suffix != |lex|::TOK_EQ && |fir|::type_cleanup_decl(prog, dst_ty) == |fir|::type_cleanup_decl(prog, source_ty) {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_STRIP_DOMAIN, dst_ty, value, 0, removed, start, ir),
+            _ -> 0
+        };
+        transition vid > 0 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: dst_ty, next_tok: last + 1 },
+            _ -> |lcor|::err_expr_d(ir, 113, start)
+        }
+    }
+}
+
 // A parenthesized scalar operand may carry a conversion into the binary operator's carrier.
 machine lower_contract_operand(
     src: @[u8],
@@ -29,7 +110,7 @@ machine lower_contract_operand(
         true -> {
             let value: |lcor|::ExprResult = |lidx|::lower_contract_leaf_sub(src, prog, ts, i + 1, base, |fir|::TY_NONE, owner, actuals, result, rval_sub, ir);
             let cast: |lcor|::ExprResult = match value.val_id > 0 && value.next_tok < 4093 && |lcor|::ctok_kind(ts, value.next_tok) == |lex|::TOK_AS {
-                true -> |llfp|::lower_contract_cast(src, prog, ts, value, expected, base, ir),
+                true -> lower_operand_cast(src, prog, ts, value, expected, owner, base, ir),
                 false -> value
             };
             match cast.val_id > 0 && (expected == |fir|::TY_NONE || expected == cast.type_id) && cast.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(
@@ -65,7 +146,7 @@ machine lower_contract_atom(
 {
     let base_res: |lcor|::ExprResult = base_atom(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir);
     transition base_res.val_id > 0 && base_res.next_tok < 4093 && |lcor|::ctok_kind(ts, base_res.next_tok) == |lex|::TOK_AS {
-        true -> |llfp|::lower_contract_cast(src, prog, ts, base_res, expected_ty, base, ir),
+        true -> lower_operand_cast(src, prog, ts, base_res, expected_ty, subst_did, base, ir),
         _ -> base_res
     }
     machine base_atom(
@@ -133,7 +214,7 @@ machine lower_contract_atom(
                 }
         };
         let a1: |lcor|::ExprResult = match l0.val_id > 0 && l0.next_tok < 4093 && |lcor|::ctok_kind(ts, l0.next_tok) == |lex|::TOK_AS {
-            true -> |llfp|::lower_contract_cast(src, prog, ts, l0, exp_ty, base, ir),
+            true -> lower_operand_cast(src, prog, ts, l0, exp_ty, subst_did, base, ir),
             _ -> l0
         };
         transition a1.val_id > 0 && a1.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, a1.next_tok) == |lex|::TOK_RPAREN {
