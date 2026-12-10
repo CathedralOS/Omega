@@ -1,0 +1,8 @@
+use record_storage_bytes_test.omg as rsbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_record_storage_bytes" };
+    _ = builder.tests.group::<|rsbtest|::RecordStorageBytesTests::run>();
+}

@@ -29,42 +29,46 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if carrier.is_shared_readable_view() {
-            let bytes = binding.snapshot(self)?;
             if !self
                 .structural_types()
                 .get(&child.structural_type)
                 .is_some_and(|row| row.shape.is_shared_readable_byte_view())
-                || !terminal_semantics::byte_literal_qualifications_hold_in(
-                    self.program.catalogs.types.structural_domains.iter(),
-                    child.structural_type,
-                    &child.qualifications,
-                    bytes.bytes(),
-                )
-                || !declaration
-                    .field_type
-                    .byte_predicates()
-                    .holds_for(bytes.bytes())
+            {
+                return Err(malformed());
+            }
+            let bytes = binding.snapshot(self)?;
+            if !terminal_semantics::byte_literal_qualifications_hold_in(
+                self.program.catalogs.types.structural_domains.iter(),
+                child.structural_type,
+                &child.qualifications,
+                bytes.bytes(),
+            ) || !declaration
+                .field_type
+                .byte_predicates()
+                .holds_for(bytes.bytes())
             {
                 return Err(malformed());
             }
             self.stage_constructor_operand(argument, frontier, consumed)?;
         } else if let ByteSequenceCarrier::BoundedOwned { capacity } = carrier {
             let bytes = binding.immutable()?;
+            if !child.path.is_empty()
+                || u64::try_from(bytes.len()).map_or(true, |length| length > capacity)
+                || !self
+                    .structural_types()
+                    .get(&child.structural_type)
+                    .is_some_and(|row| row.shape == StructuralTypeShape::ByteSequence(carrier))
+                || self.live_affine_discard_at(argument.place).is_some()
+            {
+                return Err(malformed());
+            }
             let predicates = terminal_semantics::byte_qualification_predicates_in(
                 self.program.catalogs.types.structural_domains.iter(),
                 child.structural_type,
                 &child.qualifications,
             )
             .ok_or(malformed())?;
-            if !child.path.is_empty()
-                || !self
-                    .structural_types()
-                    .get(&child.structural_type)
-                    .is_some_and(|row| row.shape == StructuralTypeShape::ByteSequence(carrier))
-                || !predicates.implies(declaration.field_type.byte_predicates())
-                || u64::try_from(bytes.len()).map_or(true, |length| length > capacity)
-                || self.live_affine_discard_at(argument.place).is_some()
-            {
+            if !predicates.implies(declaration.field_type.byte_predicates()) {
                 return Err(malformed());
             }
         } else if carrier.is_borrowed() {

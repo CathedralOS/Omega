@@ -1,0 +1,233 @@
+use byte_fields.omg as bf;
+use constructor_storage.omg as cs;
+
+public trait RecordStorageBytesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine base_input(
+) -> |bf|::ByteFieldCheckInput {
+    |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_SHARED_VIEW,
+        carrier_capacity: 16u64,
+        field_predicates: 6u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 12u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    }
+}
+
+machine test_prepare_constructor_byte_field_all_carriers()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_ok: |bf|::ByteFieldCheckInput = base_input();
+    let mut_arg_bad: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_SHARED_VIEW,
+        carrier_capacity: 16u64,
+        field_predicates: 6u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_SHARED_BORROW,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 12u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    };
+    let owned_over_cap: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_BOUNDED_OWNED,
+        carrier_capacity: 8u64,
+        field_predicates: 2u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 9u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    };
+    let owned_ok: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_BOUNDED_OWNED,
+        carrier_capacity: 16u64,
+        field_predicates: 2u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 16u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    };
+    let borrowed_exact: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_BORROWED_BOUNDED,
+        carrier_capacity: 12u64,
+        field_predicates: 4u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_MUTABLE_VIEW,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 12u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    };
+    let borrowed_wrong_len: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_BORROWED_BOUNDED,
+        carrier_capacity: 16u64,
+        field_predicates: 4u64,
+        is_access_child: true,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        child_has_projected_quals: false,
+        binding_kind: |bf|::BINDING_MUTABLE_VIEW,
+        actual_shape_matches: true,
+        actual_predicates: 6u64,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        byte_length: 12u64,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: true,
+        operand_staged_affine: true
+    };
+
+    assert_true(|bf|::prepare_constructor_byte_field_check(shared_ok) == |bf|::BYTE_FIELD_ACCEPTED && |bf|::prepare_constructor_byte_field_check(mut_arg_bad) == |bf|::BYTE_FIELD_MALFORMED
+        && |bf|::prepare_constructor_byte_field_check(owned_over_cap) == |bf|::BYTE_FIELD_MALFORMED && |bf|::prepare_constructor_byte_field_check(owned_ok) == |bf|::BYTE_FIELD_ACCEPTED
+        && |bf|::prepare_constructor_byte_field_check(borrowed_exact) == |bf|::BYTE_FIELD_ACCEPTED && |bf|::prepare_constructor_byte_field_check(borrowed_wrong_len) == |bf|::BYTE_FIELD_MALFORMED);
+}
+
+machine test_relocate_place_and_packed_scalar_indexing()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 10u64,
+        len: 1u64,
+        segments: [3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let dst: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 20u64,
+        len: 2u64,
+        segments: [7u64, 8u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let home: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 10u64,
+        len: 3u64,
+        segments: [3u64, 9u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let other_home: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 10u64,
+        len: 2u64,
+        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    let rel: |cs|::RelocateResult = |cs|::relocate_place(src, dst, home);
+    let miss: |cs|::RelocateResult = |cs|::relocate_place(src, dst, other_home);
+
+    // 2x3x4 packed scalar array (24 leaves): slice [1][2] -> start = 12 + 8 = 20, count = 4.
+    let s1: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step(0u64, 24u64, 2u64, 1u64);
+    let s2: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step(s1.start, s1.count, 3u64, 2u64);
+
+    // Leaf ordinal 23 in [2, 3, 4] -> coords [1, 2, 3].
+    let coords: |cs|::LeafCoords = |cs|::leaf_coords_for_ordinal([2u64, 3u64, 4u64, 1u64], 3u64, 23u64);
+
+    assert_true(rel.matched && rel.place.opaque_identity == 20u64 && rel.place.len == 4u64 && rel.place.segments[0u64] == 7u64 && rel.place.segments[1u64] == 8u64
+        && rel.place.segments[2u64] == 9u64 && rel.place.segments[3u64] == 11u64 && !miss.matched && s1.ok && s2.ok && s2.start == 20u64 && s2.count == 4u64
+        && coords.ok && coords.coords[0u64] == 1u64 && coords.coords[1u64] == 2u64 && coords.coords[2u64] == 3u64);
+}
+
+machine test_resident_field_bindings_short_circuit_and_overlap()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    let b0: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 5u64,
+        len: 2u64,
+        segments: [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let z: |cs|::RuntimePlace = |cs|::empty_place(0u64);
+    let bindings: |cs|::PlaceList = |cs|::PlaceList { len: 1u64, places: [b0, z, z, z, z, z, z, z] };
+    let empty_bindings: |cs|::PlaceList = |cs|::PlaceList { len: 0u64, places: [z, z, z, z, z, z, z, z] };
+    let ancestor: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 5u64,
+        len: 1u64,
+        segments: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let sibling: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 5u64,
+        len: 2u64,
+        segments: [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let foreign: |cs|::RuntimePlace = |cs|::RuntimePlace {
+        opaque_identity: 6u64,
+        len: 2u64,
+        segments: [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+
+    assert_true(|cs|::resident_field_has_bindings_check(1u64, empty_bindings, sibling) && |cs|::resident_field_has_bindings_check(0u64, bindings, ancestor)
+        && !|cs|::resident_field_has_bindings_check(0u64, bindings, sibling) && !|cs|::resident_field_has_bindings_check(0u64, bindings, foreign));
+}
