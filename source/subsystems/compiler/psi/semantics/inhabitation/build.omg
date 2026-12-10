@@ -1,0 +1,8 @@
+use inhabitation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "inhabitation" };
+    _ = builder.tests.group::<|test|::InhabitationTests::run>();
+}
