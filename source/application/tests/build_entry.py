@@ -55,6 +55,15 @@ data BuildProduct<'storage> { case Package(name: @'storage [u8]); }
             "build.omg": "data Item { plan: data BuildPlan { marker: u64; }; }\n" + entry,
         }, None),
         ("authored_plan", {"build.omg": local_types + entry}, wrong_owner),
+        ("different_record", {
+            "build.omg": "data LocalPlan<'storage> { product: BuildProduct<'storage>; }\n"
+                         + entry.replace("@mutable BuildPlan", "@mutable LocalPlan"),
+        }, wrong_owner),
+        ("successor_different_record", {
+            "build.omg": successor,
+            "next.omg": "data LocalPlan<'storage> { product: BuildProduct<'storage>; }\n"
+                        + entry.replace("@mutable BuildPlan", "@mutable LocalPlan"),
+        }, wrong_owner),
         ("later_authored_plan", {"build.omg": entry + next_batch + local_types}, wrong_owner),
         ("successor_authored_plan", {"build.omg": successor, "next.omg": local_types + entry}, wrong_owner),
     ):

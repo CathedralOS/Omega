@@ -1139,7 +1139,7 @@ machine do_stream_scan(
             requires win_len <= |pl_pool|::STREAM_WIN_CAP
             terminates?
         {
-            let scope: |pl_pool|::BuildSourceScope = |pl_pool|::inspect_build_scope(@pool.buf[0..|pl_pool|::META_CAP + win_len], prog, prior);
+            let scope: |pl_pool|::BuildSourceScope = |pl_pool|::inspect_build_scope(pool, 0, prog, prior);
             let next_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::BuildEntry { scope: scope };
             scan.output = next_out;
             true
@@ -2085,7 +2085,7 @@ public machine load_project_from_disk_for_target(
     {
         let lex_ok: bool = |lex|::lex_slice(@pool.buf[bsrc_s..bsrc_s + bsrc_l], ts);
         let status: u8 = match lex_ok {
-            true -> |pl_pool|::build_entry_status(@pool.buf[bsrc_s..bsrc_s + bsrc_l], ts, prog),
+            true -> |pl_pool|::build_entry_status(pool, bsrc_s, bsrc_l, ts, prog),
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
         transition status == |pl_pool|::LOAD_ERR_NONE {

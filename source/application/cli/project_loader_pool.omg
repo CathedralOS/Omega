@@ -6,6 +6,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
+use cli/build_prelude.omg as prelude;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use cli/standalone.omg as cli;
@@ -69,7 +71,8 @@ public data ProjectPool {
     // Partitioned 256 KiB arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
-    buf: [u8; 262144];
+    // Authored source and metadata keep their full POOL_CAP. The suffix is reserved for the issued Build receiver declaration.
+    buf: [u8; 263168];
     meta_len: u64;
     // These import spans live in the metadata area until the current file finishes.
     saved_imports: [SavedImport; 512];
@@ -1923,15 +1926,18 @@ public data DepVarBindState {
 // The selected file's declaration scope decides which machine receives the
 // plan. A nested machine named build belongs to its parent and cannot receive it.
 public machine build_entry_status(
-    src: @[u8],
+    pool: @mutable ProjectPool,
+    base: u64,
+    size: u64,
     ts: @|lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> u8
+    requires base <= POOL_CAP, size <= POOL_CAP - base
     terminates?
 {
-    let parsed: bool = |index|::scan_declarations(src, ts, prog);
+    let parsed: bool = |index|::scan_declarations(@pool.buf[base..base + size], ts, prog);
     let status: u8 = match parsed {
-        true -> declared_build_entry(src, prog),
+        true -> selected_build_entry(inspect_build_scope(pool, base, prog, empty_build_scope())),
         _ -> LOAD_ERR_BUILD_PARSE
     };
     |arena|::reset_program_keep_deps(prog);
@@ -1967,34 +1973,36 @@ public machine selected_build_entry(
     }
 }
 
-public machine declared_build_entry(
-    src: @[u8],
-    prog: @|pops|::ProgramArena
-) -> u8
-    terminates?
-{
-    selected_build_entry(inspect_build_scope(src, prog, empty_build_scope()))
-}
-
 public machine inspect_build_scope(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
+    pool: @mutable ProjectPool,
+    base: u64,
+    prog: @mutable |pops|::ProgramArena,
     prior: BuildSourceScope
 ) -> BuildSourceScope
+    requires base <= POOL_CAP
     terminates?
 {
-    walk(src, prog, 1, prior)
+    mutable selected: u64 = 0;
+    let scope: BuildSourceScope = walk(@pool.buf[base..POOL_CAP], prog, 1, prior, @mutable selected);
+    transition !scope.declares_build_plan && scope.entry_status == LOAD_ERR_NONE && selected > 0 && selected < |arena|::MAX_DECLS {
+        true -> BuildSourceScope {
+                entry_status: check_receiver_record(pool, base, prog, selected),
+                declares_build_plan: false
+            },
+        _ -> scope
+    }
 
     machine walk(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         i: u64,
-        scope: BuildSourceScope
+        scope: BuildSourceScope,
+        selected: @mutable u64
     ) -> BuildSourceScope
         terminates?
     {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
-            true -> inspect(src, prog, i, scope),
+            true -> inspect(src, prog, i, scope, selected),
             _ -> scope
         }
     }
@@ -2002,7 +2010,8 @@ public machine inspect_build_scope(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         i: u64,
-        scope: BuildSourceScope
+        scope: BuildSourceScope,
+        selected: @mutable u64
     ) -> BuildSourceScope
         requires i < |arena|::MAX_DECLS
         terminates?
@@ -2011,7 +2020,10 @@ public machine inspect_build_scope(
         let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "build");
         let local_plan: bool = d.kind == |arena|::DECL_DATA && d.parent_decl == 0 && buf_span_eq_lit(src, d.name_start, d.name_len, "BuildPlan");
         let status: u8 = match free_build {
-            true -> merge_build_entries(scope.entry_status, receiver(prog, i)),
+            true -> {
+                $selected = i;
+                merge_build_entries(scope.entry_status, receiver(prog, i))
+            },
             _ -> scope.entry_status
         };
         let next: BuildSourceScope = BuildSourceScope {
@@ -2019,7 +2031,7 @@ public machine inspect_build_scope(
             declares_build_plan: scope.declares_build_plan || local_plan
         };
         transition {
-            _ -> walk(src, prog, i + 1, next)
+            _ -> walk(src, prog, i + 1, next, selected)
         }
     }
     machine receiver(
@@ -2037,6 +2049,128 @@ public machine inspect_build_scope(
                     _ -> LOAD_ERR_BUILD_RECEIVER
                 },
             _ -> LOAD_ERR_BUILD_RECEIVER
+        }
+    }
+}
+
+// Resolve a selected mutable record borrow against the declaration issued by this
+// compiler. An import or alias that the batch cannot resolve awaits Build-scope assembly.
+machine check_receiver_record(
+    pool: @mutable ProjectPool,
+    base: u64,
+    prog: @mutable |pops|::ProgramArena,
+    entry: u64
+) -> u8
+    requires base <= POOL_CAP, entry < |arena|::MAX_DECLS
+    terminates?
+{
+    let path: @[u8] = "<build-prelude>";
+    let source: @[u8] = |prelude|::plan_record();
+    let path_end: u64 = pathbuf_append(@mutable pool.buf[POOL_CAP..], 0, path);
+    transition path_end == path.length && path_end <= 1024 && source.length <= 1024 - path_end {
+        true -> {
+            let end: u64 = pathbuf_append(@mutable pool.buf[POOL_CAP..], path_end, source);
+            transition end <= 1024 && end == path_end + source.length {
+                true -> resolve(@pool.buf[base..POOL_CAP + end], POOL_CAP - base, path_end, prog, entry),
+                _ -> LOAD_ERR_POOL_CAP
+            }
+        },
+        _ -> LOAD_ERR_POOL_CAP
+    }
+
+    machine resolve(
+        src: @[u8],
+        path: u64,
+        path_len: u64,
+        prog: @mutable |pops|::ProgramArena,
+        entry: u64
+    ) -> u8
+        requires entry < |arena|::MAX_DECLS, path <= src.length, path_len <= src.length - path
+        terminates?
+    {
+        let offset: u64 = path + path_len;
+        let old_count: u64 = prog.decl_count;
+        let imports: u64 = prog.import_count;
+        let fid: u64 = |arena|::push_file(
+            prog,
+            |ptab|::SourceFile {
+                path_start: path,
+                path_len: path_len,
+                src_start: offset,
+                src_len: src.length - offset
+            },
+            offset
+        );
+        mutable tokens: |lex|::TokenStream;
+        let read: bool = fid > 0 && fid < |arena|::MAX_FILES && old_count < |arena|::MAX_DECLS - 1 && imports < |arena|::MAX_IMPORTS && |lex|::lex_slice(
+            @src[offset..],
+            @mutable tokens
+        );
+        transition read && old_count < |arena|::MAX_DECLS - 1 && imports < |arena|::MAX_IMPORTS {
+            true -> {
+                shift_toks(@mutable tokens, offset);
+                let parsed: bool = |index|::scan_declarations(src, @tokens, prog);
+                transition parsed && prog.decl_count == old_count + 1 {
+                    true -> {
+                        |index_core|::tag_file_entries(prog, fid, imports, old_count);
+                        resolve_parameter(src, prog, entry, old_count + 1, fid)
+                    },
+                    _ -> LOAD_ERR_BUILD_PARSE
+                }
+            },
+            _ -> LOAD_ERR_POOL_CAP
+        }
+    }
+
+    machine resolve_parameter(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        entry: u64,
+        plan: u64,
+        file: u64
+    ) -> u8
+        requires entry < |arena|::MAX_DECLS, plan < |arena|::MAX_DECLS
+        terminates?
+    {
+        let formal: u64 = prog.decls[entry].first_param;
+        let owner: |ptab|::Decl = prog.decls[plan];
+        transition owner.kind == |arena|::DECL_DATA && owner.file_id == file && owner.parent_decl == 0 && buf_span_eq_lit(
+                src,
+                owner.name_start,
+                owner.name_len,
+                "BuildPlan"
+            ) && formal > 0 && formal < |arena|::MAX_PARAMS {
+            true -> {
+                |arena|::seed_builtin_types(prog);
+                let parameter: |ptab|::Param = prog.params[formal];
+                let ty: u64 = |index|::resolve_field_tid(src, prog, parameter.type_start, parameter.type_len, entry) as u64;
+                transition ty > 0 && ty < |arena|::MAX_TYPES {
+                    true -> compare_record(prog, ty, plan),
+                    _ -> LOAD_ERR_NONE
+                }
+            },
+            _ -> LOAD_ERR_BUILD_PARSE
+        }
+    }
+
+    machine compare_record(
+        prog: @|pops|::ProgramArena,
+        ty: u64,
+        plan: u64
+    ) -> u8
+        requires ty < |arena|::MAX_TYPES
+    {
+        let borrow: |ptab|::TypeEntry = prog.types[ty];
+        let target: u64 = borrow.elem_ty as u64;
+        transition borrow.kind == |arena|::TYK_BORROW && (borrow.flags & |arena|::TYF_MUT) != 0 && target > 0 && target < |arena|::MAX_TYPES {
+            true -> {
+                let record: |ptab|::TypeEntry = prog.types[target];
+                transition (record.kind == |arena|::TYK_RECORD || record.kind == |arena|::TYK_SUM) && record.decl_id > 0 && record.decl_id != plan {
+                    true -> LOAD_ERR_BUILD_PLAN_OWNER,
+                    _ -> LOAD_ERR_NONE
+                }
+            },
+            _ -> LOAD_ERR_NONE
         }
     }
 }

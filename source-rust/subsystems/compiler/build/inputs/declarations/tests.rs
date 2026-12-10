@@ -104,3 +104,20 @@ fn build_prelude_uses_file_imports_and_free_machines() {
         }
     }
 }
+
+#[test]
+fn hosted_receiver_embeds_the_issued_plan_declaration() {
+    let builder = include_str!("prelude/declarations/builder.omg");
+    let start = builder
+        .find("public data BuildPlan<")
+        .expect("issued BuildPlan");
+    let record = &builder[start..];
+    assert!(super::build_prelude().declarations.contains(record));
+
+    let hosted = include_str!("../../../../../../source/application/cli/build_prelude.omg");
+    let literal = hosted
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with('"'));
+    assert_eq!(literal, Some(format!("{record:?}").as_str()));
+}
