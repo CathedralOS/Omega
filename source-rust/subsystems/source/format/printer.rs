@@ -1415,22 +1415,22 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) -> usize {
         self.start_line(indent);
-        let (statement_end_index, semicolon) =
-            self.find_statement_end(start_token_index, end_token_index);
+        let (statement_end_index, optional_semicolon_index) =
+            self.find_statement_boundary(start_token_index, end_token_index);
         self.format_expression_token_range(start_token_index, statement_end_index, indent);
-        if let Some(semicolon_index) = semicolon {
-            let mut needs_line_break = false;
+        if let Some(semicolon_index) = optional_semicolon_index {
+            let mut comments_require_break_before_semicolon = false;
             if statement_end_index > start_token_index
                 && self.tokens[statement_end_index - 1].has_trailing_comment()
             {
                 self.emit_trailing_comment(statement_end_index - 1);
-                needs_line_break = true;
+                comments_require_break_before_semicolon = true;
             }
             if self.tokens[semicolon_index].has_leading_comments() {
                 self.emit_leading_comments_and_blank_lines(semicolon_index, indent, false);
-                needs_line_break = true;
+                comments_require_break_before_semicolon = true;
             }
-            if needs_line_break {
+            if comments_require_break_before_semicolon {
                 self.start_line(indent);
             }
             self.emit_token_text(semicolon_index);
@@ -1446,20 +1446,21 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn find_statement_end(
+    fn find_statement_boundary(
         &self,
         start_token_index: usize,
         end_token_index: usize,
     ) -> (usize, Option<usize>) {
         let mut token_index = start_token_index;
-        let mut paren_depth = 0usize;
+        let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
         while token_index < end_token_index {
-            let kind = self.tokens[token_index].kind;
-            let at_top_level = paren_depth == 0 && bracket_depth == 0 && brace_depth == 0;
-            if at_top_level {
-                if kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+            let token_kind = self.tokens[token_index].kind;
+            let is_top_level_token =
+                parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+            if is_top_level_token {
+                if token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
                     return (token_index, Some(token_index));
                 }
                 if token_index > start_token_index
@@ -1471,16 +1472,16 @@ impl<'a> Printer<'a> {
                     return (token_index, None);
                 }
                 if matches!(
-                    kind,
+                    token_kind,
                     TokenKind::Punctuation(
                         PunctuationKind::LeftParen
                             | PunctuationKind::LeftBracket
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let encoded_match_index = self.matching_delimiter_indexes[token_index];
-                    if encoded_match_index != 0 {
-                        let closing_token_index = (encoded_match_index - 1) as usize;
+                    let one_based_closing_index = self.matching_delimiter_indexes[token_index];
+                    if one_based_closing_index != 0 {
+                        let closing_token_index = (one_based_closing_index - 1) as usize;
                         if closing_token_index < end_token_index {
                             token_index = closing_token_index + 1;
                             continue;
@@ -1488,10 +1489,10 @@ impl<'a> Printer<'a> {
                     }
                 }
             }
-            match kind {
-                TokenKind::Punctuation(PunctuationKind::LeftParen) => paren_depth += 1,
+            match token_kind {
+                TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightParen) => {
-                    paren_depth = paren_depth.saturating_sub(1)
+                    parenthesis_depth = parenthesis_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
                 TokenKind::Punctuation(PunctuationKind::RightBracket) => {
