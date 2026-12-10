@@ -1,0 +1,322 @@
+use atomic_coherence.omg as ac;
+
+public data AoTestBufs {
+    ws: |ac|::AtomicWorkspace;
+}
+
+public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap terminates?;
+
+public machine with_ao_bufs<const Test: AoTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AoTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait AbstractOperationsTests {
+    machine run(
+        bufs: @mutable AoTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_linear_write_read_and_overwritten_refusal(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Single block 0 (entry):
+    //   [0] Atomic write op=10 on loc=1
+    //   [1] Atomic write op=11 on loc=1 (overwrites op=10)
+    //   [2] Atomic load  op=12 on loc=1
+    let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 3u64, pred_start: 0u64, pred_count: 0u64 }];
+    let ops: [|ac|::AtomicOpRow; 3] = [
+        |ac|::AtomicOpRow {
+            psi_operation: 10u32,
+            is_atomic_event: true,
+            observes_resident: false,
+            joins_modification_order: true,
+            location_id: 1u32,
+            invalidates_location: false
+        },
+        |ac|::AtomicOpRow {
+            psi_operation: 11u32,
+            is_atomic_event: true,
+            observes_resident: false,
+            joins_modification_order: true,
+            location_id: 1u32,
+            invalidates_location: false
+        },
+        |ac|::AtomicOpRow {
+            psi_operation: 12u32,
+            is_atomic_event: true,
+            observes_resident: true,
+            joins_modification_order: false,
+            location_id: 1u32,
+            invalidates_location: false
+        }
+    ];
+    let preds: [u64; 0] = [];
+    let events: [|ac|::AtomicEventInfo; 3] = [
+        |ac|::AtomicEventInfo {
+            psi_operation: 10u32,
+            block_idx: 0u32,
+            position: 0u32,
+            location_id: 1u32,
+            joins_modification_order: true
+        },
+        |ac|::AtomicEventInfo {
+            psi_operation: 11u32,
+            block_idx: 0u32,
+            position: 1u32,
+            location_id: 1u32,
+            joins_modification_order: true
+        },
+        |ac|::AtomicEventInfo {
+            psi_operation: 12u32,
+            block_idx: 0u32,
+            position: 2u32,
+            location_id: 1u32,
+            joins_modification_order: false
+        }
+    ];
+    let dom: [bool; 1] = [true];
+    let alts: [|ac|::ResidencySource; 0] = [];
+
+    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 2u64, 1u32, @mutable bufs.ws);
+    require_ok(reached_len == 1u64);
+    require_ok(bufs.ws.reached[0u64].kind == |ac|::WRITE_ATOMIC);
+    require_ok(bufs.ws.reached[0u64].position == 1u32);
+
+    // Claiming write op=11 passes.
+    let edge_ok: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_WRITE,
+        operation: 11u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_ok, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+
+    // Claiming overwritten write op=10 fails with VIOL_OVERWRITTEN.
+    let edge_stale: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_WRITE,
+        operation: 10u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_stale, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_OVERWRITTEN);
+
+    // Claiming InitialResidency after a write fails with VIOL_INITIAL_AFTER_WRITE.
+    let edge_init: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_INITIAL_RESIDENCY,
+        operation: 0u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 2u32, 1u32, edge_init, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+}
+
+public machine test_diamond_path_alternatives_and_incomplete_frontier(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond CFG:
+    //   block 0 (entry): empty
+    //   block 1 (pred 0): atomic write op=20 on loc=1
+    //   block 2 (pred 0): empty (passes through Initial residency)
+    //   block 3 (preds 1, 2): atomic load op=30 on loc=1
+    let blocks: [|ac|::BlockSpan; 4] = [
+        |ac|::BlockSpan {
+            op_start: 0u64,
+            op_count: 0u64,
+            pred_start: 0u64,
+            pred_count: 0u64
+        },
+        |ac|::BlockSpan {
+            op_start: 0u64,
+            op_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 1u64
+        },
+        |ac|::BlockSpan {
+            op_start: 1u64,
+            op_count: 0u64,
+            pred_start: 1u64,
+            pred_count: 1u64
+        },
+        |ac|::BlockSpan {
+            op_start: 1u64,
+            op_count: 1u64,
+            pred_start: 2u64,
+            pred_count: 2u64
+        }
+    ];
+    let ops: [|ac|::AtomicOpRow; 2] = [
+        |ac|::AtomicOpRow {
+            psi_operation: 20u32,
+            is_atomic_event: true,
+            observes_resident: false,
+            joins_modification_order: true,
+            location_id: 1u32,
+            invalidates_location: false
+        },
+        |ac|::AtomicOpRow {
+            psi_operation: 30u32,
+            is_atomic_event: true,
+            observes_resident: true,
+            joins_modification_order: false,
+            location_id: 1u32,
+            invalidates_location: false
+        }
+    ];
+    let preds: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    let events: [|ac|::AtomicEventInfo; 2] = [
+        |ac|::AtomicEventInfo {
+            psi_operation: 20u32,
+            block_idx: 1u32,
+            position: 0u32,
+            location_id: 1u32,
+            joins_modification_order: true
+        },
+        |ac|::AtomicEventInfo {
+            psi_operation: 30u32,
+            block_idx: 3u32,
+            position: 0u32,
+            location_id: 1u32,
+            joins_modification_order: false
+        }
+    ];
+    // 4x4 dominance matrix (only 0 dominates all; 1 does not dominate 3).
+    let dom: [bool; 16] = [
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true
+    ];
+
+    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 3u64, 0u64, 1u32, @mutable bufs.ws);
+    require_ok(reached_len == 2u64);
+
+    // Exact PathAlternatives([Initial, Write(20)]) passes.
+    let alts_ok: [|ac|::ResidencySource; 2] = [
+        |ac|::ResidencySource { kind: 0u8, operation: 0u32 },
+        |ac|::ResidencySource { kind: 2u8, operation: 20u32 }
+    ];
+    let edge_alt: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+        operation: 0u32,
+        alt_start: 0u64,
+        alt_count: 2u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 3u32, 0u32, 1u32, edge_alt, @events[..], @alts_ok[..], @dom[..], 4u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+
+    // Claiming direct Write(20) from non-dominating block 1 fails with VIOL_NOT_HAPPENS_BEFORE.
+    let edge_direct: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_WRITE,
+        operation: 20u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(
+        true,
+        3u32,
+        0u32,
+        1u32,
+        edge_direct,
+        @events[..],
+        @alts_ok[..],
+        @dom[..],
+        4u64,
+        @mutable bufs.ws,
+        reached_len
+    ) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
+}
+
+public machine test_after_effect_and_membership_refusals(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 0: [0] invalidating effect op=77 on loc=2; [1] atomic load op=78 on loc=2.
+    let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 2u64, pred_start: 0u64, pred_count: 0u64 }];
+    let ops: [|ac|::AtomicOpRow; 2] = [
+        |ac|::AtomicOpRow {
+            psi_operation: 77u32,
+            is_atomic_event: false,
+            observes_resident: false,
+            joins_modification_order: false,
+            location_id: 2u32,
+            invalidates_location: true
+        },
+        |ac|::AtomicOpRow {
+            psi_operation: 78u32,
+            is_atomic_event: true,
+            observes_resident: true,
+            joins_modification_order: false,
+            location_id: 2u32,
+            invalidates_location: false
+        }
+    ];
+    let preds: [u64; 0] = [];
+    let events: [|ac|::AtomicEventInfo; 0] = [];
+    let alts: [|ac|::ResidencySource; 0] = [];
+    let dom: [bool; 1] = [true];
+
+    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 1u64, 2u32, @mutable bufs.ws);
+    require_ok(reached_len == 1u64);
+    require_ok(bufs.ws.reached[0u64].kind == |ac|::WRITE_EFFECT);
+    require_ok(bufs.ws.reached[0u64].block_or_op == 77u32);
+
+    let edge_eff: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_AFTER_EFFECT,
+        operation: 77u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NONE);
+
+    // Non-member with an edge fails with VIOL_NON_MEMBER_EDGE; member without edge fails with VIOL_MISSING_EDGE.
+    require_ok(|ac|::check_residency_edge_violation(false, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_NON_MEMBER_EDGE);
+    let edge_none: |ac|::ResidencyEdge = |ac|::ResidencyEdge {
+        kind: |ac|::EDGE_NONE,
+        operation: 0u32,
+        alt_start: 0u64,
+        alt_count: 0u64
+    };
+    require_ok(|ac|::check_residency_edge_violation(true, 0u32, 1u32, 2u32, edge_none, @events[..], @alts[..], @dom[..], 1u64, @mutable bufs.ws, reached_len) == |ac|::VIOL_MISSING_EDGE);
+}

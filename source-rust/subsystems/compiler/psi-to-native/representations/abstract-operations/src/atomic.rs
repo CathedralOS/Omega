@@ -12,8 +12,6 @@ claimed `AtomicResidencyEdge` (`InitialResidency`, `Write`, `AfterEffect`, or
 `PathAlternatives`) matches the exact reaching modification-order frontier.
 */
 
-use std::collections::BTreeSet;
-
 use language_core::atomic::{AtomicCompareExchangeOnceResultCustody, MemoryOrdering};
 use semantic_vocabulary::{
     BlockId, OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
@@ -507,7 +505,7 @@ pub fn happens_before_atomic_coherence_violation(
         .iter()
         .map(|(block, ops)| (*block, ops.as_slice()))
         .collect();
-    block_index.sort_by_key(|(block, _)| *block);
+    block_index.sort_unstable_by_key(|(block, _)| *block);
     let mut predecessor_index: Vec<(BlockId, Vec<BlockId>)> = predecessors
         .iter()
         .map(|(block, incoming)| {
@@ -517,7 +515,7 @@ pub fn happens_before_atomic_coherence_violation(
             (*block, sorted)
         })
         .collect();
-    predecessor_index.sort_by_key(|(block, _)| *block);
+    predecessor_index.sort_unstable_by_key(|(block, _)| *block);
 
     let mut events: Vec<(OperationId, (BlockId, usize, &AbstractAtomicEvent))> = Vec::new();
     for &(block, operations) in &block_index {
@@ -532,7 +530,7 @@ pub fn happens_before_atomic_coherence_violation(
             }
         }
     }
-    events.sort_by_key(|(operation, _)| *operation);
+    events.sort_unstable_by_key(|(operation, _)| *operation);
 
     for &(block, operations) in &block_index {
         for (index, operation) in operations.iter().enumerate() {
@@ -621,22 +619,26 @@ fn reaching_writes(
     projection_before_edge: &impl Fn(BlockId, BlockId, PlaceId) -> Option<(PlaceId, Vec<PathSegment>)>,
     projections_may_alias: &impl Fn(PlaceId, &[PathSegment], PlaceId, &[PathSegment]) -> bool,
     field_projection: &impl Fn(PlaceId, &[PathSegment], StructuralFieldId) -> Option<Vec<PathSegment>>,
-) -> BTreeSet<ReachingWrite> {
-    let mut reached = BTreeSet::new();
-    let mut visited = BTreeSet::new();
+) -> Vec<ReachingWrite> {
+    let mut reached = Vec::new();
+    let mut visited: Vec<(BlockId, usize, AbstractAtomicLocation)> = Vec::new();
     let mut pending = vec![(block, index, location.clone(), Vec::new())];
     while let Some((block, end, location, mut ancestry)) = pending.pop() {
-        if !visited.insert((block, end, location.clone())) {
+        let visit_pos = visited.binary_search_by(|(vb, ve, vl)| {
+            vb.cmp(&block).then(ve.cmp(&end)).then(vl.cmp(&location))
+        });
+        let Err(insert_at) = visit_pos else {
             continue;
-        }
+        };
+        visited.insert(insert_at, (block, end, location.clone()));
         let coordinate = (block, end, location.root);
         if ancestry.contains(&coordinate) {
-            reached.insert(ReachingWrite::Unknown);
+            reached.push(ReachingWrite::Unknown);
             continue;
         }
         ancestry.push(coordinate);
         let Some(&operations) = lookup_sorted_rows(blocks, block) else {
-            reached.insert(ReachingWrite::Unknown);
+            reached.push(ReachingWrite::Unknown);
             continue;
         };
         let mut stopped = false;
@@ -645,7 +647,7 @@ fn reaching_writes(
                 && event.joins_modification_order()
                 && event.location() == Some(&location)
             {
-                reached.insert(ReachingWrite::Atomic(block, index));
+                reached.push(ReachingWrite::Atomic(block, index));
                 stopped = true;
                 break;
             }
@@ -655,7 +657,7 @@ fn reaching_writes(
                 projections_may_alias,
                 field_projection,
             ) {
-                reached.insert(
+                reached.push(
                     operation
                         .psi_operation()
                         .map_or(ReachingWrite::Unknown, ReachingWrite::Effect),
@@ -668,20 +670,20 @@ fn reaching_writes(
             continue;
         }
         if block == entry {
-            reached.insert(ReachingWrite::Initial);
+            reached.push(ReachingWrite::Initial);
         }
         let incoming = lookup_sorted_rows(predecessors, block).map(Vec::as_slice);
         if block != entry && incoming.is_none_or(<[BlockId]>::is_empty) {
-            reached.insert(ReachingWrite::Unknown);
+            reached.push(ReachingWrite::Unknown);
         }
         for &predecessor in incoming.into_iter().flatten() {
             let Some((root, mut path)) = projection_before_edge(predecessor, block, location.root)
             else {
-                reached.insert(ReachingWrite::Unknown);
+                reached.push(ReachingWrite::Unknown);
                 continue;
             };
             let Some(&operations) = lookup_sorted_rows(blocks, predecessor) else {
-                reached.insert(ReachingWrite::Unknown);
+                reached.push(ReachingWrite::Unknown);
                 continue;
             };
             path.extend_from_slice(&location.path);
@@ -694,7 +696,10 @@ fn reaching_writes(
         }
     }
     if reached.is_empty() {
-        reached.insert(ReachingWrite::Unknown);
+        reached.push(ReachingWrite::Unknown);
+    } else {
+        reached.sort_unstable();
+        reached.dedup();
     }
     reached
 }
@@ -779,7 +784,7 @@ fn residency_edge_violation(
     block: BlockId,
     index: usize,
     events: &[(OperationId, (BlockId, usize, &AbstractAtomicEvent))],
-    reached: &BTreeSet<ReachingWrite>,
+    reached: &[ReachingWrite],
     block_dominates: &impl Fn(BlockId, BlockId) -> bool,
 ) -> Option<AtomicEdgeViolation> {
     let Some(location) = event.location() else {
@@ -795,7 +800,9 @@ fn residency_edge_violation(
         };
         if !resolved.joins_modification_order()
             || (resolved.location() != Some(location)
-                && !reached.contains(&ReachingWrite::Atomic(*writer, *position)))
+                && reached
+                    .binary_search(&ReachingWrite::Atomic(*writer, *position))
+                    .is_err())
         {
             return Err(AtomicEdgeViolation::OutsideModificationOrder { claimed });
         }
@@ -806,7 +813,7 @@ fn residency_edge_violation(
             if sources.len() < 2 || sources.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Some(AtomicEdgeViolation::InvalidPathAlternatives);
             }
-            let mut claimed_frontier = BTreeSet::new();
+            let mut claimed_frontier = Vec::with_capacity(sources.len());
             for source in sources {
                 let source = match *source {
                     AtomicResidencySource::Initial => ReachingWrite::Initial,
@@ -820,17 +827,19 @@ fn residency_edge_violation(
                         }
                     }
                 };
-                claimed_frontier.insert(source);
+                claimed_frontier.push(source);
             }
-            (claimed_frontier != *reached).then_some(AtomicEdgeViolation::InvalidPathAlternatives)
+            claimed_frontier.sort_unstable();
+            claimed_frontier.dedup();
+            (claimed_frontier.as_slice() != reached)
+                .then_some(AtomicEdgeViolation::InvalidPathAlternatives)
         }
         AtomicResidencyEdge::AfterEffect { operation } => (reached
-            != &BTreeSet::from([ReachingWrite::Effect(*operation)]))
-            .then_some(AtomicEdgeViolation::Unresolved {
-                claimed: *operation,
-            }),
-        AtomicResidencyEdge::InitialResidency => (reached
-            != &BTreeSet::from([ReachingWrite::Initial]))
+            != [ReachingWrite::Effect(*operation)])
+        .then_some(AtomicEdgeViolation::Unresolved {
+            claimed: *operation,
+        }),
+        AtomicResidencyEdge::InitialResidency => (reached != [ReachingWrite::Initial])
             .then_some(AtomicEdgeViolation::InitialResidencyAfterWrite),
         AtomicResidencyEdge::Write { operation: claimed } => {
             let claimed = *claimed;
@@ -846,7 +855,7 @@ fn residency_edge_violation(
             if !happens_before {
                 return Some(AtomicEdgeViolation::NotHappensBefore { claimed });
             }
-            (reached != &BTreeSet::from([ReachingWrite::Atomic(writer, position)]))
+            (reached != [ReachingWrite::Atomic(writer, position)])
                 .then_some(AtomicEdgeViolation::Overwritten { claimed })
         }
     }
