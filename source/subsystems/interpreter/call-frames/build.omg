@@ -1,0 +1,8 @@
+use call_frames_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_call_frames" };
+    _ = builder.tests.group::<|tests|::InterpreterCallFramesTests::run>();
+}

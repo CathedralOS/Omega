@@ -1,0 +1,165 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/calls/component_contents.rs.
+// Nominal path rehoming across component boundaries: rejects absent identities,
+// nominal owner mismatches, Referent crossings, nested Case segments, out-of-bounds
+// FixedIndex segments, and trailing unfollowed Case segments.
+
+public const MAX_PATH_SEGS: u64 = 8u64;
+
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIELD: u64 = 2u64;
+public const SEG_FIXED_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+
+public const REHOME_OK: u64 = 0u64;
+public const REHOME_MALFORMED: u64 = 1u64;
+public const REHOME_REFERENT_CROSSING: u64 = 2u64;
+
+public data PathStepSpec [copy] {
+    kind: u64;
+    source_owner: u64;
+    dest_owner: u64;
+    identity_absent: bool;
+    mapped_id: u64;
+    is_erased: bool;
+    element_index: u64;
+    source_array_len: u64;
+    dest_array_len: u64;
+}
+
+public data RehomeResult [copy] {
+    status: u64;
+    out_len: u64;
+    mapped_ids: [u64; 8];
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    idx: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64]),
+        pick_u64(idx == 4u64, val, arr[4u64]),
+        pick_u64(idx == 5u64, val, arr[5u64]),
+        pick_u64(idx == 6u64, val, arr[6u64]),
+        pick_u64(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine check_nominal_owner(
+    source_owner: u64,
+    dest_owner: u64
+) -> bool {
+    source_owner == dest_owner
+}
+
+public machine rehome_component_path(
+    steps: [PathStepSpec; 8],
+    step_count: u64
+) -> RehomeResult {
+    let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    transition (step_count > MAX_PATH_SEGS) {
+        true -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: z },
+        false -> rehome_loop(steps, 0u64, step_count, false, z)
+    }
+}
+
+machine rehome_loop(
+    steps: [PathStepSpec; 8],
+    idx: u64,
+    count: u64,
+    in_case: bool,
+    mapped: [u64; 8]
+) -> RehomeResult
+    requires idx <= MAX_PATH_SEGS
+    requires count <= MAX_PATH_SEGS
+    terminates by MAX_PATH_SEGS - idx
+{
+    transition (idx >= count || idx >= MAX_PATH_SEGS) {
+        true -> {
+            // A dangling Case segment without a following Field is malformed.
+            transition (in_case) {
+                true -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: mapped },
+                false -> RehomeResult { status: REHOME_OK, out_len: count, mapped_ids: mapped }
+            }
+        },
+        false -> {
+            let s: PathStepSpec = steps[idx];
+            transition (s.kind == SEG_REFERENT) {
+                true -> RehomeResult {
+                        status: REHOME_REFERENT_CROSSING,
+                        out_len: 0u64,
+                        mapped_ids: mapped
+                    },
+                false -> {
+                    transition (s.identity_absent || !check_nominal_owner(s.source_owner, s.dest_owner)) {
+                        true -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: mapped },
+                        false -> step_segment(steps, idx, count, in_case, mapped, s)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_segment(
+    steps: [PathStepSpec; 8],
+    idx: u64,
+    count: u64,
+    in_case: bool,
+    mapped: [u64; 8],
+    s: PathStepSpec
+) -> RehomeResult
+    requires idx < MAX_PATH_SEGS
+    requires count <= MAX_PATH_SEGS
+    terminates by MAX_PATH_SEGS - idx
+{
+    transition (s.kind == SEG_CASE) {
+        true -> {
+            transition (in_case) {
+                true -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: mapped },
+                false -> {
+                    let next_mapped: [u64; 8] = set_u64_8(mapped, idx, s.mapped_id);
+                    rehome_loop(steps, idx + 1u64, count, true, next_mapped)
+                }
+            }
+        },
+        false -> {
+            transition (s.kind == SEG_FIELD) {
+                true -> {
+                    transition (s.is_erased) {
+                        true -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: mapped },
+                        false -> {
+                            let next_mapped: [u64; 8] = set_u64_8(mapped, idx, s.mapped_id);
+                            rehome_loop(steps, idx + 1u64, count, false, next_mapped)
+                        }
+                    }
+                },
+                false -> {
+                    transition (s.kind == SEG_FIXED_INDEX && !in_case && s.source_array_len == s.dest_array_len && s.element_index < s.source_array_len) {
+                        true -> {
+                            let next_mapped: [u64; 8] = set_u64_8(mapped, idx, s.element_index);
+                            rehome_loop(steps, idx + 1u64, count, false, next_mapped)
+                        },
+                        false -> RehomeResult { status: REHOME_MALFORMED, out_len: 0u64, mapped_ids: mapped }
+                    }
+                }
+            }
+        }
+    }
+}
