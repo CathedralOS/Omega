@@ -6,10 +6,10 @@ and rejects per-fact corruptions.
 */
 
 use super::{
-    Architecture, BTreeSet, EffectRejection, RegisterConstraintKey, abi_case_context,
-    assert_faulting_trap, assert_storage_free, baseline_target_register_environment,
-    binds_catalog_provenance, declaration_mut, declared_pairs, encoded_mut, flags_view, named_view,
-    produced_effects, row_and_declaration, scalar_abi_cases, sole_alternative, stack_pointer_view,
+    Architecture, EffectRejection, RegisterConstraintKey, abi_case_context, assert_faulting_trap,
+    assert_storage_free, baseline_target_register_environment, binds_catalog_provenance,
+    declaration_mut, declared_pairs, encoded_mut, flags_view, named_view, produced_effects,
+    row_and_declaration, scalar_abi_cases, sole_alternative, sorted_unique, stack_pointer_view,
     validate_effects,
 };
 use selected_instructions::{
@@ -158,7 +158,7 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
         });
         assert_eq!(
             declared,
-            branch_rules.iter().copied().collect::<BTreeSet<_>>(),
+            sorted_unique(branch_rules.iter().copied()),
             "{}",
             case.convention
         );
@@ -173,7 +173,7 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
         });
         assert_eq!(
             encoded,
-            branch_rules.iter().copied().collect::<BTreeSet<_>>(),
+            sorted_unique(branch_rules.iter().copied()),
             "{}",
             case.convention
         );
@@ -220,14 +220,13 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
             assert_eq!(
                 row.implicit_uses,
                 if contract.reads_flags {
-                    flags
-                        .units
-                        .iter()
-                        .chain(program_counter.units.iter())
-                        .copied()
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .collect()
+                    sorted_unique(
+                        flags
+                            .units
+                            .iter()
+                            .chain(program_counter.units.iter())
+                            .copied(),
+                    )
                 } else {
                     program_counter.units.clone()
                 },

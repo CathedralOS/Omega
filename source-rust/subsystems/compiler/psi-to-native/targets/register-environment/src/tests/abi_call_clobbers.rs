@@ -5,7 +5,12 @@ and effect-catalog inspection and mutation helpers consumed by the family-specif
 effect test modules.
 */
 
-use std::collections::BTreeSet;
+fn sorted_unique<T: Ord>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut values: Vec<T> = items.into_iter().collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
 
 mod arithmetic_effects;
 mod branch_effects;
@@ -182,19 +187,14 @@ fn convention_for(
 }
 
 fn units_for_names(model: &PhysicalRegisterModel, names: &[&str]) -> Vec<RegisterUnitId> {
-    names
-        .iter()
-        .flat_map(|name| {
-            model
-                .view_named(name)
-                .unwrap_or_else(|| panic!("ABI matrix names missing view `{name}`"))
-                .units
-                .iter()
-                .copied()
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    sorted_unique(names.iter().flat_map(|name| {
+        model
+            .view_named(name)
+            .unwrap_or_else(|| panic!("ABI matrix names missing view `{name}`"))
+            .units
+            .iter()
+            .copied()
+    }))
 }
 
 fn validated_effects(
@@ -304,14 +304,15 @@ fn row_and_declaration<'a>(
 fn declared_pairs(
     catalog: &PreparedMachineEffectCatalog,
     owns: impl Fn(&MachineEffectDeclaration) -> bool,
-) -> BTreeSet<(RegisterConstraintKey, MachineSemanticKind)> {
-    catalog
-        .catalog()
-        .declarations
-        .iter()
-        .filter(|declaration| owns(declaration))
-        .map(|declaration| (declaration.constraint, declaration.semantic))
-        .collect()
+) -> Vec<(RegisterConstraintKey, MachineSemanticKind)> {
+    sorted_unique(
+        catalog
+            .catalog()
+            .declarations
+            .iter()
+            .filter(|declaration| owns(declaration))
+            .map(|declaration| (declaration.constraint, declaration.semantic)),
+    )
 }
 
 fn encoded_mut(
@@ -441,15 +442,16 @@ fn every_supported_target_selects_its_exact_scalar_call_abi() {
         let convention = convention_for(case, environment.physical());
         assert_eq!(convention.stack_alignment, case.stack_alignment);
         assert_eq!(convention.red_zone_bytes, case.red_zone_bytes);
-        let excluded = units_for_names(model, &[case.result])
-            .into_iter()
-            .chain(row.implicit_defs.iter().copied())
-            .collect::<BTreeSet<_>>();
+        let excluded = sorted_unique(
+            units_for_names(model, &[case.result])
+                .into_iter()
+                .chain(row.implicit_defs.iter().copied()),
+        );
         let expected_clobbers = convention
             .caller_saved
             .iter()
             .copied()
-            .filter(|unit| !excluded.contains(unit))
+            .filter(|unit| excluded.binary_search(unit).is_err())
             .collect::<Vec<_>>();
         assert_eq!(row.clobbers, expected_clobbers, "{}", case.convention);
         assert!(row.clobbers.iter().all(

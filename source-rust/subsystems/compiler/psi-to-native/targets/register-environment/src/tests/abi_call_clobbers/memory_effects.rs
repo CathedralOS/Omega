@@ -6,10 +6,11 @@ custody, and trap behavior while rejecting per-fact corruptions.
 */
 
 use super::{
-    Architecture, BTreeSet, EffectRejection, RegisterConstraintKey, abi_case_context,
+    Architecture, EffectRejection, RegisterConstraintKey, abi_case_context,
     baseline_target_register_environment, binds_catalog_provenance, declaration_mut,
     declared_pairs, encoded_mut, flags_view, produced_effects, row_and_declaration,
-    scalar_abi_cases, sole_alternative, stack_pointer_view, validate_effects, validated_effects,
+    scalar_abi_cases, sole_alternative, sorted_unique, stack_pointer_view, validate_effects,
+    validated_effects,
 };
 use register_model::{RegisterOperandAccess, RegisterViewId};
 use selected_instructions::{
@@ -765,17 +766,18 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         });
         assert_eq!(
             declared,
-            memory_rules
-                .iter()
-                .copied()
-                .filter(|(_, semantic)| {
-                    memory_contract(*semantic, model.architecture).memory
-                        != MachineMemoryEffect::NoneV1
-                })
-                .chain(accessor_scalar_rules(&environment))
-                .chain(floating_control_rules(&environment))
-                .chain(descriptor_table_rules(&environment))
-                .collect::<BTreeSet<_>>(),
+            sorted_unique(
+                memory_rules
+                    .iter()
+                    .copied()
+                    .filter(|(_, semantic)| {
+                        memory_contract(*semantic, model.architecture).memory
+                            != MachineMemoryEffect::NoneV1
+                    })
+                    .chain(accessor_scalar_rules(&environment))
+                    .chain(floating_control_rules(&environment))
+                    .chain(descriptor_table_rules(&environment)),
+            ),
             "{}",
             case.convention
         );

@@ -1,6 +1,5 @@
 use super::intersect_candidates;
 use register_model::RegisterViewId;
-use std::collections::BTreeSet;
 
 #[test]
 fn candidate_intersection_matches_set_retain() {
@@ -22,13 +21,13 @@ fn candidate_intersection_matches_set_retain() {
                 list
             })
             .collect::<Vec<_>>();
-        let mut expected = lists[0].iter().copied().collect::<BTreeSet<_>>();
+        let mut expected = lists[0].clone();
         for list in &lists[1..] {
             expected.retain(|candidate| list.binary_search(candidate).is_ok());
         }
-        let actual = intersect_candidates(&lists[0], lists[1..].iter().map(Vec::as_slice))
-            .into_iter()
-            .collect::<BTreeSet<_>>();
+        let mut actual = intersect_candidates(&lists[0], lists[1..].iter().map(Vec::as_slice));
+        actual.sort();
+        actual.dedup();
         assert_eq!(actual, expected);
     }
 }

@@ -6,11 +6,11 @@ supported targets, and rejects per-fact corruptions.
 */
 
 use super::{
-    Architecture, BTreeSet, EffectRejection, RegisterConstraintKey, ScalarAbiCase,
-    abi_case_context, assert_faulting_trap, assert_storage_free,
-    baseline_target_register_environment, binds_catalog_provenance, convention_for, declared_pairs,
-    encoded_mut, produced_effects, row_and_declaration, scalar_abi_cases, sole_alternative,
-    units_for_names, validate_effects,
+    Architecture, EffectRejection, RegisterConstraintKey, ScalarAbiCase, abi_case_context,
+    assert_faulting_trap, assert_storage_free, baseline_target_register_environment,
+    binds_catalog_provenance, convention_for, declared_pairs, encoded_mut, produced_effects,
+    row_and_declaration, scalar_abi_cases, sole_alternative, sorted_unique, units_for_names,
+    validate_effects,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::MachineEffectCatalogValidationError::InvalidEncodedEffects;
@@ -84,7 +84,7 @@ fn every_selected_return_rule_binds_the_declared_abi_return_contract() {
         });
         assert_eq!(
             declared,
-            return_rules.iter().copied().collect::<BTreeSet<_>>(),
+            sorted_unique(return_rules.iter().copied()),
             "{}",
             case.convention
         );

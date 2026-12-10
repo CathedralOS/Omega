@@ -6,9 +6,10 @@ call rule across all supported targets, and rejects per-fact corruptions.
 */
 
 use super::{
-    Architecture, BTreeSet, RegisterConstraintKey, assert_faulting_trap, assert_storage_free,
+    Architecture, RegisterConstraintKey, assert_faulting_trap, assert_storage_free,
     baseline_target_register_environment, convention_for, declared_pairs, encoded_mut,
-    produced_effects, row_and_declaration, scalar_abi_cases, stack_pointer_view, validated_effects,
+    produced_effects, row_and_declaration, scalar_abi_cases, sorted_unique, stack_pointer_view,
+    validated_effects,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::MachineEffectCatalogValidationError::InvalidEncodedEffects;
@@ -74,7 +75,7 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
         });
         assert_eq!(
             declared,
-            call_rules.iter().copied().collect::<BTreeSet<_>>(),
+            sorted_unique(call_rules.iter().copied()),
             "{}",
             case.convention
         );

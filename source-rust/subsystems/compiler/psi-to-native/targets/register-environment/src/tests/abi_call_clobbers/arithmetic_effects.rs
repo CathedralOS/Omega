@@ -6,10 +6,10 @@ rule across all supported targets, and rejects per-fact corruptions.
 */
 
 use super::{
-    Architecture, BTreeSet, EffectRejection, RegisterConstraintKey, abi_case_context,
-    assert_storage_free, baseline_target_register_environment, binds_catalog_provenance,
-    declaration_mut, declared_pairs, encoded_mut, flags_view, produced_effects,
-    row_and_declaration, scalar_abi_cases, stack_pointer_view, units_for_names, validate_effects,
+    Architecture, EffectRejection, RegisterConstraintKey, abi_case_context, assert_storage_free,
+    baseline_target_register_environment, binds_catalog_provenance, declaration_mut,
+    declared_pairs, encoded_mut, flags_view, produced_effects, row_and_declaration,
+    scalar_abi_cases, sorted_unique, stack_pointer_view, units_for_names, validate_effects,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::SaturatingCarrier;
@@ -569,7 +569,7 @@ fn every_selected_arithmetic_rule_binds_the_declared_abi_arithmetic_contract() {
         });
         assert_eq!(
             declared,
-            arithmetic_rules.iter().copied().collect::<BTreeSet<_>>(),
+            sorted_unique(arithmetic_rules.iter().copied()),
             "{}",
             case.convention
         );
