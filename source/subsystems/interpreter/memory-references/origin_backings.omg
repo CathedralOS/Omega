@@ -1,0 +1,146 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/origin_backings.rs.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const ENDPOINT_VIEW_BYTE: u8 = 0u8;
+public const ENDPOINT_REP_BYTE: u8 = 1u8;
+public const ENDPOINT_ARRAY_ELEM: u8 = 2u8;
+public const ENDPOINT_OTHER: u8 = 3u8;
+
+public const U64_MAX_OB: u64 = 18446744073709551615u64;
+
+public data CapturedByteIndexResult [copy] {
+    matched: bool;
+    byte_index: u64;
+}
+
+public data RegionReturnCheck [copy] {
+    matched: bool;
+    effective_offset: u64;
+    effective_length: u64;
+}
+
+// Mirrors `access_covers(available, requested)`.
+public machine access_covers(
+    available: u8,
+    requested: u8
+) -> bool {
+    transition (available == requested || available == ACCESS_OWNED) {
+        true -> true,
+        false -> {
+            transition (available == ACCESS_MUTABLE_BORROW) {
+                true -> {
+                    requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `resolve_captured_byte_origin` access, endpoint index calculation, and
+// optional expected-index comparison.
+public machine resolve_captured_byte_index(
+    binding_access: u8,
+    requested_access: u8,
+    has_primitive_loan: bool,
+    endpoint_kind: u8,
+    raw_index: u64,
+    binding_is_mutable_array: bool,
+    mutable_array_offset: u64,
+    has_expected_index: bool,
+    expected_index: u64
+) -> CapturedByteIndexResult {
+    transition (!access_covers(binding_access, requested_access) || !has_primitive_loan) {
+        true -> CapturedByteIndexResult { matched: false, byte_index: 0u64 },
+        false -> {
+            transition (endpoint_kind == ENDPOINT_VIEW_BYTE || endpoint_kind == ENDPOINT_REP_BYTE) {
+                true -> {
+                    transition (has_expected_index && expected_index != raw_index) {
+                        true -> CapturedByteIndexResult { matched: false, byte_index: 0u64 },
+                        false -> CapturedByteIndexResult { matched: true, byte_index: raw_index }
+                    }
+                },
+                false -> {
+                    transition (endpoint_kind == ENDPOINT_ARRAY_ELEM && binding_is_mutable_array && raw_index >= mutable_array_offset) {
+                        true -> {
+                            let rel: u64 = raw_index - mutable_array_offset;
+                            transition (has_expected_index && expected_index != rel) {
+                                true -> CapturedByteIndexResult { matched: false, byte_index: 0u64 },
+                                false -> CapturedByteIndexResult { matched: true, byte_index: rel }
+                            }
+                        },
+                        false -> CapturedByteIndexResult { matched: false, byte_index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resolve_region_return` allowed-window containment arithmetic.
+public machine check_region_return_window(
+    allowed_offset: u64,
+    allowed_length: u64,
+    selected_offset: u64,
+    selected_length: u64,
+    has_actual_view: bool,
+    actual_view_fits: bool,
+    actual_view_offset: u64,
+    actual_view_length: u64
+) -> RegionReturnCheck {
+    transition (allowed_offset > U64_MAX_OB - allowed_length) {
+        true -> RegionReturnCheck {
+                matched: false,
+                effective_offset: 0u64,
+                effective_length: 0u64
+            },
+        false -> {
+            let allowed_end: u64 = allowed_offset + allowed_length;
+            transition (has_actual_view) {
+                true -> {
+                    transition (!actual_view_fits || selected_offset > U64_MAX_OB - actual_view_offset) {
+                        true -> RegionReturnCheck {
+                                matched: false,
+                                effective_offset: 0u64,
+                                effective_length: 0u64
+                            },
+                        false -> {
+                            let eff_off: u64 = selected_offset + actual_view_offset;
+                            transition (eff_off < allowed_offset || eff_off > U64_MAX_OB - actual_view_length || eff_off + actual_view_length > allowed_end) {
+                                true -> RegionReturnCheck {
+                                        matched: false,
+                                        effective_offset: 0u64,
+                                        effective_length: 0u64
+                                    },
+                                false -> RegionReturnCheck {
+                                        matched: true,
+                                        effective_offset: eff_off,
+                                        effective_length: actual_view_length
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (selected_offset < allowed_offset || selected_offset > U64_MAX_OB - selected_length || selected_offset + selected_length > allowed_end) {
+                        true -> RegionReturnCheck {
+                                matched: false,
+                                effective_offset: 0u64,
+                                effective_length: 0u64
+                            },
+                        false -> RegionReturnCheck {
+                                matched: true,
+                                effective_offset: selected_offset,
+                                effective_length: selected_length
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
