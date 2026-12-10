@@ -1,0 +1,154 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/custody/complete_values.rs.
+// Mirrors `validate_complete_owned_value_claims`: place-scoped frontier
+// component lookup, strict-ancestor linear-claim check, and prefix resolution.
+
+use affine_frontier.omg as af;
+
+public data CompleteComponentPrefix [copy] {
+    has_component: bool;
+    prefix: |af|::PathKey;
+    linear_claims_under_prefix: u64;
+}
+
+machine find_covering_component_loop(
+    entries: [|af|::FrontierEntry; 8],
+    count: u64,
+    idx: u64,
+    place: u64,
+    region: |af|::PathKey
+) -> u64
+    requires count <= |af|::MAX_FRONTIER && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> |af|::MAX_FRONTIER,
+        false -> {
+            let e: |af|::FrontierEntry = entries[idx];
+            transition (e.place != place) {
+                true -> |af|::MAX_FRONTIER,
+                false -> {
+                    transition (|af|::path_starts_with(region, e.path)) {
+                        true -> idx,
+                        false -> find_covering_component_loop(entries, count, idx + 1u64, place, region)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_strict_ancestor_claim_loop(
+    claims: [|af|::ClaimEntry; 8],
+    count: u64,
+    idx: u64,
+    place: u64,
+    entry_path: |af|::PathKey
+) -> bool
+    requires count <= |af|::MAX_FRONTIER && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> false,
+        false -> {
+            let c: |af|::ClaimEntry = claims[idx];
+            transition (c.has_place && c.place == place && |af|::path_starts_with(entry_path, c.path) && !|af|::path_eq(entry_path, c.path)) {
+                true -> true,
+                false -> has_strict_ancestor_claim_loop(claims, count, idx + 1u64, place, entry_path)
+            }
+        }
+    }
+}
+
+machine count_linear_claims_under_prefix_loop(
+    claims: [|af|::ClaimEntry; 8],
+    count: u64,
+    idx: u64,
+    place: u64,
+    prefix: |af|::PathKey,
+    acc: u64
+) -> u64
+    requires count <= |af|::MAX_FRONTIER && idx <= count && acc <= idx
+    terminates?
+{
+    transition (idx == count) {
+        true -> acc,
+        false -> {
+            let c: |af|::ClaimEntry = claims[idx];
+            transition (c.has_place && c.place == place && c.multiplicity == |af|::MULT_LINEAR && |af|::path_starts_with(c.path, prefix)) {
+                true -> count_linear_claims_under_prefix_loop(claims, count, idx + 1u64, place, prefix, acc + 1u64),
+                false -> count_linear_claims_under_prefix_loop(claims, count, idx + 1u64, place, prefix, acc)
+            }
+        }
+    }
+}
+
+// Mirrors the component-prefix selection and linear-claim filtering in
+// `validate_complete_owned_value_claims`.
+public machine resolve_complete_component_prefix(
+    frontier: |af|::FrontierTable,
+    claims: [|af|::ClaimEntry; 8],
+    claim_count: u64,
+    place: u64,
+    region: |af|::PathKey
+) -> CompleteComponentPrefix
+    requires claim_count <= |af|::MAX_FRONTIER
+    terminates?
+{
+    let cnt: u64 = frontier.count;
+    transition (cnt > |af|::MAX_FRONTIER) {
+        true -> CompleteComponentPrefix {
+                has_component: false,
+                prefix: |af|::empty_path(),
+                linear_claims_under_prefix: 0u64
+            },
+        false -> {
+            let start: u64 = |af|::lower_bound_place_loop(frontier.entries, 0u64, cnt, place);
+            transition (start >= cnt) {
+                true -> {
+                    let lc: u64 = count_linear_claims_under_prefix_loop(claims, claim_count, 0u64, place, |af|::empty_path(), 0u64);
+                    CompleteComponentPrefix {
+                        has_component: false,
+                        prefix: |af|::empty_path(),
+                        linear_claims_under_prefix: lc
+                    }
+                },
+                false -> {
+                    let cidx: u64 = find_covering_component_loop(frontier.entries, cnt, start, place, region);
+                    transition (cidx >= cnt) {
+                        true -> {
+                            let lc: u64 = count_linear_claims_under_prefix_loop(claims, claim_count, 0u64, place, |af|::empty_path(), 0u64);
+                            CompleteComponentPrefix {
+                                has_component: false,
+                                prefix: |af|::empty_path(),
+                                linear_claims_under_prefix: lc
+                            }
+                        },
+                        false -> {
+                            let entry: |af|::FrontierEntry = frontier.entries[cidx];
+                            let blocked: bool = has_strict_ancestor_claim_loop(claims, claim_count, 0u64, place, entry.path);
+                            transition (blocked) {
+                                true -> {
+                                    let lc: u64 = count_linear_claims_under_prefix_loop(claims, claim_count, 0u64, place, |af|::empty_path(), 0u64);
+                                    CompleteComponentPrefix {
+                                        has_component: false,
+                                        prefix: |af|::empty_path(),
+                                        linear_claims_under_prefix: lc
+                                    }
+                                },
+                                false -> {
+                                    let lc: u64 = count_linear_claims_under_prefix_loop(claims, claim_count, 0u64, place, entry.path, 0u64);
+                                    CompleteComponentPrefix {
+                                        has_component: true,
+                                        prefix: entry.path,
+                                        linear_claims_under_prefix: lc
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

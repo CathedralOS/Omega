@@ -51,16 +51,19 @@ impl TerminalExecution<'_> {
             return Ok(());
         };
         let selected_path = owned.path;
-        if frontier
-            .iter()
-            .any(|entry| entry.place == destination && selected_path.starts_with(&entry.path))
+        let mut has_descendant = false;
+        for entry in frontier
+            .range(super::affine_frontier::frontier_place_start(destination)..)
+            .take_while(|entry| entry.place == destination)
         {
-            return Ok(());
+            if selected_path.starts_with(&entry.path) {
+                return Ok(());
+            }
+            if entry.path.starts_with(&selected_path) {
+                has_descendant = true;
+            }
         }
-        if frontier
-            .iter()
-            .any(|entry| entry.place == destination && entry.path.starts_with(&selected_path))
-        {
+        if has_descendant {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
         frontier.insert(StructuralAffineDiscard {
@@ -98,7 +101,10 @@ impl TerminalExecution<'_> {
                                 .transpose()
                                 .map(|ty| {
                                     ty.map(|structural_type| {
-                                        let mut path = parent_path.to_vec();
+                                        let mut path = Vec::with_capacity(
+                                            parent_path.len() + 1 + usize::from(case.is_some()),
+                                        );
+                                        path.extend_from_slice(parent_path);
                                         path.extend(case.map(StructuralPathSegment::Case));
                                         path.push(StructuralPathSegment::Field(field.identity));
                                         StructuralAffineDiscard {
@@ -117,7 +123,8 @@ impl TerminalExecution<'_> {
                 } if usize::try_from(*length).is_ok_and(|length| length <= frontier.len()) => (0
                     ..*length)
                     .map(|index| {
-                        let mut path = parent_path.to_vec();
+                        let mut path = Vec::with_capacity(parent_path.len() + 1);
+                        path.extend_from_slice(parent_path);
                         path.push(StructuralPathSegment::FixedIndex(index));
                         StructuralAffineDiscard {
                             place: destination,

@@ -1,0 +1,273 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs.
+
+public const MAX_FRONTIER: u64 = 8u64;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public data PathKey [copy] {
+    len: u64;
+    seg0: u64;
+    seg1: u64;
+}
+
+public data FrontierEntry [copy] {
+    place: u64;
+    path: PathKey;
+    structural_type: u64;
+}
+
+public data ClaimEntry [copy] {
+    claim_id: u64;
+    has_place: bool;
+    place: u64;
+    path: PathKey;
+    multiplicity: u8;
+}
+
+public data FrontierTable [copy] {
+    count: u64;
+    entries: [FrontierEntry; 8];
+}
+
+public data ProjectedClaimsResult [copy] {
+    ok: bool;
+    matched_count: u64;
+}
+
+public data RemoveRootResult [copy] {
+    removed: bool;
+    table: FrontierTable;
+}
+
+public machine empty_path(
+) -> PathKey {
+    PathKey { len: 0u64, seg0: 0u64, seg1: 0u64 }
+}
+
+public machine empty_frontier_entry(
+) -> FrontierEntry {
+    FrontierEntry { place: 0u64, path: empty_path(), structural_type: 0u64 }
+}
+
+public machine empty_claim_entry(
+) -> ClaimEntry {
+    ClaimEntry {
+        claim_id: 0u64,
+        has_place: false,
+        place: 0u64,
+        path: empty_path(),
+        multiplicity: MULT_UNRESTRICTED
+    }
+}
+
+public machine path_eq(
+    a: PathKey,
+    b: PathKey
+) -> bool {
+    transition (a.len != b.len) {
+        true -> false,
+        false -> {
+            transition (a.len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (a.len == 1u64) {
+                        true -> {
+                            a.seg0 == b.seg0
+                        },
+                        false -> {
+                            a.seg0 == b.seg0 && a.seg1 == b.seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_starts_with(
+    full: PathKey,
+    prefix: PathKey
+) -> bool {
+    transition (full.len < prefix.len) {
+        true -> false,
+        false -> {
+            transition (prefix.len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (prefix.len == 1u64) {
+                        true -> {
+                            full.seg0 == prefix.seg0
+                        },
+                        false -> {
+                            full.seg0 == prefix.seg0 && full.seg1 == prefix.seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_may_overlap(
+    a: PathKey,
+    b: PathKey
+) -> bool {
+    path_starts_with(a, b) || path_starts_with(b, a)
+}
+
+public machine lower_bound_place_loop(
+    entries: [FrontierEntry; 8],
+    lo: u64,
+    hi: u64,
+    place: u64
+) -> u64
+    requires hi <= MAX_FRONTIER && lo <= hi
+    terminates?
+{
+    transition (lo == hi) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition (entries[mid].place < place) {
+                true -> lower_bound_place_loop(entries, mid + 1u64, hi, place),
+                false -> lower_bound_place_loop(entries, lo, mid, place)
+            }
+        }
+    }
+}
+
+machine shift_left_loop(
+    entries: [FrontierEntry; 8],
+    count: u64,
+    idx: u64
+) -> [FrontierEntry; 8]
+    requires count <= MAX_FRONTIER && idx < count
+    terminates?
+{
+    transition (idx + 1u64 >= count) {
+        true -> {
+            let next: [FrontierEntry; 8] = entries;
+            next
+        },
+        false -> {
+            let mut_arr: [FrontierEntry; 8] = copy_slot_left(entries, idx);
+            shift_left_loop(mut_arr, count, idx + 1u64)
+        }
+    }
+}
+
+machine pick_entry(
+    cond: bool,
+    a: FrontierEntry,
+    b: FrontierEntry
+) -> FrontierEntry {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine copy_slot_left(
+    entries: [FrontierEntry; 8],
+    idx: u64
+) -> [FrontierEntry; 8]
+    requires idx < 7u64
+{
+    let val: FrontierEntry = entries[idx + 1u64];
+    let e0: FrontierEntry = pick_entry(idx == 0u64, val, entries[0u64]);
+    let e1: FrontierEntry = pick_entry(idx == 1u64, val, entries[1u64]);
+    let e2: FrontierEntry = pick_entry(idx == 2u64, val, entries[2u64]);
+    let e3: FrontierEntry = pick_entry(idx == 3u64, val, entries[3u64]);
+    let e4: FrontierEntry = pick_entry(idx == 4u64, val, entries[4u64]);
+    let e5: FrontierEntry = pick_entry(idx == 5u64, val, entries[5u64]);
+    let e6: FrontierEntry = pick_entry(idx == 6u64, val, entries[6u64]);
+    [e0, e1, e2, e3, e4, e5, e6, entries[7u64]]
+}
+
+// Mirrors `remove_affine_root`: uses O(log N) place-scoped lower bound;
+// because empty path sorts first for a given place, only the first entry for
+// `place` can be the root entry.
+public machine remove_affine_root(
+    table: FrontierTable,
+    place: u64
+) -> RemoveRootResult
+    terminates?
+{
+    let cnt: u64 = table.count;
+    transition (cnt == 0u64 || cnt > MAX_FRONTIER) {
+        true -> RemoveRootResult { removed: false, table: table },
+        false -> {
+            let pos: u64 = lower_bound_place_loop(table.entries, 0u64, cnt, place);
+            transition (pos >= cnt) {
+                true -> RemoveRootResult { removed: false, table: table },
+                false -> {
+                    let e: FrontierEntry = table.entries[pos];
+                    transition (e.place != place || e.path.len != 0u64) {
+                        true -> RemoveRootResult { removed: false, table: table },
+                        false -> {
+                            let shifted: [FrontierEntry; 8] = shift_left_loop(table.entries, cnt, pos);
+                            RemoveRootResult {
+                                removed: true,
+                                table: FrontierTable { count: cnt - 1u64, entries: shifted }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `projected_ownership_claims`: counts claims under `arg_path` and
+// rejects any strict ancestor claim covering `arg_path`.
+machine scan_projected_claims_loop(
+    claims: [ClaimEntry; 8],
+    count: u64,
+    idx: u64,
+    arg_place: u64,
+    arg_path: PathKey,
+    acc: u64
+) -> ProjectedClaimsResult
+    requires count <= MAX_FRONTIER && idx <= count && acc <= idx
+    terminates?
+{
+    transition (idx == count) {
+        true -> ProjectedClaimsResult { ok: true, matched_count: acc },
+        false -> {
+            let c: ClaimEntry = claims[idx];
+            transition (!c.has_place || c.place != arg_place) {
+                true -> scan_projected_claims_loop(claims, count, idx + 1u64, arg_place, arg_path, acc),
+                false -> {
+                    transition (path_starts_with(c.path, arg_path)) {
+                        true -> scan_projected_claims_loop(claims, count, idx + 1u64, arg_place, arg_path, acc + 1u64),
+                        false -> {
+                            transition (path_starts_with(arg_path, c.path)) {
+                                true -> ProjectedClaimsResult { ok: false, matched_count: 0u64 },
+                                false -> scan_projected_claims_loop(claims, count, idx + 1u64, arg_place, arg_path, acc)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine projected_ownership_claims(
+    claims: [ClaimEntry; 8],
+    claim_count: u64,
+    arg_place: u64,
+    arg_path: PathKey
+) -> ProjectedClaimsResult
+    requires claim_count <= MAX_FRONTIER
+    terminates?
+{
+    scan_projected_claims_loop(claims, claim_count, 0u64, arg_place, arg_path, 0u64)
+}

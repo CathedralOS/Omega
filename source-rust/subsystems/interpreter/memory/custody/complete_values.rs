@@ -26,8 +26,9 @@ impl TerminalExecution<'_> {
         // wrapper no longer supplies a whole-value claim.
         let component = self
             .live_affine_frontier
-            .iter()
-            .find(|entry| entry.place == place && region.starts_with(&entry.path));
+            .range(super::affine_frontier::frontier_place_start(place)..)
+            .take_while(|entry| entry.place == place)
+            .find(|entry| region.starts_with(&entry.path));
         let prefix = component
             .filter(|entry| {
                 !self.live_claims.values().any(|claim| {
@@ -49,9 +50,14 @@ impl TerminalExecution<'_> {
                 .flatten()
             }),
             &|path, case| {
-                let mut original = prefix.to_vec();
-                original.extend_from_slice(path);
-                self.stored_case_at_value(root, &original) == Some(case)
+                if prefix.is_empty() {
+                    self.stored_case_at_value(root, path) == Some(case)
+                } else {
+                    let mut original = Vec::with_capacity(prefix.len() + path.len());
+                    original.extend_from_slice(prefix);
+                    original.extend_from_slice(path);
+                    self.stored_case_at_value(root, &original) == Some(case)
+                }
             },
         )
         .map_err(|reason| TerminalInterpretError::VerifiedOperationContractInvalid { reason })
