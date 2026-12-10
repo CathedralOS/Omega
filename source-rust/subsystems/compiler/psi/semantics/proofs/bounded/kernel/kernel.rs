@@ -27,6 +27,26 @@ pub fn decide_primitive(
     proposition: &Proposition,
     judgment: PrimitiveJudgment,
 ) -> Result<(), KernelError> {
+    check_proposition_integer_math_size(proposition)?;
+    context
+        .validate(proposition)
+        .map_err(KernelError::MalformedProposition)?;
+    decide_validated_primitive_after_size_check(proposition, judgment)
+}
+
+/// Decides a primitive judgment on a proposition already validated against its
+/// `PropositionContext`, avoiding redundant AST validation passes.
+pub(crate) fn decide_validated_primitive(
+    proposition: &Proposition,
+    judgment: PrimitiveJudgment,
+) -> Result<(), KernelError> {
+    check_proposition_integer_math_size(proposition)?;
+    decide_validated_primitive_after_size_check(proposition, judgment)
+}
+
+pub(crate) fn check_proposition_integer_math_size(
+    proposition: &Proposition,
+) -> Result<(), KernelError> {
     let relation = match proposition {
         Proposition::Implication {
             premise,
@@ -37,9 +57,13 @@ pub fn decide_primitive(
     if let semantic_vocabulary::integer_math_comparison_operands!(left, right) = relation {
         check_integer_math_term_size(left, right).map_err(KernelError::ClosedIntegerEvaluation)?;
     }
-    context
-        .validate(proposition)
-        .map_err(KernelError::MalformedProposition)?;
+    Ok(())
+}
+
+pub(crate) fn decide_validated_primitive_after_size_check(
+    proposition: &Proposition,
+    judgment: PrimitiveJudgment,
+) -> Result<(), KernelError> {
     let accepted = match (judgment, proposition) {
         (PrimitiveJudgment::Truth, Proposition::Truth) => true,
         (PrimitiveJudgment::IntegerCarrierBound, Proposition::LessOrEqual(left, right)) => {

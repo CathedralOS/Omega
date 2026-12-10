@@ -1,0 +1,8 @@
+use bounded_test.omg as btest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_proof_admission" };
+    _ = builder.tests.group::<|btest|::PsiProofAdmissionTests::run>();
+}

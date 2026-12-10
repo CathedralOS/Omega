@@ -1,0 +1,143 @@
+use admission_and_classicality.omg as bd;
+
+public trait PsiProofAdmissionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_classicality_and_admission_routes()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Foundation classifications across constructive, decidable, and trusted admission.
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_STRUCTURAL_CASE_EXHAUSTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_PRIMITIVE) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_INTEGER_AFFINE_BOUND) == |bd|::FOUNDATION_CONSTRUCTIVE_DECIDABLE);
+    require_true(|bd|::accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
+    require_true(!|bd|::accepted_rule_is_provisional(|bd|::RULE_INTEGER_AFFINE_BOUND));
+    require_true(|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_SEMANTIC_AXIOM));
+    require_true(|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_INTEGER_CAST_BOUND));
+    require_true(!|bd|::accepted_rule_cites_semantic_axioms(|bd|::RULE_ASSUMPTION));
+
+    let rules: [u8; 3] = [
+        |bd|::RULE_ASSUMPTION,
+        |bd|::RULE_INTEGER_ADD_ORDER,
+        |bd|::RULE_SEMANTIC_AXIOM
+    ];
+    require_true(|bd|::certificate_worst_foundation(@rules[..]) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
+
+    // Admission route fail-closed checks.
+    let auth: |bd|::AuthorizedAdmission = |bd|::AuthorizedAdmission { site: 7u64, kind: 1u8, authority_identity: 99u64 };
+    let derivable: |bd|::ObligationClass = |bd|::ObligationClass { is_admission_authorized: false, authorized: auth };
+    let authorized: |bd|::ObligationClass = |bd|::ObligationClass { is_admission_authorized: true, authorized: auth };
+    let matching_ev: |bd|::AdmissionEvidence = |bd|::AdmissionEvidence { site: 7u64, kind: 1u8, authority_identity: 99u64 };
+    let wrong_ev: |bd|::AdmissionEvidence = |bd|::AdmissionEvidence { site: 8u64, kind: 1u8, authority_identity: 99u64 };
+
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_ADMITTED, true, authorized, matching_ev) == |bd|::EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION);
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_ADMITTED, false, derivable, matching_ev) == |bd|::EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION);
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_ADMITTED, false, authorized, wrong_ev) == |bd|::EVIDENCE_ERR_ADMISSION_SITE_MISMATCH);
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_ADMITTED, false, authorized, matching_ev) == |bd|::EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE);
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_SOURCE_CHECKED, false, authorized, matching_ev) == |bd|::EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION);
+}
+
+public machine test_carrier_bounds_and_utf8_excerpt()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Fixed signed i8: [-128, 127].
+    let i8_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_SIGNED,
+        bits: 8u8
+    };
+    require_true(|bd|::check_integer_carrier_bound(i8_spec, true, true, 128u64));
+    require_true(!|bd|::check_integer_carrier_bound(i8_spec, true, true, 127u64));
+    require_true(|bd|::check_integer_carrier_bound(i8_spec, false, false, 127u64));
+    require_true(!|bd|::check_integer_carrier_bound(i8_spec, false, false, 128u64));
+
+    // Fixed unsigned u64: [0, 2^64 - 1].
+    let u64_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 64u8
+    };
+    require_true(|bd|::check_integer_carrier_bound(u64_spec, true, false, 0u64));
+    require_true(|bd|::check_integer_carrier_bound(u64_spec, false, false, 18446744073709551615u64));
+
+    // Address carrier: lower bound 0 only; upper bound is target-owned and rejected.
+    let addr_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_ADDRESS,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 64u8
+    };
+    require_true(|bd|::check_integer_carrier_bound(addr_spec, true, false, 0u64));
+    require_true(!|bd|::check_integer_carrier_bound(addr_spec, false, false, 18446744073709551615u64));
+
+    // Unbounded unsigned has lower bound 0; unbounded signed has no literal endpoints.
+    let unb_u: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_UNBOUNDED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 0u8
+    };
+    let unb_s: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_UNBOUNDED,
+        sign: |bd|::SIGN_SIGNED,
+        bits: 0u8
+    };
+    require_true(|bd|::check_integer_carrier_bound(unb_u, true, false, 0u64));
+    require_true(!|bd|::check_integer_carrier_bound(unb_u, false, false, 0u64));
+    require_true(!|bd|::check_integer_carrier_bound(unb_s, true, false, 0u64));
+
+    // Bounded UTF-8 excerpt truncation backs up over multi-byte continuation bytes at byte 192.
+    mutable src: [u8; 200];
+    fill_ascii(@mutable src[..], 0u64);
+    // Place a 3-byte UTF-8 sequence starting at index 191 (`0xE2 0x80 0xA6`), straddling 192.
+    src[191] = 226u8;
+    src[192] = 128u8;
+    src[193] = 166u8;
+    mutable dst: [u8; 200];
+    fill_ascii(@mutable dst[..], 0u64);
+
+    let short_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@src[0u64..10u64], @mutable dst[..]);
+    require_true(!short_res.truncated && short_res.len == 10u64);
+
+    let trunc_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@src[..], @mutable dst[..]);
+    require_true(trunc_res.truncated && trunc_res.len == 194u64);
+    require_true(dst[191] == 226u8 && dst[192] == 128u8 && dst[193] == 166u8);
+
+    machine fill_ascii(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = 97u8;
+                fill_ascii(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

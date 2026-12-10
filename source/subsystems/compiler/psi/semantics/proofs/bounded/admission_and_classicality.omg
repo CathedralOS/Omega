@@ -1,0 +1,361 @@
+// Bounded proof-admission route checking, constructive/classical rule foundation
+// classification, closed integer carrier-bound checking, and bounded UTF-8 mismatch
+// excerpt truncation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// {admission/admission.rs, proof/classicality.rs, kernel/kernel.rs, mismatch.rs}` 1:1.
+// ---- AcceptedProofRule tags (`proof/proof.rs` & `proof/classicality.rs`) ----
+
+public const RULE_PRIMITIVE: u8 = 0u8;
+public const RULE_SEMANTIC_AXIOM: u8 = 1u8;
+public const RULE_ASSUMPTION: u8 = 2u8;
+public const RULE_CONJUNCTION_INTRO: u8 = 3u8;
+public const RULE_CONJUNCTION_ELIM: u8 = 4u8;
+public const RULE_DISJUNCTION_INTRO: u8 = 5u8;
+public const RULE_DISJUNCTION_ELIM: u8 = 6u8;
+public const RULE_IMPLICATION_INTRO: u8 = 7u8;
+public const RULE_IMPLICATION_ELIM: u8 = 8u8;
+public const RULE_EQUALITY_TRANSITIVITY: u8 = 9u8;
+public const RULE_EQUALITY_SYMMETRY: u8 = 10u8;
+public const RULE_PREDICATE_DENOTATION: u8 = 11u8;
+public const RULE_VALUE_EQUALITY_TRANSPORT: u8 = 12u8;
+public const RULE_INTEGER_ORDER_WEAKENING: u8 = 13u8;
+public const RULE_INTEGER_ORDER_DISCRETENESS: u8 = 14u8;
+public const RULE_INTEGER_SUBTRACT_ORDER: u8 = 15u8;
+public const RULE_INTEGER_ADD_ORDER: u8 = 16u8;
+public const RULE_INTEGER_SUBTRACT_ANTITONE: u8 = 17u8;
+public const RULE_INTEGER_LEQ_TRANSITIVITY: u8 = 18u8;
+public const RULE_INTEGER_LT_TRANSITIVITY: u8 = 19u8;
+public const RULE_INTEGER_ORDER_SUBSTITUTION: u8 = 20u8;
+public const RULE_INTEGER_MATH_ORDER_TRANSLATION: u8 = 21u8;
+public const RULE_INTEGER_MULTIPLY_ORDER: u8 = 22u8;
+public const RULE_INTEGER_ORDER_ANTISYMMETRY: u8 = 23u8;
+public const RULE_INTEGER_AFFINE_BOUND: u8 = 24u8;
+public const RULE_INTEGER_REMAINDER_WITHIN_DIVIDEND: u8 = 25u8;
+public const RULE_INTEGER_QUOTIENT_AT_MOST_DIVIDEND: u8 = 26u8;
+public const RULE_INTEGER_BITWISE_LITERAL_WITHIN_PREFIX: u8 = 27u8;
+public const RULE_INTEGER_MULTIPLE_REMAINDER: u8 = 28u8;
+public const RULE_INTEGER_EXACT_ADD_DEF_BOUND: u8 = 29u8;
+public const RULE_INTEGER_EXACT_SUB_DEF_BOUND: u8 = 30u8;
+public const RULE_INTEGER_CAST_BOUND: u8 = 31u8;
+public const RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS: u8 = 32u8;
+public const RULE_INTEGER_POWER_OF_TWO_ORDER: u8 = 33u8;
+public const RULE_IEEE_FLOAT_ORDER_CHAIN: u8 = 34u8;
+public const RULE_FLOAT_MEANING_NORMALIZATION: u8 = 35u8;
+public const RULE_FLOAT_INTEGER_CONVERSION: u8 = 36u8;
+public const RULE_INTEGER_FLOAT_EXACT: u8 = 37u8;
+public const RULE_STRUCTURAL_CASE_EXHAUSTION: u8 = 38u8;
+
+public const FOUNDATION_CONSTRUCTIVE: u8 = 0u8;
+public const FOUNDATION_CONSTRUCTIVE_DECIDABLE: u8 = 1u8;
+public const FOUNDATION_TRUSTED_ADMISSION: u8 = 2u8;
+public const FOUNDATION_CLASSICAL: u8 = 3u8;
+
+public machine accepted_rule_foundation(
+    rule: u8
+) -> u8 {
+    match rule {
+        0u8 -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
+        1u8 -> FOUNDATION_TRUSTED_ADMISSION,
+        2u8 -> FOUNDATION_CONSTRUCTIVE,
+        3u8 -> FOUNDATION_CONSTRUCTIVE,
+        4u8 -> FOUNDATION_CONSTRUCTIVE,
+        5u8 -> FOUNDATION_CONSTRUCTIVE,
+        6u8 -> FOUNDATION_CONSTRUCTIVE,
+        7u8 -> FOUNDATION_CONSTRUCTIVE,
+        8u8 -> FOUNDATION_CONSTRUCTIVE,
+        9u8 -> FOUNDATION_CONSTRUCTIVE,
+        10u8 -> FOUNDATION_CONSTRUCTIVE,
+        12u8 -> FOUNDATION_CONSTRUCTIVE,
+        13u8 -> FOUNDATION_CONSTRUCTIVE,
+        18u8 -> FOUNDATION_CONSTRUCTIVE,
+        19u8 -> FOUNDATION_CONSTRUCTIVE,
+        20u8 -> FOUNDATION_CONSTRUCTIVE,
+        21u8 -> FOUNDATION_CONSTRUCTIVE,
+        22u8 -> FOUNDATION_CONSTRUCTIVE,
+        23u8 -> FOUNDATION_CONSTRUCTIVE,
+        38u8 -> FOUNDATION_CONSTRUCTIVE,
+        _ -> FOUNDATION_CONSTRUCTIVE_DECIDABLE
+    }
+}
+
+public machine accepted_rule_is_provisional(
+    rule: u8
+) -> bool {
+    false
+}
+
+public machine accepted_rule_cites_semantic_axioms(
+    rule: u8
+) -> bool {
+    rule == RULE_SEMANTIC_AXIOM || (rule >= RULE_INTEGER_AFFINE_BOUND && rule <= RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS)
+}
+
+public machine certificate_worst_foundation(
+    rules: @[u8]
+) -> u8
+    terminates?
+{
+    scan(rules, 0u64, FOUNDATION_CONSTRUCTIVE)
+
+    machine scan(
+        rules: @[u8],
+        i: u64,
+        worst: u8
+    ) -> u8
+        requires i <= rules.length
+        terminates?
+    {
+        transition i < rules.length {
+            true -> {
+                let f: u8 = accepted_rule_foundation(rules[i]);
+                let next_worst: u8 = match f > worst {
+                    true -> f,
+                    _ -> worst
+                };
+                scan(rules, i + 1u64, next_worst)
+            },
+            _ -> worst
+        }
+    }
+}
+
+// ---- Admission Route Policy (`admission/admission.rs`) ----
+
+public const ROUTE_KERNEL_DERIVED: u8 = 0u8;
+public const ROUTE_CERTIFICATE_DERIVED: u8 = 1u8;
+public const ROUTE_ADMITTED: u8 = 2u8;
+public const ROUTE_SOURCE_CHECKED: u8 = 3u8;
+
+public const EVIDENCE_OK: u8 = 0u8;
+public const EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION: u8 = 1u8;
+public const EVIDENCE_ERR_ADMISSION_SITE_MISMATCH: u8 = 2u8;
+public const EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE: u8 = 3u8;
+public const EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION: u8 = 4u8;
+
+public data AuthorizedAdmission [copy] {
+    site: u64;
+    kind: u8;
+    authority_identity: u64;
+}
+
+public data ObligationClass [copy] {
+    is_admission_authorized: bool;
+    authorized: AuthorizedAdmission;
+}
+
+public data AdmissionEvidence [copy] {
+    site: u64;
+    kind: u8;
+    authority_identity: u64;
+}
+
+// Checks non-derivational admission and source-checked route policies fail-closed,
+// mirroring `admission/admission.rs::verify_obligation_with_machine_parameters`.
+public machine check_non_derivation_route(
+    route_tag: u8,
+    has_primitive_derivation: bool,
+    class: ObligationClass,
+    evidence: AdmissionEvidence
+) -> u8 {
+    match route_tag {
+        2u8 ->
+            match has_primitive_derivation || !class.is_admission_authorized {
+                true -> EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION,
+                _ ->
+                    match evidence.site != class.authorized.site || evidence.kind != class.authorized.kind || evidence.authority_identity != class.authorized.authority_identity {
+                        true -> EVIDENCE_ERR_ADMISSION_SITE_MISMATCH,
+                        _ -> EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE
+                    }
+            },
+        3u8 -> EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION,
+        _ -> EVIDENCE_OK
+    }
+}
+
+// ---- Closed Integer Carrier Bounds (`kernel/kernel.rs`) ----
+
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_ADDRESS: u8 = 1u8;
+public const CARRIER_UNBOUNDED: u8 = 2u8;
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public data IntegerCarrierSpec [copy] {
+    carrier: u8;
+    sign: u8;
+    bits: u8;
+}
+
+public data SignedEndpoint [copy] {
+    valid: bool;
+    is_negative: bool;
+    magnitude: u64;
+}
+
+public machine fixed_carrier_min(
+    sign: u8,
+    bits: u8
+) -> SignedEndpoint {
+    match bits >= 1u8 && bits <= 64u8 {
+        true ->
+            match sign == SIGN_UNSIGNED {
+                true -> SignedEndpoint { valid: true, is_negative: false, magnitude: 0u64 },
+                _ -> {
+                    let shift: u64 = (bits - 1u8) as u64;
+                    SignedEndpoint { valid: true, is_negative: true, magnitude: 1u64 << shift }
+                }
+            },
+        _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
+    }
+}
+
+public machine fixed_carrier_max(
+    sign: u8,
+    bits: u8
+) -> SignedEndpoint {
+    match bits >= 1u8 && bits <= 64u8 {
+        true ->
+            match sign == SIGN_UNSIGNED {
+                true ->
+                    match bits == 64u8 {
+                        true -> SignedEndpoint {
+                                valid: true,
+                                is_negative: false,
+                                magnitude: 18446744073709551615u64
+                            },
+                        _ -> {
+                            let shift: u64 = bits as u64;
+                            SignedEndpoint {
+                                valid: true,
+                                is_negative: false,
+                                magnitude: (1u64 << shift) - 1u64
+                            }
+                        }
+                    },
+                _ -> {
+                    let shift: u64 = (bits - 1u8) as u64;
+                    SignedEndpoint {
+                        valid: true,
+                        is_negative: false,
+                        magnitude: (1u64 << shift) - 1u64
+                    }
+                }
+            },
+        _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
+    }
+}
+
+// Mirrors `kernel/kernel.rs::integer_carrier_bound` 1:1 for up to 64-bit carriers:
+// - Fixed: lower == min, upper == max
+// - Address: lower == 0 only (upper is target-owned and never assumed here)
+// - Unbounded: unsigned lower == 0 only
+public machine check_integer_carrier_bound(
+    spec: IntegerCarrierSpec,
+    is_lower: bool,
+    lit_is_negative: bool,
+    lit_magnitude: u64
+) -> bool {
+    let is_zero: bool = !lit_is_negative && lit_magnitude == 0u64;
+    match spec.carrier {
+        0u8 -> {
+            let ep: SignedEndpoint = match is_lower {
+                true -> fixed_carrier_min(spec.sign, spec.bits),
+                _ -> fixed_carrier_max(spec.sign, spec.bits)
+            };
+            ep.valid && ep.is_negative == lit_is_negative && ep.magnitude == lit_magnitude
+        },
+        1u8 -> is_lower && is_zero,
+        2u8 -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
+        _ -> false
+    }
+}
+
+// ---- Bounded UTF-8 Excerpt Truncation (`mismatch.rs`) ----
+
+public const EXCERPT_LIMIT: u64 = 192u64;
+
+public data ExcerptResult [copy] {
+    len: u64;
+    truncated: bool;
+}
+
+// Floors `limit` back to a valid UTF-8 character boundary (skipping continuation
+// bytes `0x80..=0xBF`), mirroring `str::floor_char_boundary`.
+public machine utf8_floor_char_boundary(
+    bytes: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= bytes.length
+    ensures result <= pos
+    terminates?
+{
+    match pos == bytes.length {
+        true -> pos,
+        _ -> walk_back(bytes, pos)
+    }
+
+    machine walk_back(
+        bytes: @[u8],
+        p: u64
+    ) -> u64
+        requires p <= bytes.length
+        ensures result <= p
+        terminates?
+    {
+        transition p > 0u64 && p < bytes.length {
+            true -> {
+                let b: u8 = bytes[p];
+                match (b & 192u8) == 128u8 {
+                    true -> walk_back(bytes, p - 1u64),
+                    _ -> p
+                }
+            },
+            _ -> p
+        }
+    }
+}
+
+// Copies up to `EXCERPT_LIMIT` bytes into `dst` (which must hold at least
+// `EXCERPT_LIMIT + 3` bytes) and appends UTF-8 `…` (`0xE2 0x80 0xA6`) if truncated.
+public machine excerpt_render_bytes(
+    src: @[u8],
+    dst: @mutable [u8]
+) -> ExcerptResult
+    requires dst.length >= EXCERPT_LIMIT + 3u64
+    terminates?
+{
+    match src.length <= EXCERPT_LIMIT {
+        true -> {
+            copy_n(src, dst, 0u64, src.length);
+            ExcerptResult { len: src.length, truncated: false }
+        },
+        _ -> {
+            let cut: u64 = utf8_floor_char_boundary(src, EXCERPT_LIMIT);
+            copy_n(src, dst, 0u64, cut);
+            dst[cut] = 226u8;
+            dst[cut + 1u64] = 128u8;
+            dst[cut + 2u64] = 166u8;
+            ExcerptResult { len: cut + 3u64, truncated: true }
+        }
+    }
+
+    machine copy_n(
+        src: @[u8],
+        dst: @mutable [u8],
+        i: u64,
+        n: u64
+    )
+        requires n <= src.length && n <= dst.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_n(src, dst, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
