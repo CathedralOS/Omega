@@ -1,0 +1,181 @@
+// Tests for `provider_candidates.omg`.
+
+use provider_candidates.omg as pc;
+
+public trait PsiSemanticsProviderCandidatesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine provider_candidate_selection_and_dedup_test()
+    satisfies PsiSemanticsProviderCandidatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let row: |pc|::QueryRow = |pc|::QueryRow {
+        requirement_id: 100u64,
+        machine_id: 200u64,
+        has_package: false,
+        package_id: 0u64,
+        in_surface_methods: true,
+        has_method_owner_package: false,
+        method_owner_package: 0u64
+    };
+    let cands: [|pc|::CandidateRow; 3] = [
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 501u64,
+            candidate_identity: 601u64,
+            decl_application: 1u64,
+            receiving_application: 2u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        },
+        // Unrelated package filtered out
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: true,
+            package_id: 99u64,
+            requirement_identity: 501u64,
+            candidate_identity: 601u64,
+            decl_application: 1u64,
+            receiving_application: 2u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        },
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 502u64,
+            candidate_identity: 602u64,
+            decl_application: 1u64,
+            receiving_application: 3u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        }
+    ];
+    let ob_ok: [|pc|::RequiredInstanceRow; 1] = [|pc|::RequiredInstanceRow { obligation_package_has: false, obligation_package: 0u64, template_id: 100u64, has_selecting_decl: true, selecting_decl_id: 10u64, source_candidate_id: 200u64, receiving_app_matches: true, requirement_identity: 501u64, candidate_identity_absent: false, candidate_identity: 601u64, decl_application: 1u64, receiving_application: 2u64, receiving_region_tag: 0u64 }];
+    mutable out_pos: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let r1: |pc|::SelectionOutcome = |pc|::select_candidate_positions_for_row(
+        true,
+        10u64,
+        20u64,
+        row,
+        @cands[..],
+        @ob_ok[..],
+        @mutable out_pos[..],
+        @mutable scratch[..]
+    );
+    assert_true(r1.status == |pc|::SELECT_OK && r1.matched_count == 2u64);
+    assert_true(out_pos[0u64] == 0u64 && out_pos[1u64] == 2u64);
+
+    // Empty owner declaration is refused immediately.
+    assert_true(|pc|::select_candidate_positions_for_row(false, 10u64, 20u64, row, @cands[..], @ob_ok[..], @mutable out_pos[..], @mutable scratch[..]).status == |pc|::SELECT_ERR_EMPTY_OWNER);
+}
+
+machine provider_candidate_duplicate_and_obligation_failure_test()
+    satisfies PsiSemanticsProviderCandidatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let row: |pc|::QueryRow = |pc|::QueryRow {
+        requirement_id: 100u64,
+        machine_id: 200u64,
+        has_package: false,
+        package_id: 0u64,
+        in_surface_methods: true,
+        has_method_owner_package: false,
+        method_owner_package: 0u64
+    };
+    let dup_cands: [|pc|::CandidateRow; 2] = [
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 501u64,
+            candidate_identity: 601u64,
+            decl_application: 1u64,
+            receiving_application: 2u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        },
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 501u64,
+            candidate_identity: 602u64,
+            decl_application: 1u64,
+            receiving_application: 2u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        }
+    ];
+    let ob_missing: [|pc|::RequiredInstanceRow; 1] = [|pc|::RequiredInstanceRow { obligation_package_has: false, obligation_package: 0u64, template_id: 100u64, has_selecting_decl: false, selecting_decl_id: 0u64, source_candidate_id: 0u64, receiving_app_matches: true, requirement_identity: 999u64, candidate_identity_absent: true, candidate_identity: 0u64, decl_application: 1u64, receiving_application: 2u64, receiving_region_tag: 0u64 }];
+    mutable out_pos: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Duplicate requirement_identity (501 twice) is refused.
+    assert_true(|pc|::select_candidate_positions_for_row(true, 10u64, 20u64, row, @dup_cands[..], @ob_missing[..], @mutable out_pos[..], @mutable scratch[..]).status == |pc|::SELECT_ERR_DUPLICATE_REALIZATION);
+
+    // Unserved required instance (count == 0 != 1) is refused.
+    let single_cand: [|pc|::CandidateRow; 1] = [dup_cands[0u64]];
+    assert_true(|pc|::select_candidate_positions_for_row(true, 10u64, 20u64, row, @single_cand[..], @ob_missing[..], @mutable out_pos[..], @mutable scratch[..]).status == |pc|::SELECT_ERR_OBLIGATION_INSTANCE_COUNT);
+}
+
+machine boundary_slot_surface_membership_test()
+    satisfies PsiSemanticsProviderCandidatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let apps: [|pc|::ReceiverAppRow; 2] = [
+        |pc|::ReceiverAppRow { application_id: 10u64, trait_name_id: 100u64 },
+        |pc|::ReceiverAppRow { application_id: 20u64, trait_name_id: 200u64 }
+    ];
+    assert_true(|pc|::boundary_slot_belongs_to_surface(@apps[..], true, true, 10u64));
+    assert_true(|pc|::boundary_slot_belongs_to_surface(@apps[..], true, true, 200u64));
+    assert_true(!|pc|::boundary_slot_belongs_to_surface(@apps[..], true, true, 999u64));
+    // Absent owning service or service identity defaults to true.
+    assert_true(|pc|::boundary_slot_belongs_to_surface(@apps[..], false, false, 999u64));
+}
