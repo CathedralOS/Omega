@@ -71,7 +71,7 @@ impl IeeeFloatArithmeticForm {
     }
 }
 
-pub fn is_float_bit_transfer(kind: SelectedInstructionKind) -> bool {
+pub const fn is_float_bit_transfer(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::Float32ToBits
@@ -81,7 +81,7 @@ pub fn is_float_bit_transfer(kind: SelectedInstructionKind) -> bool {
     )
 }
 
-pub fn float_bit_transfer_properties(
+pub const fn float_bit_transfer_properties(
     kind: SelectedInstructionKind,
 ) -> Option<(MachineAlternativeFamily, bool, bool)> {
     Some(match kind {
@@ -101,7 +101,7 @@ pub fn float_bit_transfer_properties(
     })
 }
 
-pub fn ieee_float_arithmetic_is_trapping(form: IeeeFloatArithmeticForm) -> bool {
+pub const fn ieee_float_arithmetic_is_trapping(form: IeeeFloatArithmeticForm) -> bool {
     matches!(
         form.operation,
         IeeeFloatArithmeticOperation::TruncateToInteger {

@@ -1,0 +1,153 @@
+// IEEE-754 floating-point arithmetic form catalog and bit-transfer helpers ported 1:1 from
+// `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/operations/instructions/ieee_float_arithmetic.rs`.
+
+public const IEEE_FLOAT_FORMAT_BINARY32: u8 = 0u8;
+public const IEEE_FLOAT_FORMAT_BINARY64: u8 = 1u8;
+
+public const IEEE_FLOAT_OPERATION_COUNT: u8 = 73u8;
+public const IEEE_FLOAT_FORM_COUNT: u8 = 146u8;
+public const IEEE_FLOAT_FAMILY_TAG: u8 = 230u8;
+
+// SelectedInstructionKind tags for float-bit transfers
+public const BIT_TRANSFER_NONE: u8 = 0u8;
+public const BIT_TRANSFER_F32_TO_BITS: u8 = 1u8;
+public const BIT_TRANSFER_F64_TO_BITS: u8 = 2u8;
+public const BIT_TRANSFER_BITS_TO_F32: u8 = 3u8;
+public const BIT_TRANSFER_BITS_TO_F64: u8 = 4u8;
+
+public data IeeeFloatArithmeticForm [copy] {
+    operation_ordinal: u8;
+    format: u8;
+}
+
+public data DecodedIeeeFloatForm [copy] {
+    valid: bool;
+    form: IeeeFloatArithmeticForm;
+}
+
+public data FloatBitTransferProps [copy] {
+    valid: bool;
+    family_id: u8;
+    from_float: bool;
+    is_64_bit: bool;
+}
+
+public machine ieee_float_form_is_valid(
+    form: IeeeFloatArithmeticForm
+) -> bool {
+    form.operation_ordinal < IEEE_FLOAT_OPERATION_COUNT && form.format <= IEEE_FLOAT_FORMAT_BINARY64
+}
+
+// Dense ordinal in 0..146: `operation * 2 + format`.
+public machine ieee_float_form_ordinal(
+    form: IeeeFloatArithmeticForm
+) -> u8
+    requires form.operation_ordinal < IEEE_FLOAT_OPERATION_COUNT
+    requires form.format <= IEEE_FLOAT_FORMAT_BINARY64
+    ensures result < IEEE_FLOAT_FORM_COUNT
+{
+    (form.operation_ordinal * 2u8) + form.format
+}
+
+public machine ieee_float_form_machine_tag(
+    form: IeeeFloatArithmeticForm
+) -> u8 {
+    let valid: bool = ieee_float_form_is_valid(form);
+    match valid {
+        true -> IEEE_FLOAT_FAMILY_TAG,
+        _ -> IEEE_FLOAT_FAMILY_TAG
+    }
+}
+
+public machine ieee_float_form_from_payload(
+    payload: u8
+) -> DecodedIeeeFloatForm
+    ensures result.form.operation_ordinal < IEEE_FLOAT_OPERATION_COUNT
+    ensures result.form.format <= IEEE_FLOAT_FORMAT_BINARY64
+{
+    match payload < IEEE_FLOAT_FORM_COUNT {
+        true -> DecodedIeeeFloatForm {
+                valid: true,
+                form: IeeeFloatArithmeticForm { operation_ordinal: payload / 2u8, format: payload % 2u8 }
+            },
+        _ -> DecodedIeeeFloatForm {
+                valid: false,
+                form: IeeeFloatArithmeticForm { operation_ordinal: 0u8, format: IEEE_FLOAT_FORMAT_BINARY32 }
+            }
+    }
+}
+
+public machine ieee_float_form_is_binary32(
+    form: IeeeFloatArithmeticForm
+) -> bool {
+    form.format == IEEE_FLOAT_FORMAT_BINARY32
+}
+
+// Exact operand count matching `IeeeFloatArithmeticOperation::operand_count`.
+public machine ieee_float_form_operand_count(
+    form: IeeeFloatArithmeticForm
+) -> u64 {
+    let op: u8 = form.operation_ordinal;
+    let is_ternary: bool = op == 30u8 || op == 44u8 || (op >= 70u8 && op <= 72u8);
+    let is_binary: bool = op <= 5u8 || (op >= 45u8 && op <= 56u8) || (op >= 61u8 && op <= 66u8);
+    match is_ternary {
+        true -> 3u64,
+        _ ->
+            match is_binary {
+                true -> 2u64,
+                _ -> 1u64
+            }
+    }
+}
+
+// Mirrors `ieee_float_arithmetic_is_trapping`: true iff `TruncateToInteger { domain: Trapping }`
+// (ordinals 36..=43 across all 8 integer carriers).
+public machine ieee_float_arithmetic_is_trapping(
+    form: IeeeFloatArithmeticForm
+) -> bool {
+    form.operation_ordinal >= 36u8 && form.operation_ordinal <= 43u8
+}
+
+public machine is_float_bit_transfer(
+    kind: u8
+) -> bool {
+    kind >= BIT_TRANSFER_F32_TO_BITS && kind <= BIT_TRANSFER_BITS_TO_F64
+}
+
+// Returns `(valid, family_id, from_float, is_64_bit)` mirroring `float_bit_transfer_properties`.
+public machine float_bit_transfer_properties(
+    kind: u8
+) -> FloatBitTransferProps {
+    match kind {
+        1u8 -> FloatBitTransferProps {
+                valid: true,
+                family_id: 1u8,
+                from_float: true,
+                is_64_bit: false
+            },
+        2u8 -> FloatBitTransferProps {
+                valid: true,
+                family_id: 2u8,
+                from_float: true,
+                is_64_bit: true
+            },
+        3u8 -> FloatBitTransferProps {
+                valid: true,
+                family_id: 3u8,
+                from_float: false,
+                is_64_bit: false
+            },
+        4u8 -> FloatBitTransferProps {
+                valid: true,
+                family_id: 4u8,
+                from_float: false,
+                is_64_bit: true
+            },
+        _ -> FloatBitTransferProps {
+                valid: false,
+                family_id: 0u8,
+                from_float: false,
+                is_64_bit: false
+            }
+    }
+}

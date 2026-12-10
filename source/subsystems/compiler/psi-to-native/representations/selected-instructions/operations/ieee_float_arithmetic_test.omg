@@ -1,0 +1,135 @@
+// Unit & parity tests for `ieee_float_arithmetic.omg`.
+
+use ieee_float_arithmetic.omg as fp;
+
+public data IeeeFloatTestBufs {
+    trapping_count: u64;
+    ternary_count: u64;
+    binary_count: u64;
+    unary_count: u64;
+}
+
+public trait IeeeFloatTests {
+    machine run(
+        bufs: @mutable IeeeFloatTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IeeeFloatTestFn = machine(bufs: @mutable IeeeFloatTestBufs) crashes? Trap terminates?;
+
+public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IeeeFloatTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sweep_all_146_forms(
+    bufs: @mutable IeeeFloatTestBufs,
+    idx: u64,
+    trap_n: u64,
+    tern_n: u64,
+    bin_n: u64,
+    un_n: u64
+)
+    requires idx <= 146u64
+    requires trap_n <= idx && tern_n <= idx && bin_n <= idx && un_n <= idx
+    crashes? Trap
+    terminates?
+{
+    transition idx < 146u64 {
+        true -> {
+            let payload: u8 = idx as u8;
+            let dec: |fp|::DecodedIeeeFloatForm = |fp|::ieee_float_form_from_payload(payload);
+            require_true(dec.valid);
+            require_true(|fp|::ieee_float_form_is_valid(dec.form));
+            require_true(dec.form.operation_ordinal == payload / 2u8);
+            require_true(|fp|::ieee_float_form_is_binary32(dec.form) == ((payload % 2u8) == 0u8));
+            let ord: u8 = |fp|::ieee_float_form_ordinal(dec.form);
+            require_true(ord == payload);
+            require_true(|fp|::ieee_float_form_machine_tag(dec.form) == |fp|::IEEE_FLOAT_FAMILY_TAG);
+
+            let next_trap: u64 = match |fp|::ieee_float_arithmetic_is_trapping(dec.form) {
+                true -> trap_n + 1u64,
+                _ -> trap_n
+            };
+            let arity: u64 = |fp|::ieee_float_form_operand_count(dec.form);
+            let next_tern: u64 = match arity == 3u64 {
+                true -> tern_n + 1u64,
+                _ -> tern_n
+            };
+            let next_bin: u64 = match arity == 2u64 {
+                true -> bin_n + 1u64,
+                _ -> bin_n
+            };
+            let next_un: u64 = match arity == 1u64 {
+                true -> un_n + 1u64,
+                _ -> un_n
+            };
+            sweep_all_146_forms(bufs, idx + 1u64, next_trap, next_tern, next_bin, next_un)
+        },
+        _ -> {
+            bufs.trapping_count = trap_n;
+            bufs.ternary_count = tern_n;
+            bufs.binary_count = bin_n;
+            bufs.unary_count = un_n;
+        }
+    }
+}
+
+public machine test_all_146_ieee_float_forms_and_bit_transfers(
+    bufs: @mutable IeeeFloatTestBufs
+)
+    satisfies IeeeFloatTests::run
+    crashes? Trap
+    terminates?
+{
+    sweep_all_146_forms(bufs, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+    // 8 integer carriers * 2 float formats = 16 trapping truncation forms
+    require_true(bufs.trapping_count == 16u64);
+    // 5 ternary ops * 2 = 10; (6 + 12 + 6 = 24) binary ops * 2 = 48; 44 unary ops * 2 = 88
+    require_true(bufs.ternary_count == 10u64);
+    require_true(bufs.binary_count == 48u64);
+    require_true(bufs.unary_count == 88u64);
+
+    // Out-of-range payloads fail closed
+    require_true(!|fp|::ieee_float_form_from_payload(|fp|::IEEE_FLOAT_FORM_COUNT).valid);
+    require_true(!|fp|::ieee_float_form_from_payload(255u8).valid);
+
+    // Float-bit transfer classification and properties
+    require_true(!|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_NONE));
+    require_true(|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_F32_TO_BITS));
+    require_true(|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_F64_TO_BITS));
+    require_true(|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_BITS_TO_F32));
+    require_true(|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_BITS_TO_F64));
+    require_true(!|fp|::is_float_bit_transfer(5u8));
+
+    let p32: |fp|::FloatBitTransferProps = |fp|::float_bit_transfer_properties(|fp|::BIT_TRANSFER_F32_TO_BITS);
+    let p64: |fp|::FloatBitTransferProps = |fp|::float_bit_transfer_properties(|fp|::BIT_TRANSFER_BITS_TO_F64);
+    let p_none: |fp|::FloatBitTransferProps = |fp|::float_bit_transfer_properties(|fp|::BIT_TRANSFER_NONE);
+    require_true(p32.valid && p32.from_float && !p32.is_64_bit);
+    require_true(p64.valid && !p64.from_float && p64.is_64_bit);
+    require_true(!p_none.valid);
+}
