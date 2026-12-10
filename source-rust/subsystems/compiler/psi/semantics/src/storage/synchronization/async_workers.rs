@@ -76,22 +76,28 @@ pub(super) fn async_mutating_callback_fields(
                 continue;
             };
             let formal_ty = unwrap_reference(formal.structural_type);
-            let matching_actuals: Vec<usize> = structural_arguments
-                .iter()
-                .enumerate()
-                .filter_map(|(arg_idx, actual)| {
-                    if actual.access == StructuralAccess::Owned {
-                        return None;
-                    }
-                    let actual_ty = structural_argument_type(module, caller, actual)?;
-                    (unwrap_reference(actual_ty) == formal_ty).then_some(arg_idx)
-                })
-                .collect();
             // Fail closed when zero or multiple borrowed actuals share `formal_ty`,
             // avoiding cross-producting mutated fields across distinct arguments.
-            if matching_actuals.len() != 1 {
-                continue;
+            let mut unique_actual: Option<usize> = None;
+            let mut ambiguous = false;
+            for (arg_idx, actual) in structural_arguments.iter().enumerate() {
+                if actual.access == StructuralAccess::Owned {
+                    continue;
+                }
+                let Some(actual_ty) = structural_argument_type(module, caller, actual) else {
+                    continue;
+                };
+                if unwrap_reference(actual_ty) == formal_ty {
+                    if unique_actual.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    unique_actual = Some(arg_idx);
+                }
             }
+            let (Some(arg_index), false) = (unique_actual, ambiguous) else {
+                continue;
+            };
             let blocked_on = match reach {
                 ReachState::EntryMust => None,
                 ReachState::WaitGated => {
@@ -106,8 +112,10 @@ pub(super) fn async_mutating_callback_fields(
                             .filter(|(p, _)| *p == param_idx)
                             .map(|(_, wp)| wp.clone())
                             .collect();
-                    wait_paths.sort();
-                    wait_paths.dedup();
+                    if wait_paths.len() > 1 {
+                        wait_paths.sort();
+                        wait_paths.dedup();
+                    }
                     Some(wait_paths)
                 }
                 // Conditional writes outside an unconditionally entered wait loop
@@ -116,29 +124,27 @@ pub(super) fn async_mutating_callback_fields(
                 // writes the field.
                 ReachState::Conditional => Some(Vec::new()),
             };
-            for arg_index in matching_actuals {
-                if let Some(existing) = mutations.iter_mut().find(|m: &&mut AsyncMutation| {
-                    m.arg_index == arg_index && m.callback_param == param_idx && m.path == *path
-                }) {
-                    match (&mut existing.blocked_on, &blocked_on) {
-                        (_, None) => existing.blocked_on = None,
-                        (None, _) => {}
-                        (Some(existing_waits), Some(new_waits)) => {
-                            for w in new_waits {
-                                if !existing_waits.contains(w) {
-                                    existing_waits.push(w.clone());
-                                }
+            if let Some(existing) = mutations.iter_mut().find(|m: &&mut AsyncMutation| {
+                m.arg_index == arg_index && m.callback_param == param_idx && m.path == *path
+            }) {
+                match (&mut existing.blocked_on, &blocked_on) {
+                    (_, None) => existing.blocked_on = None,
+                    (None, _) => {}
+                    (Some(existing_waits), Some(new_waits)) => {
+                        for w in new_waits {
+                            if !existing_waits.contains(w) {
+                                existing_waits.push(w.clone());
                             }
                         }
                     }
-                } else {
-                    mutations.push(AsyncMutation {
-                        arg_index,
-                        callback_param: param_idx,
-                        path: path.clone(),
-                        blocked_on: blocked_on.clone(),
-                    });
                 }
+            } else {
+                mutations.push(AsyncMutation {
+                    arg_index,
+                    callback_param: param_idx,
+                    path: path.clone(),
+                    blocked_on,
+                });
             }
         }
         if !mutations.is_empty() {
@@ -171,8 +177,10 @@ pub(super) fn async_mutating_callback_args(
     .into_iter()
     .map(|(cb_id, mutations)| {
         let mut arg_indices: Vec<usize> = mutations.into_iter().map(|m| m.arg_index).collect();
-        arg_indices.sort_unstable();
-        arg_indices.dedup();
+        if arg_indices.len() > 1 {
+            arg_indices.sort_unstable();
+            arg_indices.dedup();
+        }
         (cb_id, arg_indices)
     })
     .collect()
@@ -277,12 +285,38 @@ fn normalize_path(
     Some(out)
 }
 
+fn append_normalized(
+    prefix: &[terminal_psi::StructuralPathSegment],
+    normalized_suffix: &[terminal_psi::StructuralPathSegment],
+) -> Vec<terminal_psi::StructuralPathSegment> {
+    let mut out = Vec::with_capacity(prefix.len() + normalized_suffix.len());
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(normalized_suffix);
+    out
+}
+
 fn append_path(
     prefix: &[terminal_psi::StructuralPathSegment],
     suffix: &[terminal_psi::StructuralPathSegment],
 ) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
-    let mut out = prefix.to_vec();
-    out.extend(normalize_path(suffix)?);
+    let mut out = Vec::with_capacity(prefix.len() + suffix.len());
+    out.extend_from_slice(prefix);
+    for seg in suffix {
+        match seg {
+            terminal_psi::StructuralPathSegment::Field(id) => {
+                out.push(terminal_psi::StructuralPathSegment::Field(*id));
+            }
+            terminal_psi::StructuralPathSegment::FixedIndex(idx) => {
+                out.push(terminal_psi::StructuralPathSegment::FixedIndex(*idx));
+            }
+            terminal_psi::StructuralPathSegment::Referent => {}
+            terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            | terminal_psi::StructuralPathSegment::FixedRange { .. }
+            | terminal_psi::StructuralPathSegment::AllElements
+            | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+            | terminal_psi::StructuralPathSegment::Case(_) => return None,
+        }
+    }
     Some(out)
 }
 
@@ -549,13 +583,17 @@ fn mutated_atomic_fields(
                         match &op.kind {
                             OperationKind::EstablishReference { source, .. }
                             | OperationKind::EstablishAccessReference { source, .. } => {
-                                if let Some(origins) = place_origin.get(&source.place).cloned() {
-                                    let projected: Vec<ParamPath> = origins
-                                        .into_iter()
-                                        .filter_map(|(p, pref)| {
-                                            Some((p, append_path(&pref, &source.path)?))
-                                        })
-                                        .collect();
+                                if let Some(suffix) = normalize_path(&source.path)
+                                    && let Some(origins) = place_origin.get(&source.place).cloned()
+                                {
+                                    let projected: Vec<ParamPath> = if suffix.is_empty() {
+                                        origins
+                                    } else {
+                                        origins
+                                            .into_iter()
+                                            .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
+                                            .collect()
+                                    };
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
@@ -565,13 +603,17 @@ fn mutated_atomic_fields(
                                 }
                             }
                             OperationKind::StructuralLeafCopy { source, path } => {
-                                if let Some(origins) = place_origin.get(source).cloned() {
-                                    let projected: Vec<ParamPath> = origins
-                                        .into_iter()
-                                        .filter_map(|(p, pref)| {
-                                            Some((p, append_path(&pref, path)?))
-                                        })
-                                        .collect();
+                                if let Some(suffix) = normalize_path(path)
+                                    && let Some(origins) = place_origin.get(source).cloned()
+                                {
+                                    let projected: Vec<ParamPath> = if suffix.is_empty() {
+                                        origins
+                                    } else {
+                                        origins
+                                            .into_iter()
+                                            .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
+                                            .collect()
+                                    };
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
@@ -778,6 +820,9 @@ fn record_origins(
     incoming: &[ParamPath],
     changed: &mut bool,
 ) {
+    if incoming.is_empty() {
+        return;
+    }
     let entry = place_origin.get_or_insert_with(place, Vec::new);
     for p in incoming {
         if !entry.contains(p) {
@@ -799,12 +844,17 @@ fn propagate_edge_origins(
     };
     for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments) {
         if arg.access != StructuralAccess::Owned
+            && let Some(suffix) = normalize_path(&arg.path)
             && let Some(origins) = place_origin.get(&arg.place).cloned()
         {
-            let projected: Vec<ParamPath> = origins
-                .into_iter()
-                .filter_map(|(p, pref)| Some((p, append_path(&pref, &arg.path)?)))
-                .collect();
+            let projected: Vec<ParamPath> = if suffix.is_empty() {
+                origins
+            } else {
+                origins
+                    .into_iter()
+                    .map(|(p, pref)| (p, append_normalized(&pref, &suffix)))
+                    .collect()
+            };
             record_origins(place_origin, formal.place, &projected, changed);
         }
     }

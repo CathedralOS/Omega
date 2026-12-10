@@ -154,15 +154,69 @@ fn combine_rows<K: Ord + Copy, V: Clone>(
     membership: Membership,
     mut merge: impl FnMut(&mut V, &V) -> bool,
 ) {
+    let right_rows = right.as_slice();
+    if right_rows.is_empty() {
+        if matches!(membership, Membership::Both) {
+            left.clear();
+        }
+        return;
+    }
     if matches!(membership, Membership::Either) {
-        for (key, value) in right.entries() {
-            if let Some(current) = left.get_mut(key) {
-                merge(current, value);
-            } else {
-                left.insert(*key, value.clone());
+        if left.is_empty() {
+            left.clone_from(right);
+            return;
+        }
+        // Two-pointer linear merge: zero allocation when `right` introduces no new keys,
+        // otherwise merges into a single preallocated sorted Vec in O(L + R).
+        let left_rows = left.rows_mut();
+        let mut li = 0;
+        let mut ri = 0;
+        let mut missing_indices: Vec<usize> = Vec::new();
+        while li < left_rows.len() && ri < right_rows.len() {
+            match left_rows[li].0.cmp(&right_rows[ri].0) {
+                std::cmp::Ordering::Less => li += 1,
+                std::cmp::Ordering::Greater => {
+                    missing_indices.push(ri);
+                    ri += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merge(&mut left_rows[li].1, &right_rows[ri].1);
+                    li += 1;
+                    ri += 1;
+                }
+            }
+        }
+        while ri < right_rows.len() {
+            missing_indices.push(ri);
+            ri += 1;
+        }
+        if !missing_indices.is_empty() {
+            let old_left = std::mem::take(left_rows);
+            left_rows.reserve(old_left.len() + missing_indices.len());
+            let mut left_iter = old_left.into_iter().peekable();
+            let mut miss_iter = missing_indices.into_iter().peekable();
+            while let (Some(l), Some(&mi)) = (left_iter.peek(), miss_iter.peek()) {
+                if l.0 < right_rows[mi].0 {
+                    left_rows.push(left_iter.next().unwrap());
+                } else {
+                    let (rk, rv) = &right_rows[miss_iter.next().unwrap()];
+                    left_rows.push((*rk, rv.clone()));
+                }
+            }
+            left_rows.extend(left_iter);
+            for mi in miss_iter {
+                let (rk, rv) = &right_rows[mi];
+                left_rows.push((*rk, rv.clone()));
             }
         }
     } else {
-        left.retain(|key, value| right.get(key).is_some_and(|other| merge(value, other)));
+        // Two-pointer monotonic cursor over sorted `right_rows` (O(L + R)).
+        let mut ri = 0;
+        left.retain(|key, value| {
+            while ri < right_rows.len() && right_rows[ri].0 < *key {
+                ri += 1;
+            }
+            ri < right_rows.len() && right_rows[ri].0 == *key && merge(value, &right_rows[ri].1)
+        });
     }
 }

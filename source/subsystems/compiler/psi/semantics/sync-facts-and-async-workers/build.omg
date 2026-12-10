@@ -1,0 +1,8 @@
+use sync_facts_and_async_workers_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_sync_facts_and_async_workers" };
+    _ = builder.tests.group::<|tests|::SyncFactsAndAsyncWorkersTests::run>();
+}
