@@ -109,7 +109,7 @@ pub struct ScalarFloatRange {
 }
 
 impl ScalarFloatRange {
-    fn decode(value: IeeeFloatValue) -> f64 {
+    const fn decode(value: IeeeFloatValue) -> f64 {
         match value {
             IeeeFloatValue::Binary32(bits) => f32::from_bits(bits) as f64,
             IeeeFloatValue::Binary64(bits) => f64::from_bits(bits),
@@ -130,9 +130,9 @@ impl ScalarFloatRange {
             return false;
         }
         let candidate = Self::decode(value);
+        let maximum = Self::decode(self.maximum);
         candidate >= Self::decode(self.minimum)
-            && (candidate < Self::decode(self.maximum)
-                || (self.maximum_inclusive && candidate == Self::decode(self.maximum)))
+            && (candidate < maximum || (self.maximum_inclusive && candidate == maximum))
     }
 }
 

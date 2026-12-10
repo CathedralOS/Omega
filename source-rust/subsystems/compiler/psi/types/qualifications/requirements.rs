@@ -128,6 +128,9 @@ fn requirements_satisfy<Node: RequirementNode>(
     rows: &[Node],
     local: impl Fn(&Node) -> bool,
 ) -> Vec<bool> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let mut index: Vec<_> = rows
         .iter()
         .enumerate()
@@ -172,17 +175,18 @@ fn requirements_satisfy<Node: RequirementNode>(
             dependents[dependency].push(position);
         }
     }
-    let mut pending: std::collections::VecDeque<_> = remaining
-        .iter()
-        .enumerate()
-        .filter_map(|(position, count)| (*count == 0).then_some(position))
-        .collect();
-    while let Some(position) = pending.pop_front() {
-        for dependent in &dependents[position] {
-            answers[*dependent] &= answers[position];
-            remaining[*dependent] -= 1;
-            if remaining[*dependent] == 0 {
-                pending.push_back(*dependent);
+    let mut pending = Vec::with_capacity(rows.len());
+    for (position, &count) in remaining.iter().enumerate() {
+        if count == 0 {
+            pending.push(position);
+        }
+    }
+    while let Some(position) = pending.pop() {
+        for &dependent in &dependents[position] {
+            answers[dependent] &= answers[position];
+            remaining[dependent] -= 1;
+            if remaining[dependent] == 0 {
+                pending.push(dependent);
             }
         }
     }
@@ -196,10 +200,15 @@ impl StructuralDomainDeclaration {
     /// Prepare which already held memberships have no content facts
     /// to invalidate. This is not authority to establish a membership.
     pub fn content_independent_memberships(domains: &[Self]) -> Vec<StructuralDomainId> {
-        let mut identities: Vec<_> = domains.iter().map(|row| row.id).collect();
-        identities.sort_unstable();
-        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+        if domains.is_empty() {
             return Vec::new();
+        }
+        if domains.len() > 1 {
+            let mut identities: Vec<_> = domains.iter().map(|row| row.id).collect();
+            identities.sort_unstable();
+            if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Vec::new();
+            }
         }
         let answers = requirements_satisfy(domains, |row| {
             row.complete_predicate_theory

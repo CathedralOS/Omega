@@ -1,0 +1,283 @@
+// Port of `source-rust/subsystems/compiler/psi/types/qualifications/mod.rs`.
+
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const ROUTE_EXACT_MACHINE: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+
+public data StructuralEstablishmentRoute [copy] {
+    kind: u8;
+    declaration_owner: u32;
+    declaration_item: u32;
+    target_identity: u32;
+}
+
+public machine route_identity(
+    r: StructuralEstablishmentRoute
+) -> u32 {
+    r.target_identity
+}
+
+public machine route_matches_boundary(
+    r: StructuralEstablishmentRoute,
+    requirement: u32,
+    has_decl: bool,
+    decl_owner: u32,
+    decl_item: u32
+) -> bool {
+    r.kind == ROUTE_BOUNDARY_REQUIREMENT && r.target_identity == requirement && has_decl && r.declaration_owner == decl_owner && r.declaration_item == decl_item
+}
+
+public data StructuralDomainDecl [copy] {
+    id: u64;
+    semantic_domain: u64;
+    identity: u32;
+    carrier: u64;
+    subject_identity: u32;
+    complete_predicate_theory: bool;
+    has_truth_predicate: bool;
+    has_content_projection: bool;
+    has_byte_predicate: bool;
+    // None => false; Some(empty) => true with required_len == 0.
+    has_required_memberships: bool;
+    required_start: u64;
+    required_len: u64;
+    // None => false (unrestricted issuer); Some(empty) => true with routes_len == 0 (permits nobody).
+    has_establishment_routes: bool;
+    routes_start: u64;
+    routes_len: u64;
+    access_policy_has_issuance: bool;
+    access_policy_has_operation_rules: bool;
+}
+
+public machine has_no_required_memberships(
+    decl: StructuralDomainDecl
+) -> bool {
+    decl.has_required_memberships && decl.required_len == 0u64
+}
+
+public machine is_pure_predicate(
+    decl: StructuralDomainDecl
+) -> bool {
+    decl.complete_predicate_theory && has_no_required_memberships(decl) && !decl.has_establishment_routes && !decl.has_content_projection && !decl.access_policy_has_issuance
+        && !decl.access_policy_has_operation_rules
+}
+
+machine authorizes_boundary_step(
+    routes: @[StructuralEstablishmentRoute],
+    idx: u64,
+    end: u64,
+    requirement: u32,
+    has_decl: bool,
+    decl_owner: u32,
+    decl_item: u32
+) -> bool
+    requires idx <= end
+    requires end <= routes.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let r: StructuralEstablishmentRoute = routes[idx];
+            transition route_matches_boundary(r, requirement, has_decl, decl_owner, decl_item) {
+                true -> true,
+                false -> authorizes_boundary_step(routes, idx + 1u64, end, requirement, has_decl, decl_owner, decl_item)
+            }
+        }
+    }
+}
+
+public machine authorizes_boundary_requirement(
+    decl: StructuralDomainDecl,
+    routes: @[StructuralEstablishmentRoute],
+    requirement: u32,
+    has_decl: bool,
+    decl_owner: u32,
+    decl_item: u32
+) -> bool
+    terminates?
+{
+    transition !decl.has_establishment_routes {
+        true -> false,
+        false -> {
+            let start: u64 = decl.routes_start;
+            let len: u64 = decl.routes_len;
+            transition start <= routes.length {
+                false -> false,
+                true -> {
+                    transition len <= routes.length - start {
+                        false -> false,
+                        true -> authorizes_boundary_step(routes, start, start + len, requirement, has_decl, decl_owner, decl_item)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ResultQualificationEstablishment [copy] {
+    domain: u64;
+    route: u32;
+}
+
+// Path segments & path qualification selection (`StructuralPathQualification`).
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_ALL_ELEMENTS: u8 = 4u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PathQualification [copy] {
+    path_start: u64;
+    path_len: u64;
+    domain: u64;
+}
+
+public machine seg_eq(
+    a: PathSegment,
+    b: PathSegment
+) -> bool {
+    a.kind == b.kind && a.value == b.value
+}
+
+public machine seg_matches_selection(
+    declared: PathSegment,
+    selected: PathSegment
+) -> bool {
+    seg_eq(declared, selected) || (declared.kind == SEG_ALL_ELEMENTS && (selected.kind == SEG_FIXED_INDEX || selected.kind == SEG_RUNTIME_INDEX))
+}
+
+public machine is_element_membership(
+    qual: PathQualification,
+    segments: @[PathSegment]
+) -> bool {
+    let start: u64 = qual.path_start;
+    transition qual.path_len == 0u64 {
+        true -> false,
+        false -> {
+            transition start < segments.length {
+                false -> false,
+                true -> {
+                    let first: PathSegment = segments[start];
+                    first.kind == SEG_ALL_ELEMENTS
+                }
+            }
+        }
+    }
+}
+
+machine selected_suffix_step(
+    segments: @[PathSegment],
+    d_start: u64,
+    s_start: u64,
+    offset: u64,
+    s_len: u64
+) -> bool
+    requires offset <= s_len
+    requires d_start <= segments.length
+    requires s_len <= segments.length - d_start
+    requires s_start <= segments.length
+    requires s_len <= segments.length - s_start
+    terminates?
+{
+    transition offset == s_len {
+        true -> true,
+        false -> {
+            let d_seg: PathSegment = segments[d_start + offset];
+            let s_seg: PathSegment = segments[s_start + offset];
+            transition seg_matches_selection(d_seg, s_seg) {
+                false -> false,
+                true -> selected_suffix_step(segments, d_start, s_start, offset + 1u64, s_len)
+            }
+        }
+    }
+}
+
+// Returns whether `declared` starts with `selected` (matching `AllElements` against concrete/runtime indices).
+public machine selected_suffix_matches(
+    segments: @[PathSegment],
+    d_start: u64,
+    d_len: u64,
+    s_start: u64,
+    s_len: u64
+) -> bool
+    terminates?
+{
+    transition d_len < s_len {
+        true -> false,
+        false -> {
+            transition d_start <= segments.length {
+                false -> false,
+                true -> {
+                    transition s_len <= segments.length - d_start {
+                        false -> false,
+                        true -> {
+                            transition s_start <= segments.length {
+                                false -> false,
+                                true -> {
+                                    transition s_len <= segments.length - s_start {
+                                        false -> false,
+                                        true -> selected_suffix_step(segments, d_start, s_start, 0u64, s_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_blocking_ancestor_step(
+    projected: @[PathQualification],
+    idx: u64,
+    len: u64,
+    segments: @[PathSegment],
+    p_start: u64,
+    p_len: u64
+) -> bool
+    requires idx <= len
+    requires len <= projected.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            let row: PathQualification = projected[idx];
+            transition row.path_len < p_len {
+                false -> has_blocking_ancestor_step(projected, idx + 1u64, len, segments, p_start, p_len),
+                true -> {
+                    transition selected_suffix_matches(segments, row.path_start, row.path_len, p_start, row.path_len) {
+                        true -> true,
+                        false -> has_blocking_ancestor_step(projected, idx + 1u64, len, segments, p_start, p_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `StructuralPathQualification::select_restorable` guard:
+// cannot restore a sub-path if whole qualifications exist or any strict ancestor is qualified.
+public machine is_selection_restorable(
+    whole_len: u64,
+    projected: @[PathQualification],
+    projected_len: u64,
+    segments: @[PathSegment],
+    p_start: u64,
+    p_len: u64
+) -> bool
+    requires projected_len <= projected.length
+    terminates?
+{
+    transition p_len != 0u64 && whole_len != 0u64 {
+        true -> false,
+        false -> !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, p_start, p_len)
+    }
+}

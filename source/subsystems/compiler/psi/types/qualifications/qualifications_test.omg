@@ -1,0 +1,233 @@
+use qualifications.omg as q;
+use requirements.omg as req;
+use scalar.omg as sc;
+
+public trait PsiTypesQualificationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine base_domain(
+    id: u64,
+    sem_id: u64,
+    carrier: u64
+) -> |q|::StructuralDomainDecl {
+    |q|::StructuralDomainDecl {
+        id: id,
+        semantic_domain: sem_id,
+        identity: 1u32,
+        carrier: carrier,
+        subject_identity: 0u32,
+        complete_predicate_theory: true,
+        has_truth_predicate: true,
+        has_content_projection: false,
+        has_byte_predicate: false,
+        has_required_memberships: true,
+        required_start: 0u64,
+        required_len: 0u64,
+        has_establishment_routes: false,
+        routes_start: 0u64,
+        routes_len: 0u64,
+        access_policy_has_issuance: false,
+        access_policy_has_operation_rules: false
+    }
+}
+
+// Mirrors `mod.rs::explicit_empty_issuance_is_not_an_unrestricted_predicate` + path selection checks.
+machine issuer_choice_and_path_selection_test()
+    satisfies PsiTypesQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable routes: [|q|::StructuralEstablishmentRoute; 2];
+    routes[0u64] = |q|::StructuralEstablishmentRoute {
+        kind: |q|::ROUTE_BOUNDARY_REQUIREMENT,
+        declaration_owner: 10u32,
+        declaration_item: 20u32,
+        target_identity: 77u32
+    };
+
+    mutable dom: |q|::StructuralDomainDecl = base_domain(1u64, 1u64, 1u64);
+    let pure_unrestricted: bool = |q|::is_pure_predicate(dom);
+
+    dom.has_establishment_routes = true;
+    dom.routes_start = 0u64;
+    dom.routes_len = 0u64;
+    let not_pure_empty_issuance: bool = !|q|::is_pure_predicate(dom);
+    let empty_auth_denied: bool = !|q|::authorizes_boundary_requirement(dom, @routes[..], 2u32, false, 0u32, 0u32);
+
+    dom.routes_len = 1u64;
+    let auth_match: bool = |q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 20u32);
+    let auth_wrong_decl: bool = !|q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 21u32);
+
+    // Path segments: [AllElements, Field(5)] vs selected [FixedIndex(3), Field(5)]
+    mutable segs: [|q|::PathSegment; 6];
+    segs[0u64] = |q|::PathSegment { kind: |q|::SEG_ALL_ELEMENTS, value: 0u64 };
+    segs[1u64] = |q|::PathSegment { kind: |q|::SEG_FIELD, value: 5u64 };
+    segs[2u64] = |q|::PathSegment { kind: |q|::SEG_FIXED_INDEX, value: 3u64 };
+    segs[3u64] = |q|::PathSegment { kind: |q|::SEG_FIELD, value: 5u64 };
+    segs[4u64] = |q|::PathSegment { kind: |q|::SEG_FIELD, value: 9u64 };
+    segs[5u64] = |q|::PathSegment { kind: |q|::SEG_FIELD, value: 10u64 };
+
+    mutable proj: [|q|::PathQualification; 2];
+    proj[0u64] = |q|::PathQualification { path_start: 0u64, path_len: 1u64, domain: 100u64 };
+    proj[1u64] = |q|::PathQualification { path_start: 4u64, path_len: 1u64, domain: 101u64 };
+
+    require_true(pure_unrestricted && not_pure_empty_issuance && empty_auth_denied && auth_match && auth_wrong_decl && |q|::is_element_membership(
+        proj[0u64],
+        @segs[..]
+    ) && !|q|::is_element_membership(proj[1u64], @segs[..]) && |q|::selected_suffix_matches(@segs[..], 0u64, 2u64, 2u64, 2u64) && !|q|::selected_suffix_matches(
+        @segs[..],
+        0u64,
+        2u64,
+        4u64,
+        1u64
+    ) && !|q|::is_selection_restorable(1u64, @proj[..], 2u64, @segs[..], 2u64, 2u64) && !|q|::is_selection_restorable(
+        0u64,
+        @proj[..],
+        2u64,
+        @segs[..],
+        2u64,
+        2u64
+    ) && |q|::is_selection_restorable(0u64, @proj[..], 2u64, @segs[..], 2u64, 1u64));
+}
+
+machine requirement_closure_and_content_independence_test()
+    satisfies PsiTypesQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Build a 4-domain graph on carrier 1:
+    // D1 (sem 10): requires [] (truth, content-independent)
+    // D2 (sem 20): requires [10] (truth, content-independent)
+    // D3 (sem 30): requires [10, 20] (has byte_predicate -> NOT content-independent)
+    // D4 (sem 40): requires [50], D5 (sem 50): requires [40] (cycle -> NOT well-formed!)
+    mutable req_pool: [u64; 8];
+    req_pool[0u64] = 10u64;
+    req_pool[1u64] = 10u64;
+    req_pool[2u64] = 20u64;
+    req_pool[3u64] = 50u64;
+    req_pool[4u64] = 40u64;
+    // Unsorted pair [20, 10]
+    req_pool[5u64] = 20u64;
+    req_pool[6u64] = 10u64;
+
+    mutable rows: [|q|::StructuralDomainDecl; 6];
+    rows[0u64] = base_domain(1u64, 10u64, 1u64);
+
+    rows[1u64] = base_domain(2u64, 20u64, 1u64);
+    rows[1u64].required_start = 0u64;
+    rows[1u64].required_len = 1u64;
+
+    rows[2u64] = base_domain(3u64, 30u64, 1u64);
+    rows[2u64].required_start = 1u64;
+    rows[2u64].required_len = 2u64;
+    rows[2u64].has_byte_predicate = true;
+
+    rows[3u64] = base_domain(4u64, 40u64, 1u64);
+    rows[3u64].required_start = 3u64;
+    rows[3u64].required_len = 1u64;
+
+    rows[4u64] = base_domain(5u64, 50u64, 1u64);
+    rows[4u64].required_start = 4u64;
+    rows[4u64].required_len = 1u64;
+
+    rows[5u64] = base_domain(6u64, 60u64, 1u64);
+    rows[5u64].required_start = 5u64;
+    rows[5u64].required_len = 2u64;
+
+    mutable empty_pruned: [u64; 1];
+    mutable pruned_10: [u64; 1];
+    pruned_10[0u64] = 10u64;
+
+    let cl_d3: |req|::ClosureResult = |req|::domain_closure(rows[2u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
+    let cl_d3_pruned: |req|::ClosureResult = |req|::domain_closure(rows[2u64], @rows[..], 6u64, @req_pool[..], @pruned_10[..], 1u64);
+    let cl_cycle: |req|::ClosureResult = |req|::domain_closure(rows[3u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
+    let cl_unsorted: |req|::ClosureResult = |req|::domain_closure(rows[5u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
+
+    mutable out_ids: [u64; 8];
+    let indep_count: u64 = |req|::content_independent_memberships(@rows[..], 6u64, @req_pool[..], @mutable out_ids[..]);
+
+    require_true(cl_d3.ok && cl_d3.complete && cl_d3.node_count == 3u64 && cl_d3_pruned.ok && cl_d3_pruned.complete && cl_d3_pruned.node_count == 2u64
+        && !cl_cycle.ok && !cl_unsorted.ok && indep_count == 2u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64);
+}
+
+machine scalar_ranges_test()
+    satisfies PsiTypesQualificationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // IEEE-754 binary32 bits: -1.0 = 0xBF800000 (3212836864), -0.0 = 0x80000000 (2147483648),
+    // +0.0 = 0, +1.0 = 0x3F800000 (1065353216), NaN = 0x7FC00000 (2143289344).
+    let f_neg1: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 3212836864u64 };
+    let f_neg0: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 2147483648u64 };
+    let f_pos0: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 0u64 };
+    let f_pos1: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 1065353216u64 };
+    let f_nan: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 2143289344u64 };
+    let f64_pos0: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY64, bits: 0u64 };
+
+    let fr_excl: |sc|::ScalarFloatRange = |sc|::ScalarFloatRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        minimum: f_neg1,
+        maximum: f_pos1,
+        maximum_inclusive: false
+    };
+    let fr_incl: |sc|::ScalarFloatRange = |sc|::ScalarFloatRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        minimum: f_neg1,
+        maximum: f_pos1,
+        maximum_inclusive: true
+    };
+    let fr_bad: |sc|::ScalarFloatRange = |sc|::ScalarFloatRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        minimum: f_pos1,
+        maximum: f_neg1,
+        maximum_inclusive: true
+    };
+
+    let ir_signed: |sc|::ScalarIntegerRange = |sc|::ScalarIntegerRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        int_kind: |sc|::INT_KIND_SIGNED,
+        min_signed: -10i64,
+        max_signed: 10i64,
+        min_unsigned: 0u64,
+        max_unsigned: 0u64
+    };
+    let ir_addr: |sc|::ScalarIntegerRange = |sc|::ScalarIntegerRange {
+        machine_id: 1u64,
+        parameter: 1u64,
+        int_kind: |sc|::INT_KIND_ADDRESS,
+        min_signed: 0i64,
+        max_signed: 10i64,
+        min_unsigned: 0u64,
+        max_unsigned: 10u64
+    };
+
+    require_true(|sc|::float_range_ordered(fr_excl) && !|sc|::float_range_ordered(fr_bad) && |sc|::float_range_contains(fr_excl, f_neg1) && |sc|::float_range_contains(
+        fr_excl,
+        f_neg0
+    ) && |sc|::float_range_contains(fr_excl, f_pos0) && !|sc|::float_range_contains(fr_excl, f_pos1) && |sc|::float_range_contains(fr_incl, f_pos1)
+        && !|sc|::float_range_contains(fr_incl, f_nan) && !|sc|::float_range_contains(fr_incl, f64_pos0) && |sc|::int_range_ordered(ir_signed)
+        && !|sc|::int_range_ordered(ir_addr) && |sc|::int_range_contains_signed(ir_signed, -10i64) && |sc|::int_range_contains_signed(ir_signed, 10i64)
+        && !|sc|::int_range_contains_signed(ir_signed, 11i64));
+}

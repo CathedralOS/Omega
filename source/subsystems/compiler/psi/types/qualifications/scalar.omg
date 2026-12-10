@@ -1,0 +1,137 @@
+// Port of `source-rust/subsystems/compiler/psi/types/qualifications/scalar.rs`.
+
+public const FLOAT_FMT_BINARY32: u8 = 0u8;
+public const FLOAT_FMT_BINARY64: u8 = 1u8;
+
+public const INT_KIND_SIGNED: u8 = 0u8;
+public const INT_KIND_UNSIGNED: u8 = 1u8;
+public const INT_KIND_ADDRESS: u8 = 2u8;
+
+public const RETURN_ORIGIN_FORWARDED: u8 = 0u8;
+public const RETURN_ORIGIN_ESTABLISHED: u8 = 1u8;
+public const RETURN_ORIGIN_VACUOUS: u8 = 2u8;
+public const RETURN_ORIGIN_PROVED: u8 = 3u8;
+
+public const RETURN_SITE_NORMAL_EXIT: u8 = 0u8;
+public const RETURN_SITE_COMPLETION: u8 = 1u8;
+
+public data IeeeFloatVal [copy] {
+    format: u8;
+    bits: u64;
+}
+
+public data ScalarFloatRange [copy] {
+    machine_id: u64;
+    parameter: u64;
+    minimum: IeeeFloatVal;
+    maximum: IeeeFloatVal;
+    maximum_inclusive: bool;
+}
+
+// Check NaN for Binary32 (low 32 bits) and Binary64.
+public machine float_is_nan(
+    v: IeeeFloatVal
+) -> bool {
+    match v.format == FLOAT_FMT_BINARY32 {
+        true -> {
+            let b: u64 = v.bits & 4294967295u64;
+            let exp: u64 = (b / 8388608u64) & 255u64;
+            let frac: u64 = b & 8388607u64;
+            exp == 255u64 && frac != 0u64
+        },
+        false -> {
+            let exp: u64 = (v.bits / 4503599627370496u64) & 2047u64;
+            let frac: u64 = v.bits & 4503599627370495u64;
+            exp == 2047u64 && frac != 0u64
+        }
+    }
+}
+
+// Map non-NaN IEEE-754 float bits to a monotonically ordered u64 key (normalizing -0.0 to +0.0).
+machine float_order_key(
+    v: IeeeFloatVal
+) -> u64 {
+    match v.format == FLOAT_FMT_BINARY32 {
+        true -> {
+            let b: u64 = v.bits & 4294967295u64;
+            let norm: u64 = match b == 2147483648u64 {
+                true -> 0u64,
+                false -> b
+            };
+            let neg: bool = norm >= 2147483648u64;
+            match neg {
+                true -> 4294967295u64 - norm,
+                false -> norm + 2147483648u64
+            }
+        },
+        false -> {
+            let norm: u64 = match v.bits == 9223372036854775808u64 {
+                true -> 0u64,
+                false -> v.bits
+            };
+            let neg: bool = norm >= 9223372036854775808u64;
+            match neg {
+                true -> 18446744073709551615u64 - norm,
+                false -> norm + 9223372036854775808u64
+            }
+        }
+    }
+}
+
+public machine float_range_ordered(
+    r: ScalarFloatRange
+) -> bool {
+    r.minimum.format == r.maximum.format && !float_is_nan(r.minimum) && !float_is_nan(r.maximum) && float_order_key(r.minimum) <= float_order_key(r.maximum)
+}
+
+public machine float_range_contains(
+    r: ScalarFloatRange,
+    value: IeeeFloatVal
+) -> bool {
+    match value.format != r.minimum.format || float_is_nan(value) || float_is_nan(r.minimum) || float_is_nan(r.maximum) {
+        true -> false,
+        false -> {
+            let cand: u64 = float_order_key(value);
+            let lo: u64 = float_order_key(r.minimum);
+            let hi: u64 = float_order_key(r.maximum);
+            cand >= lo && (cand < hi || (r.maximum_inclusive && cand == hi))
+        }
+    }
+}
+
+public data ScalarIntegerRange [copy] {
+    machine_id: u64;
+    parameter: u64;
+    int_kind: u8;
+    min_signed: i64;
+    max_signed: i64;
+    min_unsigned: u64;
+    max_unsigned: u64;
+}
+
+public machine int_range_ordered(
+    r: ScalarIntegerRange
+) -> bool {
+    match r.int_kind == INT_KIND_ADDRESS {
+        true -> false,
+        false ->
+            match r.int_kind == INT_KIND_SIGNED {
+                true -> r.min_signed <= r.max_signed,
+                false -> r.min_unsigned <= r.max_unsigned
+            }
+    }
+}
+
+public machine int_range_contains_signed(
+    r: ScalarIntegerRange,
+    v: i64
+) -> bool {
+    r.int_kind == INT_KIND_SIGNED && r.min_signed <= v && v <= r.max_signed
+}
+
+public machine int_range_contains_unsigned(
+    r: ScalarIntegerRange,
+    v: u64
+) -> bool {
+    r.int_kind == INT_KIND_UNSIGNED && r.min_unsigned <= v && v <= r.max_unsigned
+}

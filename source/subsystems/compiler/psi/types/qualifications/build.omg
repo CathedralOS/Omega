@@ -1,0 +1,8 @@
+use qualifications_test.omg as qtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_types_qualifications" };
+    _ = builder.tests.group::<|qtest|::PsiTypesQualificationsTests::run>();
+}
