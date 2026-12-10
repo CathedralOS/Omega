@@ -74,7 +74,7 @@ fn request(
 }
 
 fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3]) -> Vec<u8> {
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(usize::from(width) * 16 + 3);
     if !load {
         rr64(&mut bytes, 0x89, value, scratch);
     }
@@ -124,11 +124,12 @@ pub(super) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (load, width, disp, regs, footprint) =
         request(physical, kind, alternative, operands, displacement)?;
-    if bytes != encode_bytes(load, width, disp, regs) {
+    let expected = encode_bytes(load, width, disp, regs);
+    if bytes != expected {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: bytes.to_vec(),
+        bytes: expected,
         footprint,
     })
 }

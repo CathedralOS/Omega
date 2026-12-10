@@ -12,6 +12,7 @@ use ieee_float.omg as ifl;
 use hosted_kernel.omg as hk;
 use frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
+use memory_and_byte_loops.omg as mbl;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -20,6 +21,7 @@ public data IsaX86Bufs {
     e_steps: [|fu|::FrameProtocolStep; 32];
     wl_buf: [u8; 128];
     sel_buf: [u8; 256];
+    scan_buf: [u8; 1024];
     cb_fixups: [|sfe|::CallbackMatFixup; 8];
 }
 
@@ -427,4 +429,95 @@ machine test_selected_system_hosted_float_calls(
     assert_true(bufs.cb_fixups[3u64].byte_offset == 34u16 && bufs.cb_fixups[3u64].byte_count > 7u16);
     // Reject fixed-activation with non-empty callback destinations.
     assert_true(!|sfe|::encode_normalized_foreign_call_template(true, @dests[..], @placements[..], @mutable bufs.sel_buf[..], @mutable bufs.cb_fixups[..]).ok);
+}
+
+machine test_memory_forms(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Ordinary memory: Load8/16/32/64, Store8 (with REX for RSI=6), Store16 (0x66), LEA.
+    let l8: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 1u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(l8.ok && l8.next_len == 3u64 && bufs.sel_buf[0u64] == 15u8 && bufs.sel_buf[1u64] == 182u8 && bufs.sel_buf[2u64] == 7u8);
+    let s8_sil: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 1u8, 7u8, 6u8, 4i32, @mutable bufs.sel_buf[..]);
+    assert_true(s8_sil.ok && s8_sil.next_len == 4u64 && bufs.sel_buf[0u64] == 64u8 && bufs.sel_buf[1u64] == 136u8 && bufs.sel_buf[3u64] == 4u8);
+    let s16: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_STORE, 2u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(s16.ok && s16.next_len == 3u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[1u64] == 137u8);
+    let lea: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 8u8, 6u8, 8u8, 16i32, @mutable bufs.sel_buf[..]);
+    assert_true(lea.ok && lea.next_len == 4u64 && bufs.sel_buf[0u64] == 76u8 && bufs.sel_buf[1u64] == 141u8 && bufs.sel_buf[3u64] == 16u8);
+    assert_true(!|mbl|::encode_ordinary_memory(|mbl|::MEM_ADDRESS_OFFSET, 4u8, 6u8, 8u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+
+    // Memory-ALU: CompareMemI64 (left/right), CompareMemImm (1B, 8B imm8, 8B imm32), AddMemI64 (all 3 alias cases).
+    let cm_l: |sfe|::AppendResult = |mbl|::encode_compare_mem_i64(true, 0u8, 7u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(cm_l.ok && cm_l.next_len == 3u64 && bufs.sel_buf[1u64] == 57u8);
+    let cm_r: |sfe|::AppendResult = |mbl|::encode_compare_mem_i64(false, 0u8, 7u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(cm_r.ok && cm_r.next_len == 3u64 && bufs.sel_buf[1u64] == 59u8);
+    let ci1: |sfe|::AppendResult = |mbl|::encode_compare_mem_imm(1u8, 7u8, 0i32, 42i64, @mutable bufs.sel_buf[..]);
+    assert_true(ci1.ok && ci1.next_len == 3u64 && bufs.sel_buf[0u64] == 128u8 && bufs.sel_buf[2u64] == 42u8);
+    let ci8s: |sfe|::AppendResult = |mbl|::encode_compare_mem_imm(8u8, 7u8, 8i32, -5i64, @mutable bufs.sel_buf[..]);
+    assert_true(ci8s.ok && ci8s.next_len == 5u64 && bufs.sel_buf[1u64] == 131u8 && bufs.sel_buf[4u64] == 251u8);
+    let ci8l: |sfe|::AppendResult = |mbl|::encode_compare_mem_imm(8u8, 7u8, 0i32, 1000i64, @mutable bufs.sel_buf[..]);
+    assert_true(ci8l.ok && ci8l.next_len == 7u64 && bufs.sel_buf[1u64] == 129u8 && bufs.sel_buf[3u64] == 232u8 && bufs.sel_buf[4u64] == 3u8);
+    let am_same: |sfe|::AppendResult = |mbl|::encode_add_mem_i64(0u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(am_same.ok && am_same.next_len == 3u64 && bufs.sel_buf[1u64] == 3u8);
+    let am_diff: |sfe|::AppendResult = |mbl|::encode_add_mem_i64(0u8, 7u8, 1u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(am_diff.ok && am_diff.next_len == 6u64 && bufs.sel_buf[1u64] == 137u8 && bufs.sel_buf[4u64] == 3u8);
+    let am_base: |sfe|::AppendResult = |mbl|::encode_add_mem_i64(0u8, 7u8, 7u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(am_base.ok && am_base.next_len == 6u64 && bufs.sel_buf[1u64] == 139u8 && bufs.sel_buf[4u64] == 1u8);
+
+    // Indexed memory: scaled unsigned load, signed 32-bit load (movsxd), 16-bit store, RSP-index rejection.
+    let idx_l8: |sfe|::AppendResult = |mbl|::encode_indexed_memory(false, false, 8u8, 8u8, 7u8, 6u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(idx_l8.ok && idx_l8.next_len == 4u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 139u8 && bufs.sel_buf[3u64] == 247u8);
+    let idx_s4: |sfe|::AppendResult = |mbl|::encode_indexed_memory(false, true, 4u8, 4u8, 7u8, 1u8, 8u8, 12i32, @mutable bufs.sel_buf[..]);
+    assert_true(idx_s4.ok && idx_s4.next_len == 5u64 && bufs.sel_buf[0u64] == 76u8 && bufs.sel_buf[1u64] == 99u8 && bufs.sel_buf[4u64] == 12u8);
+    let idx_st2: |sfe|::AppendResult = |mbl|::encode_indexed_memory(true, false, 2u8, 2u8, 7u8, 1u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(idx_st2.ok && idx_st2.next_len == 4u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[1u64] == 137u8);
+    assert_true(!|mbl|::encode_indexed_memory(false, false, 8u8, 8u8, 7u8, 4u8, 0u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_indexed_memory(false, true, 8u8, 8u8, 7u8, 1u8, 0u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+
+    // Packed multi-byte memory: 3-byte load (8 + 15 + 15 = 38B), 5-byte store, and aliasing rejection.
+    let pk_l3: |sfe|::AppendResult = |mbl|::encode_packed_memory(true, 3u8, 7u8, 0u8, 1u8, 16u32, @mutable bufs.sel_buf[..]);
+    assert_true(pk_l3.ok && pk_l3.next_len == 38u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 15u8 && bufs.sel_buf[2u64] == 182u8);
+    let pk_s5: |sfe|::AppendResult = |mbl|::encode_packed_memory(false, 5u8, 4u8, 0u8, 1u8, 8u32, @mutable bufs.sel_buf[..]);
+    assert_true(pk_s5.ok && pk_s5.next_len == 59u64 && bufs.sel_buf[6u64] == 36u8);
+    assert_true(!|mbl|::encode_packed_memory(true, 3u8, 7u8, 7u8, 1u8, 0u32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_packed_memory(true, 4u8, 7u8, 0u8, 1u8, 0u32, @mutable bufs.sel_buf[..]).ok);
+}
+
+machine test_byte_loops(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // zero_bytes (54B) and copy_bytes (60B).
+    let zb: [u8; 54] = |mbl|::encode_zero_bytes(7u8, 6u8, 1u8);
+    assert_true(zb[0u64] == 64u8 && zb[1u64] == 185u8 && zb[2u64] == 8u8 && zb[9u64] == 119u8 && zb[10u64] == 20u8 && zb[52u64] == 114u8 && zb[53u64] == 242u8);
+    let cb: [u8; 60] = |mbl|::encode_copy_bytes(7u8, 6u8, 2u8, 1u8, 0u8);
+    assert_true(cb[0u64] == 64u8 && cb[1u64] == 185u8 && cb[9u64] == 119u8 && cb[10u64] == 21u8 && cb[58u64] == 114u8 && cb[59u64] == 237u8);
+
+    // compare_byte_sequences labeled assembly & RSP cursor reject.
+    let cmp: |sfe|::AppendResult = |mbl|::encode_compare_byte_sequences(7u8, 6u8, 2u8, 1u8, 8u8, 9u8, 10u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(cmp.ok && cmp.next_len > 50u64);
+    assert_true(!|mbl|::encode_compare_byte_sequences(7u8, 6u8, 2u8, 1u8, 4u8, 9u8, 10u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+
+    // encoded_scalar fast-path prefixes (5-way load & 4-way store).
+    let es_l: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(true, 7u8, 6u8, 0u8, 1u8, 0u8, 40u64, @mutable bufs.sel_buf[..]);
+    assert_true(es_l.ok && es_l.next_len > 60u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 137u8);
+    let es_s: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(false, 7u8, 6u8, 2u8, 1u8, 0u8, 40u64, @mutable bufs.sel_buf[..]);
+    assert_true(es_s.ok && es_s.next_len > 45u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 137u8);
+
+    // scan_byte_sequence across all 4 predicates including full RFC-3629 UTF-8 DFA.
+    let sc_ne: |sfe|::AppendResult = |mbl|::encode_scan_byte_sequence(|mbl|::PRED_NON_EMPTY, 7u8, 6u8, 1u8, 2u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(sc_ne.ok && sc_ne.next_len == 13u64 && bufs.scan_buf[9u64] == 64u8 && bufs.scan_buf[10u64] == 15u8 && bufs.scan_buf[11u64] == 149u8);
+    let sc_nul: |sfe|::AppendResult = |mbl|::encode_scan_byte_sequence(|mbl|::PRED_NO_NUL, 7u8, 6u8, 1u8, 2u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(sc_nul.ok && sc_nul.next_len > 40u64);
+    let sc_asc: |sfe|::AppendResult = |mbl|::encode_scan_byte_sequence(|mbl|::PRED_ASCII_ONLY, 7u8, 6u8, 1u8, 2u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(sc_asc.ok && sc_asc.next_len > 40u64);
+    let sc_utf8: |sfe|::AppendResult = |mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 1u8, 2u8, 0u8, @mutable bufs.scan_buf[..]);
+    assert_true(sc_utf8.ok && sc_utf8.next_len > 300u64);
+    assert_true(!|mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 4u8, 2u8, 0u8, @mutable bufs.scan_buf[..]).ok);
 }

@@ -1,0 +1,1757 @@
+// Selected-form x86-64 memory (ordinary, memory-ALU, indexed, packed) and
+// byte-loop (`zero_bytes`, `copy_bytes`, `compare_byte_sequences`,
+// `scan_byte_sequence`, `encoded_scalar` fast-path) encoders.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/{memory/,byte_loops/}`.
+
+use {wire}/codec_bytes.omg as cb;
+use selected_form_encoding.omg as sfe;
+
+// Ordinary memory operation kinds.
+public const MEM_LOAD: u8 = 0u8;
+public const MEM_STORE: u8 = 1u8;
+public const MEM_ADDRESS_OFFSET: u8 = 2u8;
+
+// Byte-sequence scan predicates (`ByteSequencePredicate`).
+public const PRED_NON_EMPTY: u8 = 0u8;
+public const PRED_NO_NUL: u8 = 1u8;
+public const PRED_ASCII_ONLY: u8 = 2u8;
+public const PRED_VALID_UTF8: u8 = 3u8;
+
+// Condition bytes for 0x0f <cc> rel32 jumps.
+const JCC_B: u8 = 130u8; // 0x82
+const JCC_AE: u8 = 131u8; // 0x83
+const JCC_E: u8 = 132u8; // 0x84
+const JCC_NE: u8 = 133u8; // 0x85
+const JCC_A: u8 = 135u8; // 0x87
+
+machine i32_le(
+    v: i64
+) -> [u8; 4]
+    requires v >= -2147483648i64 && v <= 2147483647i64
+{
+    let raw: u32 = match v >= 0i64 {
+        true -> v as u32,
+        _ -> (4294967296i64 + v) as u32
+    };
+    |cb|::u32_to_le_bytes(raw)
+}
+
+machine i8_byte(
+    v: i64
+) -> u8
+    requires v >= -128i64 && v <= 127i64
+{
+    match v >= 0i64 {
+        true -> v as u8,
+        _ -> (256i64 + v) as u8
+    }
+}
+
+machine p1(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match pos < out.length {
+        true -> {
+            out[pos] = b0;
+            |sfe|::AppendResult { ok: true, next_len: pos + 1u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p2(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 2u64 && pos <= out.length - 2u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            |sfe|::AppendResult { ok: true, next_len: pos + 2u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p3(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 3u64 && pos <= out.length - 3u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            |sfe|::AppendResult { ok: true, next_len: pos + 3u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p4(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            out[pos + 3u64] = b3;
+            |sfe|::AppendResult { ok: true, next_len: pos + 4u64 }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+    }
+}
+
+machine p_u32(
+    out: @mutable [u8],
+    pos: u64,
+    v: u32
+) -> |sfe|::AppendResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
+    p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
+}
+
+machine p_i32(
+    out: @mutable [u8],
+    pos: u64,
+    v: i64
+) -> |sfe|::AppendResult
+    requires pos <= out.length && v >= -2147483648i64 && v <= 2147483647i64
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 4] = i32_le(v);
+    p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
+}
+
+// ---- Ordinary memory & memory-ALU forms (`memory/memory.rs`) ----
+
+public machine encode_ordinary_memory(
+    kind: u8,
+    width: u8,
+    base: u8,
+    reg: u8,
+    disp: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires base < 16u8 && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let valid_w: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+    let valid_k: bool = (kind == MEM_LOAD && valid_w) || (kind == MEM_STORE && valid_w) || (kind == MEM_ADDRESS_OFFSET && width == 8u8);
+    transition valid_k {
+        true -> {
+            let narrow_load: bool = kind == MEM_LOAD && (width == 1u8 || width == 2u8);
+            let opcode: u8 = match kind == MEM_STORE {
+                true -> {
+                    match width == 1u8 {
+                        true -> 136u8,
+                        _ -> 137u8
+                    }
+                },
+                _ -> {
+                    match kind == MEM_ADDRESS_OFFSET {
+                        true -> 141u8,
+                        _ -> {
+                            match width == 1u8 {
+                                true -> 182u8,
+                                _ -> {
+                                    match width == 2u8 {
+                                        true -> 183u8,
+                                        _ -> 139u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            let r0: |sfe|::AppendResult = match width == 2u8 && !narrow_load {
+                true -> p1(out, 0u64, 102u8),
+                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    let rb: u8 = |sfe|::rex(width == 8u8, reg, 0u8, base);
+                    let r1: |sfe|::AppendResult = match rb != 64u8 || (width == 1u8 && !narrow_load && reg >= 4u8) {
+                        true -> p1(out, r0.next_len, rb),
+                        _ -> r0
+                    };
+                    transition r1.ok && r1.next_len <= out.length {
+                        true -> {
+                            let r2: |sfe|::AppendResult = match narrow_load {
+                                true -> p2(out, r1.next_len, 15u8, opcode),
+                                _ -> p1(out, r1.next_len, opcode)
+                            };
+                            transition r2.ok && r2.next_len <= out.length {
+                                true -> |sfe|::append_base_displacement(out, r2.next_len, reg, base, disp),
+                                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                            }
+                        },
+                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_compare_mem_i64(
+    mem_on_left: bool,
+    reg: u8,
+    base: u8,
+    disp: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires reg < 16u8 && base < 16u8
+    ensures result.next_len <= out.length
+{
+    let op: u8 = match mem_on_left {
+        true -> 57u8,
+        _ -> 59u8
+    };
+    let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(reg, 0u8, base), op);
+    transition !r0.ok {
+        true -> r0,
+        _ -> |sfe|::append_base_displacement(out, r0.next_len, reg, base, disp)
+    }
+}
+
+public machine encode_compare_mem_imm(
+    byte_size: u8,
+    base: u8,
+    disp: i32,
+    imm: i64,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires base < 16u8
+    ensures result.next_len <= out.length
+{
+    transition {
+        byte_size == 1u8 && imm >= 0i64 && imm <= 255i64 -> {
+            let rb: u8 = |sfe|::rex(false, 0u8, 0u8, base);
+            let r0: |sfe|::AppendResult = match rb != 64u8 {
+                true -> p2(out, 0u64, rb, 128u8),
+                _ -> p1(out, 0u64, 128u8)
+            };
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    let r1: |sfe|::AppendResult = |sfe|::append_base_displacement(out, r0.next_len, 7u8, base, disp);
+                    transition !r1.ok {
+                        true -> r1,
+                        _ -> p1(out, r1.next_len, imm as u8)
+                    }
+                }
+            }
+        },
+        byte_size == 8u8 && imm >= -2147483648i64 && imm <= 2147483647i64 -> {
+            transition imm >= -128i64 && imm <= 127i64 {
+                true -> {
+                    let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(0u8, 0u8, base), 131u8);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = |sfe|::append_base_displacement(out, r0.next_len, 7u8, base, disp);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> p1(out, r1.next_len, i8_byte(imm))
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(0u8, 0u8, base), 129u8);
+                    transition !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let r1: |sfe|::AppendResult = |sfe|::append_base_displacement(out, r0.next_len, 7u8, base, disp);
+                            transition !r1.ok {
+                                true -> r1,
+                                _ -> p_i32(out, r1.next_len, imm)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_add_mem_i64(
+    acc: u8,
+    base: u8,
+    dst: u8,
+    disp: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires acc < 16u8 && base < 16u8 && dst < 16u8
+    ensures result.next_len <= out.length
+{
+    transition {
+        dst == acc -> {
+            let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(dst, 0u8, base), 3u8);
+            transition !r0.ok {
+                true -> r0,
+                _ -> |sfe|::append_base_displacement(out, r0.next_len, dst, base, disp)
+            }
+        },
+        dst != base -> {
+            let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, acc, dst);
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    let r1: |sfe|::AppendResult = p2(out, r0.next_len, |sfe|::rex64(dst, 0u8, base), 3u8);
+                    transition !r1.ok {
+                        true -> r1,
+                        _ -> |sfe|::append_base_displacement(out, r1.next_len, dst, base, disp)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(dst, 0u8, base), 139u8);
+            transition !r0.ok {
+                true -> r0,
+                _ -> {
+                    let r1: |sfe|::AppendResult = |sfe|::append_base_displacement(out, r0.next_len, dst, base, disp);
+                    transition !r1.ok {
+                        true -> r1,
+                        _ -> |sfe|::append_rr64(out, r1.next_len, 1u8, acc, dst)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Indexed memory forms (`memory/indexed.rs`) ----
+
+public machine encode_indexed_memory(
+    is_store: bool,
+    signed: bool,
+    width: u8,
+    scale: u8,
+    base: u8,
+    index: u8,
+    reg: u8,
+    disp: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires base < 16u8 && index < 16u8 && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let w_ok: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+    let s_ok: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let sign_ok: bool = !signed || (!is_store && width != 8u8);
+    transition w_ok && s_ok && sign_ok && index != 4u8 {
+        true -> {
+            let r_op: |sfe|::AppendResult = match is_store {
+                true -> {
+                    let r0: |sfe|::AppendResult = match width == 2u8 {
+                        true -> p1(out, 0u64, 102u8),
+                        _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                    };
+                    match !r0.ok {
+                        true -> r0,
+                        _ -> {
+                            let rb: u8 = |sfe|::rex(width == 8u8, reg, index, base);
+                            let r1: |sfe|::AppendResult = match rb != 64u8 || (width == 1u8 && reg >= 4u8) {
+                                true -> p1(out, r0.next_len, rb),
+                                _ -> r0
+                            };
+                            match !r1.ok {
+                                true -> r1,
+                                _ -> {
+                                    let opc: u8 = match width == 1u8 {
+                                        true -> 136u8,
+                                        _ -> 137u8
+                                    };
+                                    p1(out, r1.next_len, opc)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    match signed {
+                        true -> {
+                            let rb: u8 = |sfe|::rex(true, reg, index, base);
+                            match width == 1u8 {
+                                true -> p3(out, 0u64, rb, 15u8, 190u8),
+                                _ -> {
+                                    match width == 2u8 {
+                                        true -> p3(out, 0u64, rb, 15u8, 191u8),
+                                        _ -> p2(out, 0u64, rb, 99u8)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let rb: u8 = |sfe|::rex(width == 8u8, reg, index, base);
+                            let r0: |sfe|::AppendResult = match rb != 64u8 {
+                                true -> p1(out, 0u64, rb),
+                                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                            };
+                            match !r0.ok {
+                                true -> r0,
+                                _ -> {
+                                    match width == 1u8 {
+                                        true -> p2(out, r0.next_len, 15u8, 182u8),
+                                        _ -> {
+                                            match width == 2u8 {
+                                                true -> p2(out, r0.next_len, 15u8, 183u8),
+                                                _ -> p1(out, r0.next_len, 139u8)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            transition r_op.ok && r_op.next_len <= out.length {
+                true -> {
+                    let d: i64 = disp as i64;
+                    let mode: u8 = match d == 0i64 && (base & 7u8) != 5u8 {
+                        true -> 0u8,
+                        _ -> {
+                            match d >= -128i64 && d <= 127i64 {
+                                true -> 1u8,
+                                _ -> 2u8
+                            }
+                        }
+                    };
+                    let scale_bits: u8 = match scale == 1u8 {
+                        true -> 0u8,
+                        _ -> {
+                            match scale == 2u8 {
+                                true -> 64u8,
+                                _ -> {
+                                    match scale == 4u8 {
+                                        true -> 128u8,
+                                        _ -> 192u8
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    let sib: u8 = scale_bits | ((index & 7u8) << 3u8) | (base & 7u8);
+                    let r_ms: |sfe|::AppendResult = p2(out, r_op.next_len, |sfe|::modrm(mode, reg, 4u8), sib);
+                    transition !r_ms.ok {
+                        true -> r_ms,
+                        _ -> {
+                            transition mode == 0u8 {
+                                true -> r_ms,
+                                _ -> {
+                                    transition mode == 1u8 && d >= -128i64 && d <= 127i64 {
+                                        true -> p1(out, r_ms.next_len, i8_byte(d)),
+                                        _ -> p_i32(out, r_ms.next_len, d)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+// ---- Packed multi-byte memory forms (`memory/packed.rs`) ----
+
+public machine encode_packed_memory(
+    load: bool,
+    width: u8,
+    base: u8,
+    value: u8,
+    scratch: u8,
+    disp: u32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires base < 16u8 && value < 16u8 && scratch < 16u8
+    ensures result.next_len <= out.length
+{
+    let w_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
+    let reg_ok: bool = scratch != base && scratch != value && (!load || base != value);
+    transition w_ok && reg_ok && disp <= 2147483640u32 {
+        true -> {
+            let r0: |sfe|::AppendResult = match !load {
+                true -> |sfe|::append_rr64(out, 0u64, 137u8, value, scratch),
+                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition !r0.ok {
+                true -> r0,
+                _ -> packed_loop(out, r0.next_len, load, width, base, value, scratch, disp, 0u8)
+            }
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+
+    machine packed_loop(
+        out: @mutable [u8],
+        pos: u64,
+        load: bool,
+        width: u8,
+        base: u8,
+        value: u8,
+        scratch: u8,
+        disp: u32,
+        i: u8
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && width <= 7u8 && i <= width && base < 16u8 && value < 16u8 && scratch < 16u8 && disp <= 2147483640u32
+        ensures result.next_len <= out.length
+        terminates by width - i
+    {
+        transition i < width {
+            true -> {
+                let reg: u8 = match load && i == 0u8 {
+                    true -> value,
+                    _ -> scratch
+                };
+                let r0: |sfe|::AppendResult = match load {
+                    true -> p4(out, pos, |sfe|::rex(true, reg, 0u8, base), 15u8, 182u8, |sfe|::modrm(2u8, reg, base)),
+                    _ -> p3(out, pos, |sfe|::rex(false, reg, 0u8, base), 136u8, |sfe|::modrm(2u8, reg, base))
+                };
+                transition !r0.ok {
+                    true -> r0,
+                    _ -> {
+                        let r1: |sfe|::AppendResult = match (base & 7u8) == 4u8 {
+                            true -> p1(out, r0.next_len, 36u8),
+                            _ -> r0
+                        };
+                        transition !r1.ok {
+                            true -> r1,
+                            _ -> {
+                                let r2: |sfe|::AppendResult = p_u32(out, r1.next_len, disp + (i as u32));
+                                transition !r2.ok {
+                                    true -> r2,
+                                    _ -> {
+                                        let r3: |sfe|::AppendResult = match load && i != 0u8 {
+                                            true -> {
+                                                let sh: u8 = ((i as u16) * 8u16) as u8;
+                                                let s0: |sfe|::AppendResult = p4(
+                                                    out,
+                                                    r2.next_len,
+                                                    |sfe|::rex64(0u8, 0u8, scratch),
+                                                    193u8,
+                                                    |sfe|::modrm(3u8, 4u8, scratch),
+                                                    sh
+                                                );
+                                                match !s0.ok {
+                                                    true -> s0,
+                                                    _ -> |sfe|::append_rr64(out, s0.next_len, 9u8, scratch, value)
+                                                }
+                                            },
+                                            _ -> {
+                                                match !load && i + 1u8 != width {
+                                                    true -> p4(out, r2.next_len, |sfe|::rex64(0u8, 0u8, scratch), 193u8, |sfe|::modrm(3u8, 5u8, scratch), 8u8),
+                                                    _ -> r2
+                                                }
+                                            }
+                                        };
+                                        transition !r3.ok {
+                                            true -> r3,
+                                            _ -> packed_loop(out, r3.next_len, load, width, base, value, scratch, disp, i + 1u8)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |sfe|::AppendResult { ok: true, next_len: pos }
+        }
+    }
+}
+
+// ---- Byte-loop forms (`byte_loops/`) ----
+
+public machine encode_zero_bytes(
+    dst: u8,
+    count: u8,
+    cursor: u8
+) -> [u8; 54]
+    requires dst < 16u8 && count < 16u8 && cursor < 16u8
+{
+    let sib: u8 = ((cursor & 7u8) << 3u8) | (dst & 7u8);
+    let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
+    let c2: u8 = |sfe|::modrm(3u8, count, cursor);
+    [
+        |sfe|::rex(false, 0u8, 0u8, cursor),
+        184u8 | (cursor & 7u8),
+        8u8,
+        0u8,
+        0u8,
+        0u8,
+        c0,
+        57u8,
+        c2,
+        119u8,
+        20u8,
+        |sfe|::rex64(0u8, cursor, dst),
+        199u8,
+        |sfe|::modrm(1u8, 0u8, 4u8),
+        sib,
+        248u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        131u8,
+        |sfe|::modrm(3u8, 0u8, cursor),
+        8u8,
+        114u8,
+        5u8,
+        c0,
+        57u8,
+        c2,
+        118u8,
+        236u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        131u8,
+        |sfe|::modrm(3u8, 5u8, cursor),
+        8u8,
+        c0,
+        57u8,
+        c2,
+        115u8,
+        14u8,
+        |sfe|::rex(false, 0u8, cursor, dst),
+        198u8,
+        |sfe|::modrm(1u8, 0u8, 4u8),
+        sib,
+        0u8,
+        0u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        255u8,
+        |sfe|::modrm(3u8, 0u8, cursor),
+        c0,
+        57u8,
+        c2,
+        114u8,
+        242u8
+    ]
+}
+
+public machine encode_copy_bytes(
+    src: u8,
+    dst: u8,
+    count: u8,
+    cursor: u8,
+    tmp: u8
+) -> [u8; 60]
+    requires src < 16u8 && dst < 16u8 && count < 16u8 && cursor < 16u8 && tmp < 16u8
+{
+    let src_sib: u8 = ((cursor & 7u8) << 3u8) | (src & 7u8);
+    let dst_sib: u8 = ((cursor & 7u8) << 3u8) | (dst & 7u8);
+    let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
+    let c2: u8 = |sfe|::modrm(3u8, count, cursor);
+    [
+        |sfe|::rex(false, 0u8, 0u8, cursor),
+        184u8 | (cursor & 7u8),
+        8u8,
+        0u8,
+        0u8,
+        0u8,
+        c0,
+        57u8,
+        c2,
+        119u8,
+        21u8,
+        |sfe|::rex64(tmp, cursor, src),
+        139u8,
+        |sfe|::modrm(1u8, tmp, 4u8),
+        src_sib,
+        248u8,
+        |sfe|::rex64(tmp, cursor, dst),
+        137u8,
+        |sfe|::modrm(1u8, tmp, 4u8),
+        dst_sib,
+        248u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        131u8,
+        |sfe|::modrm(3u8, 0u8, cursor),
+        8u8,
+        114u8,
+        5u8,
+        c0,
+        57u8,
+        c2,
+        118u8,
+        235u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        131u8,
+        |sfe|::modrm(3u8, 5u8, cursor),
+        8u8,
+        c0,
+        57u8,
+        c2,
+        115u8,
+        19u8,
+        |sfe|::rex64(tmp, cursor, src),
+        15u8,
+        182u8,
+        |sfe|::modrm(1u8, tmp, 4u8),
+        src_sib,
+        0u8,
+        |sfe|::rex(false, tmp, cursor, dst),
+        136u8,
+        |sfe|::modrm(1u8, tmp, 4u8),
+        dst_sib,
+        0u8,
+        |sfe|::rex64(0u8, 0u8, cursor),
+        255u8,
+        |sfe|::modrm(3u8, 0u8, cursor),
+        c0,
+        57u8,
+        c2,
+        114u8,
+        237u8
+    ]
+}
+
+public machine encode_compare_byte_sequences(
+    lb: u8,
+    lc: u8,
+    rb: u8,
+    rc: u8,
+    cur: u8,
+    lbyte: u8,
+    rbyte: u8,
+    res: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires lb < 16u8 && lc < 16u8 && rb < 16u8 && rc < 16u8 && cur < 16u8 && lbyte < 16u8 && rbyte < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    transition cur == 4u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        _ -> {
+            let lbl_loop: u8 = 1u8;
+            let lbl_eq: u8 = 2u8;
+            let lbl_done: u8 = 3u8;
+            let steps: [|sfe|::LabeledStep; 17] = [
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_SELF_CLEAR,
+                    r0: cur,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_SELF_CLEAR,
+                    r0: lbyte,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_SELF_CLEAR,
+                    r0: rbyte,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_SELF_CLEAR,
+                    r0: res,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_RR64,
+                    r0: rc,
+                    r1: lc,
+                    r2: 0u8,
+                    imm_or_cc: 57u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_JCC_REL32,
+                    r0: 0u8,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: JCC_NE as u32,
+                    target_label: lbl_done
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_SELF_TEST,
+                    r0: lc,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_JCC_REL32,
+                    r0: 0u8,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: JCC_E as u32,
+                    target_label: lbl_eq
+                },
+                |sfe|::LabeledStep {
+                    has_label: true,
+                    label: lbl_loop,
+                    kind: |sfe|::STEP_INDEXED_BYTE_LOAD,
+                    r0: lbyte,
+                    r1: lb,
+                    r2: cur,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_INDEXED_BYTE_LOAD,
+                    r0: rbyte,
+                    r1: rb,
+                    r2: cur,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_RR64,
+                    r0: rbyte,
+                    r1: lbyte,
+                    r2: 0u8,
+                    imm_or_cc: 57u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_JCC_REL32,
+                    r0: 0u8,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: JCC_NE as u32,
+                    target_label: lbl_done
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_INC,
+                    r0: cur,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_RR64,
+                    r0: lc,
+                    r1: cur,
+                    r2: 0u8,
+                    imm_or_cc: 57u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: false,
+                    label: 0u8,
+                    kind: |sfe|::STEP_JCC_REL32,
+                    r0: 0u8,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: JCC_NE as u32,
+                    target_label: lbl_loop
+                },
+                |sfe|::LabeledStep {
+                    has_label: true,
+                    label: lbl_eq,
+                    kind: |sfe|::STEP_INC,
+                    r0: res,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                },
+                |sfe|::LabeledStep {
+                    has_label: true,
+                    label: lbl_done,
+                    kind: |sfe|::STEP_SELF_CLEAR,
+                    r0: cur,
+                    r1: 0u8,
+                    r2: 0u8,
+                    imm_or_cc: 0u32,
+                    target_label: 0u8
+                }
+            ];
+            |sfe|::assemble_labeled_stream(@steps[..], out)
+        }
+    }
+}
+
+// Fast-path canonical little-endian load/store prefix from `byte_loops/encoded_scalar.rs`.
+machine es_cmp_imm32(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8,
+    imm: i32
+) -> |sfe|::AppendResult
+    requires pos <= out.length && reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let v: i64 = imm as i64;
+    transition v >= -128i64 && v <= 127i64 {
+        true -> p4(out, pos, |sfe|::rex64(0u8, 0u8, reg), 131u8, |sfe|::modrm(3u8, 7u8, reg), i8_byte(v)),
+        _ -> {
+            let r0: |sfe|::AppendResult = p3(out, pos, |sfe|::rex64(0u8, 0u8, reg), 129u8, |sfe|::modrm(3u8, 7u8, reg));
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_i32(out, r0.next_len, v)
+            }
+        }
+    }
+}
+
+machine es_load_fast(
+    out: @mutable [u8],
+    pos: u64,
+    addr: u8,
+    res_reg: u8,
+    kind: u16
+) -> |sfe|::AppendResult
+    requires pos <= out.length && addr < 16u8 && res_reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let r0: |sfe|::AppendResult = match kind == 8u16 {
+        true -> p2(out, pos, |sfe|::rex64(res_reg, 0u8, addr), 139u8),
+        _ -> {
+            match kind == 260u16 {
+                true -> p2(out, pos, |sfe|::rex64(res_reg, 0u8, addr), 99u8),
+                _ -> {
+                    let rb: u8 = |sfe|::rex(false, res_reg, 0u8, addr);
+                    let p0: |sfe|::AppendResult = match rb != 64u8 {
+                        true -> p1(out, pos, rb),
+                        _ -> |sfe|::AppendResult { ok: true, next_len: pos }
+                    };
+                    match !p0.ok {
+                        true -> p0,
+                        _ -> {
+                            match kind == 4u16 {
+                                true -> p1(out, p0.next_len, 139u8),
+                                _ -> {
+                                    match kind == 2u16 {
+                                        true -> p2(out, p0.next_len, 15u8, 183u8),
+                                        _ -> p2(out, p0.next_len, 15u8, 182u8)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition !r0.ok {
+        true -> r0,
+        _ -> |sfe|::append_base_displacement(out, r0.next_len, res_reg, addr, 0i32)
+    }
+}
+
+machine es_store_fast(
+    out: @mutable [u8],
+    pos: u64,
+    addr: u8,
+    val_reg: u8,
+    width: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && addr < 16u8 && val_reg < 16u8
+    ensures result.next_len <= out.length
+{
+    let r0: |sfe|::AppendResult = match width == 8u8 {
+        true -> p2(out, pos, |sfe|::rex64(val_reg, 0u8, addr), 137u8),
+        _ -> {
+            let p0: |sfe|::AppendResult = match width == 2u8 {
+                true -> p1(out, pos, 102u8),
+                _ -> |sfe|::AppendResult { ok: true, next_len: pos }
+            };
+            match !p0.ok {
+                true -> p0,
+                _ -> {
+                    let rb: u8 = |sfe|::rex(false, val_reg, 0u8, addr);
+                    let p1r: |sfe|::AppendResult = match rb != 64u8 || (width == 1u8 && (val_reg & 7u8) >= 4u8) {
+                        true -> p1(out, p0.next_len, rb),
+                        _ -> p0
+                    };
+                    match !p1r.ok {
+                        true -> p1r,
+                        _ -> {
+                            let opc: u8 = match width == 1u8 {
+                                true -> 136u8,
+                                _ -> 137u8
+                            };
+                            p1(out, p1r.next_len, opc)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition r0.ok && r0.next_len <= out.length {
+        true -> |sfe|::append_base_displacement(out, r0.next_len, val_reg, addr, 0i32),
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+public machine encode_encoded_scalar_fast_prefix(
+    load: bool,
+    address: u8,
+    codec: u8,
+    val_reg: u8,
+    scratch: u8,
+    result_reg: u8,
+    slow_len: u64,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires address < 16u8 && codec < 16u8 && val_reg < 16u8 && scratch < 16u8 && result_reg < 16u8 && slow_len <= 1048576u64
+    ensures result.next_len <= out.length
+{
+    mutable done_patches: [u64; 8];
+    let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, codec, scratch);
+    transition !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |sfe|::AppendResult = p3(out, r0.next_len, |sfe|::rex64(0u8, 0u8, scratch), 129u8, |sfe|::modrm(3u8, 4u8, scratch));
+            transition !r1.ok {
+                true -> r1,
+                _ -> {
+                    let r2: |sfe|::AppendResult = p_i32(out, r1.next_len, -257i64);
+                    transition !r2.ok {
+                        true -> r2,
+                        _ -> {
+                            transition load {
+                                true -> load_branches(out, r2.next_len, address, codec, scratch, result_reg, slow_len, @mutable done_patches[..]),
+                                _ -> store_branches(out, r2.next_len, address, val_reg, scratch, slow_len, @mutable done_patches[..])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine patch_done(
+        out: @mutable [u8],
+        prefix_len: u64,
+        slow_len: u64,
+        patches: @[u64],
+        count: u64,
+        i: u64
+    ) -> |sfe|::AppendResult
+        requires prefix_len <= out.length && slow_len <= 1048576u64 && count <= patches.length && i <= count
+        ensures result.next_len <= out.length
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let p_off: u64 = patches[i];
+                transition prefix_len <= 1048576u64 && p_off <= 1048576u64 && out.length >= 4u64 && p_off <= out.length - 4u64 {
+                    true -> {
+                        let done_pos: u64 = prefix_len + slow_len;
+                        let rel: i64 = (done_pos as i64) - ((p_off + 4u64) as i64);
+                        let le: [u8; 4] = i32_le(rel);
+                        let _w: |sfe|::AppendResult = p4(out, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
+                        patch_done(out, prefix_len, slow_len, patches, count, i + 1u64)
+                    },
+                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                }
+            },
+            _ -> |sfe|::AppendResult { ok: true, next_len: prefix_len }
+        }
+    }
+
+    machine emit_load_case(
+        out: @mutable [u8],
+        pos: u64,
+        cmp_reg: u8,
+        cmp_val: i32,
+        addr: u8,
+        res_reg: u8,
+        kind: u16,
+        patches: @mutable [u64],
+        p_idx: u64
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && cmp_reg < 16u8 && addr < 16u8 && res_reg < 16u8 && p_idx < patches.length
+        ensures result.next_len <= out.length
+    {
+        let r0: |sfe|::AppendResult = es_cmp_imm32(out, pos, cmp_reg, cmp_val);
+        transition !r0.ok {
+            true -> r0,
+            _ -> {
+                let jnz_pos: u64 = r0.next_len;
+                let r1: |sfe|::AppendResult = p2(out, jnz_pos, 117u8, 0u8);
+                transition !r1.ok {
+                    true -> r1,
+                    _ -> {
+                        let r2: |sfe|::AppendResult = es_load_fast(out, r1.next_len, addr, res_reg, kind);
+                        transition !r2.ok {
+                            true -> r2,
+                            _ -> {
+                                let r3: |sfe|::AppendResult = p1(out, r2.next_len, 233u8);
+                                transition !r3.ok {
+                                    true -> r3,
+                                    _ -> {
+                                        patches[p_idx] = r3.next_len;
+                                        let r4: |sfe|::AppendResult = p4(out, r3.next_len, 0u8, 0u8, 0u8, 0u8);
+                                        transition r4.ok && r4.next_len >= r1.next_len && (r4.next_len - r1.next_len) <= 127u64 && out.length >= 2u64
+                                                && jnz_pos <= out.length - 2u64 {
+                                            true -> {
+                                                out[jnz_pos + 1u64] = (r4.next_len - r1.next_len) as u8;
+                                                r4
+                                            },
+                                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_store_case(
+        out: @mutable [u8],
+        pos: u64,
+        scratch: u8,
+        addr: u8,
+        val_reg: u8,
+        width: u8,
+        patches: @mutable [u64],
+        p_idx: u64
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && scratch < 16u8 && addr < 16u8 && val_reg < 16u8 && p_idx < patches.length
+        ensures result.next_len <= out.length
+    {
+        let r0: |sfe|::AppendResult = es_cmp_imm32(out, pos, scratch, width as i32);
+        transition !r0.ok {
+            true -> r0,
+            _ -> {
+                let jnz_pos: u64 = r0.next_len;
+                let r1: |sfe|::AppendResult = p2(out, jnz_pos, 117u8, 0u8);
+                transition !r1.ok {
+                    true -> r1,
+                    _ -> {
+                        let r2: |sfe|::AppendResult = es_store_fast(out, r1.next_len, addr, val_reg, width);
+                        transition !r2.ok {
+                            true -> r2,
+                            _ -> {
+                                let r3: |sfe|::AppendResult = p1(out, r2.next_len, 233u8);
+                                transition !r3.ok {
+                                    true -> r3,
+                                    _ -> {
+                                        patches[p_idx] = r3.next_len;
+                                        let r4: |sfe|::AppendResult = p4(out, r3.next_len, 0u8, 0u8, 0u8, 0u8);
+                                        transition r4.ok && r4.next_len >= r1.next_len && (r4.next_len - r1.next_len) <= 127u64 && out.length >= 2u64
+                                                && jnz_pos <= out.length - 2u64 {
+                                            true -> {
+                                                out[jnz_pos + 1u64] = (r4.next_len - r1.next_len) as u8;
+                                                r4
+                                            },
+                                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_branches(
+        out: @mutable [u8],
+        pos: u64,
+        addr: u8,
+        codec: u8,
+        scratch: u8,
+        res_reg: u8,
+        slow_len: u64,
+        patches: @mutable [u64]
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && addr < 16u8 && codec < 16u8 && scratch < 16u8 && res_reg < 16u8 && slow_len <= 1048576u64 && patches.length >= 5u64
+        ensures result.next_len <= out.length
+    {
+        let r0: |sfe|::AppendResult = emit_load_case(out, pos, scratch, 8i32, addr, res_reg, 8u16, patches, 0u64);
+        transition !r0.ok {
+            true -> r0,
+            _ -> {
+                let r1: |sfe|::AppendResult = emit_load_case(out, r0.next_len, codec, 4i32, addr, res_reg, 4u16, patches, 1u64);
+                transition !r1.ok {
+                    true -> r1,
+                    _ -> {
+                        let r2: |sfe|::AppendResult = emit_load_case(out, r1.next_len, codec, 260i32, addr, res_reg, 260u16, patches, 2u64);
+                        transition !r2.ok {
+                            true -> r2,
+                            _ -> {
+                                let r3: |sfe|::AppendResult = emit_load_case(out, r2.next_len, codec, 2i32, addr, res_reg, 2u16, patches, 3u64);
+                                transition !r3.ok {
+                                    true -> r3,
+                                    _ -> {
+                                        let r4: |sfe|::AppendResult = emit_load_case(out, r3.next_len, codec, 1i32, addr, res_reg, 1u16, patches, 4u64);
+                                        transition !r4.ok {
+                                            true -> r4,
+                                            _ -> patch_done(out, r4.next_len, slow_len, patches, 5u64, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine store_branches(
+        out: @mutable [u8],
+        pos: u64,
+        addr: u8,
+        val_reg: u8,
+        scratch: u8,
+        slow_len: u64,
+        patches: @mutable [u64]
+    ) -> |sfe|::AppendResult
+        requires pos <= out.length && addr < 16u8 && val_reg < 16u8 && scratch < 16u8 && slow_len <= 1048576u64 && patches.length >= 4u64
+        ensures result.next_len <= out.length
+    {
+        let r0: |sfe|::AppendResult = emit_store_case(out, pos, scratch, addr, val_reg, 8u8, patches, 0u64);
+        transition !r0.ok {
+            true -> r0,
+            _ -> {
+                let r1: |sfe|::AppendResult = emit_store_case(out, r0.next_len, scratch, addr, val_reg, 4u8, patches, 1u64);
+                transition !r1.ok {
+                    true -> r1,
+                    _ -> {
+                        let r2: |sfe|::AppendResult = emit_store_case(out, r1.next_len, scratch, addr, val_reg, 2u8, patches, 2u64);
+                        transition !r2.ok {
+                            true -> r2,
+                            _ -> {
+                                let r3: |sfe|::AppendResult = emit_store_case(out, r2.next_len, scratch, addr, val_reg, 1u8, patches, 3u64);
+                                transition !r3.ok {
+                                    true -> r3,
+                                    _ -> patch_done(out, r3.next_len, slow_len, patches, 4u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Byte-sequence scanner (`byte_loops/scan_byte_sequence.rs`) ----
+
+const SCAN_OP_ZERO: u8 = 0u8;
+const SCAN_OP_INC: u8 = 1u8;
+const SCAN_OP_ADD_IMM8: u8 = 2u8;
+const SCAN_OP_TEST64: u8 = 3u8;
+const SCAN_OP_TEST8: u8 = 4u8;
+const SCAN_OP_TEST_IMM8: u8 = 5u8;
+const SCAN_OP_CMP_IMM8: u8 = 6u8;
+const SCAN_OP_CMP64: u8 = 7u8;
+const SCAN_OP_LOAD_BYTE: u8 = 8u8;
+const SCAN_OP_SETNE8: u8 = 9u8;
+const SCAN_OP_LEA8: u8 = 10u8;
+const SCAN_OP_JCC: u8 = 11u8;
+const SCAN_OP_JMP: u8 = 12u8;
+
+const LBL_NONE: u8 = 0u8;
+const LBL_LOOP: u8 = 1u8;
+const LBL_DONE: u8 = 2u8;
+const LBL_FAIL: u8 = 3u8;
+const LBL_ADVANCE1: u8 = 4u8;
+const LBL_CONT1: u8 = 5u8;
+const LBL_CONT2_ANY: u8 = 6u8;
+const LBL_E0_PATH: u8 = 7u8;
+const LBL_ED_PATH: u8 = 8u8;
+const LBL_LEAD3: u8 = 9u8;
+const LBL_CONT3_ANY: u8 = 10u8;
+const LBL_F0_PATH: u8 = 11u8;
+const LBL_F4_PATH: u8 = 12u8;
+
+data ScanStep [copy] {
+    label: u8;
+    op: u8;
+    r0: u8;
+    r1: u8;
+    r2: u8;
+    imm: u8;
+    target: u8;
+}
+
+machine push_scan_step(
+    steps: @mutable [ScanStep],
+    count: u64,
+    label: u8,
+    op: u8,
+    r0: u8,
+    r1: u8,
+    r2: u8,
+    imm: u8,
+    target: u8
+) -> u64
+    requires count <= steps.length
+    ensures result <= steps.length
+{
+    match count < steps.length {
+        true -> {
+            steps[count] = ScanStep {
+                label: label,
+                op: op,
+                r0: r0,
+                r1: r1,
+                r2: r2,
+                imm: imm,
+                target: target
+            };
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+machine push_cmp_br(
+    steps: @mutable [ScanStep],
+    count: u64,
+    label: u8,
+    reg: u8,
+    imm: u8,
+    cc: u8,
+    target: u8
+) -> u64
+    requires count <= steps.length
+    ensures result <= steps.length
+{
+    let c1: u64 = push_scan_step(steps, count, label, SCAN_OP_CMP_IMM8, reg, 0u8, 0u8, imm, 0u8);
+    push_scan_step(steps, c1, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, cc, target)
+}
+
+machine push_utf8_cont_group(
+    steps: @mutable [ScanStep],
+    count: u64,
+    lbl: u8,
+    conts: u8,
+    lo: u8,
+    hi: u8,
+    base: u8,
+    count_reg: u8,
+    cur: u8,
+    byte_reg: u8
+) -> u64
+    requires count <= steps.length && conts >= 1u8 && conts <= 3u8
+    ensures result <= steps.length
+{
+    let c0: u64 = push_scan_step(steps, count, lbl, SCAN_OP_LEA8, byte_reg, cur, 0u8, conts, 0u8);
+    let c1: u64 = push_scan_step(steps, c0, LBL_NONE, SCAN_OP_CMP64, count_reg, byte_reg, 0u8, 0u8, 0u8);
+    let c2: u64 = push_scan_step(steps, c1, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_AE, LBL_FAIL);
+    let c3: u64 = push_cont_bytes(steps, c2, conts, lo, hi, base, cur, byte_reg, 1u8);
+    let c4: u64 = push_scan_step(steps, c3, LBL_NONE, SCAN_OP_ADD_IMM8, cur, 0u8, 0u8, conts + 1u8, 0u8);
+    push_scan_step(steps, c4, LBL_NONE, SCAN_OP_JMP, 0u8, 0u8, 0u8, 0u8, LBL_LOOP)
+
+    machine push_cont_bytes(
+        steps: @mutable [ScanStep],
+        c: u64,
+        conts: u8,
+        lo: u8,
+        hi: u8,
+        base: u8,
+        cur: u8,
+        byte_reg: u8,
+        off: u8
+    ) -> u64
+        requires c <= steps.length && conts <= 3u8 && off >= 1u8 && off <= 4u8
+        ensures result <= steps.length
+        terminates by 4u8 - off
+    {
+        transition off <= conts {
+            true -> {
+                let l: u8 = match off == 1u8 {
+                    true -> lo,
+                    _ -> 128u8
+                };
+                let h: u8 = match off == 1u8 {
+                    true -> hi,
+                    _ -> 191u8
+                };
+                let c0: u64 = push_scan_step(steps, c, LBL_NONE, SCAN_OP_LOAD_BYTE, byte_reg, base, cur, off, 0u8);
+                let c1: u64 = push_cmp_br(steps, c0, LBL_NONE, byte_reg, l, JCC_B, LBL_FAIL);
+                let c2: u64 = push_cmp_br(steps, c1, LBL_NONE, byte_reg, h, JCC_A, LBL_FAIL);
+                push_cont_bytes(steps, c2, conts, lo, hi, base, cur, byte_reg, off + 1u8)
+            },
+            _ -> c
+        }
+    }
+}
+
+public machine encode_scan_byte_sequence(
+    predicate: u8,
+    base: u8,
+    count: u8,
+    cur: u8,
+    byte_reg: u8,
+    res: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires base < 16u8 && count < 16u8 && cur < 16u8 && byte_reg < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let pred_ok: bool = predicate == PRED_NON_EMPTY || predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY || predicate == PRED_VALID_UTF8;
+    transition pred_ok && cur != 4u8 && byte_reg != 4u8 {
+        true -> {
+            mutable steps: [ScanStep; 160];
+            let s0: u64 = push_scan_step(@mutable steps[..], 0u64, LBL_NONE, SCAN_OP_ZERO, cur, 0u8, 0u8, 0u8, 0u8);
+            let s1: u64 = push_scan_step(@mutable steps[..], s0, LBL_NONE, SCAN_OP_ZERO, byte_reg, 0u8, 0u8, 0u8, 0u8);
+            let s2: u64 = push_scan_step(@mutable steps[..], s1, LBL_NONE, SCAN_OP_ZERO, res, 0u8, 0u8, 0u8, 0u8);
+            let step_count: u64 = match predicate == PRED_NON_EMPTY {
+                true -> {
+                    let s3: u64 = push_scan_step(@mutable steps[..], s2, LBL_NONE, SCAN_OP_TEST64, count, 0u8, 0u8, 0u8, 0u8);
+                    push_scan_step(@mutable steps[..], s3, LBL_NONE, SCAN_OP_SETNE8, res, 0u8, 0u8, 0u8, 0u8)
+                },
+                _ -> {
+                    let s3: u64 = push_scan_step(@mutable steps[..], s2, LBL_NONE, SCAN_OP_INC, res, 0u8, 0u8, 0u8, 0u8);
+                    let s4: u64 = push_scan_step(@mutable steps[..], s3, LBL_NONE, SCAN_OP_TEST64, count, 0u8, 0u8, 0u8, 0u8);
+                    let s5: u64 = push_scan_step(@mutable steps[..], s4, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_E, LBL_DONE);
+                    let s_body: u64 = match predicate == PRED_VALID_UTF8 {
+                        true -> {
+                            let a0: u64 = push_scan_step(@mutable steps[..], s5, LBL_LOOP, SCAN_OP_CMP64, count, cur, 0u8, 0u8, 0u8);
+                            let a1: u64 = push_scan_step(@mutable steps[..], a0, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_AE, LBL_DONE);
+                            let a2: u64 = push_scan_step(@mutable steps[..], a1, LBL_NONE, SCAN_OP_LOAD_BYTE, byte_reg, base, cur, 0u8, 0u8);
+                            let a3: u64 = push_cmp_br(@mutable steps[..], a2, LBL_NONE, byte_reg, 128u8, JCC_B, LBL_ADVANCE1);
+                            let a4: u64 = push_cmp_br(@mutable steps[..], a3, LBL_NONE, byte_reg, 194u8, JCC_B, LBL_FAIL);
+                            let a5: u64 = push_cmp_br(@mutable steps[..], a4, LBL_NONE, byte_reg, 224u8, JCC_B, LBL_CONT1);
+                            let a6: u64 = push_cmp_br(@mutable steps[..], a5, LBL_NONE, byte_reg, 240u8, JCC_AE, LBL_LEAD3);
+                            let a7: u64 = push_cmp_br(@mutable steps[..], a6, LBL_NONE, byte_reg, 224u8, JCC_E, LBL_E0_PATH);
+                            let a8: u64 = push_cmp_br(@mutable steps[..], a7, LBL_NONE, byte_reg, 237u8, JCC_E, LBL_ED_PATH);
+                            let a9: u64 = push_scan_step(@mutable steps[..], a8, LBL_NONE, SCAN_OP_JMP, 0u8, 0u8, 0u8, 0u8, LBL_CONT2_ANY);
+                            let b0: u64 = push_cmp_br(@mutable steps[..], a9, LBL_LEAD3, byte_reg, 245u8, JCC_AE, LBL_FAIL);
+                            let b1: u64 = push_cmp_br(@mutable steps[..], b0, LBL_NONE, byte_reg, 240u8, JCC_E, LBL_F0_PATH);
+                            let b2: u64 = push_cmp_br(@mutable steps[..], b1, LBL_NONE, byte_reg, 244u8, JCC_E, LBL_F4_PATH);
+                            let b3: u64 = push_scan_step(@mutable steps[..], b2, LBL_NONE, SCAN_OP_JMP, 0u8, 0u8, 0u8, 0u8, LBL_CONT3_ANY);
+                            let g0: u64 = push_utf8_cont_group(@mutable steps[..], b3, LBL_CONT1, 1u8, 128u8, 191u8, base, count, cur, byte_reg);
+                            let g1: u64 = push_utf8_cont_group(@mutable steps[..], g0, LBL_CONT2_ANY, 2u8, 128u8, 191u8, base, count, cur, byte_reg);
+                            let g2: u64 = push_utf8_cont_group(@mutable steps[..], g1, LBL_E0_PATH, 2u8, 160u8, 191u8, base, count, cur, byte_reg);
+                            let g3: u64 = push_utf8_cont_group(@mutable steps[..], g2, LBL_ED_PATH, 2u8, 128u8, 159u8, base, count, cur, byte_reg);
+                            let g4: u64 = push_utf8_cont_group(@mutable steps[..], g3, LBL_CONT3_ANY, 3u8, 128u8, 191u8, base, count, cur, byte_reg);
+                            let g5: u64 = push_utf8_cont_group(@mutable steps[..], g4, LBL_F0_PATH, 3u8, 144u8, 191u8, base, count, cur, byte_reg);
+                            let g6: u64 = push_utf8_cont_group(@mutable steps[..], g5, LBL_F4_PATH, 3u8, 128u8, 143u8, base, count, cur, byte_reg);
+                            let g7: u64 = push_scan_step(@mutable steps[..], g6, LBL_ADVANCE1, SCAN_OP_INC, cur, 0u8, 0u8, 0u8, 0u8);
+                            push_scan_step(@mutable steps[..], g7, LBL_NONE, SCAN_OP_JMP, 0u8, 0u8, 0u8, 0u8, LBL_LOOP)
+                        },
+                        _ -> {
+                            let l0: u64 = push_scan_step(@mutable steps[..], s5, LBL_LOOP, SCAN_OP_LOAD_BYTE, byte_reg, base, cur, 0u8, 0u8);
+                            let l1: u64 = match predicate == PRED_NO_NUL {
+                                true -> {
+                                    let t0: u64 = push_scan_step(@mutable steps[..], l0, LBL_NONE, SCAN_OP_TEST8, byte_reg, 0u8, 0u8, 0u8, 0u8);
+                                    push_scan_step(@mutable steps[..], t0, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_E, LBL_FAIL)
+                                },
+                                _ -> {
+                                    let t0: u64 = push_scan_step(@mutable steps[..], l0, LBL_NONE, SCAN_OP_TEST_IMM8, byte_reg, 0u8, 0u8, 128u8, 0u8);
+                                    push_scan_step(@mutable steps[..], t0, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_NE, LBL_FAIL)
+                                }
+                            };
+                            let l2: u64 = push_scan_step(@mutable steps[..], l1, LBL_NONE, SCAN_OP_INC, cur, 0u8, 0u8, 0u8, 0u8);
+                            let l3: u64 = push_scan_step(@mutable steps[..], l2, LBL_NONE, SCAN_OP_CMP64, count, cur, 0u8, 0u8, 0u8);
+                            let l4: u64 = push_scan_step(@mutable steps[..], l3, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_B, LBL_LOOP);
+                            push_scan_step(@mutable steps[..], l4, LBL_NONE, SCAN_OP_JMP, 0u8, 0u8, 0u8, 0u8, LBL_DONE)
+                        }
+                    };
+                    let f0: u64 = push_scan_step(@mutable steps[..], s_body, LBL_FAIL, SCAN_OP_ZERO, res, 0u8, 0u8, 0u8, 0u8);
+                    push_scan_step(@mutable steps[..], f0, LBL_DONE, SCAN_OP_ZERO, cur, 0u8, 0u8, 0u8, 0u8)
+                }
+            };
+            mutable label_offs: [u64; 16];
+            mutable label_set: [bool; 16];
+            mutable patch_offs: [u64; 80];
+            mutable patch_targets: [u8; 80];
+            assemble_scan(
+                @steps[0u64..step_count],
+                0u64,
+                out,
+                0u64,
+                @mutable label_offs[..],
+                @mutable label_set[..],
+                @mutable patch_offs[..],
+                @mutable patch_targets[..],
+                0u64
+            )
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+
+    machine patch_scan(
+        out: @mutable [u8],
+        total_len: u64,
+        l_offs: @[u64],
+        l_set: @[bool],
+        p_offs: @[u64],
+        p_targets: @[u8],
+        p_count: u64,
+        i: u64
+    ) -> |sfe|::AppendResult
+        requires total_len <= out.length
+            && l_offs.length == 16u64
+            && l_set.length == 16u64
+            && p_count <= p_offs.length
+            && p_count <= p_targets.length
+            && i <= p_count
+        ensures result.next_len <= out.length
+        terminates by p_count - i
+    {
+        transition i < p_count {
+            true -> {
+                let p_off: u64 = p_offs[i];
+                let tgt: u64 = p_targets[i] as u64;
+                transition tgt < 16u64 && l_set[tgt] && out.length >= 4u64 && p_off <= out.length - 4u64 && p_off <= 1048576u64 {
+                    true -> {
+                        let target_off: u64 = l_offs[tgt];
+                        transition target_off <= 1048576u64 {
+                            true -> {
+                                let rel: i64 = (target_off as i64) - ((p_off + 4u64) as i64);
+                                let le: [u8; 4] = i32_le(rel);
+                                let _w: |sfe|::AppendResult = p4(out, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
+                                patch_scan(out, total_len, l_offs, l_set, p_offs, p_targets, p_count, i + 1u64)
+                            },
+                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        }
+                    },
+                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                }
+            },
+            _ -> |sfe|::AppendResult { ok: true, next_len: total_len }
+        }
+    }
+
+    machine assemble_scan(
+        steps: @[ScanStep],
+        idx: u64,
+        out: @mutable [u8],
+        pos: u64,
+        l_offs: @mutable [u64],
+        l_set: @mutable [bool],
+        p_offs: @mutable [u64],
+        p_targets: @mutable [u8],
+        p_count: u64
+    ) -> |sfe|::AppendResult
+        requires idx <= steps.length
+            && pos <= out.length
+            && l_offs.length == 16u64
+            && l_set.length == 16u64
+            && p_count <= p_offs.length
+            && p_count <= p_targets.length
+        ensures result.next_len <= out.length
+        terminates by steps.length - idx
+    {
+        transition idx < steps.length {
+            true -> {
+                let st: ScanStep = steps[idx];
+                let lbl: u64 = st.label as u64;
+                transition lbl != 0u64 && lbl >= 16u64 {
+                    true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                    _ -> {
+                        let _rec: bool = match lbl != 0u64 && lbl < 16u64 {
+                            true -> {
+                                l_offs[lbl] = pos;
+                                l_set[lbl] = true;
+                                true
+                            },
+                            _ -> false
+                        };
+                        transition {
+                            st.op == SCAN_OP_ZERO && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = |sfe|::append_self_clear(out, pos, st.r0);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_INC && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = |sfe|::append_inc(out, pos, st.r0);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_ADD_IMM8 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = p4(out, pos, |sfe|::rex64(0u8, 0u8, st.r0), 131u8, |sfe|::modrm(3u8, 0u8, st.r0), st.imm);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_TEST64 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = |sfe|::append_self_test(out, pos, st.r0);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_TEST8 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = p3(out, pos, |sfe|::rex(false, st.r0, 0u8, st.r0), 132u8, |sfe|::modrm(3u8, st.r0, st.r0));
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_TEST_IMM8 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = p4(out, pos, |sfe|::rex(false, 0u8, 0u8, st.r0), 246u8, |sfe|::modrm(3u8, 0u8, st.r0), st.imm);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_CMP_IMM8 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = p4(out, pos, |sfe|::rex(false, 0u8, 0u8, st.r0), 128u8, |sfe|::modrm(3u8, 7u8, st.r0), st.imm);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_CMP64 && st.r0 < 16u8 && st.r1 < 16u8 -> {
+                                let r: |sfe|::AppendResult = |sfe|::append_rr64(out, pos, 57u8, st.r0, st.r1);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_LOAD_BYTE && st.r0 < 16u8 && st.r1 < 16u8 && st.r2 < 16u8 -> {
+                                let r: |sfe|::AppendResult = |sfe|::append_indexed_byte_load(out, pos, st.r0, st.r1, st.r2, st.imm as u32);
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_SETNE8 && st.r0 < 16u8 -> {
+                                let r: |sfe|::AppendResult = p4(out, pos, |sfe|::rex(false, 0u8, 0u8, st.r0), 15u8, 149u8, |sfe|::modrm(3u8, 0u8, st.r0));
+                                transition r.ok {
+                                    true -> assemble_scan(steps, idx + 1u64, out, r.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                }
+                            },
+                            st.op == SCAN_OP_LEA8 && st.r0 < 16u8 && st.r1 < 16u8 -> {
+                                let r0: |sfe|::AppendResult = p2(out, pos, |sfe|::rex64(st.r0, 0u8, st.r1), 141u8);
+                                transition !r0.ok {
+                                    true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                                    _ -> {
+                                        let r1: |sfe|::AppendResult = match (st.r1 & 7u8) == 4u8 {
+                                            true -> p3(out, r0.next_len, |sfe|::modrm(1u8, st.r0, 4u8), 36u8 | (st.r1 & 7u8), st.imm),
+                                            _ -> p2(out, r0.next_len, |sfe|::modrm(1u8, st.r0, st.r1), st.imm)
+                                        };
+                                        transition r1.ok && r1.next_len <= out.length {
+                                            true -> assemble_scan(steps, idx + 1u64, out, r1.next_len, l_offs, l_set, p_offs, p_targets, p_count),
+                                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                        }
+                                    }
+                                }
+                            },
+                            st.op == SCAN_OP_JCC && p_count < p_offs.length && p_count < p_targets.length -> {
+                                let r0: |sfe|::AppendResult = p2(out, pos, 15u8, st.imm);
+                                transition !r0.ok {
+                                    true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                                    _ -> {
+                                        p_offs[p_count] = r0.next_len;
+                                        p_targets[p_count] = st.target;
+                                        let r1: |sfe|::AppendResult = p4(out, r0.next_len, 0u8, 0u8, 0u8, 0u8);
+                                        transition r1.ok {
+                                            true -> assemble_scan(steps, idx + 1u64, out, r1.next_len, l_offs, l_set, p_offs, p_targets, p_count + 1u64),
+                                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                        }
+                                    }
+                                }
+                            },
+                            st.op == SCAN_OP_JMP && p_count < p_offs.length && p_count < p_targets.length -> {
+                                let r0: |sfe|::AppendResult = p1(out, pos, 233u8);
+                                transition !r0.ok {
+                                    true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                                    _ -> {
+                                        p_offs[p_count] = r0.next_len;
+                                        p_targets[p_count] = st.target;
+                                        let r1: |sfe|::AppendResult = p4(out, r0.next_len, 0u8, 0u8, 0u8, 0u8);
+                                        transition r1.ok {
+                                            true -> assemble_scan(steps, idx + 1u64, out, r1.next_len, l_offs, l_set, p_offs, p_targets, p_count + 1u64),
+                                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let res: |sfe|::AppendResult = patch_scan(out, pos, l_offs, l_set, p_offs, p_targets, p_count, 0u64);
+                transition res.ok && res.next_len <= out.length {
+                    true -> res,
+                    _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                }
+            }
+        }
+    }
+}
