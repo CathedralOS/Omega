@@ -1,0 +1,184 @@
+// Unit tests for `source/subsystems/compiler/foundation/source-provenance/`.
+
+use {wire}/digest_encoder.omg as dde;
+use source-provenance/source_provenance.omg as prov;
+
+public data ProvTestBufs {
+    dde: |dde|::DomainDigestEncoder;
+    enc_buf: [u8; 512];
+}
+
+public trait SourceProvenanceTests {
+    machine run(
+        bufs: @mutable ProvTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ProvTestFn = machine(bufs: @mutable ProvTestBufs) crashes? Trap terminates?;
+
+public machine with_prov_bufs<const Test: ProvTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProvTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_streaming_toolchain_owned_identity_matches_materialized(
+    bufs: @mutable ProvTestBufs
+)
+    satisfies SourceProvenanceTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 18] = "machine main() {}\n";
+    let ns: [u8; 5] = "omega";
+    let path_pool: [u8; 12] = "coremath.omg";
+    let starts: [u64; 2] = [0u64, 4u64];
+    let lens: [u64; 2] = [4u64, 8u64];
+
+    let streamed: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
+        @mutable bufs.dde,
+        @ns[..],
+        @path_pool[..],
+        @starts[..],
+        @lens[..],
+        @source[..]
+    );
+    require_true(streamed.ok);
+
+    let content_digest: [u8; 32] = |prov|::source_content_digest(@mutable bufs.dde, @source[..]);
+    let enc: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
+        @mutable bufs.enc_buf[..],
+        0u64,
+        |prov|::UNIT_KIND_TOOLCHAIN_OWNED,
+        false,
+        |prov|::package_key_zero(),
+        true,
+        @ns[..],
+        @path_pool[..],
+        @starts[..],
+        @lens[..],
+        18u64,
+        content_digest
+    );
+    require_true(enc.status == |prov|::UNIT_OK);
+    // Expected length: 1 + 1 + 1 + (8+5) + 8 + (8+4) + (8+8) + 8 + (8+32) = 100 bytes.
+    require_true(enc.written == 100u64);
+    let materialized: [u8; 32] = |prov|::toolchain_source_revision_digest(@mutable bufs.dde, @bufs.enc_buf[..100u64]);
+    require_true(digest_eq(streamed.digest, materialized));
+
+    // Entry contract digest is deterministic and sensitive to all inputs.
+    let m1: [u8; 9] = "build.omg";
+    let r1: [u8; 8] = "main.omg";
+    let r2: [u8; 8] = "util.omg";
+    let ec1: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @r1[..], @source[..]);
+    let ec2: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @r1[..], @source[..]);
+    let ec3: [u8; 32] = |prov|::entry_contract_digest(@mutable bufs.dde, @m1[..], @r2[..], @source[..]);
+    require_true(digest_eq(ec1, ec2));
+    require_true(!digest_eq(ec1, ec3));
+}
+
+public machine test_rejects_invalid_coordinates_and_paths(
+    bufs: @mutable ProvTestBufs
+)
+    satisfies SourceProvenanceTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(!|prov|::package_key_is_valid(|prov|::package_key_zero()));
+    mutable pk_bytes: [u8; 32];
+    pk_bytes[0u64] = 7u8;
+    let pk: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: pk_bytes };
+    require_true(|prov|::package_key_is_valid(pk));
+
+    let good_lens: [u64; 1] = [5u64];
+    let empty_lens: [u64; 0] = [];
+    let zero_lens: [u64; 1] = [0u64];
+
+    // PackageAuthored requires package and no namespace.
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_PACKAGE_AUTHORED, false, false, 0u64, @good_lens[..]) == |prov|::UNIT_ERR_COORDINATE_MISMATCH);
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_PACKAGE_AUTHORED, true, false, 0u64, @good_lens[..]) == |prov|::UNIT_OK);
+    // ToolchainOwned requires no package and nonempty namespace.
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_TOOLCHAIN_OWNED, true, true, 2u64, @good_lens[..]) == |prov|::UNIT_ERR_COORDINATE_MISMATCH);
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_TOOLCHAIN_OWNED, false, true, 0u64, @good_lens[..]) == |prov|::UNIT_ERR_COORDINATE_MISMATCH);
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_TOOLCHAIN_OWNED, false, true, 2u64, @good_lens[..]) == |prov|::UNIT_OK);
+    // Empty path or empty component rejects.
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_TOOLCHAIN_VIRTUAL, false, false, 0u64, @empty_lens[..]) == |prov|::UNIT_ERR_NONCANONICAL_PATH);
+    require_true(|prov|::validate_consumed_unit(|prov|::UNIT_KIND_TOOLCHAIN_VIRTUAL, false, false, 0u64, @zero_lens[..]) == |prov|::UNIT_ERR_NONCANONICAL_PATH);
+
+    // Noncanonical toolchain namespace or path component rejects.
+    let bad_ns: [u8; 2] = "..";
+    let ok_ns: [u8; 2] = "ns";
+    let ok_path: [u8; 5] = "a.omg";
+    let bad_path: [u8; 7] = "a/b.omg";
+    let starts1: [u64; 1] = [0u64];
+    let lens_ok: [u64; 1] = [5u64];
+    let lens_bad: [u64; 1] = [7u64];
+    let empty_src: [u8; 0] = [];
+    let r1: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
+        @mutable bufs.dde,
+        @bad_ns[..],
+        @ok_path[..],
+        @starts1[..],
+        @lens_ok[..],
+        @empty_src[..]
+    );
+    let r2: |prov|::DigestResult = |prov|::toolchain_owned_identity_digest(
+        @mutable bufs.dde,
+        @ok_ns[..],
+        @bad_path[..],
+        @starts1[..],
+        @lens_bad[..],
+        @empty_src[..]
+    );
+    require_true(!r1.ok);
+    require_true(!r2.ok);
+}

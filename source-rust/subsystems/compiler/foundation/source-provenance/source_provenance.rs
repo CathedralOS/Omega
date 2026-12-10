@@ -109,11 +109,6 @@ impl ConsumedSourceUnit {
         if !coordinates_match {
             return Err("consumed source unit kind disagrees with its retained coordinates");
         }
-        if let Some(namespace) = &toolchain_namespace
-            && namespace.is_empty()
-        {
-            return Err("consumed source unit retains an empty toolchain namespace");
-        }
         if relative_path.is_empty() || relative_path.iter().any(|component| component.is_empty()) {
             return Err("consumed source unit retains a non-canonical relative path");
         }
@@ -152,13 +147,30 @@ impl ConsumedSourceUnit {
     }
 }
 
+fn canonical_consumed_unit_len(unit: &ConsumedSourceUnit) -> usize {
+    let mut len = 1 // kind
+        + 1 // package tag
+        + usize::from(unit.package.is_some()) * (8 + 32)
+        + 1 // namespace tag
+        + unit.toolchain_namespace.as_ref().map_or(0, |ns| 8 + ns.len())
+        + 8 // component count
+        + 8 // byte_count
+        + 8 // content_digest length
+        + 32; // content_digest
+    for component in &unit.relative_path {
+        len += 8 + component.len();
+    }
+    len
+}
+
 pub fn canonical_consumed_unit_bytes(unit: &ConsumedSourceUnit) -> Vec<u8> {
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(canonical_consumed_unit_len(unit));
     append_canonical_consumed_unit(&mut bytes, unit);
     bytes
 }
 
 pub fn append_canonical_consumed_unit(bytes: &mut Vec<u8>, unit: &ConsumedSourceUnit) {
+    bytes.reserve(canonical_consumed_unit_len(unit));
     bytes.push(match unit.kind {
         ConsumedSourceUnitKind::PackageAuthored => 0,
         ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product) => 1,
@@ -247,15 +259,99 @@ pub fn toolchain_owned_identity_digest(
     {
         return Err("toolchain-owned source has a noncanonical namespace or relative path");
     }
-    let unit = ConsumedSourceUnit::from_retained(
-        ConsumedSourceUnitKind::ToolchainOwned,
-        None,
-        Some(namespace.to_owned()),
-        relative_path,
-        u64::try_from(source.len()).map_err(|_| "source byte length exceeds u64")?,
-        source_content_digest(source),
-    )?;
-    Ok(toolchain_source_revision_digest(
-        &canonical_consumed_unit_bytes(&unit),
-    ))
+    let byte_count = u64::try_from(source.len()).map_err(|_| "source byte length exceeds u64")?;
+    let content_digest = source_content_digest(source);
+    let mut entry_len: usize = 1 // kind = ToolchainOwned (3)
+        + 1 // package = None (0)
+        + 1 // namespace = Some (1)
+        + 8 + namespace.len()
+        + 8 // relative_path.len()
+        + 8 // byte_count
+        + 8 + 32; // content_digest
+    for component in &relative_path {
+        entry_len += 8 + component.len();
+    }
+    let mut digest = wire::crypto::blake3::Hasher::new();
+    digest.update(b"OMEGA-PACKAGE-REVIEW-TOOLCHAIN-SOURCE\0");
+    digest.update(
+        &u64::try_from(entry_len)
+            .expect("canonical source custody entry length fits u64")
+            .to_le_bytes(),
+    );
+    digest.update(&[3u8, 0u8, 1u8]);
+    hash_field(&mut digest, namespace.as_bytes());
+    digest.update(
+        &u64::try_from(relative_path.len())
+            .expect("consumed source path component count fits u64")
+            .to_le_bytes(),
+    );
+    for component in &relative_path {
+        hash_field(&mut digest, component.as_bytes());
+    }
+    digest.update(&byte_count.to_le_bytes());
+    hash_field(&mut digest, &content_digest);
+    Ok(digest.finalize().into())
+}
+
+fn hash_field(digest: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
+    digest.update(
+        &u64::try_from(bytes.len())
+            .expect("source commitment field length fits u64")
+            .to_le_bytes(),
+    );
+    digest.update(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_toolchain_owned_identity_matches_materialized_encoding() {
+        let source = b"machine main() {}\n";
+        let path = vec!["core".to_owned(), "math.omg".to_owned()];
+        let streamed = toolchain_owned_identity_digest("omega", path.clone(), source).unwrap();
+        let unit = ConsumedSourceUnit::from_retained(
+            ConsumedSourceUnitKind::ToolchainOwned,
+            None,
+            Some("omega".to_owned()),
+            path,
+            source.len() as u64,
+            source_content_digest(source),
+        )
+        .unwrap();
+        let bytes = canonical_consumed_unit_bytes(&unit);
+        assert_eq!(bytes.len(), canonical_consumed_unit_len(&unit));
+        assert_eq!(streamed, toolchain_source_revision_digest(&bytes));
+    }
+
+    #[test]
+    fn rejects_invalid_coordinates_and_noncanonical_toolchain_paths() {
+        assert!(PackageKeyIdentity::from_digest([0; 32]).is_none());
+        let pkg = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        assert!(
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::PackageAuthored,
+                None,
+                None,
+                vec!["a.omg".into()],
+                0,
+                [0; 32],
+            )
+            .is_err()
+        );
+        assert!(
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::ToolchainOwned,
+                Some(pkg),
+                Some("ns".into()),
+                vec!["a.omg".into()],
+                0,
+                [0; 32],
+            )
+            .is_err()
+        );
+        assert!(toolchain_owned_identity_digest("..", vec!["a.omg".into()], b"").is_err());
+        assert!(toolchain_owned_identity_digest("ns", vec!["a/b.omg".into()], b"").is_err());
+    }
 }

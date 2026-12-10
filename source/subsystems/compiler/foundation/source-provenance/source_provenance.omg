@@ -1,0 +1,539 @@
+// Source provenance, canonical identity encoding, and entry contract digest.
+// Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/{source_provenance,entry_contract}.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+
+public const DEP_SCOPE_PRODUCT: u8 = 0u8;
+public const DEP_SCOPE_BUILD: u8 = 1u8;
+
+public const UNIT_KIND_PACKAGE_AUTHORED: u8 = 0u8;
+public const UNIT_KIND_PACKAGE_GENERATED_PRODUCT: u8 = 1u8;
+public const UNIT_KIND_TOOLCHAIN_VIRTUAL: u8 = 2u8;
+public const UNIT_KIND_TOOLCHAIN_OWNED: u8 = 3u8;
+public const UNIT_KIND_PACKAGE_GENERATED_BUILD: u8 = 4u8;
+public const UNIT_KIND_TOOLCHAIN_CONTRACT: u8 = 5u8;
+
+public const UNIT_OK: u8 = 0u8;
+public const UNIT_ERR_COORDINATE_MISMATCH: u8 = 1u8;
+public const UNIT_ERR_EMPTY_NAMESPACE: u8 = 2u8;
+public const UNIT_ERR_NONCANONICAL_PATH: u8 = 3u8;
+public const UNIT_ERR_UNKNOWN_KIND: u8 = 4u8;
+public const UNIT_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
+
+const SOURCE_CONTENT_DOMAIN: [u8; 33] = "OMEGA-CONSUMED-SOURCE-CONTENT-V1\0";
+const TOOLCHAIN_REVISION_DOMAIN: [u8; 38] = "OMEGA-PACKAGE-REVIEW-TOOLCHAIN-SOURCE\0";
+const ENTRY_CONTRACT_DOMAIN: [u8; 55] = "omega.program-entry-physical-contract-package-source.v1";
+
+public data PackageKeyIdentity [copy] {
+    digest: [u8; 32];
+}
+
+public data PackageSourceConsumptionCommitment [copy] {
+    digest: [u8; 32];
+}
+
+public data ConsumedUnitEncodeResult [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data DigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    mutable z: [u8; 32];
+    z
+}
+
+public machine package_key_zero(
+) -> PackageKeyIdentity {
+    PackageKeyIdentity { digest: zero_digest() }
+}
+
+public machine package_key_is_valid(
+    key: PackageKeyIdentity
+) -> bool
+    terminates?
+{
+    any_nonzero(key.digest, 0u64)
+
+    machine any_nonzero(
+        d: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match d[i] != 0u8 {
+                    true -> true,
+                    _ -> any_nonzero(d, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine package_key_eq(
+    a: PackageKeyIdentity,
+    b: PackageKeyIdentity
+) -> bool
+    terminates?
+{
+    cmp_loop(a.digest, b.digest, 0u64)
+
+    machine cmp_loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Returns -1 if a < b, 0 if a == b, 1 if a > b (lexicographic byte order).
+public machine package_key_cmp(
+    a: PackageKeyIdentity,
+    b: PackageKeyIdentity
+) -> i8
+    terminates?
+{
+    cmp_loop(a.digest, b.digest, 0u64)
+
+    machine cmp_loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> cmp_loop(a, b, i + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+public machine canonical_component_valid(
+    component: @[u8]
+) -> bool
+    terminates?
+{
+    match component.length == 0u64 {
+        true -> false,
+        _ ->
+            match component.length == 1u64 && component[0u64] == 46u8 {
+                true -> false,
+                _ ->
+                    match component.length == 2u64 && component[0u64] == 46u8 && component[1u64] == 46u8 {
+                        true -> false,
+                        _ -> no_separators(component, 0u64)
+                    }
+            }
+    }
+
+    machine no_separators(
+        s: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= s.length
+        terminates?
+    {
+        transition i < s.length {
+            true -> {
+                let b: u8 = s[i];
+                match b == 47u8 || b == 92u8 {
+                    true -> false,
+                    _ -> no_separators(s, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine validate_consumed_unit(
+    kind: u8,
+    has_package: bool,
+    has_namespace: bool,
+    namespace_len: u64,
+    comp_lens: @[u64]
+) -> u8
+    terminates?
+{
+    let coords_status: u8 = match kind {
+        0u8 ->
+            match has_package && !has_namespace {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        1u8 ->
+            match has_package && !has_namespace {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        4u8 ->
+            match has_package && !has_namespace {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        3u8 ->
+            match !has_package && has_namespace && namespace_len > 0u64 {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        5u8 ->
+            match !has_package && has_namespace && namespace_len > 0u64 {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        2u8 ->
+            match !has_package && !has_namespace {
+                true -> UNIT_OK,
+                _ -> UNIT_ERR_COORDINATE_MISMATCH
+            },
+        _ -> UNIT_ERR_UNKNOWN_KIND
+    };
+    match coords_status != UNIT_OK {
+        true -> coords_status,
+        _ ->
+            match comp_lens.length == 0u64 {
+                true -> UNIT_ERR_NONCANONICAL_PATH,
+                _ -> check_nonempty(comp_lens, 0u64)
+            }
+    }
+
+    machine check_nonempty(
+        lens: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= lens.length
+        terminates?
+    {
+        transition i < lens.length {
+            true ->
+                match lens[i] == 0u64 {
+                    true -> UNIT_ERR_NONCANONICAL_PATH,
+                    _ -> check_nonempty(lens, i + 1u64)
+                },
+            _ -> UNIT_OK
+        }
+    }
+}
+
+machine write_field(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, src.length);
+    match r1.ok {
+        true -> |cb|::write_bytes(out, r1.next_pos, src),
+        _ -> r1
+    }
+}
+
+public machine append_canonical_consumed_unit(
+    out: @mutable [u8],
+    start_pos: u64,
+    kind: u8,
+    has_package: bool,
+    package: PackageKeyIdentity,
+    has_namespace: bool,
+    namespace: @[u8],
+    path_pool: @[u8],
+    comp_starts: @[u64],
+    comp_lens: @[u64],
+    byte_count: u64,
+    content_digest: [u8; 32]
+) -> ConsumedUnitEncodeResult
+    requires start_pos <= out.length
+    requires comp_starts.length == comp_lens.length
+    terminates?
+{
+    let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
+    match valid != UNIT_OK {
+        true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
+        _ -> {
+            let r0: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
+            match !r0.ok {
+                true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                _ -> {
+                    let r1: |cb|::WriteResult = write_opt_pkg(out, r0.next_pos, has_package, package);
+                    match !r1.ok {
+                        true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                        _ -> {
+                            let r2: |cb|::WriteResult = write_opt_ns(out, r1.next_pos, has_namespace, namespace);
+                            match !r2.ok {
+                                true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                _ -> {
+                                    let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, comp_lens.length);
+                                    match !r3.ok {
+                                        true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                        _ -> {
+                                            let r4: |cb|::WriteResult = write_comps(out, r3.next_pos, path_pool, comp_starts, comp_lens, 0u64);
+                                            match !r4.ok {
+                                                true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                                _ -> {
+                                                    let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, byte_count);
+                                                    match !r5.ok {
+                                                        true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                                        _ -> {
+                                                            let r6: |cb|::WriteResult = write_field(out, r5.next_pos, @content_digest[..]);
+                                                            match !r6.ok {
+                                                                true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                                                _ -> {
+                                                                    let written: u64 = match r6.next_pos >= start_pos {
+                                                                        true -> r6.next_pos - start_pos,
+                                                                        _ -> 0u64
+                                                                    };
+                                                                    ConsumedUnitEncodeResult { status: UNIT_OK, written: written }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_opt_pkg(
+        out: @mutable [u8],
+        pos: u64,
+        has_pkg: bool,
+        pkg: PackageKeyIdentity
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        match has_pkg {
+            true -> {
+                let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
+                match r1.ok {
+                    true -> write_field(out, r1.next_pos, @pkg.digest[..]),
+                    _ -> r1
+                }
+            },
+            _ -> |cb|::write_byte(out, pos, 0u8)
+        }
+    }
+
+    machine write_opt_ns(
+        out: @mutable [u8],
+        pos: u64,
+        has_ns: bool,
+        ns: @[u8]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        match has_ns {
+            true -> {
+                let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
+                match r1.ok {
+                    true -> write_field(out, r1.next_pos, ns),
+                    _ -> r1
+                }
+            },
+            _ -> |cb|::write_byte(out, pos, 0u8)
+        }
+    }
+
+    machine write_comps(
+        out: @mutable [u8],
+        pos: u64,
+        pool: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= starts.length && starts.length == lens.length
+        terminates?
+    {
+        transition i < starts.length {
+            true -> {
+                let s: u64 = starts[i];
+                let l: u64 = lens[i];
+                match s <= 1048576u64 && l <= 1048576u64 && s + l <= pool.length {
+                    true -> {
+                        let e: u64 = s + l;
+                        let wr: |cb|::WriteResult = write_field(out, pos, @pool[s..e]);
+                        match wr.ok {
+                            true -> write_comps(out, wr.next_pos, pool, starts, lens, i + 1u64),
+                            _ -> wr
+                        }
+                    },
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine source_content_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    source: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_content(enc, @SOURCE_CONTENT_DOMAIN[..], source)
+}
+
+public machine toolchain_source_revision_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    custody_entry: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    |dde|::dde_content(enc, @TOOLCHAIN_REVISION_DOMAIN[..], custody_entry)
+}
+
+public machine toolchain_owned_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    namespace: @[u8],
+    path_pool: @[u8],
+    comp_starts: @[u64],
+    comp_lens: @[u64],
+    source: @[u8]
+) -> DigestResult
+    requires comp_starts.length == comp_lens.length
+    terminates?
+{
+    match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
+        true -> DigestResult { ok: false, digest: zero_digest() },
+        _ ->
+            match validate_and_sum_comps(path_pool, comp_starts, comp_lens, 0u64, 0u64) {
+                0u64 -> DigestResult { ok: false, digest: zero_digest() },
+                comps_bytes -> {
+                    let content_digest: [u8; 32] = source_content_digest(enc, source);
+                    let fixed_overhead: u64 = 67u64; // 1+1+1+8+8+8+8+32
+                    match namespace.length <= 1048576u64 && comps_bytes <= 1048576u64 {
+                        true -> {
+                            let entry_len: u64 = fixed_overhead + namespace.length + comps_bytes;
+                            |dde|::dde_init(enc, @TOOLCHAIN_REVISION_DOMAIN[..]);
+                            |dde|::dde_u64(enc, entry_len);
+                            |dde|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
+                            |dde|::dde_byte(enc, 0u8);
+                            |dde|::dde_byte(enc, 1u8);
+                            |dde|::dde_bytes(enc, namespace);
+                            |dde|::dde_u64(enc, comp_lens.length);
+                            hash_comps(enc, path_pool, comp_starts, comp_lens, 0u64);
+                            |dde|::dde_u64(enc, source.length);
+                            |dde|::dde_bytes(enc, @content_digest[..]);
+                            DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                        },
+                        _ -> DigestResult { ok: false, digest: zero_digest() }
+                    }
+                }
+            }
+    }
+
+    // Returns 0 on invalid component, otherwise exact sum of (8 + comp_len) bytes.
+    machine validate_and_sum_comps(
+        pool: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= starts.length && starts.length == lens.length && acc <= 1048576u64
+        terminates?
+    {
+        transition i < starts.length {
+            true -> {
+                let s: u64 = starts[i];
+                let l: u64 = lens[i];
+                match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length && acc + 8u64 + l <= 1048576u64 {
+                    true -> {
+                        let e: u64 = s + l;
+                        match canonical_component_valid(@pool[s..e]) {
+                            true -> validate_and_sum_comps(pool, starts, lens, i + 1u64, acc + 8u64 + l),
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> 0u64
+                }
+            },
+            _ -> acc
+        }
+    }
+
+    machine hash_comps(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        i: u64
+    )
+        requires i <= starts.length && starts.length == lens.length
+        terminates?
+    {
+        transition i < starts.length {
+            true -> {
+                let s: u64 = starts[i];
+                let l: u64 = lens[i];
+                match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length {
+                    true -> {
+                        let e: u64 = s + l;
+                        |dde|::dde_bytes(enc, @pool[s..e]);
+                        hash_comps(enc, pool, starts, lens, i + 1u64)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine entry_contract_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    manifest: @[u8],
+    relative_source: @[u8],
+    source: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let empty_domain: [u8; 0] = [];
+    |dde|::dde_init(enc, @empty_domain[..]);
+    |dde|::dde_bytes(enc, @ENTRY_CONTRACT_DOMAIN[..]);
+    |dde|::dde_bytes(enc, manifest);
+    |dde|::dde_bytes(enc, relative_source);
+    |dde|::dde_bytes(enc, source);
+    |dde|::dde_finish(enc)
+}
