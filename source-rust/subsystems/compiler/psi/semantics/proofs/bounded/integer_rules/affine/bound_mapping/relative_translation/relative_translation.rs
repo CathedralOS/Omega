@@ -49,7 +49,7 @@ pub(super) fn map(
         let Some(position) = required.iter().position(|required| required == *member) else {
             return Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected);
         };
-        required.remove(position);
+        required.swap_remove(position);
     }
     if !required.is_empty() {
         return Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing);

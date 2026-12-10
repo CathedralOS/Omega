@@ -50,12 +50,12 @@ fn check_correlated_witness(
             return Ok(None);
         }
         let landed = landed_integer(context, semantic_axioms, index, landing_index)?;
-        if landed.term != *endpoint
+        if landed.term != endpoint
             || landed.literal.scalar_type().as_integer() != Some(*scalar_type)
         {
             return Ok(None);
         }
-        landed.literal
+        landed.literal.into_owned()
     } else {
         endpoint.clone()
     };

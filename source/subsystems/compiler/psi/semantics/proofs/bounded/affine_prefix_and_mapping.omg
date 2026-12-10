@@ -1,0 +1,498 @@
+// Bounded proof affine bitwise-within-prefix image, relative translation
+// displacement/evidence check, correlated remainder/quotient rules, and
+// endpoint chain bound mapping.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// integer_rules/affine/{bitwise_prefix/bitwise_prefix.rs,
+// bound_mapping/relative_translation/relative_translation.rs,
+// bound_mapping/bound_mapping.rs, remainder/remainder.rs}` 1:1 with zero heap allocation.
+
+public const AFF_OK: u8 = 0u8;
+public const AFF_ERR_INVALID_RANGE: u8 = 1u8;
+public const AFF_ERR_STRICT_NOT_TRANSLATION: u8 = 2u8;
+public const AFF_ERR_NON_PROGRESSING: u8 = 3u8;
+public const AFF_ERR_OVERFLOW: u8 = 4u8;
+public const AFF_ERR_OUTSIDE_CARRIER: u8 = 5u8;
+
+public const STEP_ADD: u8 = 0u8;
+public const STEP_SUB: u8 = 1u8;
+public const STEP_MUL: u8 = 2u8;
+public const STEP_DIV: u8 = 3u8;
+public const STEP_REM: u8 = 4u8;
+public const STEP_SHL: u8 = 5u8;
+public const STEP_SHR: u8 = 6u8;
+public const STEP_SAT_ADD: u8 = 7u8;
+public const STEP_WRAP_ADD: u8 = 8u8;
+public const STEP_WRAP_ADD_BACK: u8 = 9u8;
+public const STEP_AND_MASK: u8 = 10u8;
+public const STEP_OR_LIT: u8 = 11u8;
+
+public data EndpointStep [copy] {
+    kind: u8;
+    value: i64;
+}
+
+public data PrefixImageResult [copy] {
+    ok: bool;
+    lower: u64;
+    upper: u64;
+}
+
+public data RelativeTranslationResult [copy] {
+    status: u8;
+    displacement: i64;
+    wrapping_evidence_count: u32;
+    target_less_than_root: bool;
+}
+
+public data ChainMapResult [copy] {
+    status: u8;
+    mapped: i64;
+    reverses_order: bool;
+    wrapping_evidence_count: u32;
+}
+
+machine u64_bit_length(
+    x: u64
+) -> u32
+    ensures result <= 64u32
+    terminates?
+{
+    match x == 0u64 {
+        true -> 0u32,
+        _ -> scan(x, 64u32)
+    }
+
+    machine scan(
+        v: u64,
+        n: u32
+    ) -> u32
+        requires n <= 64u32
+        ensures result <= 64u32
+        terminates?
+    {
+        transition n > 0u32 {
+            true -> {
+                let sh: u32 = n - 1u32;
+                match ((v >> sh) & 1u64) != 0u64 {
+                    true -> n,
+                    _ -> scan(v, sh)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+// Inclusive image of `[lower, upper]` under `x & literal` (`is_and = true`)
+// or `x | literal` (`is_and = false`) for nonnegative 64-bit bounds.
+// Mirrors `affine/bitwise_prefix/bitwise_prefix.rs::image` 1:1.
+public machine bitwise_prefix_image(
+    lower: u64,
+    upper: u64,
+    literal: u64,
+    is_and: bool
+) -> PrefixImageResult
+    terminates?
+{
+    match upper < lower {
+        true -> PrefixImageResult { ok: false, lower: 0u64, upper: 0u64 },
+        _ -> {
+            let diff: u64 = lower ^ upper;
+            let k: u32 = u64_bit_length(diff);
+            let low: u64 = match k >= 64u32 {
+                true -> 18446744073709551615u64,
+                _ -> (1u64 << k) - 1u64
+            };
+            let not_low: u64 = low ^ 18446744073709551615u64;
+            let prefix: u64 = lower & not_low;
+            match is_and {
+                true -> {
+                    let lo: u64 = prefix & literal;
+                    let hi: u64 = lo | (literal & low);
+                    PrefixImageResult { ok: true, lower: lo, upper: hi }
+                },
+                _ -> {
+                    let pl: u64 = prefix | literal;
+                    let lo: u64 = match pl >= lower {
+                        true -> pl,
+                        _ -> lower
+                    };
+                    let hi: u64 = pl | low;
+                    PrefixImageResult { ok: true, lower: lo, upper: hi }
+                }
+            }
+        }
+    }
+}
+
+// Compute net signed displacement and required wrapping-evidence count for a
+// pure translation chain, mirroring `relative_translation.rs::translation` 1:1.
+public machine check_relative_translation(
+    steps: @[EndpointStep]
+) -> RelativeTranslationResult
+    terminates?
+{
+    walk(steps, 0u64, 0i64, 0u32)
+
+    machine walk(
+        steps: @[EndpointStep],
+        i: u64,
+        disp: i64,
+        ev: u32
+    ) -> RelativeTranslationResult
+        requires i <= steps.length
+        terminates?
+    {
+        transition i < steps.length {
+            true -> {
+                let st: EndpointStep = steps[i];
+                match disp < -1000000000000i64 || disp > 1000000000000i64 || st.value < -2147483647i64 || st.value > 2147483647i64 {
+                    true ->
+                        RelativeTranslationResult {
+                            status: AFF_ERR_OVERFLOW,
+                            displacement: 0i64,
+                            wrapping_evidence_count: ev,
+                            target_less_than_root: false
+                        },
+                    _ ->
+                        match st.kind {
+                            0u8 -> walk(steps, i + 1u64, disp + st.value, ev),
+                            1u8 -> walk(steps, i + 1u64, disp - st.value, ev),
+                            8u8 -> {
+                                let next_ev: u32 = match ev < 4294967295u32 {
+                                    true -> ev + 1u32,
+                                    _ -> ev
+                                };
+                                walk(steps, i + 1u64, disp + st.value, next_ev)
+                            },
+                            9u8 -> {
+                                let next_ev: u32 = match ev < 4294967295u32 {
+                                    true -> ev + 1u32,
+                                    _ -> ev
+                                };
+                                walk(steps, i + 1u64, disp - st.value, next_ev)
+                            },
+                            _ ->
+                                RelativeTranslationResult {
+                                    status: AFF_ERR_STRICT_NOT_TRANSLATION,
+                                    displacement: 0i64,
+                                    wrapping_evidence_count: ev,
+                                    target_less_than_root: false
+                                }
+                        }
+                }
+            },
+            _ ->
+                match disp == 0i64 {
+                    true ->
+                        RelativeTranslationResult {
+                            status: AFF_ERR_NON_PROGRESSING,
+                            displacement: 0i64,
+                            wrapping_evidence_count: ev,
+                            target_less_than_root: false
+                        },
+                    _ -> RelativeTranslationResult {
+                            status: AFF_OK,
+                            displacement: disp,
+                            wrapping_evidence_count: ev,
+                            target_less_than_root: disp < 0i64
+                        }
+                }
+        }
+    }
+}
+
+machine step_preserves_strict(
+    kind: u8
+) -> bool {
+    kind == STEP_ADD || kind == STEP_SUB || kind == STEP_WRAP_ADD || kind == STEP_WRAP_ADD_BACK
+}
+
+machine clamp_i64(
+    v: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    match v < lo {
+        true -> lo,
+        _ ->
+            match v > hi {
+                true -> hi,
+                _ -> v
+            }
+    }
+}
+
+// Walk endpoint steps to map a single lower or upper literal bound through an
+// affine/shift/divide/remainder/bitwise chain, tracking order reversal and
+// wrapping-evidence count. Mirrors `bound_mapping.rs::walk_endpoint_steps` 1:1.
+public machine walk_affine_endpoint_steps(
+    signed: bool,
+    cmin: i64,
+    cmax: i64,
+    strict: bool,
+    root_is_lower: bool,
+    dividend_intersection: bool,
+    init_bound: i64,
+    steps: @[EndpointStep]
+) -> ChainMapResult
+    terminates?
+{
+    match cmin > cmax || cmin < -2147483648i64 || cmax > 4294967295i64 {
+        true -> ChainMapResult {
+                status: AFF_ERR_OUTSIDE_CARRIER,
+                mapped: 0i64,
+                reverses_order: false,
+                wrapping_evidence_count: 0u32
+            },
+        _ -> walk(signed, cmin, cmax, strict, root_is_lower, dividend_intersection, steps, 0u64, init_bound, false, 0u32)
+    }
+
+    machine walk(
+        signed: bool,
+        cmin: i64,
+        cmax: i64,
+        strict: bool,
+        root_is_lower: bool,
+        div_inter: bool,
+        steps: @[EndpointStep],
+        i: u64,
+        mapped: i64,
+        rev: bool,
+        ev: u32
+    ) -> ChainMapResult
+        requires i <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
+        terminates?
+    {
+        transition i < steps.length {
+            true -> {
+                let st: EndpointStep = steps[i];
+                let cur_lower: bool = root_is_lower != rev;
+                match strict && !step_preserves_strict(st.kind) {
+                    true -> ChainMapResult {
+                            status: AFF_ERR_STRICT_NOT_TRANSLATION,
+                            mapped: 0i64,
+                            reverses_order: rev,
+                            wrapping_evidence_count: ev
+                        },
+                    _ ->
+                        match mapped < -1000000000000i64 || mapped > 1000000000000i64 || st.value < -2147483647i64 || st.value > 2147483647i64 {
+                            true -> ChainMapResult {
+                                    status: AFF_ERR_OVERFLOW,
+                                    mapped: 0i64,
+                                    reverses_order: rev,
+                                    wrapping_evidence_count: ev
+                                },
+                            _ ->
+                                match st.kind {
+                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped + st.value, rev, ev),
+                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped - st.value, rev, ev),
+                                    2u8 ->
+                                        match mapped < -2147483648i64 || mapped > 4294967295i64 {
+                                            true -> ChainMapResult {
+                                                    status: AFF_ERR_OVERFLOW,
+                                                    mapped: 0i64,
+                                                    reverses_order: rev,
+                                                    wrapping_evidence_count: ev
+                                                },
+                                            _ ->
+                                                walk(
+                                                    signed,
+                                                    cmin,
+                                                    cmax,
+                                                    strict,
+                                                    root_is_lower,
+                                                    div_inter,
+                                                    steps,
+                                                    i + 1u64,
+                                                    mapped * st.value,
+                                                    rev != (st.value < 0i64),
+                                                    ev
+                                                )
+                                        },
+                                    3u8 ->
+                                        match st.value == 0i64 {
+                                            true -> ChainMapResult {
+                                                    status: AFF_ERR_OVERFLOW,
+                                                    mapped: 0i64,
+                                                    reverses_order: rev,
+                                                    wrapping_evidence_count: ev
+                                                },
+                                            _ ->
+                                                walk(
+                                                    signed,
+                                                    cmin,
+                                                    cmax,
+                                                    strict,
+                                                    root_is_lower,
+                                                    div_inter,
+                                                    steps,
+                                                    i + 1u64,
+                                                    mapped / st.value,
+                                                    rev != (st.value < 0i64),
+                                                    ev
+                                                )
+                                        },
+                                    4u8 ->
+                                        match st.value == 0i64 {
+                                            true -> ChainMapResult {
+                                                    status: AFF_ERR_OVERFLOW,
+                                                    mapped: 0i64,
+                                                    reverses_order: rev,
+                                                    wrapping_evidence_count: ev
+                                                },
+                                            _ -> {
+                                                let max_mag: i64 = match st.value < 0i64 {
+                                                    true -> (0i64 - st.value) - 1i64,
+                                                    _ -> st.value - 1i64
+                                                };
+                                                let next_m: i64 = match cur_lower {
+                                                    true ->
+                                                        match signed && mapped < 0i64 {
+                                                            true -> 0i64 - max_mag,
+                                                            _ -> 0i64
+                                                        },
+                                                    _ ->
+                                                        match signed && mapped <= 0i64 {
+                                                            true -> 0i64,
+                                                            _ ->
+                                                                match !signed && div_inter {
+                                                                    true ->
+                                                                        match mapped < max_mag {
+                                                                            true -> mapped,
+                                                                            _ -> max_mag
+                                                                        },
+                                                                    _ -> max_mag
+                                                                }
+                                                        }
+                                                };
+                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                            }
+                                        },
+                                    5u8 ->
+                                        match st.value < 0i64 || st.value > 16i64 || mapped < -2147483648i64 || mapped > 4294967295i64 {
+                                            true -> ChainMapResult {
+                                                    status: AFF_ERR_OVERFLOW,
+                                                    mapped: 0i64,
+                                                    reverses_order: rev,
+                                                    wrapping_evidence_count: ev
+                                                },
+                                            _ -> {
+                                                let scale: i64 = (1u64 << (st.value as u32)) as i64;
+                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped * scale, rev, ev)
+                                            }
+                                        },
+                                    6u8 ->
+                                        match st.value < 0i64 || st.value >= 32i64 {
+                                            true -> ChainMapResult {
+                                                    status: AFF_ERR_OVERFLOW,
+                                                    mapped: 0i64,
+                                                    reverses_order: rev,
+                                                    wrapping_evidence_count: ev
+                                                },
+                                            _ -> {
+                                                let div: i64 = (1u64 << (st.value as u32)) as i64;
+                                                let next_m: i64 = match mapped < 0i64 && (mapped % div) != 0i64 {
+                                                    true -> (mapped / div) - 1i64,
+                                                    _ -> mapped / div
+                                                };
+                                                walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                            }
+                                        },
+                                    7u8 ->
+                                        walk(
+                                            signed,
+                                            cmin,
+                                            cmax,
+                                            strict,
+                                            root_is_lower,
+                                            div_inter,
+                                            steps,
+                                            i + 1u64,
+                                            clamp_i64(mapped + st.value, cmin, cmax),
+                                            rev,
+                                            ev
+                                        ),
+                                    8u8 -> {
+                                        let next_ev: u32 = match ev < 4294967295u32 {
+                                            true -> ev + 1u32,
+                                            _ -> ev
+                                        };
+                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped + st.value, rev, next_ev)
+                                    },
+                                    9u8 -> {
+                                        let next_ev: u32 = match ev < 4294967295u32 {
+                                            true -> ev + 1u32,
+                                            _ -> ev
+                                        };
+                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, mapped - st.value, rev, next_ev)
+                                    },
+                                    10u8 -> {
+                                        let next_m: i64 = match cur_lower {
+                                            true -> 0i64,
+                                            _ -> st.value
+                                        };
+                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                    },
+                                    _ -> {
+                                        let next_m: i64 = match cur_lower {
+                                            true -> mapped,
+                                            _ ->
+                                                match mapped < 0i64 || st.value < 0i64 {
+                                                    true -> cmax,
+                                                    _ -> mapped + st.value
+                                                }
+                                        };
+                                        walk(signed, cmin, cmax, strict, root_is_lower, div_inter, steps, i + 1u64, next_m, rev, ev)
+                                    }
+                                }
+                        }
+                }
+            },
+            _ ->
+                match mapped < cmin || mapped > cmax {
+                    true -> ChainMapResult {
+                            status: AFF_ERR_OUTSIDE_CARRIER,
+                            mapped: mapped,
+                            reverses_order: rev,
+                            wrapping_evidence_count: ev
+                        },
+                    _ -> ChainMapResult {
+                            status: AFF_OK,
+                            mapped: mapped,
+                            reverses_order: rev,
+                            wrapping_evidence_count: ev
+                        }
+                }
+        }
+    }
+}
+
+// Correlated remainder-below-divisor eligibility checks mirroring
+// `affine/remainder/remainder.rs::map_bound` 1:1.
+public machine check_correlated_remainder_premises(
+    signed: bool,
+    dividend_lower: i64,
+    dividend_strict: bool,
+    divisor_lower: i64,
+    divisor_strict: bool
+) -> bool {
+    match signed {
+        true -> {
+            let nonneg_ok: bool = match dividend_strict {
+                true -> dividend_lower >= -1i64,
+                _ -> dividend_lower >= 0i64
+            };
+            let pos_ok: bool = match divisor_strict {
+                true -> divisor_lower >= 0i64,
+                _ -> divisor_lower >= 1i64
+            };
+            nonneg_ok && pos_ok
+        },
+        _ ->
+            match divisor_strict {
+                true -> divisor_lower == 0i64,
+                _ -> divisor_lower == 1i64
+            }
+    }
+}

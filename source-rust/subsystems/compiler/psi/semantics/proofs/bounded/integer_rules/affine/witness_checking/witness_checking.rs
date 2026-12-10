@@ -87,9 +87,9 @@ impl CheckedIntegerEndpointStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LandedInteger {
-    term: ScalarTerm,
-    literal: ScalarTerm,
+struct LandedInteger<'a> {
+    term: &'a ScalarTerm,
+    literal: std::borrow::Cow<'a, ScalarTerm>,
 }
 
 impl CheckedIntegerAffineForm {
@@ -397,7 +397,7 @@ pub fn check_integer_affine_witness_with_premise(
         return Err(IntegerAffineWitnessError::NonCanonicalDefinitionOrder);
     }
 
-    let mut current = witness.root.clone();
+    let mut current: &ScalarTerm = &witness.root;
     let mut coefficient = 1_i128;
     let mut offset = 0_i128;
     let mut endpoint_steps = Vec::with_capacity(witness.definition_axioms.len());
@@ -413,12 +413,13 @@ pub fn check_integer_affine_witness_with_premise(
         let landed = literal_index
             .map(|literal_index| landed_integer(context, semantic_axioms, index, literal_index))
             .transpose()?;
-        let candidates = [
+        let mut matched = None;
+        for candidate in [
             both_orientations(left, right, |first, second| {
                 apply_definition(
                     first,
                     second,
-                    &current,
+                    current,
                     integer_type,
                     coefficient,
                     offset,
@@ -426,20 +427,13 @@ pub fn check_integer_affine_witness_with_premise(
                 )
             }),
             both_orientations(left, right, |first, second| {
-                apply_shift_definition(
-                    first,
-                    second,
-                    &current,
-                    integer_type,
-                    landed.as_ref(),
-                    index,
-                )
+                apply_shift_definition(first, second, current, integer_type, landed.as_ref(), index)
             }),
             both_orientations(left, right, |first, second| {
                 apply_wrapping_add_inverse(
                     first,
                     second,
-                    &current,
+                    current,
                     integer_type,
                     coefficient,
                     offset,
@@ -451,7 +445,7 @@ pub fn check_integer_affine_witness_with_premise(
                 apply_exact_add_inverse(
                     first,
                     second,
-                    &current,
+                    current,
                     integer_type,
                     coefficient,
                     offset,
@@ -461,16 +455,16 @@ pub fn check_integer_affine_witness_with_premise(
             }),
         ]
         .into_iter()
-        .flat_map(|orientations| orientations.into_iter().flatten())
-        .collect::<Vec<_>>();
+        .flatten()
+        .flatten()
+        {
+            if matched.is_some() {
+                return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
+            }
+            matched = Some(candidate);
+        }
         let (next, next_coefficient, next_offset, used_landing, endpoint_step) =
-            match candidates.as_slice() {
-                [next] => next.clone()?,
-                [] => return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(index)),
-                _ => {
-                    return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
-                }
-            };
+            matched.ok_or(IntegerAffineWitnessError::DefinitionShapeMismatch(index))??;
         if landed.is_some() != used_landing {
             return Err(IntegerAffineWitnessError::UnusedLiteralAxiom(index));
         }
@@ -479,9 +473,9 @@ pub fn check_integer_affine_witness_with_premise(
         offset = next_offset;
         endpoint_steps.push(endpoint_step);
     }
-    if current != witness.target {
+    if current != &witness.target {
         let (next_coefficient, next_offset, endpoint_step) =
-            apply_expression_target(&witness.target, &current, integer_type, coefficient, offset)
+            apply_expression_target(&witness.target, current, integer_type, coefficient, offset)
                 .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
         coefficient = next_coefficient;
         offset = next_offset;
@@ -581,10 +575,10 @@ fn apply_expression_target(
 
 fn literal_operand<'a>(
     term: &'a ScalarTerm,
-    landed: Option<&'a LandedInteger>,
+    landed: Option<&'a LandedInteger<'a>>,
 ) -> (&'a ScalarTerm, bool) {
     match landed {
-        Some(landing) if landing.term == *term => (&landing.literal, true),
+        Some(landing) if landing.term == term => (landing.literal.as_ref(), true),
         _ => (term, false),
     }
 }
@@ -592,18 +586,18 @@ fn literal_operand<'a>(
 fn signed_literal(
     term: &ScalarTerm,
     integer_type: IntegerType,
-    landed: Option<&LandedInteger>,
+    landed: Option<&LandedInteger<'_>>,
 ) -> Option<(i128, bool)> {
     let (literal, used_landing) = literal_operand(term, landed);
     Some((fixed_integer_as_i128(literal, integer_type)?, used_landing))
 }
 
-fn landed_integer(
+fn landed_integer<'a>(
     context: &PropositionContext,
-    semantic_axioms: &[Proposition],
+    semantic_axioms: &'a [Proposition],
     definition_index: usize,
     literal_index: usize,
-) -> Result<LandedInteger, IntegerAffineWitnessError> {
+) -> Result<LandedInteger<'a>, IntegerAffineWitnessError> {
     if literal_index >= definition_index {
         return Err(IntegerAffineWitnessError::LiteralAxiomNotPrior {
             definition: definition_index,
@@ -621,18 +615,18 @@ fn landed_integer(
             continue;
         }
         let literal = match term {
-            semantic_vocabulary::scalar_integer_literal!() => term.clone(),
+            semantic_vocabulary::scalar_integer_literal!() => std::borrow::Cow::Borrowed(term),
             _ => {
                 let Some((integer, value)) = term.integer_big() else {
                     continue;
                 };
-                ScalarTerm::integer_literal(integer, value).map_err(|_| {
-                    IntegerAffineWitnessError::LiteralAxiomShapeMismatch(literal_index)
-                })?
+                std::borrow::Cow::Owned(ScalarTerm::integer_literal(integer, value).map_err(
+                    |_| IntegerAffineWitnessError::LiteralAxiomShapeMismatch(literal_index),
+                )?)
             }
         };
         return Ok(LandedInteger {
-            term: value.clone(),
+            term: value,
             literal,
         });
     }
