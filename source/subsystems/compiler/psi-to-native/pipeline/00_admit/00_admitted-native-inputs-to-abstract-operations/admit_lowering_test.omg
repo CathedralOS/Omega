@@ -1,5 +1,6 @@
 use assembly_adjacency.omg as adj;
 use loop_fusion.omg as lf;
+use component_suppliers.omg as cs;
 
 public trait AdmitLoweringTests {
     machine run()
@@ -172,4 +173,99 @@ public machine test_loop_fusion_legality_and_flat_map()
 
     // Different trip bounds refuse.
     require_ok(|lf|::check_loop_fusion_legality(loop_ok, loop_diff_bound, @l1_iv[..], @l2_iv[..]) == |lf|::FUSE_ERR_BOUND_OR_TYPE_MISMATCH);
+}
+
+public machine test_component_suppliers_abi_and_assumptions()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted supplier lookup.
+    let suppliers: [|cs|::SupplierRow; 3] = [
+        |cs|::SupplierRow { package_key: 10u64, component_id: 100u64 },
+        |cs|::SupplierRow { package_key: 25u64, component_id: 250u64 },
+        |cs|::SupplierRow { package_key: 90u64, component_id: 900u64 }
+    ];
+    let hit: |cs|::SupplierLookupResult = |cs|::find_sorted_supplier(@suppliers[..], 25u64);
+    require_ok(hit.found && hit.component_id == 250u64);
+    let miss: |cs|::SupplierLookupResult = |cs|::find_sorted_supplier(@suppliers[..], 26u64);
+    require_ok(!miss.found);
+
+    // Dense O(1) formal-ordinal mapping.
+    let proj_ok: [|cs|::FormalProjectionRow; 3] = [
+        |cs|::FormalProjectionRow {
+            is_semantic_formal: true,
+            formal_ordinal: 2u64,
+            native_ordinal: 7u32
+        },
+        |cs|::FormalProjectionRow {
+            is_semantic_formal: true,
+            formal_ordinal: 0u64,
+            native_ordinal: 3u32
+        },
+        |cs|::FormalProjectionRow {
+            is_semantic_formal: true,
+            formal_ordinal: 1u64,
+            native_ordinal: 5u32
+        }
+    ];
+    mutable present: [bool; 4];
+    mutable native_out: [u32; 4];
+    require_ok(|cs|::map_component_entry_ordinals(@proj_ok[..], 3u64, @mutable present[..], @mutable native_out[..]) == |cs|::CS_OK);
+    require_ok(native_out[0u64] == 3u32 && native_out[1u64] == 5u32 && native_out[2u64] == 7u32);
+
+    // Out-of-range formal ordinal refused.
+    let proj_oob: [|cs|::FormalProjectionRow; 1] = [|cs|::FormalProjectionRow { is_semantic_formal: true, formal_ordinal: 5u64, native_ordinal: 0u32 }];
+    require_ok(|cs|::map_component_entry_ordinals(@proj_oob[..], 2u64, @mutable present[..], @mutable native_out[..]) == |cs|::CS_ERR_ROSTER_MISMATCH);
+
+    // Private callback formal refused.
+    let proj_priv: [|cs|::FormalProjectionRow; 1] = [|cs|::FormalProjectionRow { is_semantic_formal: false, formal_ordinal: 0u64, native_ordinal: 0u32 }];
+    require_ok(|cs|::map_component_entry_ordinals(@proj_priv[..], 1u64, @mutable present[..], @mutable native_out[..]) == |cs|::CS_ERR_NON_SEMANTIC_FORMAL);
+
+    // Last-entry-wins callback placement lookup.
+    let placements: [|cs|::PlacementBodyRow; 3] = [
+        |cs|::PlacementBodyRow { placement_index: 4u32, body_id: 40u64 },
+        |cs|::PlacementBodyRow { placement_index: 4u32, body_id: 41u64 },
+        |cs|::PlacementBodyRow { placement_index: 9u32, body_id: 90u64 }
+    ];
+    let p_hit: |cs|::SupplierLookupResult = |cs|::find_last_placement_body(@placements[..], 4u32);
+    require_ok(p_hit.found && p_hit.component_id == 41u64);
+    let p_miss: |cs|::SupplierLookupResult = |cs|::find_last_placement_body(@placements[..], 5u32);
+    require_ok(!p_miss.found);
+
+    // Installation assumption uniqueness per kind (Bootstrap vs Delivery).
+    let ok_assumptions: [|cs|::AssumptionRow; 3] = [
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_BOOTSTRAP,
+            entry_machine: 1u32,
+            installation_op: 10u32
+        },
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_DELIVERY,
+            entry_machine: 1u32,
+            installation_op: 10u32
+        },
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_BOOTSTRAP,
+            entry_machine: 1u32,
+            installation_op: 11u32
+        }
+    ];
+    mutable b_scratch: [|cs|::AssumptionKey; 4];
+    mutable d_scratch: [|cs|::AssumptionKey; 4];
+    require_ok(|cs|::validate_unique_assumptions(@ok_assumptions[..], @mutable b_scratch[..], @mutable d_scratch[..]) == |cs|::CS_OK);
+
+    let dup_assumptions: [|cs|::AssumptionRow; 2] = [
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_DELIVERY,
+            entry_machine: 2u32,
+            installation_op: 20u32
+        },
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_DELIVERY,
+            entry_machine: 2u32,
+            installation_op: 20u32
+        }
+    ];
+    require_ok(|cs|::validate_unique_assumptions(@dup_assumptions[..], @mutable b_scratch[..], @mutable d_scratch[..]) == |cs|::CS_ERR_DUPLICATE_ASSUMPTION);
 }

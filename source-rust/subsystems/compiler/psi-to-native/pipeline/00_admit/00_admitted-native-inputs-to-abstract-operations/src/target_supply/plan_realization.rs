@@ -30,10 +30,22 @@ pub struct TargetSupplyExecutionInputs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedComponentSuppliers {
     pub receiver: Arc<terminal_codec::CanonicalTerminalArtifact>,
-    pub suppliers: std::collections::BTreeMap<
+    pub suppliers: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
+}
+
+impl PublishedComponentSuppliers {
+    pub fn supplier(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+    ) -> Option<&Arc<component_description::VerifiedComponent>> {
+        self.suppliers
+            .binary_search_by_key(&package, |(key, _)| *key)
+            .ok()
+            .map(|pos| &self.suppliers[pos].1)
+    }
 }
 
 pub struct TargetSupplyRealizationRequest<'a> {
@@ -635,7 +647,7 @@ pub(crate) fn assess_target_supply_with_analyses(
             let supplier = selected
                 .choice
                 .provider_package
-                .and_then(|package| components.suppliers.get(&package))
+                .and_then(|package| components.supplier(package))
                 .ok_or("independent provider has no separately verified supplier package")?;
             plan.component = Some(target_bound_proposal::ComponentImport::admit(
                 components.receiver.view(),

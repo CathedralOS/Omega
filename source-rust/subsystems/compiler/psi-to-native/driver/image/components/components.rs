@@ -41,7 +41,7 @@ pub(crate) fn bind<'a>(
             })?;
         let supplier = plan
             .provider_type_package_identity
-            .and_then(|package| suppliers.get(&package))
+            .and_then(|package| crate::driver::inputs::components::supplier(suppliers, package))
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error("component import lost its supplier Product")
@@ -105,7 +105,8 @@ pub(crate) struct Emission<'request> {
     pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
     pub authority: &'request provider_admission::TerminalAuthorityPolicy,
     pub permissions: &'request Option<provider_admission::TerminalAuthorityPermissionPolicy>,
-    pub scalar_receipts: &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
+    pub scalar_receipts:
+        &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
     pub retain_stage_inputs: bool,
     pub products: Vec<Arc<native_artifact::NativeComponentProduct>>,
     pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>,
@@ -357,7 +358,8 @@ fn export_ordinals(
         .application()
         .call_projection()
         .map_err(|why| realization_error("component entry ABI", why))?;
-    let mut ordinals = std::collections::BTreeMap::new();
+    let mut ordinals: Vec<Option<u32>> = vec![None; boundary.parameter_order.len()];
+    let mut populated = 0usize;
     for parameter in projection.parameters() {
         let calling_conventions::BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } =
             parameter.origin
@@ -367,9 +369,17 @@ fn export_ordinals(
                 "private callback formals require component-owned thunks",
             ));
         };
-        ordinals.insert(formal_ordinal as usize, parameter.native_ordinal);
+        let slot = ordinals.get_mut(formal_ordinal as usize).ok_or_else(|| {
+            realization_error(
+                "component entry ABI",
+                "export formal roster differs from its calling application",
+            )
+        })?;
+        if slot.replace(parameter.native_ordinal).is_none() {
+            populated += 1;
+        }
     }
-    if ordinals.len() != boundary.parameter_order.len() {
+    if populated != boundary.parameter_order.len() {
         return Err(realization_error(
             "component entry ABI",
             "export formal roster differs from its calling application",
@@ -379,7 +389,7 @@ fn export_ordinals(
         .parameter_positions(terminal_psi::BoundaryParameterKind::Scalar)
         .chain(boundary.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
         .map(|formal| {
-            ordinals.get(&formal).copied().ok_or_else(|| {
+            ordinals.get(formal).copied().flatten().ok_or_else(|| {
                 realization_error(
                     "component entry ABI",
                     "export formal has no native parameter",

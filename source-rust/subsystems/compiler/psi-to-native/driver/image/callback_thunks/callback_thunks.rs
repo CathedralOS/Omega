@@ -191,28 +191,36 @@ pub(super) fn retained_handler_measurements(
     root: &crate::driver::compile_body::PreparedPhysicalBody,
     private: &[PlannedPrivateBody],
 ) -> Result<entry_planning::RetainedHandlerMeasurements, Vec<Diagnostic>> {
-    use std::collections::{BTreeMap, BTreeSet};
-    let demanded = std::iter::once(root)
+    let mut demanded: Vec<_> = std::iter::once(root)
         .chain(private.iter().map(|body| &body.callable.body))
         .flat_map(|body| body.stage.installations().installed_stack_requirements())
         .map(|row| (row.installation_machine, row.operation, row.placement_index))
-        .collect::<BTreeSet<_>>();
-    let positions = private
+        .collect();
+    demanded.sort_unstable();
+    demanded.dedup();
+    let mut positions: Vec<_> = private
         .iter()
         .filter_map(|body| {
             body.identity
                 .callback_thunk_placement_index()
                 .map(|i| (i, body))
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    // Preserve last-entry-wins semantics if a placement index ever repeats.
+    positions.sort_by_key(|(placement, _)| *placement);
     let mut measured = Vec::with_capacity(demanded.len());
     for (machine, operation, placement) in demanded {
-        let body = positions.get(&placement).ok_or_else(|| {
-            realization_error(
-                "installed handler stack",
-                "installed stack guard has no retained physical handler",
-            )
-        })?;
+        let end = positions.partition_point(|(entry, _)| *entry <= placement);
+        let body = end
+            .checked_sub(1)
+            .filter(|&idx| positions[idx].0 == placement)
+            .map(|idx| positions[idx].1)
+            .ok_or_else(|| {
+                realization_error(
+                    "installed handler stack",
+                    "installed stack guard has no retained physical handler",
+                )
+            })?;
         measured.push(body.measured_handler(machine, operation)?.clone());
     }
     entry_planning::RetainedHandlerMeasurements::new(measured)

@@ -101,10 +101,10 @@ pub(super) fn plan_published_target_execution(
     bindings: &[CallableBoundaryImplementation],
     review: Option<provider_demand::PackageReviewRequirements>,
     has_bound_applications: bool,
-    components: std::collections::BTreeMap<
+    components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     shared_analyses: Option<&CallAnalysesAccess<'_, '_>>,
 ) -> Result<SelectedExecution, TargetPlanningRefusal> {
     let artifact = std::sync::Arc::clone(origins.artifact());
@@ -149,10 +149,10 @@ fn plan_published_target_execution_in(
     bindings: &[CallableBoundaryImplementation],
     review: Option<provider_demand::PackageReviewRequirements>,
     has_bound_applications: bool,
-    components: std::collections::BTreeMap<
+    mut components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     analyses: &CallAnalysesAccess<'_, '_>,
 ) -> Result<SelectedExecution, TargetPlanningRefusal> {
     // An inspection or package review can select providers without an executable entry.
@@ -173,6 +173,9 @@ fn plan_published_target_execution_in(
     )
     .map_err(NativeProgramPlanningError::Admission)?;
     if !components.is_empty() {
+        if !components.is_sorted_by_key(|(package, _)| *package) {
+            components.sort_unstable_by_key(|(package, _)| *package);
+        }
         inputs.components = Some(crate::target_supply::PublishedComponentSuppliers {
             receiver: std::sync::Arc::clone(&artifact),
             suppliers: components,

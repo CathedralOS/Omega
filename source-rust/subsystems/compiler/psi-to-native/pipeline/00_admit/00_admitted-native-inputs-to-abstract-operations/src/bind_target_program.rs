@@ -77,7 +77,6 @@ mod selected_execution;
 mod target_supply;
 
 use diagnostics::Diagnostic;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use native_execution::BoundNativeCallable;
@@ -111,10 +110,10 @@ pub fn bind<R: BindingRequest>(request: R) -> Result<R::Output, R::Error> {
 pub struct PublishedProviderSelection<Publisher> {
     pub authorization: psi_authorization::AdmittedTerminalArtifact,
     pub demand: provider_demand::IssuedProviderDemand<Publisher>,
-    pub components: BTreeMap<
+    pub components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
 }
 
 impl<Publisher> sealed::BindingRequestSealed for PublishedProviderSelection<Publisher> {
@@ -137,10 +136,10 @@ pub struct PublishedApplicationBinding<'a, Publisher> {
     pub authorization: psi_authorization::AdmittedTerminalArtifact,
     pub demand: provider_demand::IssuedProviderDemand<Publisher>,
     pub settings: NativeApplicationSettings<'a>,
-    pub components: BTreeMap<
+    pub components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
 }
 
@@ -170,10 +169,10 @@ pub struct PublishedCohortApplicationBinding<'a, Publisher> {
     pub authorization: psi_authorization::AdmittedTerminalArtifact,
     pub demand: provider_demand::IssuedProviderDemand<Publisher>,
     pub settings: NativeApplicationSettings<'a>,
-    pub components: BTreeMap<
+    pub components: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    >,
+    )>,
     pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
     pub cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
 }

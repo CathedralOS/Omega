@@ -109,8 +109,14 @@ fn validate_installation_environment_inputs(
         ]
     };
     let module = artifact.semantic_module();
-    let mut bootstrap = std::collections::BTreeSet::new();
-    let mut delivery = std::collections::BTreeSet::new();
+    let mut bootstrap: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )> = Vec::new();
+    let mut delivery: Vec<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )> = Vec::new();
     for assumption in assumptions {
         assumption.validate_description().map_err(fail)?;
         if assumption.psi() != artifact.view().identity()
@@ -142,8 +148,10 @@ fn validate_installation_environment_inputs(
             InstallationEnvironmentAssumption::Bootstrap(_) => &mut bootstrap,
             InstallationEnvironmentAssumption::InterruptDelivery(_) => &mut delivery,
         };
-        if !operations.insert((assumption.entry(), assumption.installation())) {
-            return Err(fail("installation repeats one kind of platform assumption"));
+        let key = (assumption.entry(), assumption.installation());
+        match operations.binary_search(&key) {
+            Ok(_) => return Err(fail("installation repeats one kind of platform assumption")),
+            Err(insert_pos) => operations.insert(insert_pos, key),
         }
     }
     Ok(())
