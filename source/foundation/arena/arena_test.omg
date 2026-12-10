@@ -7,6 +7,9 @@ use handle_set.omg as hs;
 use slot_arena.omg as sa;
 use id_table.omg as idt;
 use index_hasher.omg as ih;
+use normalized_set.omg as ns;
+use hierarchy.omg as hi;
+use ordered_roots.omg as ord;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -17,6 +20,14 @@ public data ArenaTestBufs {
     hier_chain: [u64; 16];
     idset_a: |idt|::IdSet;
     idset_b: |idt|::IdSet;
+    nset_a: |ns|::NormalizedIdentitySet;
+    nset_b: |ns|::NormalizedIdentitySet;
+    nset_u: |ns|::NormalizedIdentitySet;
+    hier: |hi|::HierarchyArena;
+    hier_parents_256: [u32; 256];
+    hier_state_256: [u8; 256];
+    hier_chain_256: [u64; 256];
+    ordered: |ord|::OrderedRootArena;
 }
 
 public trait ArenaTests {
@@ -272,4 +283,112 @@ public machine test_id_table_id_set_and_index_hasher(
     let hu1: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 42u32));
     let hu2: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 43u32));
     require_true(hu1 != hu2);
+}
+
+public machine test_normalized_identity_set(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw_a: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 5u64];
+    let raw_b: [u64; 4] = [7u64, 3u64, 11u64, 5u64];
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @raw_a[..]));
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_b, @raw_b[..]));
+    require_true(|ns|::norm_set_len(@bufs.nset_a) == 4u64);
+    require_true(bufs.nset_a.items[0] == 1u64 && bufs.nset_a.items[1] == 3u64 && bufs.nset_a.items[2] == 5u64 && bufs.nset_a.items[3] == 9u64);
+    require_true(|ns|::norm_set_contains_id(@bufs.nset_a, 5u64));
+    require_true(!|ns|::norm_set_contains_id(@bufs.nset_a, 7u64));
+
+    require_true(|ns|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64);
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
+    require_true(!|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
+    require_true(!|ns|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
+
+    |ns|::norm_set_init(@mutable bufs.nset_b);
+    require_true(|ns|::norm_set_is_empty(@bufs.nset_b));
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
+}
+
+public machine test_hierarchy_arena(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |hi|::hierarchy_init(@mutable bufs.hier);
+    require_true(|hi|::hierarchy_is_empty(@bufs.hier));
+
+    let root: |h|::OptHandle = |hi|::hierarchy_insert_root(@mutable bufs.hier);
+    require_true(root.some);
+    require_true(!|h|::handle_is_valid(|hi|::hierarchy_parent(@bufs.hier, root.handle)));
+
+    let kids: |h|::OptHandleSpan = |hi|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 2u32);
+    require_true(kids.some && kids.span.count == 2u32);
+    // Second child range on same parent must be refused.
+    require_true(!|hi|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 1u32).some);
+
+    let k0: |h|::OptHandle = |h|::span_handle_at(kids.span, 0u32);
+    let k1: |h|::OptHandle = |h|::span_handle_at(kids.span, 1u32);
+    require_true(k0.some && k1.some);
+    require_true(|h|::handle_eq(|hi|::hierarchy_parent(@bufs.hier, k0.handle), root.handle));
+    require_true(|h|::handle_eq(|hi|::hierarchy_parent(@bufs.hier, k1.handle), root.handle));
+
+    let supp: |h|::OptHandle = |hi|::hierarchy_insert_supplemental_child(@mutable bufs.hier, k0.handle);
+    require_true(supp.some && |hi|::hierarchy_len(@bufs.hier) == 4u64);
+    require_true(|h|::handle_eq(|hi|::hierarchy_parent(@bufs.hier, supp.handle), k0.handle));
+
+    let ch_q: |h|::OptHandleSpan = |hi|::hierarchy_children(@bufs.hier, root.handle);
+    require_true(ch_q.some && |h|::span_eq(ch_q.span, kids.span));
+
+    require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+
+    // Corrupt parent pointer into a cycle (root -> k0 -> root) and verify rejection.
+    bufs.hier.links[0].parent = k0.handle;
+    require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+}
+
+public machine test_ordered_root_arena(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+    terminates?
+{
+    |ord|::ordered_roots_init(@mutable bufs.ordered);
+    require_true(|ord|::ordered_roots_is_empty(@bufs.ordered));
+
+    let r0: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let r1: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let r2: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    require_true(r0.some && r1.some && r2.some);
+    require_true(|ord|::ordered_roots_len(@bufs.ordered) == 3u64);
+    require_true(|ord|::ordered_roots_contains(@bufs.ordered, r1.handle));
+    require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+
+    // Retaining all roots does not bump revision.
+    let rev_before: u64 = |ord|::ordered_roots_revision(@bufs.ordered);
+    let keep_all: [bool; 3] = [true, true, true];
+    require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_all[..]) == 3u64);
+    require_true(|ord|::ordered_roots_revision(@bufs.ordered) == rev_before);
+
+    // Dropping r1 keeps order [r0, r2], retains backing storage (3), and bumps revision.
+    let keep_ends: [bool; 3] = [true, false, true];
+    require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_ends[..]) == 2u64);
+    require_true(|ord|::ordered_roots_revision(@bufs.ordered) != rev_before);
+    require_true(|ord|::ordered_roots_retained_count(@bufs.ordered) == 3u64);
+    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, r1.handle));
+    let g0: |h|::OptHandle = |ord|::ordered_roots_get(@bufs.ordered, 0u64);
+    let g1: |h|::OptHandle = |ord|::ordered_roots_get(@bufs.ordered, 1u64);
+    require_true(g0.some && |h|::handle_eq(g0.handle, r0.handle));
+    require_true(g1.some && |h|::handle_eq(g1.handle, r2.handle));
+    require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+
+    // Duplicate root must fail validation.
+    bufs.ordered.roots[1] = r0.handle;
+    require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
 }

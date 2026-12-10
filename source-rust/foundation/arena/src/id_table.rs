@@ -73,8 +73,9 @@ impl<Id: NumericId, T> IdTable<Id, T> {
             });
         }
         let mut values = Vec::new();
+        let initial_hint = rows.size_hint().0.saturating_add(1).min(maximum_span);
         values
-            .try_reserve(1)
+            .try_reserve(initial_hint)
             .map_err(|_| IdTableBuildError::AllocationFailed)?;
         values.push(value);
         let mut previous = first;
@@ -276,9 +277,18 @@ impl<Id: NumericId> IdSet<Id> {
 
     /// Adds every member of `other` using the existing dense bit storage.
     pub fn union_with(&mut self, other: &Self) {
-        self.words
-            .resize(self.words.len().max(other.words.len()), 0);
-        for (word, incoming) in self.words.iter_mut().zip(&other.words) {
+        let other_len = other
+            .words
+            .iter()
+            .rposition(|&word| word != 0)
+            .map_or(0, |index| index + 1);
+        if other_len == 0 {
+            return;
+        }
+        if self.words.len() < other_len {
+            self.words.resize(other_len, 0);
+        }
+        for (word, &incoming) in self.words.iter_mut().zip(&other.words[..other_len]) {
             *word |= incoming;
         }
     }

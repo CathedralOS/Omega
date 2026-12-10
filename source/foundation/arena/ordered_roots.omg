@@ -1,0 +1,221 @@
+// Root-ordered arena wrapper retaining explicit root order over backing storage.
+// Mirrors `source-rust/foundation/arena/src/arena/ordered_roots.rs` 1:1.
+
+use handles.omg as h;
+use handle_set.omg as hs;
+use slot_arena.omg as sa;
+
+public data OrderedRootArena {
+    slots: |sa|::SlotArena;
+    roots: [|h|::Handle; 256];
+    root_len: u64;
+    revision: u64;
+}
+
+public machine ordered_roots_init(
+    arena: @mutable OrderedRootArena
+)
+    terminates?
+{
+    |sa|::slot_arena_init(@mutable arena.slots);
+    arena.root_len = 0u64;
+    arena.revision = 1u64;
+}
+
+machine bump_rev(
+    arena: @mutable OrderedRootArena
+) {
+    match arena.revision < 18446744073709551615u64 {
+        true -> {
+            arena.revision = arena.revision + 1u64;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine ordered_roots_len(
+    arena: @OrderedRootArena
+) -> u64 {
+    arena.root_len
+}
+
+public machine ordered_roots_is_empty(
+    arena: @OrderedRootArena
+) -> bool {
+    arena.root_len == 0u64
+}
+
+public machine ordered_roots_retained_count(
+    arena: @OrderedRootArena
+) -> u64 {
+    arena.slots.active_count
+}
+
+public machine ordered_roots_revision(
+    arena: @OrderedRootArena
+) -> u64 {
+    arena.revision
+}
+
+public machine ordered_roots_push(
+    arena: @mutable OrderedRootArena
+) -> |h|::OptHandle
+    terminates?
+{
+    match arena.root_len < |sa|::ARENA_MAX_SLOTS {
+        true -> {
+            let res: |h|::OptHandle = |sa|::slot_arena_append(@mutable arena.slots);
+            match res.some {
+                true -> {
+                    arena.roots[arena.root_len] = res.handle;
+                    arena.root_len = arena.root_len + 1u64;
+                    bump_rev(arena);
+                    res
+                },
+                _ -> res
+            }
+        },
+        _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
+    }
+}
+
+public machine ordered_roots_get(
+    arena: @OrderedRootArena,
+    index: u64
+) -> |h|::OptHandle {
+    match index < arena.root_len && index < |sa|::ARENA_MAX_SLOTS {
+        true -> |h|::OptHandle { some: true, handle: arena.roots[index] },
+        _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
+    }
+}
+
+public machine ordered_roots_contains(
+    arena: @OrderedRootArena,
+    handle: |h|::Handle
+) -> bool
+    terminates?
+{
+    let n: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        true -> arena.root_len,
+        _ -> |sa|::ARENA_MAX_SLOTS
+    };
+    scan(arena, handle, 0u64, n)
+
+    machine scan(
+        arena: @OrderedRootArena,
+        handle: |h|::Handle,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i <= n && n <= |sa|::ARENA_MAX_SLOTS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match |h|::handle_eq(arena.roots[i], handle) {
+                    true -> true,
+                    _ -> scan(arena, handle, i + 1u64, n)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Retains roots for which `keep_flags[i]` is true in-place with zero extra
+// allocation. Retires roots from the roster without freeing backing storage,
+// and only bumps `revision` if at least one root was dropped.
+public machine ordered_roots_retain_flags(
+    arena: @mutable OrderedRootArena,
+    keep_flags: @[bool]
+) -> u64
+    terminates?
+{
+    let cap_n: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        true -> arena.root_len,
+        _ -> |sa|::ARENA_MAX_SLOTS
+    };
+    match cap_n <= keep_flags.length {
+        true -> {
+            let kept: u64 = compact(arena, keep_flags, 0u64, 0u64, cap_n);
+            match kept != cap_n {
+                true -> {
+                    arena.root_len = kept;
+                    bump_rev(arena);
+                },
+                _ -> {
+                }
+            };
+            kept
+        },
+        _ -> arena.root_len
+    }
+
+    machine compact(
+        arena: @mutable OrderedRootArena,
+        keep_flags: @[bool],
+        i: u64,
+        w: u64,
+        n: u64
+    ) -> u64
+        requires w <= i && i <= n && n <= |sa|::ARENA_MAX_SLOTS && n <= keep_flags.length
+        ensures result <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match keep_flags[i] {
+                    true -> {
+                        match w != i {
+                            true -> {
+                                arena.roots[w] = arena.roots[i];
+                            },
+                            _ -> {
+                            }
+                        };
+                        compact(arena, keep_flags, i + 1u64, w + 1u64, n)
+                    },
+                    _ -> compact(arena, keep_flags, i + 1u64, w, n)
+                },
+            _ -> w
+        }
+    }
+}
+
+// Validates that every root resolves to a live slot and no root is repeated
+// (O(n) via `HandleSet`, avoiding sort + extra buffer).
+public machine ordered_roots_validate(
+    arena: @OrderedRootArena,
+    seen: @mutable |hs|::HandleSet
+) -> bool
+    terminates?
+{
+    |hs|::hset_reset(seen);
+    let n: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        true -> arena.root_len,
+        _ -> |sa|::ARENA_MAX_SLOTS
+    };
+    check(arena, seen, 0u64, n)
+
+    machine check(
+        arena: @OrderedRootArena,
+        seen: @mutable |hs|::HandleSet,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i <= n && n <= |sa|::ARENA_MAX_SLOTS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let rh: |h|::Handle = arena.roots[i];
+                let ins: |hs|::HandleInsertResult = |hs|::hset_insert(seen, rh);
+                match |sa|::slot_arena_is_valid(@arena.slots, rh) && ins.ok && ins.inserted {
+                    true -> check(arena, seen, i + 1u64, n),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

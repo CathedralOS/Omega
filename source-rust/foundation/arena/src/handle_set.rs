@@ -85,6 +85,19 @@ impl<T> HandleSet<T> {
         }
     }
 
+    pub fn with_capacity(capacity: usize) -> Self {
+        if capacity <= INLINE_LIMIT {
+            return Self::new();
+        }
+        let bucket_count = capacity.saturating_mul(2).next_power_of_two().max(64);
+        Self {
+            storage: Storage::Spilled {
+                items: Vec::with_capacity(capacity),
+                buckets: vec![0u32; bucket_count],
+            },
+        }
+    }
+
     #[inline]
     pub fn as_slice(&self) -> &[Handle<T>] {
         match &self.storage {
@@ -149,8 +162,10 @@ impl<T> HandleSet<T> {
         match &mut self.storage {
             Storage::Inline { len, .. } => *len = 0,
             Storage::Spilled { items, buckets } => {
-                items.clear();
-                buckets.fill(0);
+                if !items.is_empty() {
+                    items.clear();
+                    buckets.fill(0);
+                }
             }
         }
     }
@@ -170,7 +185,11 @@ impl<T> HandleSet<T> {
                 *len = kept as u8;
             }
             Storage::Spilled { items, buckets } => {
+                let original_len = items.len();
                 items.retain(predicate);
+                if items.len() == original_len {
+                    return;
+                }
                 buckets.fill(0);
                 let mask = buckets.len() - 1;
                 for (position, &handle) in items.iter().enumerate() {
@@ -342,7 +361,8 @@ impl<T> Extend<Handle<T>> for HandleSet<T> {
 
 impl<T> FromIterator<Handle<T>> for HandleSet<T> {
     fn from_iter<I: IntoIterator<Item = Handle<T>>>(iter: I) -> Self {
-        let mut set = Self::new();
+        let iter = iter.into_iter();
+        let mut set = Self::with_capacity(iter.size_hint().0);
         set.extend(iter);
         set
     }
