@@ -1,0 +1,737 @@
+// 1:1 Omega port of `storage/synchronization/spin/{condition.rs, update.rs, subject.rs, cases.rs}`:
+// - `condition.rs`: `Operand::intersect`, `SpinCondition` (`matches`, `matches_zero`,
+//   `disjoint`, `excludes_every_word`, `sole_blocked_value`, `excluded_by`)
+// - `update.rs`: `CellUpdate::apply` and symbolic `CellUpdate::next`
+// - `subject.rs`: `type_path`, `subject_index`, `subject_forwarded`
+// - `cases.rs`: `atomic_attempt` outcome-case payload reconstruction
+
+public const ORDER_LESS: u8 = 0u8;
+public const ORDER_EQUAL: u8 = 1u8;
+public const ORDER_GREATER: u8 = 2u8;
+
+public const OPERAND_LITERAL: u8 = 0u8;
+public const OPERAND_PARAM: u8 = 1u8;
+
+public const UPDATE_OBSERVE: u8 = 0u8;
+public const UPDATE_REPLACE: u8 = 1u8;
+public const UPDATE_BITWISE_AND: u8 = 2u8;
+public const UPDATE_BITWISE_OR: u8 = 3u8;
+public const UPDATE_COMPARE_EXCHANGE: u8 = 4u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_FIXED_RANGE: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+
+public const OUTCOME_MATCHED: u8 = 0u8;
+public const OUTCOME_MISMATCHED: u8 = 1u8;
+
+public const PAYLOAD_NONE: u8 = 0u8;
+public const PAYLOAD_PROPOSED: u8 = 1u8;
+public const PAYLOAD_OBSERVED: u8 = 2u8;
+public const PAYLOAD_DISPLACED: u8 = 3u8;
+
+public const WORD_OBSERVED: u8 = 0u8;
+public const WORD_LITERAL: u8 = 1u8;
+public const WORD_PARAM: u8 = 2u8;
+
+public const ALL_ONES: u64 = 18446744073709551615u64;
+
+public data Operand [copy] {
+    kind: u8;
+    val: u64;
+    width: u64;
+}
+
+public data OperandOpt [copy] {
+    some: bool;
+    operand: Operand;
+}
+
+public data SpinCondition [copy] {
+    pivot: u64;
+    order: u8;
+    has_mask: bool;
+    mask: u64;
+    positive: bool;
+    width: u64;
+    is_signed: bool;
+    is_bool: bool;
+}
+
+public data BoundClause [copy] {
+    value_id: u64;
+    order: u8;
+    positive: bool;
+    bound_val: u64;
+    is_conjunction: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data CellUpdate [copy] {
+    kind: u8;
+    operand: Operand;
+    replacement: Operand;
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    id_or_index: u64;
+    range_end: u64;
+}
+
+public data ForwardResult [copy] {
+    ok: bool;
+    path_len: u64;
+    indices_len: u64;
+}
+
+public data Word [copy] {
+    kind: u8;
+    val: u64;
+}
+
+public data AtomicCaseField [copy] {
+    has_payload: bool;
+    field_id: u64;
+    word: Word;
+}
+
+public machine word_mask(
+    width: u64
+) -> u64 {
+    match width == 0u64 {
+        true -> 0u64,
+        false ->
+            match width >= 64u64 {
+                true -> ALL_ONES,
+                false -> ALL_ONES >>(64u64 - width)
+            }
+    }
+}
+
+public machine sign_bit(
+    width: u64,
+    is_signed: bool
+) -> u64 {
+    match !is_signed || width == 0u64 || width > 64u64 {
+        true -> 0u64,
+        false -> 1u64 << (width - 1u64)
+    }
+}
+
+public machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u8 {
+    match a < b {
+        true -> ORDER_LESS,
+        false ->
+            match a > b {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+    }
+}
+
+public machine reverse_order(
+    order: u8
+) -> u8 {
+    match order == ORDER_LESS {
+        true -> ORDER_GREATER,
+        false ->
+            match order == ORDER_GREATER {
+                true -> ORDER_LESS,
+                false -> ORDER_EQUAL
+            }
+    }
+}
+
+public machine operand_eq(
+    a: Operand,
+    b: Operand
+) -> bool {
+    a.kind == b.kind && a.val == b.val && a.width == b.width
+}
+
+// Mirrors Operand::intersect in condition.rs
+public machine operand_intersect(
+    current: Operand,
+    has_prior: bool,
+    prior: Operand
+) -> OperandOpt {
+    match !has_prior {
+        true -> OperandOpt { some: true, operand: current },
+        false ->
+            match operand_eq(prior, current) {
+                true -> OperandOpt { some: true, operand: current },
+                false ->
+                    match current.kind == OPERAND_LITERAL && prior.kind == OPERAND_LITERAL && current.width == prior.width {
+                        true -> {
+                            let w: u64 = word_mask(current.width);
+                            OperandOpt {
+                                some: true,
+                                operand: Operand {
+                                    kind: OPERAND_LITERAL,
+                                    val: (current.val & prior.val) & w,
+                                    width: current.width
+                                }
+                            }
+                        },
+                        false -> OperandOpt { some: false, operand: current }
+                    }
+            }
+    }
+}
+
+public machine spin_accepts(
+    cond: SpinCondition,
+    actual_order: u8
+) -> bool {
+    (cond.order == actual_order) == cond.positive
+}
+
+public machine spin_matches(
+    cond: SpinCondition,
+    observed: u64
+) -> bool {
+    let w: u64 = word_mask(cond.width);
+    let m: u64 = match cond.has_mask {
+        true -> cond.mask & w,
+        false -> w
+    };
+    let sign: u64 = sign_bit(cond.width, cond.is_signed);
+    let actual_rank: u64 = (observed & m) ^ sign;
+    let pivot_rank: u64 = (cond.pivot & w) ^ sign;
+    spin_accepts(cond, cmp_u64(actual_rank, pivot_rank))
+}
+
+public machine spin_matches_zero(
+    cond: SpinCondition
+) -> bool {
+    let w: u64 = word_mask(cond.width);
+    let sign: u64 = sign_bit(cond.width, cond.is_signed);
+    let zero_rank: u64 = sign;
+    let pivot_rank: u64 = (cond.pivot & w) ^ sign;
+    spin_accepts(cond, cmp_u64(zero_rank, pivot_rank))
+}
+
+// Mirrors SpinCondition::disjoint in condition.rs
+public machine spin_disjoint(
+    left: SpinCondition,
+    right: SpinCondition
+) -> bool {
+    match left.width != right.width || left.is_signed != right.is_signed || left.has_mask != right.has_mask {
+        true -> false,
+        false -> {
+            let w: u64 = word_mask(left.width);
+            let same_mask: bool = !left.has_mask || (left.mask & w) == (right.mask & w);
+            match same_mask {
+                false -> false,
+                true -> {
+                    let sign: u64 = sign_bit(left.width, left.is_signed);
+                    let l_rank: u64 = (left.pivot & w) ^ sign;
+                    let r_rank: u64 = (right.pivot & w) ^ sign;
+                    let rel: u8 = cmp_u64(l_rank, r_rank);
+                    match rel == ORDER_EQUAL {
+                        true ->
+                            !(spin_accepts(left, ORDER_LESS) && spin_accepts(right, ORDER_LESS)) && !(spin_accepts(left, ORDER_EQUAL) && spin_accepts(
+                                right,
+                                ORDER_EQUAL
+                            )) && !(spin_accepts(left, ORDER_GREATER) && spin_accepts(right, ORDER_GREATER)),
+                        false ->
+                            match rel == ORDER_LESS {
+                                true ->
+                                    !(spin_accepts(left, ORDER_LESS) && spin_accepts(right, ORDER_LESS)) && !(spin_accepts(left, ORDER_EQUAL)
+                                        && spin_accepts(right, ORDER_LESS)) && !(spin_accepts(left, ORDER_GREATER) && spin_accepts(right, ORDER_LESS))
+                                        && !(spin_accepts(left, ORDER_GREATER) && spin_accepts(right, ORDER_EQUAL)) && !(spin_accepts(left, ORDER_GREATER)
+                                        && spin_accepts(right, ORDER_GREATER)),
+                                false ->
+                                    !(spin_accepts(right, ORDER_LESS) && spin_accepts(left, ORDER_LESS)) && !(spin_accepts(right, ORDER_EQUAL)
+                                        && spin_accepts(left, ORDER_LESS)) && !(spin_accepts(right, ORDER_GREATER) && spin_accepts(left, ORDER_LESS))
+                                        && !(spin_accepts(right, ORDER_GREATER) && spin_accepts(left, ORDER_EQUAL)) && !(spin_accepts(right, ORDER_GREATER)
+                                        && spin_accepts(left, ORDER_GREATER))
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors SpinCondition::excludes_every_word in condition.rs
+public machine spin_excludes_every_word(
+    cond: SpinCondition
+) -> bool {
+    match cond.order == ORDER_EQUAL || cond.has_mask || cond.width == 0u64 || cond.width > 64u64 {
+        true -> false,
+        false -> {
+            let w: u64 = word_mask(cond.width);
+            let sign: u64 = sign_bit(cond.width, cond.is_signed);
+            let min_word: u64 = sign;
+            let max_word: u64 = w ^ sign;
+            !spin_matches(cond, min_word) && !spin_matches(cond, max_word)
+        }
+    }
+}
+
+// Mirrors SpinCondition::sole_blocked_value in condition.rs
+public machine spin_sole_blocked_value(
+    cond: SpinCondition
+) -> OperandOpt {
+    let empty: Operand = Operand { kind: OPERAND_LITERAL, val: 0u64, width: cond.width };
+    match cond.has_mask {
+        true -> OperandOpt { some: false, operand: empty },
+        false ->
+            match cond.order == ORDER_EQUAL && cond.positive {
+                true -> OperandOpt {
+                        some: true,
+                        operand: Operand {
+                            kind: OPERAND_LITERAL,
+                            val: cond.pivot & word_mask(cond.width),
+                            width: cond.width
+                        }
+                    },
+                false ->
+                    match cond.order == ORDER_EQUAL && !cond.positive && cond.is_bool {
+                        true -> {
+                            let flipped: u64 = match (cond.pivot & 1u64) == 0u64 {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            OperandOpt {
+                                some: true,
+                                operand: Operand { kind: OPERAND_LITERAL, val: flipped, width: 1u64 }
+                            }
+                        },
+                        false -> OperandOpt { some: false, operand: empty }
+                    }
+            }
+    }
+}
+
+// Mirrors SpinCondition::excluded_by in condition.rs (iterative conjunction stack)
+machine push_children(
+    stack: @mutable [u64],
+    sp: u64,
+    start: u64,
+    len: u64,
+    offset: u64
+) -> u64
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> sp,
+        false ->
+            match sp < stack.length && start <= ALL_ONES - offset {
+                true -> {
+                    stack[sp] = start + offset;
+                    push_children(stack, sp + 1u64, start, len, offset + 1u64)
+                },
+                false -> sp
+            }
+    }
+}
+
+machine excluded_by_loop(
+    cond: SpinCondition,
+    input_id: u64,
+    clauses: @[BoundClause],
+    stack: @mutable [u64],
+    sp: u64,
+    top_idx: u64,
+    top_len: u64,
+    fuel: u64
+) -> bool
+    requires top_idx <= top_len && top_len <= clauses.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> false,
+        false -> {
+            let has_item: bool = sp > 0u64 || top_idx < top_len;
+            match !has_item {
+                true -> false,
+                false -> {
+                    let from_stack: bool = sp > 0u64;
+                    let next_sp: u64 = match from_stack {
+                        true -> sp - 1u64,
+                        false -> sp
+                    };
+                    let next_top: u64 = match from_stack {
+                        true -> top_idx,
+                        false -> top_idx + 1u64
+                    };
+                    let clause_idx: u64 = match from_stack {
+                        true ->
+                            match next_sp < stack.length {
+                                true -> stack[next_sp],
+                                false -> clauses.length
+                            },
+                        false -> top_idx
+                    };
+                    match clause_idx < clauses.length {
+                        false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64),
+                        true -> {
+                            let c: BoundClause = clauses[clause_idx];
+                            match c.is_conjunction {
+                                true -> {
+                                    let pushed_sp: u64 = push_children(stack, next_sp, c.child_start, c.child_len, 0u64);
+                                    excluded_by_loop(cond, input_id, clauses, stack, pushed_sp, next_top, top_len, fuel - 1u64)
+                                },
+                                false ->
+                                    match c.value_id == input_id {
+                                        false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64),
+                                        true -> {
+                                            let req_cond: SpinCondition = SpinCondition {
+                                                pivot: c.bound_val,
+                                                order: c.order,
+                                                has_mask: false,
+                                                mask: 0u64,
+                                                positive: c.positive,
+                                                width: cond.width,
+                                                is_signed: cond.is_signed,
+                                                is_bool: cond.is_bool
+                                            };
+                                            match spin_disjoint(cond, req_cond) {
+                                                true -> true,
+                                                false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine spin_excluded_by(
+    cond: SpinCondition,
+    input_id: u64,
+    clauses: @[BoundClause],
+    top_len: u64,
+    scratch_stack: @mutable [u64]
+) -> bool {
+    match top_len <= clauses.length {
+        false -> false,
+        true -> excluded_by_loop(cond, input_id, clauses, scratch_stack, 0u64, 0u64, top_len, 64u64)
+    }
+}
+
+// Mirrors CellUpdate::apply & CellUpdate::next in update.rs
+public machine cell_update_next(
+    upd: CellUpdate,
+    prior: Operand
+) -> OperandOpt {
+    let w: u64 = word_mask(prior.width);
+    match upd.kind == UPDATE_OBSERVE {
+        true -> OperandOpt { some: true, operand: prior },
+        false ->
+            match upd.kind == UPDATE_REPLACE {
+                true -> OperandOpt { some: true, operand: upd.operand },
+                false ->
+                    match upd.kind == UPDATE_BITWISE_AND {
+                        true ->
+                            match operand_eq(upd.operand, prior) {
+                                true -> OperandOpt { some: true, operand: prior },
+                                false ->
+                                    match prior.kind == OPERAND_LITERAL && upd.operand.kind == OPERAND_LITERAL && prior.width == upd.operand.width {
+                                        true ->
+                                            OperandOpt {
+                                                some: true,
+                                                operand: Operand {
+                                                    kind: OPERAND_LITERAL,
+                                                    val: (prior.val & upd.operand.val) & w,
+                                                    width: prior.width
+                                                }
+                                            },
+                                        false -> OperandOpt { some: false, operand: prior }
+                                    }
+                            },
+                        false ->
+                            match upd.kind == UPDATE_BITWISE_OR {
+                                true ->
+                                    match operand_eq(upd.operand, prior) {
+                                        true -> OperandOpt { some: true, operand: prior },
+                                        false ->
+                                            match prior.kind == OPERAND_LITERAL && upd.operand.kind == OPERAND_LITERAL && prior.width == upd.operand.width {
+                                                true ->
+                                                    OperandOpt {
+                                                        some: true,
+                                                        operand: Operand {
+                                                            kind: OPERAND_LITERAL,
+                                                            val: (prior.val | upd.operand.val) & w,
+                                                            width: prior.width
+                                                        }
+                                                    },
+                                                false -> OperandOpt { some: false, operand: prior }
+                                            }
+                                    },
+                                false ->
+                                    match upd.kind == UPDATE_COMPARE_EXCHANGE {
+                                        true ->
+                                            match operand_eq(prior, upd.operand) {
+                                                true -> OperandOpt { some: true, operand: upd.replacement },
+                                                false ->
+                                                    match operand_eq(upd.operand, upd.replacement) || operand_eq(prior, upd.replacement) {
+                                                        true -> OperandOpt { some: true, operand: prior },
+                                                        false ->
+                                                            match upd.operand.kind == OPERAND_LITERAL && prior.kind == OPERAND_LITERAL {
+                                                                true -> OperandOpt { some: true, operand: prior },
+                                                                false -> OperandOpt { some: false, operand: prior }
+                                                            }
+                                                    }
+                                            },
+                                        false -> OperandOpt { some: false, operand: prior }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors type_path and Subject::forwarded in subject.rs
+machine normalize_type_path_loop(
+    path: @[PathSegment],
+    idx: u64,
+    out: @mutable [PathSegment]
+) -> u64
+    requires idx <= path.length
+    terminates by path.length - idx
+{
+    match idx == path.length {
+        true -> path.length,
+        false ->
+            match idx < out.length {
+                false -> idx,
+                true -> {
+                    let seg: PathSegment = path[idx];
+                    let mapped: PathSegment = match seg.kind == SEG_FIXED_RANGE && seg.id_or_index == 0u64 {
+                        true -> PathSegment { kind: SEG_FIXED_INDEX, id_or_index: 0u64, range_end: 0u64 },
+                        false -> seg
+                    };
+                    out[idx] = mapped;
+                    normalize_type_path_loop(path, idx + 1u64, out)
+                }
+            }
+    }
+}
+
+public machine normalize_type_path(
+    path: @[PathSegment],
+    out: @mutable [PathSegment]
+) -> u64 {
+    normalize_type_path_loop(path, 0u64, out)
+}
+
+machine copy_segments(
+    src: @[PathSegment],
+    idx: u64,
+    dst: @mutable [PathSegment]
+) -> u64
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx == src.length {
+        true -> src.length,
+        false ->
+            match idx < dst.length {
+                false -> idx,
+                true -> {
+                    dst[idx] = src[idx];
+                    copy_segments(src, idx + 1u64, dst)
+                }
+            }
+    }
+}
+
+machine copy_operands(
+    src: @[Operand],
+    idx: u64,
+    dst: @mutable [Operand]
+) -> u64
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx == src.length {
+        true -> src.length,
+        false ->
+            match idx < dst.length {
+                false -> idx,
+                true -> {
+                    dst[idx] = src[idx];
+                    copy_operands(src, idx + 1u64, dst)
+                }
+            }
+    }
+}
+
+machine forward_suffix_loop(
+    child_path: @[PathSegment],
+    child_indices: @[Operand],
+    remapped_indices: @[Operand],
+    idx: u64,
+    ind_pos: u64,
+    out_path: @mutable [PathSegment],
+    out_path_len: u64,
+    out_indices: @mutable [Operand],
+    out_ind_len: u64
+) -> ForwardResult
+    requires idx <= child_path.length
+    terminates by child_path.length - idx
+{
+    match idx == child_path.length {
+        true -> ForwardResult { ok: true, path_len: out_path_len, indices_len: out_ind_len },
+        false -> {
+            let seg: PathSegment = child_path[idx];
+            match out_path_len < out_path.length {
+                false -> ForwardResult { ok: false, path_len: out_path_len, indices_len: out_ind_len },
+                true ->
+                    match seg.kind == SEG_FIXED_RANGE && seg.id_or_index == 0u64 {
+                        false -> {
+                            out_path[out_path_len] = seg;
+                            forward_suffix_loop(
+                                child_path,
+                                child_indices,
+                                remapped_indices,
+                                idx + 1u64,
+                                ind_pos,
+                                out_path,
+                                out_path_len + 1u64,
+                                out_indices,
+                                out_ind_len
+                            )
+                        },
+                        true ->
+                            match seg.range_end == 0u64 || ind_pos >= child_indices.length || ind_pos >= remapped_indices.length {
+                                true -> ForwardResult { ok: false, path_len: out_path_len, indices_len: out_ind_len },
+                                false -> {
+                                    let mapped_op: Operand = remapped_indices[ind_pos];
+                                    match mapped_op.kind == OPERAND_LITERAL {
+                                        true ->
+                                            match mapped_op.val < seg.range_end {
+                                                false -> ForwardResult { ok: false, path_len: out_path_len, indices_len: out_ind_len },
+                                                true -> {
+                                                    out_path[out_path_len] = PathSegment {
+                                                        kind: SEG_FIXED_INDEX,
+                                                        id_or_index: mapped_op.val,
+                                                        range_end: 0u64
+                                                    };
+                                                    forward_suffix_loop(
+                                                        child_path,
+                                                        child_indices,
+                                                        remapped_indices,
+                                                        idx + 1u64,
+                                                        ind_pos + 1u64,
+                                                        out_path,
+                                                        out_path_len + 1u64,
+                                                        out_indices,
+                                                        out_ind_len
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            match out_ind_len < out_indices.length {
+                                                false -> ForwardResult { ok: false, path_len: out_path_len, indices_len: out_ind_len },
+                                                true -> {
+                                                    out_path[out_path_len] = PathSegment {
+                                                        kind: SEG_FIXED_RANGE,
+                                                        id_or_index: 0u64,
+                                                        range_end: seg.range_end
+                                                    };
+                                                    out_indices[out_ind_len] = mapped_op;
+                                                    forward_suffix_loop(
+                                                        child_path,
+                                                        child_indices,
+                                                        remapped_indices,
+                                                        idx + 1u64,
+                                                        ind_pos + 1u64,
+                                                        out_path,
+                                                        out_path_len + 1u64,
+                                                        out_indices,
+                                                        out_ind_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine subject_forwarded(
+    parent_path: @[PathSegment],
+    parent_indices: @[Operand],
+    child_path: @[PathSegment],
+    child_indices: @[Operand],
+    remapped_indices: @[Operand],
+    out_path: @mutable [PathSegment],
+    out_indices: @mutable [Operand]
+) -> ForwardResult {
+    match parent_path.length <= out_path.length && parent_indices.length <= out_indices.length {
+        false -> ForwardResult { ok: false, path_len: 0u64, indices_len: 0u64 },
+        true -> {
+            let p_len: u64 = copy_segments(parent_path, 0u64, out_path);
+            let i_len: u64 = copy_operands(parent_indices, 0u64, out_indices);
+            forward_suffix_loop(child_path, child_indices, remapped_indices, 0u64, 0u64, out_path, p_len, out_indices, i_len)
+        }
+    }
+}
+
+// Mirrors CaseValue::atomic_attempt in cases.rs
+public machine atomic_attempt_payload(
+    outcome: u8,
+    payload_kind: u8,
+    field_id: u64,
+    expected: Operand,
+    proposal: Operand
+) -> AtomicCaseField {
+    let expected_word: Word = match expected.kind == OPERAND_LITERAL {
+        true -> Word { kind: WORD_LITERAL, val: expected.val },
+        false -> Word { kind: WORD_PARAM, val: expected.val }
+    };
+    let proposal_word: Word = match proposal.kind == OPERAND_LITERAL {
+        true -> Word { kind: WORD_LITERAL, val: proposal.val },
+        false -> Word { kind: WORD_PARAM, val: proposal.val }
+    };
+    match payload_kind == PAYLOAD_NONE {
+        true -> AtomicCaseField {
+                has_payload: false,
+                field_id: 0u64,
+                word: Word { kind: WORD_OBSERVED, val: 0u64 }
+            },
+        false ->
+            match payload_kind == PAYLOAD_PROPOSED {
+                true -> AtomicCaseField { has_payload: true, field_id: field_id, word: proposal_word },
+                false ->
+                    match payload_kind == PAYLOAD_OBSERVED {
+                        true ->
+                            match outcome == OUTCOME_MISMATCHED {
+                                true -> AtomicCaseField {
+                                        has_payload: true,
+                                        field_id: field_id,
+                                        word: Word { kind: WORD_OBSERVED, val: 0u64 }
+                                    },
+                                false -> AtomicCaseField { has_payload: true, field_id: field_id, word: expected_word }
+                            },
+                        false ->
+                            match payload_kind == PAYLOAD_DISPLACED {
+                                true -> AtomicCaseField { has_payload: true, field_id: field_id, word: expected_word },
+                                false -> AtomicCaseField {
+                                        has_payload: false,
+                                        field_id: 0u64,
+                                        word: Word { kind: WORD_OBSERVED, val: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}

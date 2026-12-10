@@ -2,6 +2,7 @@
 //! retain the same meanings across retries, calls, and independent artifacts.
 use super::{Facts, Operand};
 use semantic_vocabulary::{PlaceId, ValueId};
+use std::borrow::Cow;
 use terminal_psi::{
     StructuralPathSegment as Segment, StructuralTypeShape, TerminalMachine, TerminalModule,
 };
@@ -11,7 +12,11 @@ pub(in super::super) fn fixed_extent(
     root: semantic_vocabulary::StructuralTypeId,
     path: &[Segment],
 ) -> Option<u64> {
-    let tip = crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)?;
+    let tip = if path.is_empty() {
+        module.structural_type(root)?
+    } else {
+        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)?
+    };
     let StructuralTypeShape::FixedArray { length, .. } = &tip.shape else {
         return None;
     };
@@ -20,13 +25,21 @@ pub(in super::super) fn fixed_extent(
 
 /// Every element of a nonempty fixed array has the same type. This path is
 /// used only for walking declarations. Storage always uses the actual selector.
-pub(in super::super) fn type_path(path: &[Segment]) -> Vec<Segment> {
-    path.iter()
-        .map(|part| match part {
-            Segment::FixedRange { start: 0, .. } => Segment::FixedIndex(0),
-            part => part.clone(),
-        })
-        .collect()
+pub(in super::super) fn type_path(path: &[Segment]) -> Cow<'_, [Segment]> {
+    if !path
+        .iter()
+        .any(|part| matches!(part, Segment::FixedRange { start: 0, .. }))
+    {
+        return Cow::Borrowed(path);
+    }
+    Cow::Owned(
+        path.iter()
+            .map(|part| match part {
+                Segment::FixedRange { start: 0, .. } => Segment::FixedIndex(0),
+                part => part.clone(),
+            })
+            .collect(),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +95,8 @@ impl Subject {
         remap: impl Fn(Operand) -> Option<Operand>,
     ) -> Option<()> {
         let mut result = parent.clone();
+        result.path.reserve(self.path.len());
+        result.indices.reserve(self.indices.len());
         let mut indices = self.indices.iter().copied();
         for part in &self.path {
             if let Segment::FixedRange { start: 0, end } = part {
@@ -141,8 +156,11 @@ impl Subjects {
         } else {
             (self.places.get(&place)?.clone(), path)
         };
-        if let Some(fixed) = Subject::from_fixed(subject.parameter, path) {
-            subject.path.extend(fixed.path);
+        if path
+            .iter()
+            .all(|part| matches!(part, Segment::FixedIndex(_) | Segment::Field(_)))
+        {
+            subject.path.extend_from_slice(path);
             return Some(subject);
         }
         let root = machine

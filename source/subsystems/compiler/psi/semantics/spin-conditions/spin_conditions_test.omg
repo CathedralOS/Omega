@@ -1,0 +1,244 @@
+use spin_conditions.omg as sc;
+
+public trait SpinConditionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_conditions_and_cell_updates()
+    satisfies SpinConditionsTests::run
+    crashes? Trap
+{
+    // Operand::intersect: identical param keeps param; two literals mask; literal+param fails.
+    let p0: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_PARAM, val: 0u64, width: 8u64 };
+    let l_0f: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 15u64, width: 8u64 };
+    let l_33: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 51u64, width: 8u64 };
+    let same_p: |sc|::OperandOpt = |sc|::operand_intersect(p0, true, p0);
+    require_true(same_p.some && |sc|::operand_eq(same_p.operand, p0));
+    let mask_lit: |sc|::OperandOpt = |sc|::operand_intersect(l_0f, true, l_33);
+    require_true(mask_lit.some && mask_lit.operand.val == 3u64);
+    let mixed: |sc|::OperandOpt = |sc|::operand_intersect(l_0f, true, p0);
+    require_true(!mixed.some);
+
+    // Disjointness, excludes_every_word, matches_zero, and sole_blocked_value.
+    let lt5: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 5u64,
+        order: |sc|::ORDER_LESS,
+        has_mask: false,
+        mask: 255u64,
+        positive: true,
+        width: 8u64,
+        is_signed: false,
+        is_bool: false
+    };
+    let ge5: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 5u64,
+        order: |sc|::ORDER_LESS,
+        has_mask: false,
+        mask: 255u64,
+        positive: false,
+        width: 8u64,
+        is_signed: false,
+        is_bool: false
+    };
+    let gt10: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 10u64,
+        order: |sc|::ORDER_GREATER,
+        has_mask: false,
+        mask: 255u64,
+        positive: true,
+        width: 8u64,
+        is_signed: false,
+        is_bool: false
+    };
+    require_true(|sc|::spin_disjoint(lt5, ge5));
+    require_true(|sc|::spin_disjoint(lt5, gt10));
+    require_true(!|sc|::spin_disjoint(ge5, gt10));
+    require_true(|sc|::spin_matches_zero(lt5));
+    require_true(!|sc|::spin_matches_zero(ge5));
+
+    // Signed u8 (< -128 excludes every word; < 0 does not).
+    let s_lt_min: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 128u64,
+        order: |sc|::ORDER_LESS,
+        has_mask: false,
+        mask: 255u64,
+        positive: true,
+        width: 8u64,
+        is_signed: true,
+        is_bool: false
+    };
+    require_true(|sc|::spin_excludes_every_word(s_lt_min));
+
+    // sole_blocked_value: (x == 7) -> Some(7); bool (x != true) -> Some(false); masked -> None.
+    let eq7: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 7u64,
+        order: |sc|::ORDER_EQUAL,
+        has_mask: false,
+        mask: 255u64,
+        positive: true,
+        width: 8u64,
+        is_signed: false,
+        is_bool: false
+    };
+    let sole7: |sc|::OperandOpt = |sc|::spin_sole_blocked_value(eq7);
+    require_true(sole7.some && sole7.operand.val == 7u64);
+    let ne_true: |sc|::SpinCondition = |sc|::SpinCondition {
+        pivot: 1u64,
+        order: |sc|::ORDER_EQUAL,
+        has_mask: false,
+        mask: 1u64,
+        positive: false,
+        width: 1u64,
+        is_signed: false,
+        is_bool: true
+    };
+    let sole_false: |sc|::OperandOpt = |sc|::spin_sole_blocked_value(ne_true);
+    require_true(sole_false.some && sole_false.operand.val == 0u64);
+
+    // excluded_by with nested conjunction: top clause 0 is Conjunction(1, 2), clause 2 requires x >= 5.
+    let clauses: [|sc|::BoundClause; 3] = [
+        |sc|::BoundClause {
+            value_id: 0u64,
+            order: |sc|::ORDER_EQUAL,
+            positive: true,
+            bound_val: 0u64,
+            is_conjunction: true,
+            child_start: 1u64,
+            child_len: 2u64
+        },
+        |sc|::BoundClause {
+            value_id: 99u64,
+            order: |sc|::ORDER_LESS,
+            positive: true,
+            bound_val: 3u64,
+            is_conjunction: false,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |sc|::BoundClause {
+            value_id: 1u64,
+            order: |sc|::ORDER_LESS,
+            positive: false,
+            bound_val: 5u64,
+            is_conjunction: false,
+            child_start: 0u64,
+            child_len: 0u64
+        }
+    ];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|sc|::spin_excluded_by(lt5, 1u64, @clauses[..], 1u64, @mutable stack[..]));
+    require_true(!|sc|::spin_excluded_by(ge5, 1u64, @clauses[..], 1u64, @mutable stack[..]));
+
+    // CellUpdate::next symbolic & concrete propagation.
+    let l10: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 10u64, width: 8u64 };
+    let l20: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 20u64, width: 8u64 };
+    let u_and_p: |sc|::CellUpdate = |sc|::CellUpdate { kind: |sc|::UPDATE_BITWISE_AND, operand: p0, replacement: p0 };
+    let and_same: |sc|::OperandOpt = |sc|::cell_update_next(u_and_p, p0);
+    require_true(and_same.some && |sc|::operand_eq(and_same.operand, p0));
+
+    let u_cas: |sc|::CellUpdate = |sc|::CellUpdate {
+        kind: |sc|::UPDATE_COMPARE_EXCHANGE,
+        operand: l10,
+        replacement: l20
+    };
+    let cas_hit: |sc|::OperandOpt = |sc|::cell_update_next(u_cas, l10);
+    require_true(cas_hit.some && cas_hit.operand.val == 20u64);
+    let cas_miss: |sc|::OperandOpt = |sc|::cell_update_next(u_cas, l_0f);
+    require_true(cas_miss.some && cas_miss.operand.val == 15u64);
+    let cas_param_unknown: |sc|::OperandOpt = |sc|::cell_update_next(u_cas, p0);
+    require_true(!cas_param_unknown.some);
+}
+
+public machine test_subjects_forwarding_and_atomic_cases()
+    satisfies SpinConditionsTests::run
+    crashes? Trap
+{
+    let seg_field: |sc|::PathSegment = |sc|::PathSegment { kind: |sc|::SEG_FIELD, id_or_index: 7u64, range_end: 0u64 };
+    let seg_range: |sc|::PathSegment = |sc|::PathSegment {
+        kind: |sc|::SEG_FIXED_RANGE,
+        id_or_index: 0u64,
+        range_end: 4u64
+    };
+    let seg_zero: |sc|::PathSegment = |sc|::PathSegment {
+        kind: |sc|::SEG_FIXED_INDEX,
+        id_or_index: 0u64,
+        range_end: 0u64
+    };
+
+    // normalize_type_path turns FixedRange(0..4) into FixedIndex(0).
+    let raw_path: [|sc|::PathSegment; 2] = [seg_field, seg_range];
+    mutable norm_out: [|sc|::PathSegment; 2] = [seg_zero, seg_zero];
+    let norm_len: u64 = |sc|::normalize_type_path(@raw_path[..], @mutable norm_out[..]);
+    require_true(norm_len == 2u64);
+    require_true(norm_out[0u64].kind == |sc|::SEG_FIELD && norm_out[0u64].id_or_index == 7u64);
+    require_true(norm_out[1u64].kind == |sc|::SEG_FIXED_INDEX && norm_out[1u64].id_or_index == 0u64);
+
+    // Subject::forwarded: parent=[Field(7)], child=[FixedRange(0..4)] with literal remapped index 2 -> [Field(7), FixedIndex(2)], 0 indices.
+    let parent_path: [|sc|::PathSegment; 1] = [seg_field];
+    let child_path: [|sc|::PathSegment; 1] = [seg_range];
+    let p_idx: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_PARAM, val: 1u64, width: 64u64 };
+    let lit2: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 2u64, width: 64u64 };
+    let lit5: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 5u64, width: 64u64 };
+    let empty_ops: [|sc|::Operand; 0] = [];
+    let child_ops: [|sc|::Operand; 1] = [p_idx];
+    let remap_ok: [|sc|::Operand; 1] = [lit2];
+    let remap_oob: [|sc|::Operand; 1] = [lit5];
+    mutable out_path: [|sc|::PathSegment; 4] = [seg_zero, seg_zero, seg_zero, seg_zero];
+    mutable out_ops: [|sc|::Operand; 4] = [lit2, lit2, lit2, lit2];
+
+    let fwd_ok: |sc|::ForwardResult = |sc|::subject_forwarded(
+        @parent_path[..],
+        @empty_ops[..],
+        @child_path[..],
+        @child_ops[..],
+        @remap_ok[..],
+        @mutable out_path[..],
+        @mutable out_ops[..]
+    );
+    require_true(fwd_ok.ok && fwd_ok.path_len == 2u64 && fwd_ok.indices_len == 0u64);
+    require_true(out_path[1u64].kind == |sc|::SEG_FIXED_INDEX && out_path[1u64].id_or_index == 2u64);
+
+    // Out-of-bounds literal index 5 >= 4 is rejected.
+    let fwd_oob: |sc|::ForwardResult = |sc|::subject_forwarded(
+        @parent_path[..],
+        @empty_ops[..],
+        @child_path[..],
+        @child_ops[..],
+        @remap_oob[..],
+        @mutable out_path[..],
+        @mutable out_ops[..]
+    );
+    require_true(!fwd_oob.ok);
+
+    // CaseValue::atomic_attempt payload mapping.
+    let exp_op: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 1u64, width: 8u64 };
+    let prop_op: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_PARAM, val: 3u64, width: 8u64 };
+    let mis_obs: |sc|::AtomicCaseField = |sc|::atomic_attempt_payload(|sc|::OUTCOME_MISMATCHED, |sc|::PAYLOAD_OBSERVED, 11u64, exp_op, prop_op);
+    require_true(mis_obs.has_payload && mis_obs.field_id == 11u64 && mis_obs.word.kind == |sc|::WORD_OBSERVED);
+    let mat_obs: |sc|::AtomicCaseField = |sc|::atomic_attempt_payload(|sc|::OUTCOME_MATCHED, |sc|::PAYLOAD_OBSERVED, 11u64, exp_op, prop_op);
+    require_true(mat_obs.has_payload && mat_obs.word.kind == |sc|::WORD_LITERAL && mat_obs.word.val == 1u64);
+    let prop_field: |sc|::AtomicCaseField = |sc|::atomic_attempt_payload(|sc|::OUTCOME_MATCHED, |sc|::PAYLOAD_PROPOSED, 12u64, exp_op, prop_op);
+    require_true(prop_field.has_payload && prop_field.word.kind == |sc|::WORD_PARAM && prop_field.word.val == 3u64);
+}
