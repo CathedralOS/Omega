@@ -255,3 +255,29 @@ checked checksum verified against Psi on small inputs:
 - `sha256_stream.omg`: Streaming FIPS 180-4 SHA-256 file hasher.
 - `text.omg`: Overflow-checked ASCII formatting, parsing, slicing, and median sorting primitives.
 - `runtime/`: Shared `harness/` package plus the 5 frozen runtime kernels (`omega_lexer/`, `numerical/`, `aggregate_memory/`, `call_heavy/`, `simd/`).
+
+### Wave 6 Omega and Rust Stage 1
+
+The dashboard's single-thread scanner comparison calls the compiler package's
+`cursor_drain_count` in a native Omega executable and `index_unit_bitmask_reusing`
+in a release Rust executable. Omega counts non-trivia tokens. Rust produces
+a token-start bitmask, including trivia, and walks it after timing to check
+the non-trivia count. Both read the same file before starting their clocks.
+
+Run from the repository root:
+
+```sh
+mbx build --release -p omega < /dev/null
+target/release/omega build --build-dir build/wave6/native tools/bench/runtime/wave6/build.omg < /dev/null
+mbx bench -p source-lexer --bench stage1_scan --no-run < /dev/null
+python3 tools/bench/runtime/wave6/compare.py build/wave6/native/omega-program "$RUST_STAGE1"
+```
+
+Set `RUST_STAGE1` to the executable printed by the third command. The runner
+uses the repeated clean line from the Stage 1 peak-throughput test (4,096
+copies) and the frozen compiler snapshot's `program.omg`. Each process warms the scanner on the file without its trailing newline,
+then times one scan of the whole file. Rust reuses its warmed scratch buffer. The runner alternates execution order, discards two
+warmups per implementation, and reports median GiB/s over ten measurements.
+The JSON includes every timed duration, the corpus SHA-256 and the measured
+source revision. The historical peak used a larger clean buffer, ran 20 repetitions
+in one process and selected the fastest repetition.

@@ -387,6 +387,12 @@
     const jobs = [];
     for (const t of state.targets) {
       for (const m of t.machines || []) {
+        if (m.stage1File) {
+          jobs.push(fetch(`data/${m.stage1File}`)
+            .then((response) => response.ok ? response.json() : null)
+            .then((comparison) => { m.stage1Comparison = comparison; })
+            .catch(() => {}));
+        }
         if (!m.file) continue;
         jobs.push(
           fetch(`data/${m.file}`)
@@ -1795,7 +1801,19 @@
         .join("")}`;
   }
 
+  function renderStage1Comparison() {
+    const machine = currentTargetObj()?.machines?.find((item) => item.id === state.selectedMachine);
+    const comparison = machine?.stage1Comparison;
+    $("stage1Comparison").hidden = !comparison;
+    if (!comparison) return;
+    $("stage1Details").textContent = `${machine.label} · ${comparison.revision.slice(0, 12)} · One thread, median of ten native runs on identical bytes. Omega counts tokens. Rust writes token-start masks. Input loading and count verification are outside the timer.`;
+    $("stage1Rows").innerHTML = comparison.samples.map((sample) => `<tr>
+      <th scope="row">${esc(sample.label)}</th><td>${sample.bytes.toLocaleString()}</td>
+      <td>${sample.gib_s.omega.toFixed(3)}</td><td>${sample.gib_s.rust.toFixed(3)}</td></tr>`).join("");
+  }
+
   function renderRuntime(overlays) {
+    renderStage1Comparison();
     const primary = overlays[0];
     $("runtimeProfileLabel").textContent = overlayTitleSummary(overlays);
     const normByRust = state.rtNorm === "rust";

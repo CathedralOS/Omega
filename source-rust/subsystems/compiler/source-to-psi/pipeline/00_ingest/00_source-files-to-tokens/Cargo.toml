@@ -40,3 +40,8 @@ path = "tests/token_boundaries.rs"
 [[test]]
 name = "lexing_simd_equivalence"
 path = "tests/simd_equivalence.rs"
+
+[[bench]]
+name = "stage1_scan"
+path = "benchmarks/stage1_scan.rs"
+harness = false
