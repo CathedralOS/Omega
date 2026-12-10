@@ -309,29 +309,25 @@ pub fn call_write_regions_indexed(
             }
             return Err("write-frame actual does not have its formal's exact type".to_owned());
         }
-        let mut path = actual.path.clone();
-        if let Some((last, prefix)) = fields.split_last() {
-            let prefix: Vec<_> = prefix
-                .iter()
-                .copied()
-                .map(CanonicalStructuralPathSegment::Field)
-                .collect();
+        let field_path: Vec<_> = fields
+            .iter()
+            .copied()
+            .map(CanonicalStructuralPathSegment::Field)
+            .collect();
+        let mut path = Vec::with_capacity(actual.path.len() + fields.len());
+        path.extend_from_slice(&actual.path);
+        if let Some((&last, _)) = fields.split_last() {
             let relative = crate::canonical_field_storage_region(
                 types,
                 formal.structural_type,
-                &prefix,
-                *last,
+                &field_path[..fields.len() - 1],
+                last,
             );
             if relative.len() != fields.len() {
                 return Err("write frame does not follow its formal's declared fields".to_owned());
             }
             path.extend(relative);
         }
-        let field_path: Vec<_> = fields
-            .iter()
-            .copied()
-            .map(CanonicalStructuralPathSegment::Field)
-            .collect();
         let mutation = crate::shared_mutation_indexed(types, formal.structural_type, &field_path);
         if mutation == crate::SharedMutation::Unbounded
             || crate::canonical_structural_path_tip(types, formal.structural_type, &field_path)
@@ -544,14 +540,16 @@ pub fn precise_call_write_regions(
     let mut regions = Vec::with_capacity(targets.len());
     for target in targets {
         match target {
-            StorageWriteTarget::Unlocated => return call_write_regions(module, caller, operation),
+            StorageWriteTarget::Unlocated => {
+                return call_write_regions_indexed(module, caller, operation, types);
+            }
             StorageWriteTarget::NativeAddress(formal) => {
                 let Some(parameter) = callee
                     .parameters
                     .iter()
                     .position(|parameter| parameter.id == *formal)
                 else {
-                    return call_write_regions(module, caller, operation);
+                    return call_write_regions_indexed(module, caller, operation, types);
                 };
                 let actual = call
                     .arguments
@@ -586,7 +584,7 @@ pub fn precise_call_write_regions(
                     .filter(|(_, parameter)| parameter.place == location.root);
                 let (Some((position, formal)), None) = (parameters.next(), parameters.next())
                 else {
-                    return call_write_regions(module, caller, operation);
+                    return call_write_regions_indexed(module, caller, operation, types);
                 };
                 let actual = call
                     .structural_arguments
@@ -626,7 +624,7 @@ pub fn precise_call_write_regions(
                     .iter()
                     .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
                 {
-                    return call_write_regions(module, caller, operation);
+                    return call_write_regions_indexed(module, caller, operation, types);
                 }
                 let mut canonical_path = Vec::with_capacity(location.path.len());
                 for segment in &location.path {
@@ -653,7 +651,7 @@ pub fn precise_call_write_regions(
                     formal.structural_type,
                     &canonical_path,
                 ) else {
-                    return call_write_regions(module, caller, operation);
+                    return call_write_regions_indexed(module, caller, operation, types);
                 };
                 let mutation =
                     crate::shared_mutation_indexed(types, formal.structural_type, &canonical_path);
@@ -661,7 +659,7 @@ pub fn precise_call_write_regions(
                 // atomic cell. Any other write keeps the whole-formal frame.
                 let shared = formal.access == terminal_psi::StructuralAccess::SharedBorrow;
                 if shared && mutation != crate::SharedMutation::Inline {
-                    return call_write_regions(module, caller, operation);
+                    return call_write_regions_indexed(module, caller, operation, types);
                 }
                 if mutation == crate::SharedMutation::Unbounded
                     || crate::canonical_structural_path_tip(
@@ -680,7 +678,8 @@ pub fn precise_call_write_regions(
                 {
                     return Ok(None);
                 }
-                let mut path = actual.path.clone();
+                let mut path = Vec::with_capacity(actual.path.len() + relative.len());
+                path.extend_from_slice(&actual.path);
                 path.extend(relative);
                 if path.iter().any(|step| {
                     matches!(

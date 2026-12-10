@@ -70,7 +70,7 @@ fn derive_write_frames(
     if !any_included {
         return Ok(frames);
     }
-    let mut graph = Vec::new();
+    let mut graph = Vec::with_capacity(module.machines.len());
     for row in write_frame_rows(module) {
         match row {
             Ok(body) => graph.push(body),
@@ -140,8 +140,10 @@ fn derive_write_frames(
                 | DescriptorInvocationTarget::PrepareWorker { .. } => {}
             }
         }
-        row_callees.sort_unstable();
-        row_callees.dedup();
+        if row_callees.len() > 1 {
+            row_callees.sort_unstable();
+            row_callees.dedup();
+        }
     }
 
     let mut needed = vec![false; graph.len()];
@@ -219,7 +221,9 @@ fn derive_write_frames(
                             break;
                         }
                     }
-                    members.sort_unstable();
+                    if members.len() > 1 {
+                        members.sort_unstable();
+                    }
                     sccs.push(members);
                 }
             }
@@ -241,8 +245,10 @@ fn derive_write_frames(
                 }
             }
         }
-        deps.sort_unstable();
-        deps.dedup();
+        if deps.len() > 1 {
+            deps.sort_unstable();
+            deps.dedup();
+        }
         remaining_callees[scc_id] = deps.len();
         for dep_scc in deps {
             scc_callers[dep_scc].push(scc_id);
@@ -559,8 +565,10 @@ fn machine_write_frame(
         }
         paths.push((position, fields));
     }
-    paths.sort_unstable();
-    paths.dedup();
+    if paths.len() > 1 {
+        paths.sort_unstable();
+        paths.dedup();
+    }
     Ok(Some(paths))
 }
 
@@ -650,8 +658,10 @@ pub fn portable_write_frame(
     for (ordinal, fields) in written {
         paths.push(portable_write_path(module, header, *ordinal, fields)?);
     }
-    paths.sort();
-    paths.dedup();
+    if paths.len() > 1 {
+        paths.sort();
+        paths.dedup();
+    }
     Ok(Some(paths))
 }
 
@@ -670,8 +680,10 @@ pub fn portable_write_frame_dependency(
         .iter()
         .map(|(formal, fields)| portable_write_path(module, header, *formal, fields))
         .collect::<Result<Vec<_>, _>>()?;
-    concrete.sort_unstable();
-    concrete.dedup();
+    if concrete.len() > 1 {
+        concrete.sort_unstable();
+        concrete.dedup();
+    }
     let mut parameters = term
         .parameters
         .iter()
@@ -707,8 +719,10 @@ pub fn portable_write_frame_dependency(
             }
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    parameters.sort_unstable();
-    parameters.dedup();
+    if parameters.len() > 1 {
+        parameters.sort_unstable();
+        parameters.dedup();
+    }
     Ok(Some(terminal_psi::ContractDependency {
         concrete,
         parameters,
@@ -826,7 +840,7 @@ pub fn direct_write_frame_dependencies(
     if requests.is_empty() {
         return Ok(Vec::new());
     }
-    let mut graph = Vec::new();
+    let mut graph = Vec::with_capacity(module.machines.len());
     for row in write_frame_rows(module) {
         match row {
             Ok(body) => graph.push(body),
@@ -971,8 +985,10 @@ pub fn direct_write_frame_dependencies(
                             .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
                     );
                 }
-                translated.sort_unstable();
-                translated.dedup();
+                if translated.len() > 1 {
+                    translated.sort_unstable();
+                    translated.dedup();
+                }
                 arg_targets.push(translated);
             }
             forwarded.push(ForwardedWriteFrameSite {
