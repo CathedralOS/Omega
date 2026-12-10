@@ -115,8 +115,7 @@ pub(crate) fn prepare_selected(
     // Reflection creates one potential callback branch per declared case. Lowering
     // decides which branches exist on the exact applied record. Keep a rejection
     // with its branch, including machines specialized solely for that branch.
-    let mut case_branches: std::collections::HashSet<_, arena::BuildIndexHasher> =
-        std::collections::HashSet::default();
+    let mut case_branches: Vec<SymbolHandle> = Vec::new();
     let mut roots = Vec::new();
     let mut selected_providers = Vec::new();
     for &selection in selected {
@@ -240,7 +239,9 @@ pub(crate) fn prepare_selected(
         }
         let conditional = program.machines()[position].purpose
             == crate::source_state::machine::MachinePurpose::ActiveCaseBranch
-            || case_branches.contains(&holder);
+            || case_branches
+                .binary_search_by_key(&symbol_order(holder), |&symbol| symbol_order(symbol))
+                .is_ok();
         let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
         let first_child = program.machines().len();
         if let Err((stop, span)) =
@@ -277,7 +278,12 @@ pub(crate) fn prepare_selected(
         }
         if conditional {
             let machines = program.machines();
-            case_branches.extend((first_child..machines.len()).map(|index| machines[index].symbol));
+            if first_child < machines.len() {
+                case_branches
+                    .extend((first_child..machines.len()).map(|index| machines[index].symbol));
+                case_branches.sort_unstable_by_key(|&symbol| symbol_order(symbol));
+                case_branches.dedup();
+            }
         }
         position += 1;
     }
@@ -737,13 +743,161 @@ fn close_entry(
     ))
 }
 
-// Newer slots sort first so ascending applications need fewer comparisons within each tree node.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq)]
 struct ApplicationKey {
     template: (u32, u32),
     // Each selected body implements the contract of one closed public method.
     requirement: Option<(u32, u32)>,
     arguments: Vec<Identity>,
+}
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+fn mix_u32(mut hash: u64, value: u32) -> u64 {
+    hash ^= u64::from(value);
+    hash.wrapping_mul(FNV_PRIME)
+}
+
+#[inline]
+fn mix_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+fn hash_application_key(key: &ApplicationKey) -> u64 {
+    let mut hash = FNV_OFFSET_BASIS;
+    hash = mix_u32(hash, key.template.0);
+    hash = mix_u32(hash, key.template.1);
+    match key.requirement {
+        None => hash = mix_u32(hash, 0),
+        Some((a, b)) => {
+            hash = mix_u32(hash, 1);
+            hash = mix_u32(hash, a);
+            hash = mix_u32(hash, b);
+        }
+    }
+    hash = mix_u32(hash, key.arguments.len() as u32);
+    for arg in &key.arguments {
+        match arg {
+            Identity::Type(id) => {
+                hash = mix_u32(hash, 1);
+                hash = mix_u32(hash, id.storage_index().map_or(0, |slot| slot as u32 + 1));
+            }
+            Identity::Declaration(symbol) => {
+                let (a, b) = symbol_order(*symbol);
+                hash = mix_u32(hash, 2);
+                hash = mix_u32(hash, a);
+                hash = mix_u32(hash, b);
+            }
+            Identity::BoundCallable {
+                machine,
+                requirement,
+                trait_arguments,
+            } => {
+                let (ma, mb) = symbol_order(*machine);
+                let (ra, rb) = symbol_order(*requirement);
+                hash = mix_u32(hash, 3);
+                hash = mix_u32(hash, ma);
+                hash = mix_u32(hash, mb);
+                hash = mix_u32(hash, ra);
+                hash = mix_u32(hash, rb);
+                hash = mix_u32(hash, trait_arguments.len() as u32);
+                for id in trait_arguments {
+                    hash = mix_u32(hash, id.storage_index().map_or(0, |slot| slot as u32 + 1));
+                }
+            }
+            Identity::Scalar(text) => {
+                hash = mix_u32(hash, 4);
+                hash = mix_u32(hash, text.len() as u32);
+                hash = mix_bytes(hash, text.as_bytes());
+            }
+            Identity::Value(text) => {
+                hash = mix_u32(hash, 5);
+                hash = mix_u32(hash, text.len() as u32);
+                hash = mix_bytes(hash, text.as_bytes());
+            }
+            Identity::RuntimeValue(id) => {
+                hash = mix_u32(hash, 6);
+                hash = mix_u32(hash, id.storage_index().map_or(0, |slot| slot as u32 + 1));
+            }
+        }
+    }
+    hash
+}
+
+struct ApplicationIndex<V> {
+    entries: Vec<(u64, ApplicationKey, V)>,
+    buckets: Vec<u32>,
+}
+
+impl<V> Default for ApplicationIndex<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<V> ApplicationIndex<V> {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn find(&self, hash: u64, key: &ApplicationKey) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == u32::MAX {
+                return None;
+            }
+            let index = entry as usize;
+            let (entry_hash, entry_key, _) = &self.entries[index];
+            if *entry_hash == hash && entry_key == key {
+                return Some(index);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, hash: u64, key: ApplicationKey, value: V) -> usize {
+        if (self.entries.len() + 1) * 10 > self.buckets.len() * 7 {
+            let new_len = if self.buckets.is_empty() {
+                16
+            } else {
+                self.buckets.len() * 2
+            };
+            self.buckets.clear();
+            self.buckets.resize(new_len, u32::MAX);
+            let mask = new_len - 1;
+            for (index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+                let mut slot = (*entry_hash as usize) & mask;
+                while self.buckets[slot] != u32::MAX {
+                    slot = (slot + 1) & mask;
+                }
+                self.buckets[slot] = index as u32;
+            }
+        }
+        let index = self.entries.len();
+        self.entries.push((hash, key, value));
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while self.buckets[slot] != u32::MAX {
+            slot = (slot + 1) & mask;
+        }
+        self.buckets[slot] = index as u32;
+        index
+    }
 }
 
 struct Generated {
@@ -756,8 +910,8 @@ struct Generated {
 #[derive(Default)]
 struct GeneratedMachines {
     definitions: mathematical_definitions::GeneratedDefinitions,
-    applications: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, Generated>,
-    conformances: std::collections::BTreeMap<std::cmp::Reverse<ApplicationKey>, SymbolHandle>,
+    applications: ApplicationIndex<Generated>,
+    conformances: ApplicationIndex<SymbolHandle>,
 }
 
 impl GeneratedMachines {
@@ -768,16 +922,20 @@ impl GeneratedMachines {
         arguments: Vec<Identity>,
         generate: impl FnOnce() -> Served<Generated>,
     ) -> Served<&Generated> {
-        use std::collections::btree_map::Entry;
-        let key = std::cmp::Reverse(ApplicationKey {
+        let key = ApplicationKey {
             template: symbol_order(template),
             requirement: requirement.map(symbol_order),
             arguments,
-        });
-        match self.applications.entry(key) {
-            Entry::Occupied(entry) => Ok(entry.into_mut()),
-            Entry::Vacant(entry) => Ok(entry.insert(generate()?)),
-        }
+        };
+        let hash = hash_application_key(&key);
+        let index = match self.applications.find(hash, &key) {
+            Some(index) => index,
+            None => {
+                let generated = generate()?;
+                self.applications.insert(hash, key, generated)
+            }
+        };
+        Ok(&self.applications.entries[index].2)
     }
 
     fn get_or_generate_conformance(
@@ -788,16 +946,18 @@ impl GeneratedMachines {
             &mut mathematical_definitions::GeneratedDefinitions,
         ) -> Served<SymbolHandle>,
     ) -> Served<SymbolHandle> {
-        use std::collections::btree_map::Entry;
-        let key = std::cmp::Reverse(ApplicationKey {
+        let key = ApplicationKey {
             template: symbol_order(template),
             requirement: None,
             arguments,
-        });
-        match self.conformances.entry(key) {
-            Entry::Occupied(entry) => Ok(*entry.get()),
-            Entry::Vacant(entry) => Ok(*entry.insert(generate(&mut self.definitions)?)),
+        };
+        let hash = hash_application_key(&key);
+        if let Some(index) = self.conformances.find(hash, &key) {
+            return Ok(self.conformances.entries[index].2);
         }
+        let generated = generate(&mut self.definitions)?;
+        self.conformances.insert(hash, key, generated);
+        Ok(generated)
     }
 }
 

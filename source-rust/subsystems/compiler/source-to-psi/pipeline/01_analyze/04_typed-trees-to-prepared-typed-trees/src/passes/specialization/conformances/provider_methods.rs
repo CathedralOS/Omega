@@ -6,14 +6,13 @@ use super::{GeneratedMachines, symbol_order};
 use crate::source_state::TypedTrees;
 use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{Diagnostic, PreparationRefusalKind};
-use std::collections::HashSet;
 use symbols::SymbolHandle;
 use typed_trees::static_operand_binding::Stop;
 
 pub(super) struct SelectedMethods {
     providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
     scanned_conformances: usize,
-    prepared: HashSet<(SymbolHandle, SymbolHandle), arena::BuildIndexHasher>,
+    prepared: Vec<(SymbolHandle, SymbolHandle)>,
 }
 
 impl SelectedMethods {
@@ -61,7 +60,7 @@ impl SelectedMethods {
         Self {
             providers,
             scanned_conformances: program.conformances().len(),
-            prepared: HashSet::default(),
+            prepared: Vec::new(),
         }
     }
 
@@ -138,9 +137,19 @@ impl SelectedMethods {
                         closed.signature.symbol,
                         &scope,
                     )
-                }) && self.prepared.insert((member, closed.signature.symbol))
-                {
-                    pending.push((closed.signature.symbol, closed.application, member));
+                }) {
+                    let prepared_key =
+                        (symbol_order(member), symbol_order(closed.signature.symbol));
+                    if let Err(slot) = self
+                        .prepared
+                        .binary_search_by_key(&prepared_key, |&(a, b)| {
+                            (symbol_order(a), symbol_order(b))
+                        })
+                    {
+                        self.prepared
+                            .insert(slot, (member, closed.signature.symbol));
+                        pending.push((closed.signature.symbol, closed.application, member));
+                    }
                 }
             }
         }

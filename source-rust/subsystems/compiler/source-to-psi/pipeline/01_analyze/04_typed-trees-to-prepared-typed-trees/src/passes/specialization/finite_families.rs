@@ -13,8 +13,6 @@
 //!   retains the family's `requires`/`ensures`/operational contracts and
 //!   dispatches by value match over the declared canonical tuple roster.
 
-use std::collections::HashMap;
-
 use crate::source_state::SubtreeEdges;
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::{
@@ -236,16 +234,14 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // descriptor record per finite-family callable contract. Iterate by index
     // so nested finite-family contracts cloned while instantiating row
     // contracts are also discovered and mapped to the same descriptor record.
-    let mut by_identity: HashMap<
-        String,
-        (
-            SymbolHandle,
-            Identifier,
-            Vec<SymbolHandle>,
-            Vec<Identifier>,
-            Vec<RuntimeCallableContractHandle>,
-        ),
-    > = HashMap::new();
+    type LoweredIdentityEntry = (
+        SymbolHandle,
+        Identifier,
+        Vec<SymbolHandle>,
+        Vec<Identifier>,
+        Vec<RuntimeCallableContractHandle>,
+    );
+    let mut by_identity: Vec<(String, LoweredIdentityEntry)> = Vec::new();
     let mut lowered: ContractTable<LoweredFamily> = ContractTable::default();
     let mut family_counter = 0usize;
     let mut visited = 0usize;
@@ -309,11 +305,15 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     .runtime_callable_contract_identity(contract, &[])
                     .ok()
             };
+            let existing_entry = identity_key.as_deref().and_then(|key| {
+                by_identity
+                    .binary_search_by(|(existing_key, _)| existing_key.as_str().cmp(key))
+                    .ok()
+                    .map(|slot| by_identity[slot].1.clone())
+            });
             let (record_symbol, record_name, field_symbols, field_names, row_contracts) =
-                if let Some(key) = &identity_key
-                    && let Some(existing) = by_identity.get(key)
-                {
-                    existing.clone()
+                if let Some(existing) = existing_entry {
+                    existing
                 } else {
                     let row_contracts =
                         if free_lifetimes.is_empty() {
@@ -409,7 +409,12 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         row_contracts,
                     );
                     if let Some(key) = identity_key {
-                        by_identity.insert(key, entry.clone());
+                        match by_identity.binary_search_by(|(existing_key, _)| {
+                            existing_key.as_str().cmp(key.as_str())
+                        }) {
+                            Ok(slot) => by_identity[slot].1 = entry.clone(),
+                            Err(slot) => by_identity.insert(slot, (key, entry.clone())),
+                        }
                     }
                     entry
                 };
