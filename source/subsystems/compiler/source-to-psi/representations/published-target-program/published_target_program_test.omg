@@ -1,0 +1,237 @@
+// Unit tests for published_target_program mirroring Rust tests in
+// `source-rust/subsystems/compiler/source-to-psi/representations/published_target_program.rs`.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+use published_target_program.omg as ptp;
+
+public data PublishedProgramBufs {
+    pool: [u8; 128];
+    grants: [|ptp|::AuthoredRootGrantRecord; 2];
+    services: [|ptp|::RuntimeServiceDeclaration; 4];
+    requirements: [|ptp|::RuntimeServiceRequirementDeclaration; 4];
+    digest_slots: [|ptp|::ToolchainDigestSlot; 8];
+}
+
+public data PublishedProgramTestFn = machine(bufs: @mutable PublishedProgramBufs) crashes? Trap terminates?;
+
+public machine with_published_program_bufs<const Test: PublishedProgramTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PublishedProgramBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_text(
+    pool: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> |cu|::TextSpan
+    requires src.length <= pool.length && pos <= pool.length - src.length
+    reaches none
+{
+    copy_loop(pool, pos, src, 0u64);
+    |cu|::TextSpan { start: pos, len: src.length }
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        dst_pos: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && dst_pos <= dst.length
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[i];
+                copy_loop(dst, dst_pos + 1u64, src, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine filled_bytes32(
+    val: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable out: [u8; 32];
+    fill(@mutable out[..], val, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        val: u8,
+        i: u64
+    )
+        requires i <= dst.length
+        reaches none
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = val;
+                fill(dst, val, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public trait PublishedTargetProgramTests {
+    machine run(
+        bufs: @mutable PublishedProgramBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_runtime_declarations_resolve_services_and_root_grants(
+    bufs: @mutable PublishedProgramBufs
+)
+    satisfies PublishedTargetProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(1u8) };
+    let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(2u8) };
+
+    let svc_path_span: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 0u64, "pkg::Service");
+    let method_path_span: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 16u64, "pkg::Service::call");
+    let callable_span: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 40u64, "call");
+
+    let span0: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(3u64), |st|::span_new(10u64, 20u64));
+    bufs.grants[0] = |ptp|::AuthoredRootGrantRecord {
+        selector: svc_path_span,
+        has_subject_package: true,
+        subject_package: root,
+        selecting_machine: |sym|::SymbolHandle { raw: 0u32 },
+        has_selecting_package: true,
+        selecting_package: root,
+        source_span: span0
+    };
+
+    let svc_id: |ptp|::RuntimeNominalIdentity = |ptp|::RuntimeNominalIdentity {
+        owner: |ptp|::runtime_nominal_owner_package(root),
+        path: svc_path_span
+    };
+    let method_id: |ptp|::RuntimeNominalIdentity = |ptp|::RuntimeNominalIdentity {
+        owner: |ptp|::runtime_nominal_owner_package(root),
+        path: method_path_span
+    };
+
+    bufs.requirements[0] = |ptp|::RuntimeServiceRequirementDeclaration {
+        callable: callable_span,
+        identity_ok: true,
+        identity: method_id
+    };
+    bufs.services[0] = |ptp|::RuntimeServiceDeclaration {
+        display_path: svc_path_span,
+        has_package: true,
+        package: root,
+        is_process_exit_service: false,
+        identity_ok: true,
+        identity: svc_id,
+        requirements_start: 0u64,
+        requirements_len: 1u64
+    };
+
+    // Root grants succeed for root and fail with span preservation for other.
+    let ok_grants: |ptp|::RootGrantCheckResult = |ptp|::verify_root_provider_grants(@bufs.grants[0..1], root);
+    assert_true(ok_grants.status == |ptp|::DECL_OK);
+    let bad_grants: |ptp|::RootGrantCheckResult = |ptp|::verify_root_provider_grants(@bufs.grants[0..1], other);
+    assert_true(bad_grants.status == |ptp|::DECL_ERR_LOCKED_ROOT_GRANT_INVALID && bad_grants.failing_span.source_id.index == 3u64 && bad_grants.failing_span.span.start == 10u64);
+
+    // Service and requirement lookup.
+    let found_svc: |ptp|::ServiceLookupResult = |ptp|::find_service_declaration(@bufs.pool[..], @bufs.services[0..1], "pkg::Service", root, false);
+    assert_true(found_svc.status == |ptp|::DECL_OK && found_svc.service_index == 0u64);
+    let svc_ident_res: |ptp|::NominalLookupResult = |ptp|::service_identity(bufs.services[0]);
+    assert_true(svc_ident_res.status == |ptp|::DECL_OK && |ptp|::runtime_nominal_identity_eq(@bufs.pool[..], svc_ident_res.identity, @bufs.pool[..], svc_id));
+
+    let req_res: |ptp|::NominalLookupResult = |ptp|::service_requirement_identity(@bufs.pool[..], bufs.services[0], @bufs.requirements[0..1], "call");
+    assert_true(req_res.status == |ptp|::DECL_OK && |ptp|::runtime_nominal_identity_eq(@bufs.pool[..], req_res.identity, @bufs.pool[..], method_id));
+
+    let missing_req: |ptp|::NominalLookupResult = |ptp|::service_requirement_identity(@bufs.pool[..], bufs.services[0], @bufs.requirements[0..1], "missing");
+    assert_true(missing_req.status == |ptp|::DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID);
+
+    let missing_svc: |ptp|::ServiceLookupResult = |ptp|::find_service_declaration(@bufs.pool[..], @bufs.services[0..1], "pkg::Service", other, false);
+    assert_true(missing_svc.status == |ptp|::DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID);
+}
+
+public machine test_duplicate_rejection_process_exit_and_digest_cache(
+    bufs: @mutable PublishedProgramBufs
+)
+    satisfies PublishedTargetProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(3u8) };
+    let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(4u8) };
+    let exit_path: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 0u64, "core::ProcessExit");
+    let call_span: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 32u64, "exit");
+
+    let tc_dig: [u8; 32] = filled_bytes32(0xabu8);
+    let tc_ident: |ptp|::RuntimeNominalIdentity = |ptp|::RuntimeNominalIdentity {
+        owner: |ptp|::runtime_nominal_owner_toolchain(tc_dig),
+        path: exit_path
+    };
+
+    // Process-exit service matches regardless of package when `is_process_exit_service` is true.
+    bufs.requirements[0] = |ptp|::RuntimeServiceRequirementDeclaration { callable: call_span, identity_ok: true, identity: tc_ident };
+    bufs.requirements[1] = |ptp|::RuntimeServiceRequirementDeclaration { callable: call_span, identity_ok: true, identity: tc_ident };
+    bufs.services[0] = |ptp|::RuntimeServiceDeclaration {
+        display_path: exit_path,
+        has_package: false,
+        package: root,
+        is_process_exit_service: true,
+        identity_ok: true,
+        identity: tc_ident,
+        requirements_start: 0u64,
+        requirements_len: 2u64
+    };
+    let exit_res: |ptp|::ServiceLookupResult = |ptp|::find_service_declaration(@bufs.pool[..], @bufs.services[0..1], "core::ProcessExit", other, true);
+    assert_true(exit_res.status == |ptp|::DECL_OK && exit_res.service_index == 0u64);
+
+    // Duplicate method callable on the same service must be rejected.
+    let dup_req: |ptp|::NominalLookupResult = |ptp|::service_requirement_identity(@bufs.pool[..], bufs.services[0], @bufs.requirements[0..2], "exit");
+    assert_true(dup_req.status == |ptp|::DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID);
+
+    // Duplicate matching services must be rejected.
+    bufs.services[1] = bufs.services[0];
+    let dup_svc: |ptp|::ServiceLookupResult = |ptp|::find_service_declaration(@bufs.pool[..], @bufs.services[0..2], "core::ProcessExit", other, true);
+    assert_true(dup_svc.status == |ptp|::DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID);
+
+    // Dense SourceId-indexed toolchain digest cache.
+    let sid2: |st|::SourceId = |st|::SourceId { index: 2u64 };
+    let sid5: |st|::SourceId = |st|::SourceId { index: 5u64 };
+    assert_true(|ptp|::toolchain_digest_cache_get(@bufs.digest_slots[..], sid2).state == |ptp|::DIGEST_SLOT_EMPTY);
+    assert_true(|ptp|::toolchain_digest_cache_set_ok(@mutable bufs.digest_slots[..], sid2, tc_dig));
+    assert_true(|ptp|::toolchain_digest_cache_set_err(@mutable bufs.digest_slots[..], sid5));
+    let got2: |ptp|::ToolchainDigestSlot = |ptp|::toolchain_digest_cache_get(@bufs.digest_slots[..], sid2);
+    let got5: |ptp|::ToolchainDigestSlot = |ptp|::toolchain_digest_cache_get(@bufs.digest_slots[..], sid5);
+    assert_true(got2.state == |ptp|::DIGEST_SLOT_OK && got2.digest[0] == 0xabu8 && got2.digest[31] == 0xabu8);
+    assert_true(got5.state == |ptp|::DIGEST_SLOT_ERR);
+}

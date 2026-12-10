@@ -1634,6 +1634,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "checked_program",
     ),
     (
+        "source/subsystems/compiler/source-to-psi/representations/published-target-program",
+        "published_target_program",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native",
         "compiler_psi_to_native",
     ),
