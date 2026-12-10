@@ -1519,6 +1519,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &[
             "omega",
             "system",
+            "wire",
+            "omega_source_text",
             "omega_source",
             "compiler_foundation",
             "compiler_math_kernel",
@@ -1600,6 +1602,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi",
         "compiler_source_to_psi",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+        "source_admission",
     ),
     (
         "source/subsystems/compiler/psi-to-native",

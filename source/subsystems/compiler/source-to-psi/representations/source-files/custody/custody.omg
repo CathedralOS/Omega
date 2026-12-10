@@ -1,0 +1,1081 @@
+// Captured source records, directory namespaces, inert declaration anchors,
+// and toolchain source identity commitments.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/{source_files.rs,custody/src/lib.rs}` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+
+// --- SourceOrigin -----------------------------------------------------------
+
+public const SOURCE_ORIGIN_USER: u8 = 0u8;
+public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_CONTRACT: u8 = 2u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_LIBRARY: u8 = 3u8;
+
+public machine source_origin_is_toolchain(
+    origin: u8
+) -> bool {
+    origin == SOURCE_ORIGIN_TOOLCHAIN || origin == SOURCE_ORIGIN_TOOLCHAIN_CONTRACT || origin == SOURCE_ORIGIN_TOOLCHAIN_LIBRARY
+}
+
+// --- SourceResolutionStratum ------------------------------------------------
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_CURRENT_ACTIVATION_EXT: u8 = 1u8;
+public const STRATUM_DEP_ACTIVATION_EXT: u8 = 2u8;
+
+// ".omega/generated"
+public const GENERATED_SOURCE_DIRECTORY: [u8; 16] = [
+    0x2eu8,
+    0x6fu8,
+    0x6du8,
+    0x65u8,
+    0x67u8,
+    0x61u8,
+    0x2fu8,
+    0x67u8,
+    0x65u8,
+    0x6eu8,
+    0x65u8,
+    0x72u8,
+    0x61u8,
+    0x74u8,
+    0x65u8,
+    0x64u8
+];
+
+// "<default-build>"
+public const DEFAULT_BUILD_PATH: [u8; 15] = [
+    0x3cu8,
+    0x64u8,
+    0x65u8,
+    0x66u8,
+    0x61u8,
+    0x75u8,
+    0x6cu8,
+    0x74u8,
+    0x2du8,
+    0x62u8,
+    0x75u8,
+    0x69u8,
+    0x6cu8,
+    0x64u8,
+    0x3eu8
+];
+
+// "<build-prelude>"
+public const BUILD_PRELUDE_ROOT: [u8; 15] = [
+    0x3cu8,
+    0x62u8,
+    0x75u8,
+    0x69u8,
+    0x6cu8,
+    0x64u8,
+    0x2du8,
+    0x70u8,
+    0x72u8,
+    0x65u8,
+    0x6cu8,
+    0x75u8,
+    0x64u8,
+    0x65u8,
+    0x3eu8
+];
+
+// --- Status codes -----------------------------------------------------------
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_OUTSIDE_ROOT: u8 = 1u8;
+public const CUSTODY_ERR_NONCANONICAL_DIR: u8 = 2u8;
+public const CUSTODY_ERR_INVALID_COMPONENT: u8 = 3u8;
+public const CUSTODY_ERR_EMPTY_PATH: u8 = 4u8;
+public const CUSTODY_ERR_CAPACITY: u8 = 5u8;
+public const CUSTODY_ERR_INVALID_SPAN: u8 = 6u8;
+public const CUSTODY_ERR_MISSING_PACKAGE_IDENTITY: u8 = 7u8;
+public const CUSTODY_ERR_GENERATED_TOOLCHAIN: u8 = 8u8;
+public const CUSTODY_ERR_VIRTUAL_INSTALLED_TOOLCHAIN: u8 = 9u8;
+public const CUSTODY_ERR_NO_TOOLCHAIN_NAMESPACE: u8 = 10u8;
+public const CUSTODY_ERR_NOT_TOOLCHAIN: u8 = 11u8;
+public const CUSTODY_ERR_ENCODE: u8 = 12u8;
+
+const MAX_BYTES_LEN: u64 = 1048576u64;
+
+// --- Records ----------------------------------------------------------------
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data StripResult [copy] {
+    ok: bool;
+    offset: u64;
+}
+
+public data ComponentListResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data LogicalFilenameResult [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data EncodeEntryResult [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data DigestResult [copy] {
+    status: u8;
+    digest: [u8; 32];
+}
+
+public data SourceFile [copy] {
+    source_id: |st|::SourceId;
+    path: TextSpan;
+    package_root: TextSpan;
+    has_package_identity: bool;
+    package_identity: |sp|::PackageKeyIdentity;
+    dependency_scope: u8;
+    origin: u8;
+    resolution_stratum: u8;
+    source: TextSpan;
+}
+
+public data RetainedDeclaration [copy] {
+    source: SourceFile;
+    span: |st|::Span;
+    kind: u8;
+}
+
+public data RetainedDeclarationResult [copy] {
+    status: u8;
+    decl: RetainedDeclaration;
+}
+
+// --- Byte helpers -----------------------------------------------------------
+
+machine zero_digest(
+) -> [u8; 32] {
+    mutable z: [u8; 32];
+    z
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> cmp_loop(a, b, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp_loop(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine text_span_eq(
+    a_span: TextSpan,
+    a_buf: @[u8],
+    b_span: TextSpan,
+    b_buf: @[u8]
+) -> bool
+    terminates?
+{
+    match a_span.start <= MAX_BYTES_LEN && a_span.len <= MAX_BYTES_LEN && a_span.start + a_span.len <= a_buf.length {
+        true ->
+            match b_span.start <= MAX_BYTES_LEN && b_span.len <= MAX_BYTES_LEN && b_span.start + b_span.len <= b_buf.length {
+                true -> {
+                    let ae: u64 = a_span.start + a_span.len;
+                    let be: u64 = b_span.start + b_span.len;
+                    bytes_eq(@a_buf[a_span.start..ae], @b_buf[b_span.start..be])
+                },
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine is_ascii_alnum_or_underscore(
+    b: u8
+) -> bool {
+    (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8) || b == 0x5fu8
+}
+
+machine is_logical_dir_byte(
+    b: u8
+) -> bool {
+    is_ascii_alnum_or_underscore(b) || b == 0x2du8
+}
+
+machine is_sep(
+    b: u8
+) -> bool {
+    b == 0x2fu8 || b == 0x5cu8
+}
+
+machine trim_trailing_seps(
+    s: @[u8],
+    len: u64
+) -> u64
+    requires len <= s.length
+    ensures result <= len && result <= s.length
+    terminates?
+{
+    transition len > 0u64 {
+        true ->
+            match is_sep(s[len - 1u64]) {
+                true -> trim_trailing_seps(s, len - 1u64),
+                _ -> len
+            },
+        _ -> 0u64
+    }
+}
+
+machine skip_leading_seps(
+    s: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= s.length
+    ensures pos <= result && result <= s.length
+    terminates?
+{
+    transition pos < s.length {
+        true ->
+            match is_sep(s[pos]) {
+                true -> skip_leading_seps(s, pos + 1u64),
+                _ -> pos
+            },
+        _ -> pos
+    }
+}
+
+// Component-aware prefix stripping matching `Path::strip_prefix` for canonical paths.
+public machine strip_path_prefix(
+    path: @[u8],
+    prefix: @[u8]
+) -> StripResult
+    terminates?
+{
+    let plen: u64 = trim_trailing_seps(prefix, prefix.length);
+    match plen == 0u64 {
+        true ->
+            match prefix.length == 0u64 {
+                true -> StripResult { ok: true, offset: 0u64 },
+                _ ->
+                    match path.length > 0u64 && is_sep(path[0u64]) {
+                        true -> StripResult { ok: true, offset: skip_leading_seps(path, 1u64) },
+                        _ -> StripResult { ok: false, offset: 0u64 }
+                    }
+            },
+        _ ->
+            match path.length < plen {
+                true -> StripResult { ok: false, offset: 0u64 },
+                _ ->
+                    match bytes_eq(@path[0u64..plen], @prefix[0u64..plen]) {
+                        true ->
+                            match path.length == plen {
+                                true -> StripResult { ok: true, offset: plen },
+                                _ ->
+                                    match is_sep(path[plen]) {
+                                        true -> StripResult { ok: true, offset: skip_leading_seps(path, plen + 1u64) },
+                                        _ -> StripResult { ok: false, offset: 0u64 }
+                                    }
+                            },
+                        _ -> StripResult { ok: false, offset: 0u64 }
+                    }
+            }
+    }
+}
+
+// Finds index of the last separator in `s`, or `s.length` if none.
+machine find_last_sep(
+    s: @[u8],
+    i: u64,
+    found: u64
+) -> u64
+    requires i <= s.length && found <= s.length
+    ensures result <= s.length
+    terminates?
+{
+    transition i < s.length {
+        true ->
+            match is_sep(s[i]) {
+                true -> find_last_sep(s, i + 1u64, i),
+                _ -> find_last_sep(s, i + 1u64, found)
+            },
+        _ -> found
+    }
+}
+
+machine find_next_sep(
+    s: @[u8],
+    i: u64
+) -> u64
+    requires i <= s.length
+    ensures i <= result && result <= s.length
+    terminates?
+{
+    transition i < s.length {
+        true ->
+            match is_sep(s[i]) {
+                true -> i,
+                _ -> find_next_sep(s, i + 1u64)
+            },
+        _ -> s.length
+    }
+}
+
+machine check_logical_dir_bytes(
+    s: @[u8],
+    i: u64
+) -> bool
+    requires i <= s.length
+    terminates?
+{
+    transition i < s.length {
+        true ->
+            match is_logical_dir_byte(s[i]) {
+                true -> check_logical_dir_bytes(s, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine is_dot_or_dotdot(
+    comp: @[u8]
+) -> bool {
+    (comp.length == 1u64 && comp[0u64] == 0x2eu8) || (comp.length == 2u64 && comp[0u64] == 0x2eu8 && comp[1u64] == 0x2eu8)
+}
+
+// Splits parent directory components of `relative` (everything before the file name),
+// recording offsets relative to `base_offset` (so caller can slice `path[s..s+l]`).
+machine directory_namespace_from_relative(
+    relative: @[u8],
+    base_offset: u64,
+    out_starts: @mutable [u64],
+    out_lens: @mutable [u64]
+) -> ComponentListResult
+    requires out_starts.length == out_lens.length
+    requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN
+    terminates?
+{
+    let trimmed_len: u64 = trim_trailing_seps(relative, relative.length);
+    let trimmed: @[u8] = @relative[0u64..trimmed_len];
+    let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
+    match last_sep == trimmed.length {
+        true -> ComponentListResult { status: CUSTODY_OK, count: 0u64 },
+        _ -> scan_dir_comps(@trimmed[0u64..last_sep], base_offset, 0u64, out_starts, out_lens, 0u64)
+    }
+
+    machine scan_dir_comps(
+        parent: @[u8],
+        base: u64,
+        pos: u64,
+        out_starts: @mutable [u64],
+        out_lens: @mutable [u64],
+        count: u64
+    ) -> ComponentListResult
+        requires pos <= parent.length
+        requires out_starts.length == out_lens.length
+        requires count <= out_starts.length
+        requires base <= MAX_BYTES_LEN && parent.length <= MAX_BYTES_LEN
+        terminates?
+    {
+        let start: u64 = skip_leading_seps(parent, pos);
+        transition start < parent.length {
+            true -> {
+                let end: u64 = find_next_sep(parent, start);
+                let comp: @[u8] = @parent[start..end];
+                match is_dot_or_dotdot(comp) {
+                    true -> ComponentListResult { status: CUSTODY_ERR_NONCANONICAL_DIR, count: 0u64 },
+                    _ ->
+                        match check_logical_dir_bytes(comp, 0u64) {
+                            true ->
+                                match count < out_starts.length {
+                                    true -> {
+                                        out_starts[count] = base + start;
+                                        out_lens[count] = end - start;
+                                        scan_dir_comps(parent, base, end, out_starts, out_lens, count + 1u64)
+                                    },
+                                    _ -> ComponentListResult { status: CUSTODY_ERR_CAPACITY, count: 0u64 }
+                                },
+                            _ -> ComponentListResult { status: CUSTODY_ERR_INVALID_COMPONENT, count: 0u64 }
+                        }
+                }
+            },
+            _ -> ComponentListResult { status: CUSTODY_OK, count: count }
+        }
+    }
+}
+
+// Package-relative directory components in declared order. The file name is not a module.
+public machine directory_namespace(
+    path: @[u8],
+    package_root: @[u8],
+    out_starts: @mutable [u64],
+    out_lens: @mutable [u64]
+) -> ComponentListResult
+    requires out_starts.length == out_lens.length
+    requires path.length <= MAX_BYTES_LEN
+    terminates?
+{
+    let stripped: StripResult = strip_path_prefix(path, package_root);
+    match stripped.ok && stripped.offset <= path.length {
+        true -> directory_namespace_from_relative(@path[stripped.offset..path.length], stripped.offset, out_starts, out_lens),
+        _ -> ComponentListResult { status: CUSTODY_ERR_OUTSIDE_ROOT, count: 0u64 }
+    }
+}
+
+// Generated-source names are relative to the compiler's generated-source store.
+public machine stratum_directory_namespace(
+    stratum: u8,
+    path: @[u8],
+    package_root: @[u8],
+    out_starts: @mutable [u64],
+    out_lens: @mutable [u64]
+) -> ComponentListResult
+    requires out_starts.length == out_lens.length
+    requires path.length <= MAX_BYTES_LEN
+    terminates?
+{
+    let stripped: StripResult = strip_path_prefix(path, package_root);
+    match stripped.ok && stripped.offset <= path.length {
+        true ->
+            match stratum == STRATUM_BASE {
+                true -> directory_namespace_from_relative(@path[stripped.offset..path.length], stripped.offset, out_starts, out_lens),
+                _ -> {
+                    let rel1: @[u8] = @path[stripped.offset..path.length];
+                    let stripped2: StripResult = strip_path_prefix(rel1, @GENERATED_SOURCE_DIRECTORY[..]);
+                    match stripped2.ok && stripped2.offset <= rel1.length {
+                        true ->
+                            directory_namespace_from_relative(@rel1[stripped2.offset..rel1.length], stripped.offset + stripped2.offset, out_starts, out_lens),
+                        _ -> ComponentListResult { status: CUSTODY_ERR_OUTSIDE_ROOT, count: 0u64 }
+                    }
+                }
+            },
+        _ -> ComponentListResult { status: CUSTODY_ERR_OUTSIDE_ROOT, count: 0u64 }
+    }
+}
+
+// --- Canonical path components ----------------------------------------------
+
+// Splits `relative` into canonical normal components; rejects `.`, `..`, leading `/` (root),
+// or empty path. Output starts are offset by `base_offset`.
+public machine canonical_path_components(
+    relative: @[u8],
+    base_offset: u64,
+    out_starts: @mutable [u64],
+    out_lens: @mutable [u64]
+) -> ComponentListResult
+    requires out_starts.length == out_lens.length
+    requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN
+    terminates?
+{
+    match relative.length == 0u64 {
+        true -> ComponentListResult { status: CUSTODY_ERR_EMPTY_PATH, count: 0u64 },
+        _ ->
+            match is_sep(relative[0u64]) {
+                true -> ComponentListResult { status: CUSTODY_ERR_NONCANONICAL_DIR, count: 0u64 },
+                _ -> scan_comps(relative, base_offset, 0u64, out_starts, out_lens, 0u64)
+            }
+    }
+
+    machine scan_comps(
+        rel: @[u8],
+        base: u64,
+        pos: u64,
+        out_starts: @mutable [u64],
+        out_lens: @mutable [u64],
+        count: u64
+    ) -> ComponentListResult
+        requires pos <= rel.length
+        requires out_starts.length == out_lens.length
+        requires count <= out_starts.length
+        requires base <= MAX_BYTES_LEN && rel.length <= MAX_BYTES_LEN
+        terminates?
+    {
+        let start: u64 = skip_leading_seps(rel, pos);
+        transition start < rel.length {
+            true -> {
+                let end: u64 = find_next_sep(rel, start);
+                let comp: @[u8] = @rel[start..end];
+                match |sp|::canonical_component_valid(comp) {
+                    true ->
+                        match count < out_starts.length {
+                            true -> {
+                                out_starts[count] = base + start;
+                                out_lens[count] = end - start;
+                                scan_comps(rel, base, end, out_starts, out_lens, count + 1u64)
+                            },
+                            _ -> ComponentListResult { status: CUSTODY_ERR_CAPACITY, count: 0u64 }
+                        },
+                    _ -> ComponentListResult { status: CUSTODY_ERR_NONCANONICAL_DIR, count: 0u64 }
+                }
+            },
+            _ ->
+                match count == 0u64 {
+                    true -> ComponentListResult { status: CUSTODY_ERR_EMPTY_PATH, count: 0u64 },
+                    _ -> ComponentListResult { status: CUSTODY_OK, count: count }
+                }
+        }
+    }
+}
+
+// --- SourceFile operations --------------------------------------------------
+
+public machine source_file_continues_capture_of(
+    later: SourceFile,
+    later_bytes: @[u8],
+    earlier: SourceFile,
+    earlier_bytes: @[u8]
+) -> bool
+    terminates?
+{
+    let pkg_ok: bool = match earlier.has_package_identity {
+        true -> later.has_package_identity && |sp|::package_key_eq(later.package_identity, earlier.package_identity),
+        _ -> true
+    };
+    later.origin == earlier.origin && later.resolution_stratum == earlier.resolution_stratum && later.dependency_scope == earlier.dependency_scope
+        && pkg_ok && text_span_eq(later.path, later_bytes, earlier.path, earlier_bytes) && text_span_eq(
+        later.package_root,
+        later_bytes,
+        earlier.package_root,
+        earlier_bytes
+    ) && text_span_eq(later.source, later_bytes, earlier.source, earlier_bytes)
+}
+
+public machine source_file_source_span(
+    file: SourceFile,
+    span: |st|::Span
+) -> |st|::SourceSpan {
+    |st|::source_span_new(file.source_id, span)
+}
+
+// Joins canonical components with `/` into `out_buf`.
+public machine logical_filename(
+    file: SourceFile,
+    bytes: @[u8],
+    out_buf: @mutable [u8],
+    scratch_starts: @mutable [u64],
+    scratch_lens: @mutable [u64]
+) -> LogicalFilenameResult
+    requires scratch_starts.length == scratch_lens.length
+    terminates?
+{
+    match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
+        true ->
+            match file.package_root.start <= MAX_BYTES_LEN && file.package_root.len <= MAX_BYTES_LEN && file.package_root.start + file.package_root.len <= bytes.length {
+                true -> {
+                    let pe: u64 = file.path.start + file.path.len;
+                    let re: u64 = file.package_root.start + file.package_root.len;
+                    let path: @[u8] = @bytes[file.path.start..pe];
+                    let root: @[u8] = @bytes[file.package_root.start..re];
+                    let s1: StripResult = strip_path_prefix(path, root);
+                    match s1.ok && s1.offset <= path.length {
+                        true -> {
+                            let rel1: @[u8] = @path[s1.offset..path.length];
+                            match file.resolution_stratum == STRATUM_BASE {
+                                true -> join_canonical(rel1, out_buf, scratch_starts, scratch_lens),
+                                _ -> {
+                                    let s2: StripResult = strip_path_prefix(rel1, @GENERATED_SOURCE_DIRECTORY[..]);
+                                    match s2.ok && s2.offset <= rel1.length {
+                                        true -> join_canonical(@rel1[s2.offset..rel1.length], out_buf, scratch_starts, scratch_lens),
+                                        _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+                    }
+                },
+                _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+            },
+        _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+    }
+
+    machine join_canonical(
+        rel: @[u8],
+        out_buf: @mutable [u8],
+        starts: @mutable [u64],
+        lens: @mutable [u64]
+    ) -> LogicalFilenameResult
+        requires starts.length == lens.length && rel.length <= MAX_BYTES_LEN
+        terminates?
+    {
+        let comps: ComponentListResult = canonical_path_components(rel, 0u64, starts, lens);
+        match comps.status == CUSTODY_OK && comps.count <= starts.length {
+            true -> write_joined(rel, @starts[0u64..comps.count], @lens[0u64..comps.count], 0u64, out_buf, 0u64),
+            _ -> LogicalFilenameResult { status: comps.status, written: 0u64 }
+        }
+    }
+
+    machine copy_slice(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_pos: u64,
+        i: u64
+    ) -> bool
+        requires dst_pos <= dst.length
+        terminates?
+    {
+        transition i < src.length {
+            true ->
+                match dst_pos < dst.length {
+                    true -> {
+                        dst[dst_pos] = src[i];
+                        copy_slice(src, dst, dst_pos + 1u64, i + 1u64)
+                    },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine write_joined(
+        rel: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        idx: u64,
+        out_buf: @mutable [u8],
+        pos: u64
+    ) -> LogicalFilenameResult
+        requires idx <= starts.length && starts.length == lens.length && pos <= out_buf.length
+        terminates?
+    {
+        transition idx < starts.length {
+            true -> {
+                let s: u64 = starts[idx];
+                let l: u64 = lens[idx];
+                match s <= MAX_BYTES_LEN && l <= MAX_BYTES_LEN && s + l <= rel.length {
+                    true -> {
+                        let sep_ok: bool = match idx > 0u64 {
+                            true ->
+                                match pos < out_buf.length {
+                                    true -> {
+                                        out_buf[pos] = 0x2fu8;
+                                        true
+                                    },
+                                    _ -> false
+                                },
+                            _ -> true
+                        };
+                        let after_sep: u64 = match idx > 0u64 {
+                            true ->
+                                match pos < out_buf.length {
+                                    true -> pos + 1u64,
+                                    _ -> pos
+                                },
+                            _ -> pos
+                        };
+                        match sep_ok && after_sep <= out_buf.length && out_buf.length - after_sep >= l {
+                            true -> {
+                                let e: u64 = s + l;
+                                let piece: @[u8] = @rel[s..e];
+                                _ = copy_slice(piece, out_buf, after_sep, 0u64);
+                                write_joined(rel, starts, lens, idx + 1u64, out_buf, after_sep + l)
+                            },
+                            _ -> LogicalFilenameResult { status: CUSTODY_ERR_CAPACITY, written: 0u64 }
+                        }
+                    },
+                    _ -> LogicalFilenameResult { status: CUSTODY_ERR_NONCANONICAL_DIR, written: 0u64 }
+                }
+            },
+            _ -> LogicalFilenameResult { status: CUSTODY_OK, written: pos }
+        }
+    }
+}
+
+// --- RetainedDeclaration ----------------------------------------------------
+
+public machine retained_declaration_from_source_occurrence(
+    source: SourceFile,
+    span: |st|::Span,
+    kind: u8
+) -> RetainedDeclaration {
+    RetainedDeclaration { source: source, span: span, kind: kind }
+}
+
+public machine retained_declaration_from_retained_parts(
+    source: SourceFile,
+    span: |st|::Span,
+    kind: u8
+) -> RetainedDeclarationResult {
+    match span.start < span.end && span.end <= source.source.len {
+        true -> {
+            let normalized: SourceFile = SourceFile {
+                source_id: |st|::source_id_new(0u64),
+                path: source.path,
+                package_root: source.package_root,
+                has_package_identity: source.has_package_identity,
+                package_identity: source.package_identity,
+                dependency_scope: source.dependency_scope,
+                origin: source.origin,
+                resolution_stratum: source.resolution_stratum,
+                source: source.source
+            };
+            RetainedDeclarationResult {
+                status: CUSTODY_OK,
+                decl: RetainedDeclaration { source: normalized, span: span, kind: kind }
+            }
+        },
+        _ -> RetainedDeclarationResult {
+                status: CUSTODY_ERR_INVALID_SPAN,
+                decl: RetainedDeclaration { source: source, span: span, kind: kind }
+            }
+    }
+}
+
+// --- source_identity --------------------------------------------------------
+
+machine check_prelude_namespace(
+    s: @[u8],
+    i: u64
+) -> bool
+    requires i <= s.length
+    terminates?
+{
+    transition i < s.length {
+        true ->
+            match is_ascii_alnum_or_underscore(s[i]) {
+                true -> check_prelude_namespace(s, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine is_mod_omg(
+    s: @[u8]
+) -> bool {
+    s.length == 7u64 && s[0u64] == 0x6du8 && s[1u64] == 0x6fu8 && s[2u64] == 0x64u8 && s[3u64] == 0x2eu8 && s[4u64] == 0x6fu8 && s[5u64] == 0x6du8
+        && s[6u64] == 0x67u8
+}
+
+// Exact virtual source coordinates generated by the compiler for its Build vocabulary.
+public machine is_build_prelude_path(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    let stripped: StripResult = strip_path_prefix(path, @BUILD_PRELUDE_ROOT[..]);
+    match stripped.ok && stripped.offset <= path.length {
+        true -> check_relative(@path[stripped.offset..path.length]),
+        _ -> false
+    }
+
+    machine check_relative(
+        rel: @[u8]
+    ) -> bool
+        terminates?
+    {
+        let trimmed_len: u64 = trim_trailing_seps(rel, rel.length);
+        match trimmed_len == 0u64 {
+            true -> true,
+            _ -> check_trimmed(@rel[0u64..trimmed_len])
+        }
+    }
+
+    machine check_trimmed(
+        trimmed: @[u8]
+    ) -> bool
+        terminates?
+    {
+        let sep1: u64 = find_next_sep(trimmed, 0u64);
+        match sep1 > 0u64 && sep1 < trimmed.length {
+            true -> {
+                let ns_ok: bool = !is_dot_or_dotdot(@trimmed[0u64..sep1]) && check_prelude_namespace(@trimmed[0u64..sep1], 0u64);
+                let rest_start: u64 = skip_leading_seps(trimmed, sep1 + 1u64);
+                let mod_ok: bool = is_mod_omg(@trimmed[rest_start..trimmed.length]);
+                ns_ok && mod_ok
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine is_virtual_toolchain_path(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    match is_build_prelude_path(path) {
+        true -> true,
+        _ -> {
+            let trimmed_len: u64 = trim_trailing_seps(path, path.length);
+            match trimmed_len >= 2u64 {
+                true -> {
+                    let trimmed: @[u8] = @path[0u64..trimmed_len];
+                    let sep: u64 = find_next_sep(trimmed, 0u64);
+                    sep == trimmed.length && trimmed[0u64] == 0x3cu8 && trimmed[trimmed.length - 1u64] == 0x3eu8
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Returns the final path component (`file_name`) as a TextSpan relative to `s`.
+machine path_file_name(
+    s: @[u8]
+) -> TextSpan
+    terminates?
+{
+    let trimmed_len: u64 = trim_trailing_seps(s, s.length);
+    match trimmed_len == 0u64 {
+        true -> TextSpan { start: 0u64, len: 0u64 },
+        _ -> {
+            let trimmed: @[u8] = @s[0u64..trimmed_len];
+            let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
+            match last_sep == trimmed.length {
+                true ->
+                    match is_dot_or_dotdot(trimmed) {
+                        true -> TextSpan { start: 0u64, len: 0u64 },
+                        _ -> TextSpan { start: 0u64, len: trimmed.length }
+                    },
+                _ -> {
+                    let start: u64 = last_sep + 1u64;
+                    let comp: @[u8] = @trimmed[start..trimmed.length];
+                    match is_dot_or_dotdot(comp) {
+                        true -> TextSpan { start: 0u64, len: 0u64 },
+                        _ -> TextSpan { start: start, len: trimmed.length - start }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes the canonical consumed-source-unit record for `file` into `out_entry`.
+public machine canonical_source_entry(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: SourceFile,
+    bytes: @[u8],
+    generated: bool,
+    out_entry: @mutable [u8],
+    scratch_starts: @mutable [u64],
+    scratch_lens: @mutable [u64]
+) -> EncodeEntryResult
+    requires scratch_starts.length == scratch_lens.length
+    terminates?
+{
+    match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
+        true ->
+            match file.package_root.start <= MAX_BYTES_LEN && file.package_root.len <= MAX_BYTES_LEN && file.package_root.start + file.package_root.len <= bytes.length {
+                true ->
+                    match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+                        true -> {
+                            let pe: u64 = file.path.start + file.path.len;
+                            let re: u64 = file.package_root.start + file.package_root.len;
+                            let se: u64 = file.source.start + file.source.len;
+                            let path: @[u8] = @bytes[file.path.start..pe];
+                            let root: @[u8] = @bytes[file.package_root.start..re];
+                            let src: @[u8] = @bytes[file.source.start..se];
+                            encode_slices(enc, file, path, root, src, generated, out_entry, scratch_starts, scratch_lens)
+                        },
+                        _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
+                    },
+                _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
+            },
+        _ -> EncodeEntryResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
+    }
+
+    machine encode_slices(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        file: SourceFile,
+        path: @[u8],
+        root: @[u8],
+        src: @[u8],
+        generated: bool,
+        out_entry: @mutable [u8],
+        scratch_starts: @mutable [u64],
+        scratch_lens: @mutable [u64]
+    ) -> EncodeEntryResult
+        requires scratch_starts.length == scratch_lens.length
+        requires path.length <= MAX_BYTES_LEN && root.length <= MAX_BYTES_LEN
+        terminates?
+    {
+        let content_digest: [u8; 32] = |sp|::source_content_digest(enc, src);
+        match file.origin == SOURCE_ORIGIN_USER {
+            true ->
+                match file.has_package_identity {
+                    true -> {
+                        let s1: StripResult = strip_path_prefix(path, root);
+                        match s1.ok && s1.offset <= path.length {
+                            true -> {
+                                let rel: @[u8] = @path[s1.offset..path.length];
+                                let comps: ComponentListResult = canonical_path_components(rel, 0u64, scratch_starts, scratch_lens);
+                                match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
+                                    true -> {
+                                        let kind: u8 = match generated {
+                                            true ->
+                                                match file.dependency_scope == |sp|::DEP_SCOPE_BUILD {
+                                                    true -> |sp|::UNIT_KIND_PACKAGE_GENERATED_BUILD,
+                                                    _ -> |sp|::UNIT_KIND_PACKAGE_GENERATED_PRODUCT
+                                                },
+                                            _ -> |sp|::UNIT_KIND_PACKAGE_AUTHORED
+                                        };
+                                        let empty_ns: [u8; 0] = [];
+                                        let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                            out_entry,
+                                            0u64,
+                                            kind,
+                                            true,
+                                            file.package_identity,
+                                            false,
+                                            @empty_ns[..],
+                                            rel,
+                                            @scratch_starts[0u64..comps.count],
+                                            @scratch_lens[0u64..comps.count],
+                                            src.length,
+                                            content_digest
+                                        );
+                                        match r.status == |sp|::UNIT_OK {
+                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                            _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
+                                        }
+                                    },
+                                    _ -> EncodeEntryResult { status: comps.status, written: 0u64 }
+                                }
+                            },
+                            _ -> EncodeEntryResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+                        }
+                    },
+                    _ -> EncodeEntryResult { status: CUSTODY_ERR_MISSING_PACKAGE_IDENTITY, written: 0u64 }
+                },
+            _ ->
+                match generated {
+                    true -> EncodeEntryResult { status: CUSTODY_ERR_GENERATED_TOOLCHAIN, written: 0u64 },
+                    _ ->
+                        match is_virtual_toolchain_path(path) {
+                            true ->
+                                match file.origin == SOURCE_ORIGIN_TOOLCHAIN {
+                                    true -> {
+                                        let comps: ComponentListResult = canonical_path_components(path, 0u64, scratch_starts, scratch_lens);
+                                        match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
+                                            true -> {
+                                                let empty_ns: [u8; 0] = [];
+                                                let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                    out_entry,
+                                                    0u64,
+                                                    |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
+                                                    false,
+                                                    |sp|::package_key_zero(),
+                                                    false,
+                                                    @empty_ns[..],
+                                                    path,
+                                                    @scratch_starts[0u64..comps.count],
+                                                    @scratch_lens[0u64..comps.count],
+                                                    src.length,
+                                                    content_digest
+                                                );
+                                                match r.status == |sp|::UNIT_OK {
+                                                    true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                                    _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
+                                                }
+                                            },
+                                            _ -> EncodeEntryResult { status: comps.status, written: 0u64 }
+                                        }
+                                    },
+                                    _ -> EncodeEntryResult {
+                                            status: CUSTODY_ERR_VIRTUAL_INSTALLED_TOOLCHAIN,
+                                            written: 0u64
+                                        }
+                                },
+                            _ -> {
+                                let ns_span: TextSpan = path_file_name(root);
+                                match ns_span.len > 0u64 && ns_span.start <= MAX_BYTES_LEN && ns_span.len <= MAX_BYTES_LEN && ns_span.start + ns_span.len <= root.length {
+                                    true -> {
+                                        let ns_end: u64 = ns_span.start + ns_span.len;
+                                        let ns: @[u8] = @root[ns_span.start..ns_end];
+                                        let s1: StripResult = strip_path_prefix(path, root);
+                                        match s1.ok && s1.offset <= path.length {
+                                            true -> {
+                                                let rel: @[u8] = @path[s1.offset..path.length];
+                                                let comps: ComponentListResult = canonical_path_components(rel, 0u64, scratch_starts, scratch_lens);
+                                                match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
+                                                    true -> {
+                                                        let kind: u8 = match file.origin == SOURCE_ORIGIN_TOOLCHAIN_CONTRACT {
+                                                            true -> |sp|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                                                            _ -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
+                                                        };
+                                                        let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                            out_entry,
+                                                            0u64,
+                                                            kind,
+                                                            false,
+                                                            |sp|::package_key_zero(),
+                                                            true,
+                                                            ns,
+                                                            rel,
+                                                            @scratch_starts[0u64..comps.count],
+                                                            @scratch_lens[0u64..comps.count],
+                                                            src.length,
+                                                            content_digest
+                                                        );
+                                                        match r.status == |sp|::UNIT_OK {
+                                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                                            _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
+                                                        }
+                                                    },
+                                                    _ -> EncodeEntryResult { status: comps.status, written: 0u64 }
+                                                }
+                                            },
+                                            _ -> EncodeEntryResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+                                        }
+                                    },
+                                    _ -> EncodeEntryResult { status: CUSTODY_ERR_NO_TOOLCHAIN_NAMESPACE, written: 0u64 }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine toolchain_source_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: SourceFile,
+    bytes: @[u8],
+    scratch_entry: @mutable [u8],
+    scratch_starts: @mutable [u64],
+    scratch_lens: @mutable [u64]
+) -> DigestResult
+    requires scratch_starts.length == scratch_lens.length
+    terminates?
+{
+    match source_origin_is_toolchain(file.origin) {
+        true -> {
+            let entry: EncodeEntryResult = canonical_source_entry(enc, file, bytes, false, scratch_entry, scratch_starts, scratch_lens);
+            match entry.status == CUSTODY_OK && entry.written <= scratch_entry.length {
+                true -> DigestResult {
+                        status: CUSTODY_OK,
+                        digest: |sp|::toolchain_source_revision_digest(enc, @scratch_entry[0u64..entry.written])
+                    },
+                _ -> DigestResult { status: entry.status, digest: zero_digest() }
+            }
+        },
+        _ -> DigestResult { status: CUSTODY_ERR_NOT_TOOLCHAIN, digest: zero_digest() }
+    }
+}
