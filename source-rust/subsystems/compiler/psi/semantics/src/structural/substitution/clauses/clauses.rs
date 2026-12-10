@@ -49,29 +49,39 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
     path: &[ScalarReadProjection],
     ty: ScalarType,
 ) -> Result<ScalarTerm, B::Error> {
-    let fixed = path
-        .iter()
-        .map(|step| match step {
-            ScalarReadProjection::Referent => Some(CanonicalStructuralPathSegment::Referent),
-            ScalarReadProjection::Static(step) => Some(*step),
+    if path.is_empty() {
+        return bindings.field(ContentPlaceVersion::Current, root, &[], ty);
+    }
+    let mut fixed = Vec::with_capacity(path.len());
+    for step in path {
+        let segment = match step {
+            ScalarReadProjection::Referent => CanonicalStructuralPathSegment::Referent,
+            ScalarReadProjection::Static(step) => *step,
             ScalarReadProjection::Index(index) => {
-                let (_, literal) = index.integer_value()?;
+                let (_, literal) = index.integer_value().ok_or_else(|| {
+                    B::Error::from(
+                        "indexed clause needs a current observation of its selected storage",
+                    )
+                })?;
                 let index = match literal {
-                    semantic_vocabulary::IntegerValue::Unsigned(value) => {
-                        u64::try_from(value).ok()?
-                    }
-                    semantic_vocabulary::IntegerValue::Signed(value) => {
-                        u64::try_from(value).ok()?
-                    }
-                };
-                Some(CanonicalStructuralPathSegment::FixedIndex(index))
+                    semantic_vocabulary::IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
+                    semantic_vocabulary::IntegerValue::Signed(value) => u64::try_from(value).ok(),
+                }
+                .ok_or_else(|| {
+                    B::Error::from(
+                        "indexed clause needs a current observation of its selected storage",
+                    )
+                })?;
+                CanonicalStructuralPathSegment::FixedIndex(index)
             }
-            ScalarReadProjection::Extent | ScalarReadProjection::Alignment => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| {
-            B::Error::from("indexed clause needs a current observation of its selected storage")
-        })?;
+            ScalarReadProjection::Extent | ScalarReadProjection::Alignment => {
+                return Err(B::Error::from(
+                    "indexed clause needs a current observation of its selected storage",
+                ));
+            }
+        };
+        fixed.push(segment);
+    }
     bindings.field(ContentPlaceVersion::Current, root, &fixed, ty)
 }
 
@@ -276,6 +286,25 @@ pub fn substitute_callback_ensures(
         scalars: &'a [ScalarTerm],
         places: &'a [semantic_vocabulary::ProjectedClauseInput],
     }
+    impl CallbackRelationBindings<'_> {
+        fn resolve_static_subject(
+            &self,
+            root: PlaceId,
+            suffix: &[CanonicalStructuralPathSegment],
+        ) -> Result<(PlaceId, Vec<CanonicalStructuralPathSegment>), &'static str> {
+            let actual = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            let actual = actual
+                .static_subject()
+                .ok_or("callback result relation needs a statically selected structural subject")?;
+            let mut path = Vec::with_capacity(actual.path().len() + suffix.len());
+            path.extend_from_slice(actual.path());
+            path.extend_from_slice(suffix);
+            Ok((actual.root(), path))
+        }
+    }
     impl ClauseBindings for CallbackRelationBindings<'_> {
         type Error = &'static str;
         fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
@@ -292,19 +321,8 @@ pub fn substitute_callback_ensures(
             &mut self,
             subject: &semantic_vocabulary::StructuralCaseSubject,
         ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-            let actual = self
-                .places
-                .get(subject.root().get().saturating_sub(1) as usize)
-                .ok_or("callback result relation structural subject out of range")?;
-            let actual = actual
-                .static_subject()
-                .ok_or("callback result relation needs a statically selected structural subject")?;
-            let mut path = actual.path().to_vec();
-            path.extend_from_slice(subject.path());
-            Ok(semantic_vocabulary::StructuralCaseSubject::new(
-                actual.root(),
-                path,
-            ))
+            let (root, path) = self.resolve_static_subject(subject.root(), subject.path())?;
+            Ok(semantic_vocabulary::StructuralCaseSubject::new(root, path))
         }
         fn value(
             &mut self,
@@ -393,13 +411,10 @@ pub fn substitute_callback_ensures(
             path: &[CanonicalStructuralPathSegment],
             scalar_type: semantic_vocabulary::IntegerType,
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                path.to_vec(),
-            ))?;
+            let (root, path) = self.resolve_static_subject(root, path)?;
             Ok(ScalarTerm::ViewExtent {
-                root: actual.root(),
-                path: actual.path().to_vec(),
+                root,
+                path,
                 scalar_type,
             })
         }
@@ -409,14 +424,11 @@ pub fn substitute_callback_ensures(
             root: PlaceId,
             path: &[CanonicalStructuralPathSegment],
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                path.to_vec(),
-            ))?;
+            let (root, path) = self.resolve_static_subject(root, path)?;
             Ok(ScalarTerm::ByteSequencePredicate {
                 predicate,
-                root: actual.root(),
-                path: actual.path().to_vec(),
+                root,
+                path,
             })
         }
         fn case_predicate(
@@ -425,12 +437,9 @@ pub fn substitute_callback_ensures(
             path: &[CanonicalStructuralPathSegment],
             case: StructuralCaseId,
         ) -> Result<Proposition, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                path.to_vec(),
-            ))?;
+            let (root, path) = self.resolve_static_subject(root, path)?;
             Ok(Proposition::StructuralCaseMembership {
-                subject: actual,
+                subject: semantic_vocabulary::StructuralCaseSubject::new(root, path),
                 case,
             })
         }

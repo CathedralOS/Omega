@@ -1,0 +1,156 @@
+// Tests for `clauses.omg`, `terms.omg`, and `sufficient_goal.omg`.
+
+use clauses.omg;
+use terms.omg;
+use sufficient_goal.omg as sgoal;
+
+public trait PsiSemanticsSubstitutionClausesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine clauses_and_fixed_read_test()
+    satisfies PsiSemanticsSubstitutionClausesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|clauses|::case_answer_prop_kind(|clauses|::CASE_HOLDS_TRUE) == |clauses|::PROP_TRUTH);
+    assert_true(|clauses|::case_answer_prop_kind(|clauses|::CASE_HOLDS_FALSE) == |clauses|::PROP_FALSEHOOD);
+    assert_true(|clauses|::case_answer_prop_kind(|clauses|::CASE_NAMED) == |clauses|::PROP_EQUAL);
+
+    let steps: [|clauses|::ReadProjStep; 3] = [
+        |clauses|::ReadProjStep { kind: |clauses|::PROJ_REFERENT, payload: 0u64 },
+        |clauses|::ReadProjStep { kind: |clauses|::PROJ_STATIC, payload: 7u64 },
+        |clauses|::ReadProjStep { kind: |clauses|::PROJ_INDEX_NONNEG, payload: 3u64 }
+    ];
+    let zseg: |clauses|::FixedSeg = |clauses|::FixedSeg { kind: 0u8, payload: 0u64 };
+    mutable out: [|clauses|::FixedSeg; 4] = [zseg, zseg, zseg, zseg];
+    let res: |clauses|::FixedReadResult = |clauses|::bind_fixed_read_path(@steps[..], @mutable out[..]);
+    assert_true(res.ok && res.len == 3u64);
+    assert_true(out[0u64].kind == |clauses|::SEG_REFERENT);
+    assert_true(out[1u64].kind == |clauses|::SEG_STATIC && out[1u64].payload == 7u64);
+    assert_true(out[2u64].kind == |clauses|::SEG_FIXED_INDEX && out[2u64].payload == 3u64);
+
+    let bad_steps: [|clauses|::ReadProjStep; 2] = [
+        |clauses|::ReadProjStep { kind: |clauses|::PROJ_STATIC, payload: 1u64 },
+        |clauses|::ReadProjStep { kind: |clauses|::PROJ_EXTENT, payload: 0u64 }
+    ];
+    assert_true(!|clauses|::bind_fixed_read_path(@bad_steps[..], @mutable out[..]).ok);
+
+    assert_true(|clauses|::fold_boolean_equality(true, true, true, true) == |clauses|::PROP_TRUTH);
+    assert_true(|clauses|::fold_boolean_equality(true, true, true, false) == |clauses|::PROP_FALSEHOOD);
+    assert_true(|clauses|::fold_boolean_equality(true, true, false, false) == |clauses|::PROP_EQUAL);
+
+    let swapped: |clauses|::OrderedPair = |clauses|::canonicalize_symmetric_pair(true, 9u64, 4u64);
+    assert_true(swapped.left == 4u64 && swapped.right == 9u64);
+    let kept: |clauses|::OrderedPair = |clauses|::canonicalize_symmetric_pair(false, 9u64, 4u64);
+    assert_true(kept.left == 9u64 && kept.right == 4u64);
+
+    let prefix: [u32; 2] = [10u32, 20u32];
+    let suffix: [u32; 2] = [30u32, 40u32];
+    mutable combined: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let cres: |clauses|::FixedReadResult = |clauses|::concat_callback_path(@prefix[..], @suffix[..], @mutable combined[..]);
+    assert_true(cres.ok && cres.len == 4u64 && combined[0u64] == 10u32 && combined[3u64] == 40u32);
+}
+
+machine terms_connective_and_equal_obs_test()
+    satisfies PsiSemanticsSubstitutionClausesTests::run
+    crashes? Trap
+    terminates?
+{
+    let names: [|terms|::CompNameRow; 3] = [
+        |terms|::CompNameRow { source_key: 10u64, target_key: 100u64 },
+        |terms|::CompNameRow { source_key: 25u64, target_key: 250u64 },
+        |terms|::CompNameRow { source_key: 40u64, target_key: 400u64 }
+    ];
+    assert_true(|terms|::lookup_computation_name(@names[..], 25u64) == 1u64);
+    assert_true(|terms|::lookup_computation_name(@names[..], 99u64) == 3u64);
+
+    // Conjunction short-circuits on Falsehood even with trailing Unbound when !requires_complete.
+    let short_conj: [u8; 2] = [|terms|::PART_FALSEHOOD, |terms|::PART_UNBOUND];
+    let c1: |terms|::ConnectiveResult = |terms|::fold_connective(@short_conj[..], true, false);
+    assert_true(c1.kind == |terms|::CONN_FALSEHOOD);
+    // With requires_complete, Unbound error is preserved.
+    let c2: |terms|::ConnectiveResult = |terms|::fold_connective(@short_conj[..], true, true);
+    assert_true(c2.kind == |terms|::CONN_ERR_UNBOUND);
+    // Unit dropping: [Truth, Kept] -> Single.
+    let unit_conj: [u8; 2] = [|terms|::PART_TRUTH, |terms|::PART_KEPT];
+    let c3: |terms|::ConnectiveResult = |terms|::fold_connective(@unit_conj[..], true, false);
+    assert_true(c3.kind == |terms|::CONN_SINGLE && c3.kept_count == 1u64);
+
+    assert_true(|terms|::negate_disjunct_form(|terms|::NEG_LT) == |terms|::NEG_OUT_LE_SWAPPED);
+    assert_true(|terms|::negate_disjunct_form(|terms|::NEG_LE) == |terms|::NEG_OUT_LT_SWAPPED);
+    assert_true(|terms|::negate_disjunct_form(|terms|::NEG_EQ_BOOL) == |terms|::NEG_OUT_EQ_FLIPPED);
+    assert_true(|terms|::negate_disjunct_form(|terms|::NEG_OTHER) == |terms|::NEG_OUT_IMPLIES_FALSE);
+
+    assert_true(|terms|::equal_observations_match(1u32, false, 2u32, false, 2u32, true, 1u32, true));
+    assert_true(|terms|::equal_observations_match(1u32, true, 2u32, true, 1u32, false, 2u32, false));
+    assert_true(!|terms|::equal_observations_match(1u32, false, 2u32, false, 1u32, true, 3u32, true));
+
+    assert_true(|terms|::align_parameter_width(true, false, 0u16, true, false, true, 64u16) == 64u16);
+    assert_true(|terms|::align_parameter_width(true, false, 0u16, true, true, true, 64u16) == 0u16);
+    assert_true(|terms|::align_parameter_width(false, false, 32u16, true, false, true, 64u16) == 32u16);
+}
+
+machine sufficient_goal_alternatives_test()
+    satisfies PsiSemanticsSubstitutionClausesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|sgoal|::opposite_approximation(|sgoal|::APPROX_SUFFICIENT) == |sgoal|::APPROX_NECESSARY);
+    assert_true(|sgoal|::opposite_approximation(|sgoal|::APPROX_NECESSARY) == |sgoal|::APPROX_SUFFICIENT);
+
+    let single_dup: [|sgoal|::AltValueRow; 2] = [
+        |sgoal|::AltValueRow { value_id: 7u64, type_ok: true },
+        |sgoal|::AltValueRow { value_id: 7u64, type_ok: true }
+    ];
+    let r1: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(false, 0u64, 1u64, @single_dup[..], 0u64);
+    assert_true(r1.status == |sgoal|::SEL_OK_FIXED && r1.chosen_value == 7u64);
+
+    let two_alts: [|sgoal|::AltValueRow; 2] = [
+        |sgoal|::AltValueRow { value_id: 7u64, type_ok: true },
+        |sgoal|::AltValueRow { value_id: 9u64, type_ok: true }
+    ];
+    let r2: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(false, 0u64, 1u64, @two_alts[..], 1u64);
+    assert_true(r2.status == |sgoal|::SEL_OK_PINNED && r2.distinct_count == 2u64 && r2.chosen_value == 9u64);
+    // Cache hit for same key succeeds; different key refuses multiple uncertain observations.
+    let r3: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(true, 1u64, 1u64, @two_alts[..], 0u64);
+    assert_true(r3.status == |sgoal|::SEL_OK_CACHED && r3.chosen_value == 7u64);
+    let r4: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(true, 1u64, 2u64, @two_alts[..], 0u64);
+    assert_true(r4.status == |sgoal|::SEL_ERR_MULTIPLE_UNCERTAIN);
+
+    let goals_same: [u64; 2] = [42u64, 42u64];
+    let g1: |sgoal|::CombinedGoalResult = |sgoal|::combine_observed_goals(|sgoal|::APPROX_SUFFICIENT, @goals_same[..]);
+    assert_true(g1.kind == |sgoal|::GOAL_SINGLE && g1.distinct_count == 1u64);
+
+    let goals_diff: [u64; 2] = [10u64, 20u64];
+    let g2: |sgoal|::CombinedGoalResult = |sgoal|::combine_observed_goals(|sgoal|::APPROX_SUFFICIENT, @goals_diff[..]);
+    assert_true(g2.kind == |sgoal|::GOAL_CONJUNCTION && g2.distinct_count == 2u64);
+    let g3: |sgoal|::CombinedGoalResult = |sgoal|::combine_observed_goals(|sgoal|::APPROX_NECESSARY, @goals_diff[..]);
+    assert_true(g3.kind == |sgoal|::GOAL_DISJUNCTION && g3.distinct_count == 2u64);
+
+    let conj_false: [u8; 3] = [
+        |sgoal|::CONJ_PART_ATOM,
+        |sgoal|::CONJ_PART_FALSEHOOD,
+        |sgoal|::CONJ_PART_ATOM
+    ];
+    assert_true(|sgoal|::combine_conjunction_goals(@conj_false[..]).kind == |sgoal|::GOAL_FALSEHOOD);
+    let conj_truth: [u8; 2] = [|sgoal|::CONJ_PART_TRUTH, |sgoal|::CONJ_PART_TRUTH];
+    assert_true(|sgoal|::combine_conjunction_goals(@conj_truth[..]).kind == |sgoal|::GOAL_TRUTH);
+}

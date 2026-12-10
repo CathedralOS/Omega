@@ -1,0 +1,248 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/sufficient_goal.rs`.
+
+public const APPROX_SUFFICIENT: u8 = 0u8;
+public const APPROX_NECESSARY: u8 = 1u8;
+
+public const GOAL_SINGLE: u8 = 0u8;
+public const GOAL_CONJUNCTION: u8 = 1u8;
+public const GOAL_DISJUNCTION: u8 = 2u8;
+public const GOAL_TRUTH: u8 = 3u8;
+public const GOAL_FALSEHOOD: u8 = 4u8;
+
+public const SEL_OK_FIXED: u8 = 0u8;
+public const SEL_OK_PINNED: u8 = 1u8;
+public const SEL_OK_CACHED: u8 = 2u8;
+public const SEL_ERR_INVALID_VALUES: u8 = 3u8;
+public const SEL_ERR_MULTIPLE_UNCERTAIN: u8 = 4u8;
+
+public const CONJ_PART_TRUTH: u8 = 0u8;
+public const CONJ_PART_FALSEHOOD: u8 = 1u8;
+public const CONJ_PART_ATOM: u8 = 2u8;
+
+public data AltValueRow [copy] {
+    value_id: u64;
+    type_ok: bool;
+}
+
+public data SelectAltResult [copy] {
+    status: u8;
+    distinct_count: u64;
+    chosen_value: u64;
+}
+
+public data CombinedGoalResult [copy] {
+    kind: u8;
+    distinct_count: u64;
+}
+
+// Mirrors `GoalApproximation::opposite`.
+public machine opposite_approximation(
+    approx: u8
+) -> u8
+    terminates?
+{
+    transition approx {
+        0u8 -> APPROX_NECESSARY,
+        _ -> APPROX_SUFFICIENT
+    }
+}
+
+machine count_distinct_u64_step(
+    rows: @[u64],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= rows.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx == rows.length {
+        true -> acc,
+        false -> {
+            transition idx == 0u64 {
+                true -> count_distinct_u64_step(rows, 1u64, 1u64),
+                false -> {
+                    transition rows[idx] == rows[idx - 1u64] {
+                        true -> count_distinct_u64_step(rows, idx + 1u64, acc),
+                        false -> count_distinct_u64_step(rows, idx + 1u64, acc + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_sorted_alts_step(
+    values: @[AltValueRow],
+    idx: u64,
+    distinct: u64
+) -> u64
+    requires idx <= values.length
+    requires distinct <= idx
+    terminates?
+{
+    transition idx == values.length {
+        true -> distinct,
+        false -> {
+            transition !values[idx].type_ok {
+                true -> 0u64,
+                false -> {
+                    transition idx == 0u64 {
+                        true -> scan_sorted_alts_step(values, 1u64, 1u64),
+                        false -> {
+                            transition values[idx].value_id == values[idx - 1u64].value_id {
+                                true -> scan_sorted_alts_step(values, idx + 1u64, distinct),
+                                false -> scan_sorted_alts_step(values, idx + 1u64, distinct + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GoalAlternatives::select` with cache-hit fast-path before allocating/pinning.
+public machine select_goal_alternative(
+    has_saved: bool,
+    saved_key: u64,
+    key: u64,
+    sorted_values: @[AltValueRow],
+    selected_idx: u64
+) -> SelectAltResult
+    terminates?
+{
+    transition has_saved && saved_key == key {
+        true -> {
+            transition selected_idx < sorted_values.length {
+                true -> SelectAltResult {
+                        status: SEL_OK_CACHED,
+                        distinct_count: sorted_values.length,
+                        chosen_value: sorted_values[selected_idx].value_id
+                    },
+                false -> SelectAltResult {
+                        status: SEL_ERR_INVALID_VALUES,
+                        distinct_count: 0u64,
+                        chosen_value: 0u64
+                    }
+            }
+        },
+        false -> {
+            transition sorted_values.length == 0u64 {
+                true -> SelectAltResult {
+                        status: SEL_ERR_INVALID_VALUES,
+                        distinct_count: 0u64,
+                        chosen_value: 0u64
+                    },
+                false -> {
+                    let distinct: u64 = scan_sorted_alts_step(sorted_values, 0u64, 0u64);
+                    transition distinct == 0u64 {
+                        true -> SelectAltResult {
+                                status: SEL_ERR_INVALID_VALUES,
+                                distinct_count: 0u64,
+                                chosen_value: 0u64
+                            },
+                        false -> {
+                            transition distinct == 1u64 {
+                                true -> SelectAltResult {
+                                        status: SEL_OK_FIXED,
+                                        distinct_count: 1u64,
+                                        chosen_value: sorted_values[0u64].value_id
+                                    },
+                                false -> {
+                                    transition has_saved {
+                                        true -> SelectAltResult {
+                                                status: SEL_ERR_MULTIPLE_UNCERTAIN,
+                                                distinct_count: distinct,
+                                                chosen_value: 0u64
+                                            },
+                                        false -> {
+                                            transition selected_idx < sorted_values.length {
+                                                true ->
+                                                    SelectAltResult {
+                                                        status: SEL_OK_PINNED,
+                                                        distinct_count: distinct,
+                                                        chosen_value: sorted_values[selected_idx].value_id
+                                                    },
+                                                false -> SelectAltResult {
+                                                        status: SEL_ERR_INVALID_VALUES,
+                                                        distinct_count: 0u64,
+                                                        chosen_value: 0u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `substitute_observed_goal` result aggregation over sorted goal keys.
+public machine combine_observed_goals(
+    approx: u8,
+    sorted_goals: @[u64]
+) -> CombinedGoalResult
+    terminates?
+{
+    transition sorted_goals.length <= 1u64 {
+        true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: sorted_goals.length },
+        false -> {
+            let distinct: u64 = count_distinct_u64_step(sorted_goals, 0u64, 0u64);
+            transition distinct <= 1u64 {
+                true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: distinct },
+                false -> {
+                    transition approx == APPROX_SUFFICIENT {
+                        true -> CombinedGoalResult { kind: GOAL_CONJUNCTION, distinct_count: distinct },
+                        false -> CombinedGoalResult { kind: GOAL_DISJUNCTION, distinct_count: distinct }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine combine_conjunction_step(
+    parts: @[u8],
+    idx: u64,
+    atoms: u64
+) -> CombinedGoalResult
+    requires idx <= parts.length
+    requires atoms <= idx
+    terminates?
+{
+    transition idx == parts.length {
+        true -> {
+            transition atoms == 0u64 {
+                true -> CombinedGoalResult { kind: GOAL_TRUTH, distinct_count: 0u64 },
+                false -> {
+                    transition atoms == 1u64 {
+                        true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: 1u64 },
+                        false -> CombinedGoalResult { kind: GOAL_CONJUNCTION, distinct_count: atoms }
+                    }
+                }
+            }
+        },
+        false -> {
+            let p: u8 = parts[idx];
+            transition p {
+                1u8 -> CombinedGoalResult { kind: GOAL_FALSEHOOD, distinct_count: 0u64 },
+                0u8 -> combine_conjunction_step(parts, idx + 1u64, atoms),
+                _ -> combine_conjunction_step(parts, idx + 1u64, atoms + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `substitute_sufficient_clause` conjunction flattening.
+public machine combine_conjunction_goals(
+    parts: @[u8]
+) -> CombinedGoalResult
+    terminates?
+{
+    combine_conjunction_step(parts, 0u64, 0u64)
+}

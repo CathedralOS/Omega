@@ -1,0 +1,186 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/clauses.rs`.
+
+public const CASE_HOLDS_FALSE: u8 = 0u8;
+public const CASE_HOLDS_TRUE: u8 = 1u8;
+public const CASE_NAMED: u8 = 2u8;
+
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+
+public const PROJ_REFERENT: u8 = 0u8;
+public const PROJ_STATIC: u8 = 1u8;
+public const PROJ_INDEX_NONNEG: u8 = 2u8;
+public const PROJ_INDEX_NEG: u8 = 3u8;
+public const PROJ_EXTENT: u8 = 4u8;
+public const PROJ_ALIGNMENT: u8 = 5u8;
+
+public const SEG_REFERENT: u8 = 0u8;
+public const SEG_STATIC: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+
+public data ReadProjStep [copy] {
+    kind: u8;
+    payload: u64;
+}
+
+public data FixedSeg [copy] {
+    kind: u8;
+    payload: u64;
+}
+
+public data FixedReadResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public data OrderedPair [copy] {
+    left: u64;
+    right: u64;
+}
+
+// Mirrors `CaseAnswer::proposition`.
+public machine case_answer_prop_kind(
+    answer: u8
+) -> u8
+    terminates?
+{
+    transition answer {
+        1u8 -> PROP_TRUTH,
+        0u8 -> PROP_FALSEHOOD,
+        _ -> PROP_EQUAL
+    }
+}
+
+machine bind_fixed_read_step(
+    path: @[ReadProjStep],
+    idx: u64,
+    out: @mutable [FixedSeg]
+) -> FixedReadResult
+    requires idx <= path.length
+    requires path.length <= out.length
+    terminates?
+{
+    transition idx == path.length {
+        true -> FixedReadResult { ok: true, len: path.length },
+        false -> {
+            let step: ReadProjStep = path[idx];
+            transition step.kind {
+                0u8 -> {
+                    out[idx] = FixedSeg { kind: SEG_REFERENT, payload: 0u64 };
+                    bind_fixed_read_step(path, idx + 1u64, out)
+                },
+                1u8 -> {
+                    out[idx] = FixedSeg { kind: SEG_STATIC, payload: step.payload };
+                    bind_fixed_read_step(path, idx + 1u64, out)
+                },
+                2u8 -> {
+                    out[idx] = FixedSeg { kind: SEG_FIXED_INDEX, payload: step.payload };
+                    bind_fixed_read_step(path, idx + 1u64, out)
+                },
+                _ -> FixedReadResult { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `bind_fixed_read` projection lowering (empty path fast-path + fixed index resolution).
+public machine bind_fixed_read_path(
+    path: @[ReadProjStep],
+    out: @mutable [FixedSeg]
+) -> FixedReadResult
+    terminates?
+{
+    transition path.length == 0u64 {
+        true -> FixedReadResult { ok: true, len: 0u64 },
+        false -> {
+            transition path.length <= out.length {
+                false -> FixedReadResult { ok: false, len: 0u64 },
+                true -> bind_fixed_read_step(path, 0u64, out)
+            }
+        }
+    }
+}
+
+// Mirrors Boolean literal equality folding in `substitute_clause_with_computation_names`.
+public machine fold_boolean_equality(
+    left_is_bool_lit: bool,
+    left_val: bool,
+    right_is_bool_lit: bool,
+    right_val: bool
+) -> u8
+    terminates?
+{
+    transition left_is_bool_lit && right_is_bool_lit {
+        false -> PROP_EQUAL,
+        true -> {
+            transition left_val == right_val {
+                true -> PROP_TRUTH,
+                false -> PROP_FALSEHOOD
+            }
+        }
+    }
+}
+
+// Mirrors post-substitution symmetric operand canonicalization (`IntegerMathEqual`, `ScalarIeeeFloatComparison`).
+public machine canonicalize_symmetric_pair(
+    is_symmetric: bool,
+    left: u64,
+    right: u64
+) -> OrderedPair
+    terminates?
+{
+    transition is_symmetric && left > right {
+        true -> OrderedPair { left: right, right: left },
+        false -> OrderedPair { left: left, right: right }
+    }
+}
+
+machine copy_u32_slice(
+    src: @[u32],
+    src_idx: u64,
+    dst: @mutable [u32],
+    dst_idx: u64
+)
+    requires src_idx <= src.length
+    requires dst_idx <= dst.length
+    terminates?
+{
+    transition src_idx == src.length {
+        true -> {
+        },
+        false -> {
+            transition dst_idx < dst.length {
+                false -> {
+                },
+                true -> {
+                    dst[dst_idx] = src[src_idx];
+                    copy_u32_slice(src, src_idx + 1u64, dst, dst_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CallbackRelationBindings` static subject path concatenation.
+public machine concat_callback_path(
+    prefix: @[u32],
+    suffix: @[u32],
+    out: @mutable [u32]
+) -> FixedReadResult
+    terminates?
+{
+    transition prefix.length <= out.length {
+        false -> FixedReadResult { ok: false, len: 0u64 },
+        true -> {
+            transition suffix.length <= out.length - prefix.length {
+                false -> FixedReadResult { ok: false, len: 0u64 },
+                true -> {
+                    copy_u32_slice(prefix, 0u64, out, 0u64);
+                    copy_u32_slice(suffix, 0u64, out, prefix.length);
+                    FixedReadResult { ok: true, len: prefix.length + suffix.length }
+                }
+            }
+        }
+    }
+}

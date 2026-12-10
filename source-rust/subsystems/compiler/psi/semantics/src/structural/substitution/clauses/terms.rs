@@ -15,6 +15,51 @@ pub(super) fn bound_term<Error: From<&'static str>>(
     bindings: &mut dyn ClauseBindings<Error = Error>,
     computation_names: &[(ScalarTerm, ScalarTerm)],
 ) -> Result<ScalarTerm, Error> {
+    if !computation_names.is_empty()
+        && let Ok(index) = computation_names.binary_search_by(|(source, _)| source.cmp(term))
+    {
+        return Ok(computation_names[index].1.clone());
+    }
+    match term {
+        ScalarTerm::Value { id, scalar_type } => return bindings.value(*id, *scalar_type),
+        ScalarTerm::IntegerField {
+            version,
+            root,
+            path,
+            scalar_type,
+        } => {
+            return bindings.field(*version, *root, path, ScalarType::Integer(*scalar_type));
+        }
+        ScalarTerm::BooleanField {
+            version,
+            root,
+            path,
+        } => return bindings.field(*version, *root, path, ScalarType::Boolean),
+        ScalarTerm::IeeeFloatField {
+            version,
+            root,
+            path,
+            format,
+        } => return bindings.field(*version, *root, path, ScalarType::IeeeFloat(*format)),
+        ScalarTerm::ViewExtent {
+            root,
+            path,
+            scalar_type,
+        } => return bindings.extent(*root, path, *scalar_type),
+        ScalarTerm::ByteSequencePredicate {
+            predicate,
+            root,
+            path,
+        } => return bindings.byte_predicate(*predicate, *root, path),
+        ScalarTerm::DeclarationApplication { arguments, .. } if arguments.is_empty() => {
+            return Ok(term.clone());
+        }
+        ScalarTerm::Application { .. }
+        | semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IeeeFloatLiteral(_) => return Ok(term.clone()),
+        _ => {}
+    }
     enum Pending {
         Visit(ScalarTerm),
         Complete(ScalarTerm, usize),
@@ -22,7 +67,8 @@ pub(super) fn bound_term<Error: From<&'static str>>(
     let mut pending = vec![Pending::Visit(term.clone())];
     let mut completed = Vec::new();
     while let Some(step) = pending.pop() {
-        if let Pending::Visit(term) = &step
+        if !computation_names.is_empty()
+            && let Pending::Visit(term) = &step
             && let Ok(index) = computation_names.binary_search_by(|(source, _)| source.cmp(term))
         {
             completed.push(computation_names[index].1.clone());
@@ -94,6 +140,7 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                     if count == 0 && !storage {
                         return Err(Error::from("clause term outside the scalar subset"));
                     }
+                    pending.push(Pending::Complete(ScalarTerm::Boolean(false), count));
                     // Move each operand once. Every temporary is replaced
                     // before its parent reaches bindings; an error discards
                     // the unfinished tree.
@@ -103,7 +150,7 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                             ScalarTerm::Boolean(false),
                         )));
                     }
-                    pending.insert(first, Pending::Complete(term, count));
+                    pending[first] = Pending::Complete(term, count);
                     continue;
                 }
             },
@@ -134,6 +181,16 @@ pub(super) fn bound_mathematical<Error: From<&'static str>>(
         IntegerMathTerm::embed(term)
             .ok_or(Error::from("clause embeds a term that is not an integer"))
     };
+    match term {
+        IntegerMathTerm::IntegerLiteral(_) => return Ok(term.clone()),
+        IntegerMathTerm::MathValue { source_type, value } => {
+            return embedded(bindings.value(*value, ScalarType::Integer(*source_type))?);
+        }
+        IntegerMathTerm::Embed(scalar) => {
+            return embedded(bound_term(scalar, bindings, computation_names)?);
+        }
+        _ => {}
+    }
     enum Pending {
         Visit(IntegerMathTerm),
         Complete(IntegerMathTerm, usize),
@@ -167,6 +224,10 @@ pub(super) fn bound_mathematical<Error: From<&'static str>>(
                     let first = pending.len();
                     let operands = term.operands_mut();
                     let count = operands.len();
+                    pending.push(Pending::Complete(
+                        IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0)),
+                        count,
+                    ));
                     for operand in operands.into_iter().rev() {
                         pending.push(Pending::Visit(std::mem::replace(
                             operand,
@@ -175,7 +236,7 @@ pub(super) fn bound_mathematical<Error: From<&'static str>>(
                             )),
                         )));
                     }
-                    pending.insert(first, Pending::Complete(term, count));
+                    pending[first] = Pending::Complete(term, count);
                     continue;
                 }
             },
@@ -252,6 +313,9 @@ pub(super) fn connective<Error: From<&'static str>>(
     } else {
         (Proposition::Truth, Proposition::Falsehood)
     };
+    if parts.is_empty() {
+        return Ok(unit);
+    }
     if bindings.requires_complete_terms() && bindings.connective_supplies_premises() {
         let mut formed: Vec<Option<Proposition>> = vec![None; parts.len()];
         let mut pending: Vec<usize> = (0..parts.len()).collect();
