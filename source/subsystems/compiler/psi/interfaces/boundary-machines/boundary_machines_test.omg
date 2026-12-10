@@ -1,0 +1,413 @@
+use boundary_machines.omg as bm;
+use queries.omg as q;
+
+public trait PsiInterfacesBoundaryMachinesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine boundary_execution_and_contract_queries_test()
+    satisfies PsiInterfacesBoundaryMachinesTests::run
+    crashes? Trap
+    terminates?
+{
+    // CheckedBoundaryExecution predicates
+    expect(!|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::Provider));
+    expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::NumericPrimitive));
+    expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::HostedPrimitive { operation: 2u8, requirement: 99u64 }));
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptInstall) == |bm|::INTERRUPT_OP_INSTALL);
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame) == |bm|::INTERRUPT_OP_ARRIVAL_FRAME);
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::Provider) == |bm|::INTERRUPT_OP_NONE);
+    expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessRelocate) == |bm|::PLACEMENT_OP_RELOCATE);
+    expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessView) == |bm|::PLACEMENT_OP_VIEW);
+    expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::NumericPrimitive) == |bm|::PLACEMENT_OP_NONE);
+
+    // Parameter order, external completion requirement, and structural/scalar results
+    let param_orders: [|bm|::BoundaryParameterKind; 4] = [
+        |bm|::BoundaryParameterKind::Scalar,
+        |bm|::BoundaryParameterKind::Structural,
+        |bm|::BoundaryParameterKind::Scalar,
+        |bm|::BoundaryParameterKind::Structural
+    ];
+    let quals: [u64; 4] = [10u64, 20u64, 10u64, 20u64];
+    let proj_quals: [u64; 2] = [30u64, 30u64];
+    let reach_services: [u64; 5] = [100u64, 200u64, 300u64, 200u64, 400u64];
+
+    let struct_desc: |bm|::StructuralResultDescriptor = |bm|::StructuralResultDescriptor {
+        structural_type: 77u64,
+        multiplicity: 1u8,
+        quals_start: 0u64,
+        quals_len: 2u64,
+        proj_start: 0u64,
+        proj_len: 1u64
+    };
+    let actual_match: |bm|::StructuralResultDescriptor = |bm|::StructuralResultDescriptor {
+        structural_type: 77u64,
+        multiplicity: 1u8,
+        quals_start: 2u64,
+        quals_len: 2u64,
+        proj_start: 1u64,
+        proj_len: 1u64
+    };
+    let actual_mismatch: |bm|::StructuralResultDescriptor = |bm|::StructuralResultDescriptor {
+        structural_type: 78u64,
+        multiplicity: 1u8,
+        quals_start: 2u64,
+        quals_len: 2u64,
+        proj_start: 1u64,
+        proj_len: 1u64
+    };
+
+    let hosted_decl: |bm|::BoundaryMachineDeclaration = |bm|::BoundaryMachineDeclaration {
+        id: 11u64,
+        has_declaration: true,
+        execution: |bm|::CheckedBoundaryExecution::HostedPrimitive { operation: 1u8, requirement: 55u64 },
+        role: |bm|::BoundaryDeclarationRole::Callable,
+        unconditional_termination: true,
+        identity: 500u64,
+        param_order_start: 0u64,
+        param_order_len: 4u64,
+        scalar_param_len: 2u64,
+        structural_param_len: 2u64,
+        result: |bm|::BoundaryMachineResult::Structural { desc: struct_desc },
+        fixed_reach_start: 0u64,
+        fixed_reach_len: 2u64,
+        service_reach_is_installation_bound: true,
+        has_owning_service: true,
+        owning_service: 200u64,
+        published_ceiling_start: 2u64,
+        published_ceiling_len: 3u64
+    };
+    let scalar_decl: |bm|::BoundaryMachineDeclaration = |bm|::BoundaryMachineDeclaration {
+        id: 12u64,
+        has_declaration: true,
+        execution: |bm|::CheckedBoundaryExecution::Provider,
+        role: |bm|::BoundaryDeclarationRole::ContractEvidence,
+        unconditional_termination: false,
+        identity: 501u64,
+        param_order_start: 0u64,
+        param_order_len: 3u64,
+        scalar_param_len: 2u64,
+        structural_param_len: 1u64,
+        result: |bm|::BoundaryMachineResult::Scalar { scalar_type: 9u32, domain_id: 0u64 },
+        fixed_reach_start: 0u64,
+        fixed_reach_len: 0u64,
+        service_reach_is_installation_bound: false,
+        has_owning_service: false,
+        owning_service: 0u64,
+        published_ceiling_start: 0u64,
+        published_ceiling_len: 0u64
+    };
+
+    expect(|bm|::external_completion_requirement(hosted_decl) == 55u64);
+    expect(|bm|::external_completion_requirement(scalar_decl) == 12u64);
+    expect(|bm|::has_valid_parameter_order(hosted_decl, @param_orders[..]));
+    expect(|bm|::has_valid_parameter_order(scalar_decl, @param_orders[..]));
+    expect(|bm|::structural_contract_result_place(hosted_decl) == 3u64);
+    expect(|bm|::scalar_contract_result_value(hosted_decl) == 0u64);
+    expect(|bm|::scalar_contract_result_value(scalar_decl) == 3u64);
+    expect(|bm|::result_scalar_type(scalar_decl.result) == 9u32);
+    expect(|bm|::result_structural_type(hosted_decl.result) == 77u64);
+    expect(!|bm|::result_is_unit(hosted_decl.result));
+    expect(|bm|::result_matches_structural(hosted_decl.result, actual_match, @quals[..], @proj_quals[..]));
+    expect(!|bm|::result_matches_structural(hosted_decl.result, actual_mismatch, @quals[..], @proj_quals[..]));
+
+    // Reach beyond owning supply excludes owning_service (200) from both fixed and ceiling
+    mutable reach_out: [u64; 8];
+    let reach_n: u64 = |bm|::collect_reach_beyond_owning_supply(hosted_decl, @reach_services[..], @mutable reach_out[..]);
+    expect(reach_n == 3u64);
+    expect(reach_out[0] == 100u64);
+    expect(reach_out[1] == 300u64);
+    expect(reach_out[2] == 400u64);
+
+    // find_boundary_machine and installation_reach_requirements
+    let decls: [|bm|::BoundaryMachineDeclaration; 2] = [hosted_decl, scalar_decl];
+    expect(|bm|::find_boundary_machine(@decls[..], 2u64, 12u64) == 1u64);
+    expect(|bm|::find_boundary_machine(@decls[..], 2u64, 99u64) == 2u64);
+    mutable inst_out: [u64; 4];
+    let inst_n: u64 = |q|::collect_installation_reach_requirements(@decls[..], 2u64, @mutable inst_out[..]);
+    expect(inst_n == 1u64);
+    expect(inst_out[0] == 11u64);
+}
+
+machine interface_queries_binary_search_and_uniqueness_test()
+    satisfies PsiInterfacesBoundaryMachinesTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct_cbs: [|q|::CallbackApplicationRow; 2] = [
+        |q|::CallbackApplicationRow {
+            application_index: 2u32,
+            registrar_machine: 10u64,
+            static_machine_ordinal: 0u32,
+            entry_admitted: true
+        },
+        |q|::CallbackApplicationRow {
+            application_index: 8u32,
+            registrar_machine: 11u64,
+            static_machine_ordinal: 1u32,
+            entry_admitted: true
+        }
+    ];
+    let irq_cbs: [|q|::CallbackApplicationRow; 3] = [
+        |q|::CallbackApplicationRow {
+            application_index: 5u32,
+            registrar_machine: 20u64,
+            static_machine_ordinal: 2u32,
+            entry_admitted: true
+        },
+        |q|::CallbackApplicationRow {
+            application_index: 12u32,
+            registrar_machine: 21u64,
+            static_machine_ordinal: 3u32,
+            entry_admitted: false
+        },
+        |q|::CallbackApplicationRow {
+            application_index: 19u32,
+            registrar_machine: 22u64,
+            static_machine_ordinal: 4u32,
+            entry_admitted: true
+        }
+    ];
+    let irqs: [|q|::InstalledInterruptRow; 2] = [
+        |q|::InstalledInterruptRow {
+            machine: 1u64,
+            installer: 2u64,
+            service: 3u64,
+            callbacks_start: 0u64,
+            callbacks_len: 1u64
+        },
+        |q|::InstalledInterruptRow {
+            machine: 4u64,
+            installer: 5u64,
+            service: 6u64,
+            callbacks_start: 1u64,
+            callbacks_len: 2u64
+        }
+    ];
+
+    let hit_direct: |q|::CallbackLookup = |q|::find_callback_application(@direct_cbs[..], 2u64, @irqs[..], 2u64, @irq_cbs[..], 8u32);
+    expect(hit_direct.found && !hit_direct.from_interrupt && hit_direct.index == 1u64);
+
+    let hit_irq: |q|::CallbackLookup = |q|::find_callback_application(@direct_cbs[..], 2u64, @irqs[..], 2u64, @irq_cbs[..], 19u32);
+    expect(hit_irq.found && hit_irq.from_interrupt && hit_irq.index == 2u64);
+
+    let miss_cb: |q|::CallbackLookup = |q|::find_callback_application(@direct_cbs[..], 2u64, @irqs[..], 2u64, @irq_cbs[..], 99u32);
+    expect(!miss_cb.found);
+
+    // Calling signature uniqueness + ABI lookup
+    let sigs: [|q|::CallingSignatureRow; 5] = [
+        |q|::CallingSignatureRow {
+            boundary: 10u64,
+            has_application: true,
+            application_id: 100u64
+        },
+        |q|::CallingSignatureRow {
+            boundary: 20u64,
+            has_application: true,
+            application_id: 200u64
+        },
+        |q|::CallingSignatureRow {
+            boundary: 20u64,
+            has_application: true,
+            application_id: 200u64
+        },
+        |q|::CallingSignatureRow {
+            boundary: 30u64,
+            has_application: false,
+            application_id: 0u64
+        },
+        |q|::CallingSignatureRow {
+            boundary: 40u64,
+            has_application: true,
+            application_id: 999u64
+        }
+    ];
+    let abis: [|q|::CallingAbiRow; 2] = [
+        |q|::CallingAbiRow {
+            id: 100u64,
+            requirement_identity: 1u64,
+            declaring_application: 2u64,
+            default_eligible: true
+        },
+        |q|::CallingAbiRow {
+            id: 200u64,
+            requirement_identity: 3u64,
+            declaring_application: 4u64,
+            default_eligible: false
+        }
+    ];
+
+    let ok_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 10u64);
+    expect(ok_res.status == |q|::ABI_LOOKUP_OK && ok_res.abi_index == 0u64);
+
+    let dup_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 20u64);
+    expect(dup_res.status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
+
+    let err_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 30u64);
+    expect(err_res.status == |q|::ABI_LOOKUP_APPLICATION_ERROR);
+
+    let lost_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 40u64);
+    expect(lost_res.status == |q|::ABI_LOOKUP_LOST_EXACT_ABI);
+
+    let missing_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 50u64);
+    expect(missing_res.status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
+
+    // Service lookup
+    let svcs: [|q|::ServiceRow; 2] = [
+        |q|::ServiceRow { id: 7u64, identity: 70u64 },
+        |q|::ServiceRow { id: 14u64, identity: 140u64 }
+    ];
+    expect(|q|::find_service(@svcs[..], 2u64, 14u64) == 1u64);
+    expect(|q|::find_service(@svcs[..], 2u64, 21u64) == 2u64);
+}
+
+machine root_introduction_report_identity_test()
+    satisfies PsiInterfacesBoundaryMachinesTests::run
+    crashes? Trap
+    terminates?
+{
+    let domain_tag: [u8; 38] = [
+        112u8,
+        115u8,
+        105u8,
+        46u8,
+        112u8,
+        114u8,
+        111u8,
+        103u8,
+        114u8,
+        97u8,
+        109u8,
+        45u8,
+        108u8,
+        111u8,
+        99u8,
+        97u8,
+        108u8,
+        45u8,
+        114u8,
+        111u8,
+        111u8,
+        116u8,
+        45u8,
+        105u8,
+        110u8,
+        116u8,
+        114u8,
+        111u8,
+        100u8,
+        117u8,
+        99u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        46u8,
+        118u8,
+        49u8
+    ];
+    let text_buf: [u8; 10] = [
+        114u8,
+        101u8,
+        113u8,
+        113u8,
+        117u8,
+        97u8,
+        99u8,
+        97u8,
+        49u8,
+        120u8
+    ];
+    let req_span: |bm|::TextSpan = |bm|::TextSpan { start: 0u64, len: 3u64 };
+    let qual_span: |bm|::TextSpan = |bm|::TextSpan { start: 3u64, len: 3u64 };
+    let car_span: |bm|::TextSpan = |bm|::TextSpan { start: 6u64, len: 2u64 };
+    let nat_span: |bm|::TextSpan = |bm|::TextSpan { start: 8u64, len: 1u64 };
+    let field_span: |bm|::TextSpan = |bm|::TextSpan { start: 9u64, len: 1u64 };
+
+    let segments: [|bm|::TextSpan; 1] = [field_span];
+    let nodes: [|bm|::ScalarNodeKind; 4] = [
+        |bm|::ScalarNodeKind::Natural { text: nat_span },
+        |bm|::ScalarNodeKind::SubjectField { seg_start: 0u64, seg_len: 1u64 },
+        |bm|::ScalarNodeKind::Add { left: 0u64, right: 1u64 },
+        |bm|::ScalarNodeKind::Successor { inner: 2u64 }
+    ];
+    let intervals: [|bm|::IntervalMember; 1] = [|bm|::IntervalMember { start_node: 0u64, end_node: 3u64 }];
+
+    let schema_interval: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
+        argument_index: 0u32,
+        source_parameter_position: 1u32,
+        projection_report_fingerprint: 42u64,
+        algebra_kind: |bm|::ALGEBRA_INTERVAL_SET,
+        algebra_parameter: field_span,
+        capacity_kind: |bm|::CAPACITY_INTERVAL_SET,
+        interval_start: 0u64,
+        interval_len: 1u64,
+        magnitude_node: 0u64
+    };
+    let schema_counted: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
+        argument_index: 0u32,
+        source_parameter_position: 1u32,
+        projection_report_fingerprint: 42u64,
+        algebra_kind: |bm|::ALGEBRA_COUNTED_QUANTITY,
+        algebra_parameter: field_span,
+        capacity_kind: |bm|::CAPACITY_COUNTED_QUANTITY,
+        interval_start: 0u64,
+        interval_len: 0u64,
+        magnitude_node: 3u64
+    };
+
+    let h_interval_1: u64 = |bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        req_span,
+        qual_span,
+        car_span,
+        schema_interval,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    );
+    let h_interval_2: u64 = |bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        req_span,
+        qual_span,
+        car_span,
+        schema_interval,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    );
+    let h_counted: u64 = |bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        req_span,
+        qual_span,
+        car_span,
+        schema_counted,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    );
+
+    expect(h_interval_1 != 0u64);
+    expect(h_interval_1 == h_interval_2);
+    expect(h_counted != 0u64);
+    expect(h_interval_1 != h_counted);
+}

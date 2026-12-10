@@ -1,0 +1,368 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/queries.rs`
+// and `source-rust/subsystems/compiler/psi/interfaces/declarations.rs`.
+
+use boundary_machines.omg as bm;
+
+public const ABI_LOOKUP_OK: u8 = 0u8;
+public const ABI_LOOKUP_MISSING_OR_DUPLICATE: u8 = 1u8;
+public const ABI_LOOKUP_APPLICATION_ERROR: u8 = 2u8;
+public const ABI_LOOKUP_LOST_EXACT_ABI: u8 = 3u8;
+
+public data CallbackApplicationRow [copy] {
+    application_index: u32;
+    registrar_machine: u64;
+    static_machine_ordinal: u32;
+    entry_admitted: bool;
+}
+
+public data InstalledInterruptRow [copy] {
+    machine: u64;
+    installer: u64;
+    service: u64;
+    callbacks_start: u64;
+    callbacks_len: u64;
+}
+
+public data CallingSignatureRow [copy] {
+    boundary: u64;
+    has_application: bool;
+    application_id: u64;
+}
+
+public data CallingAbiRow [copy] {
+    id: u64;
+    requirement_identity: u64;
+    declaring_application: u64;
+    default_eligible: bool;
+}
+
+public data ServiceRow [copy] {
+    id: u64;
+    identity: u64;
+}
+
+public data BoundaryAbiLookup [copy] {
+    status: u8;
+    abi_index: u64;
+}
+
+machine bsearch_callback_step(
+    rows: @[CallbackApplicationRow],
+    lo: u64,
+    hi: u64,
+    target: u32,
+    not_found: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> not_found,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let found: u32 = rows[mid].application_index;
+            transition found == target {
+                true -> mid,
+                false -> {
+                    transition found < target {
+                        true -> bsearch_callback_step(rows, mid + 1u64, hi, target, not_found),
+                        false -> bsearch_callback_step(rows, lo, mid, target, not_found)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_interrupt_callbacks_step(
+    interrupts: @[InstalledInterruptRow],
+    idx: u64,
+    len: u64,
+    interrupt_callbacks: @[CallbackApplicationRow],
+    target: u32
+) -> u64
+    requires idx <= len
+    requires len <= interrupts.length
+    terminates?
+{
+    transition idx == len {
+        true -> interrupt_callbacks.length,
+        false -> {
+            let reg: InstalledInterruptRow = interrupts[idx];
+            transition reg.callbacks_start <= interrupt_callbacks.length {
+                false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target),
+                true -> {
+                    transition reg.callbacks_len <= interrupt_callbacks.length - reg.callbacks_start {
+                        false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target),
+                        true -> {
+                            let hit: u64 = bsearch_callback_step(
+                                interrupt_callbacks,
+                                reg.callbacks_start,
+                                reg.callbacks_start + reg.callbacks_len,
+                                target,
+                                interrupt_callbacks.length
+                            );
+                            transition hit < interrupt_callbacks.length {
+                                true -> hit,
+                                false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data CallbackLookup [copy] {
+    found: bool;
+    from_interrupt: bool;
+    index: u64;
+}
+
+// Mirrors `Psi::callback_application`.
+public machine find_callback_application(
+    direct_callbacks: @[CallbackApplicationRow],
+    direct_len: u64,
+    interrupts: @[InstalledInterruptRow],
+    interrupts_len: u64,
+    interrupt_callbacks: @[CallbackApplicationRow],
+    target_index: u32
+) -> CallbackLookup
+    requires direct_len <= direct_callbacks.length
+    requires interrupts_len <= interrupts.length
+    terminates?
+{
+    let direct_hit: u64 = bsearch_callback_step(direct_callbacks, 0u64, direct_len, target_index, direct_len);
+    transition direct_hit < direct_len {
+        true -> CallbackLookup { found: true, from_interrupt: false, index: direct_hit },
+        false -> {
+            let irq_hit: u64 = scan_interrupt_callbacks_step(interrupts, 0u64, interrupts_len, interrupt_callbacks, target_index);
+            transition irq_hit < interrupt_callbacks.length {
+                true -> CallbackLookup { found: true, from_interrupt: true, index: irq_hit },
+                false -> CallbackLookup { found: false, from_interrupt: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine bsearch_calling_abi_step(
+    rows: @[CallingAbiRow],
+    lo: u64,
+    hi: u64,
+    target_id: u64,
+    not_found: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> not_found,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let found: u64 = rows[mid].id;
+            transition found == target_id {
+                true -> mid,
+                false -> {
+                    transition found < target_id {
+                        true -> bsearch_calling_abi_step(rows, mid + 1u64, hi, target_id, not_found),
+                        false -> bsearch_calling_abi_step(rows, lo, mid, target_id, not_found)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::calling_abi_signature` (returns `len` when not found).
+public machine find_calling_abi_signature(
+    rows: @[CallingAbiRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= rows.length
+    terminates?
+{
+    bsearch_calling_abi_step(rows, 0u64, len, target_id, len)
+}
+
+machine bsearch_calling_sig_step(
+    rows: @[CallingSignatureRow],
+    lo: u64,
+    hi: u64,
+    boundary: u64,
+    not_found: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> not_found,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let found: u64 = rows[mid].boundary;
+            transition found == boundary {
+                true -> mid,
+                false -> {
+                    transition found < boundary {
+                        true -> bsearch_calling_sig_step(rows, mid + 1u64, hi, boundary, not_found),
+                        false -> bsearch_calling_sig_step(rows, lo, mid, boundary, not_found)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_duplicate_prev(
+    sigs: @[CallingSignatureRow],
+    pos: u64,
+    boundary: u64
+) -> bool
+    requires pos <= sigs.length
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: CallingSignatureRow = sigs[pos - 1u64];
+            prev.boundary == boundary
+        },
+        false -> false
+    }
+}
+
+machine has_duplicate_next(
+    sigs: @[CallingSignatureRow],
+    sigs_len: u64,
+    pos: u64,
+    boundary: u64
+) -> bool
+    requires sigs_len <= sigs.length
+    requires pos < sigs_len
+{
+    let next_pos: u64 = pos + 1u64;
+    transition next_pos < sigs_len {
+        true -> {
+            let next_row: CallingSignatureRow = sigs[next_pos];
+            next_row.boundary == boundary
+        },
+        false -> false
+    }
+}
+
+// Mirrors `Psi::boundary_calling_abi`.
+public machine boundary_calling_abi(
+    sigs: @[CallingSignatureRow],
+    sigs_len: u64,
+    abis: @[CallingAbiRow],
+    abis_len: u64,
+    boundary: u64
+) -> BoundaryAbiLookup
+    requires sigs_len <= sigs.length
+    requires abis_len <= abis.length
+    terminates?
+{
+    let pos: u64 = bsearch_calling_sig_step(sigs, 0u64, sigs_len, boundary, sigs_len);
+    transition pos < sigs_len {
+        false -> BoundaryAbiLookup { status: ABI_LOOKUP_MISSING_OR_DUPLICATE, abi_index: 0u64 },
+        true -> {
+            let dup_prev: bool = has_duplicate_prev(sigs, pos, boundary);
+            let dup_next: bool = has_duplicate_next(sigs, sigs_len, pos, boundary);
+            transition dup_prev || dup_next {
+                true -> BoundaryAbiLookup { status: ABI_LOOKUP_MISSING_OR_DUPLICATE, abi_index: 0u64 },
+                false -> {
+                    let decl: CallingSignatureRow = sigs[pos];
+                    transition decl.has_application {
+                        false -> BoundaryAbiLookup { status: ABI_LOOKUP_APPLICATION_ERROR, abi_index: 0u64 },
+                        true -> {
+                            let abi_pos: u64 = find_calling_abi_signature(abis, abis_len, decl.application_id);
+                            transition abi_pos < abis_len {
+                                true -> BoundaryAbiLookup { status: ABI_LOOKUP_OK, abi_index: abi_pos },
+                                false -> BoundaryAbiLookup { status: ABI_LOOKUP_LOST_EXACT_ABI, abi_index: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_service_step(
+    services: @[ServiceRow],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= services.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition services[idx].id == target_id {
+                true -> idx,
+                false -> find_service_step(services, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::service` (returns `len` when not found).
+public machine find_service(
+    services: @[ServiceRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= services.length
+    terminates?
+{
+    find_service_step(services, 0u64, len, target_id)
+}
+
+machine installation_reach_step(
+    decls: @[|bm|::BoundaryMachineDeclaration],
+    idx: u64,
+    len: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= decls.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let row: |bm|::BoundaryMachineDeclaration = decls[idx];
+            transition row.service_reach_is_installation_bound {
+                false -> installation_reach_step(decls, idx + 1u64, len, out, out_len),
+                true -> {
+                    transition out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            out[out_len] = row.id;
+                            installation_reach_step(decls, idx + 1u64, len, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::installation_reach_requirements`.
+public machine collect_installation_reach_requirements(
+    decls: @[|bm|::BoundaryMachineDeclaration],
+    len: u64,
+    out: @mutable [u64]
+) -> u64
+    requires len <= decls.length
+    terminates?
+{
+    installation_reach_step(decls, 0u64, len, out, 0u64)
+}

@@ -516,14 +516,13 @@ impl CheckedBoundaryCallable {
 impl BoundaryMachineDeclaration {
     /// The public contract observed for this actual external operation.
     /// Admission validates any primitive link before execution consumes it.
-    pub fn external_completion_requirement(&self) -> semantic_vocabulary::BoundaryMachineId {
-        match self
-            .declaration
-            .as_ref()
-            .map(|declaration| declaration.execution)
-        {
-            Some(CheckedBoundaryExecution::HostedPrimitive { requirement, .. }) => requirement,
-            _ => self.id,
+    pub const fn external_completion_requirement(&self) -> semantic_vocabulary::BoundaryMachineId {
+        match &self.declaration {
+            Some(declaration) => match declaration.execution {
+                CheckedBoundaryExecution::HostedPrimitive { requirement, .. } => requirement,
+                _ => self.id,
+            },
+            None => self.id,
         }
     }
 }
@@ -591,47 +590,54 @@ impl BoundaryMachineDeclaration {
             crate::RuntimeDomainMembership::Structural { domain, .. } => Some(domain),
             _ => None,
         }));
-        let consumes_qualification = |required: StructuralDomainId| {
-            self.structural_parameters
-                .iter()
-                .enumerate()
-                .any(|(position, parameter)| {
-                    parameter.access == crate::StructuralAccess::Owned
-                        && parameter
-                            .qualifications
+        let mut consumed_qualifications: Option<Vec<StructuralDomainId>> = None;
+        let mut consumes_qualification = |required: StructuralDomainId| {
+            let consumed = consumed_qualifications.get_or_insert_with(|| {
+                let mut ids = Vec::new();
+                for (position, parameter) in self.structural_parameters.iter().enumerate() {
+                    if parameter.access != crate::StructuralAccess::Owned {
+                        continue;
+                    }
+                    for domain in parameter
+                        .qualifications
+                        .iter()
+                        .chain(
+                            parameter
+                                .projected_qualifications
+                                .iter()
+                                .filter(|row| {
+                                    !row.path.contains(&crate::StructuralPathSegment::Referent)
+                                })
+                                .map(|row| &row.domain),
+                        )
+                        .chain(
+                            self.requires
+                                .iter()
+                                .filter(|row| {
+                                    usize::try_from(row.argument_index).ok() == Some(position)
+                                        && !row
+                                            .path
+                                            .contains(&crate::StructuralPathSegment::Referent)
+                                })
+                                .map(|row| &row.domain),
+                        )
+                    {
+                        if let Some(closure) = domains
                             .iter()
-                            .chain(
-                                parameter
-                                    .projected_qualifications
-                                    .iter()
-                                    .filter(|row| {
-                                        !row.path.contains(&crate::StructuralPathSegment::Referent)
-                                    })
-                                    .map(|row| &row.domain),
-                            )
-                            .chain(
-                                self.requires
-                                    .iter()
-                                    .filter(|row| {
-                                        usize::try_from(row.argument_index).ok() == Some(position)
-                                            && !row
-                                                .path
-                                                .contains(&crate::StructuralPathSegment::Referent)
-                                    })
-                                    .map(|row| &row.domain),
-                            )
-                            .any(|domain| {
-                                domains
-                                    .iter()
-                                    .find(|declaration| declaration.id == *domain)
-                                    .and_then(|declaration| {
-                                        declaration.required_domain_closure(domains)
-                                    })
-                                    .is_some_and(|closure| {
-                                        closure.iter().any(|node| node.id == required)
-                                    })
-                            })
-                })
+                            .find(|declaration| declaration.id == *domain)
+                            .and_then(|declaration| declaration.required_domain_closure(domains))
+                        {
+                            ids.extend(closure.into_iter().map(|node| node.id));
+                        }
+                    }
+                }
+                if ids.len() > 1 {
+                    ids.sort_unstable();
+                    ids.dedup();
+                }
+                ids
+            });
+            consumed.binary_search(&required).is_ok()
         };
         result_domains.into_iter().any(|domain| {
             domains
@@ -643,15 +649,15 @@ impl BoundaryMachineDeclaration {
                         .is_none_or(|required| {
                             required.into_iter().any(|node| {
                                 (node.id != declaration.id && node.content_projection.is_some())
-                                    || ((node.content_projection.is_none()
-                                        || !consumes_qualification(node.id))
-                                        && node.establishment_routes.is_some()
+                                    || (node.establishment_routes.is_some()
                                         && !node.authorizes_boundary_requirement(
                                             self.identity,
                                             self.declaration
                                                 .as_ref()
                                                 .map(|callable| &callable.source.state),
-                                        ))
+                                        )
+                                        && (node.content_projection.is_none()
+                                            || !consumes_qualification(node.id)))
                             })
                         })
                 })
@@ -682,24 +688,26 @@ impl BoundaryMachineDeclaration {
     pub fn structural_contract_result(
         &self,
     ) -> Option<(semantic_vocabulary::PlaceId, StructuralTypeId)> {
+        let structural_type = self.result.structural()?;
         Some((
             semantic_vocabulary::PlaceId::new(
                 u64::try_from(self.structural_parameters.len())
                     .ok()?
                     .checked_add(1)?,
             )?,
-            self.result.structural()?,
+            structural_type,
         ))
     }
 
     pub fn scalar_contract_result(&self) -> Option<ValueDeclaration> {
+        let scalar_type = self.result.scalar()?;
         Some(ValueDeclaration {
             id: ValueId::new(
                 u64::try_from(self.scalar_parameters.len())
                     .ok()?
                     .checked_add(1)?,
             )?,
-            scalar_type: self.result.scalar()?,
+            scalar_type,
             qualifications: Default::default(),
         })
     }
@@ -755,13 +763,15 @@ impl ContentConservationGuarantee {
             structural_places.push(StructuralPlaceDeclaration { id, kind });
             Ok(())
         })?;
-        structural_places.sort_unstable();
-        structural_places.dedup();
-        if structural_places
-            .windows(2)
-            .any(|pair| pair[0].id == pair[1].id)
-        {
-            return Err("boundary content root has conflicting declaration roles");
+        if structural_places.len() > 1 {
+            structural_places.sort_unstable();
+            structural_places.dedup();
+            if structural_places
+                .windows(2)
+                .any(|pair| pair[0].id == pair[1].id)
+            {
+                return Err("boundary content root has conflicting declaration roles");
+            }
         }
         let report_fingerprint = law
             .report_fingerprint(|id| {
@@ -801,7 +811,9 @@ impl BoundaryContentGuarantee {
                 guarantees.push(Self::Conservation(report));
             }
         }
-        guarantees.sort();
+        if guarantees.len() > 1 {
+            guarantees.sort_unstable();
+        }
         Ok(guarantees)
     }
 }
@@ -831,8 +843,11 @@ pub fn program_local_root_introduction_compatibility_report_identity(
     carrier_identity: &str,
     schema: &ProgramLocalRootIntroductionSchema,
 ) -> u64 {
-    fn scalar(hash: &mut Fnv1a, value: &ContentProjectionScalar) {
-        let mut pending = Vec::new();
+    fn scalar<'a>(
+        hash: &mut Fnv1a,
+        pending: &mut Vec<&'a ContentProjectionScalar>,
+        value: &'a ContentProjectionScalar,
+    ) {
         let mut current = value;
         loop {
             match current {
@@ -880,18 +895,14 @@ pub fn program_local_root_introduction_compatibility_report_identity(
         }
     }
     let mut hash = Fnv1a::new();
+    let mut pending = Vec::new();
     hash.bytes(b"psi.program-local-root-introduction.v1");
     hash.string_framed(requirement_identity);
     hash.string_framed(qualification_identity);
     hash.string_framed(carrier_identity);
-    hash.bytes(&schema.argument_index.to_le_bytes());
-    hash.bytes(&schema.source_parameter_position.to_le_bytes());
-    hash.bytes(
-        &schema
-            .projection
-            .projection_report_fingerprint
-            .to_le_bytes(),
-    );
+    hash.u32(schema.argument_index);
+    hash.u32(schema.source_parameter_position);
+    hash.u64(schema.projection.projection_report_fingerprint);
     hash.byte(match schema.algebra.kind {
         semantic_vocabulary::ContentAlgebraKind::IntervalSet => 1,
         semantic_vocabulary::ContentAlgebraKind::CountedQuantity => 2,
@@ -902,13 +913,13 @@ pub fn program_local_root_introduction_compatibility_report_identity(
             hash.byte(1);
             hash.usize(members.len());
             for (start, end) in members {
-                scalar(&mut hash, start);
-                scalar(&mut hash, end);
+                scalar(&mut hash, &mut pending, start);
+                scalar(&mut hash, &mut pending, end);
             }
         }
         ContentProjectionExpression::CountedQuantity(magnitude) => {
             hash.byte(2);
-            scalar(&mut hash, magnitude);
+            scalar(&mut hash, &mut pending, magnitude);
         }
     }
     hash.finish_or(1)

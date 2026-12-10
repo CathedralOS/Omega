@@ -1,0 +1,8 @@
+use boundary_machines_test.omg as bmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_interfaces_boundary_machines" };
+    _ = builder.tests.group::<|bmtest|::PsiInterfacesBoundaryMachinesTests::run>();
+}
