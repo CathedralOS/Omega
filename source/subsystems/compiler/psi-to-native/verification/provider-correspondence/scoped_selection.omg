@@ -1,0 +1,53 @@
+// Scoped direct-boundary nominee verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/direct-boundaries/scoped_selection.rs` 1:1.
+
+public const NOMINEE_OK: u8 = 0;
+public const NOMINEE_SCOPED_MISMATCH: u8 = 1;
+public const NOMINEE_EXCEEDS_OR_REPEATS: u8 = 2;
+
+// Verifies that `nominees` lists in strictly ascending order the exact positions
+// `pos` where `matches[pos] == true`, with no omitted, extra, repeated, or
+// out-of-range indices.
+public machine check_nominees(
+    nominees: @[u64],
+    matches: @[bool]
+) -> u8
+    terminates?
+{
+    walk(nominees, matches, 0, 0)
+
+    machine walk(
+        noms: @[u64],
+        ms: @[bool],
+        pos: u64,
+        ni: u64
+    ) -> u8
+        requires pos <= ms.length
+        requires ni <= noms.length
+        terminates?
+    {
+        transition pos < ms.length {
+            true -> {
+                let nominated: bool = match ni < noms.length {
+                    true -> noms[ni] == pos,
+                    _ -> false
+                };
+                match nominated != ms[pos] {
+                    true -> NOMINEE_SCOPED_MISMATCH,
+                    _ -> {
+                        let next_ni: u64 = match nominated {
+                            true -> ni + 1,
+                            _ -> ni
+                        };
+                        walk(noms, ms, pos + 1, next_ni)
+                    }
+                }
+            },
+            _ ->
+                match ni < noms.length {
+                    true -> NOMINEE_EXCEEDS_OR_REPEATS,
+                    _ -> NOMINEE_OK
+                }
+        }
+    }
+}

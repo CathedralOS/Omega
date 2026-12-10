@@ -70,29 +70,41 @@ pub fn visit_selected_intrinsics<'a>(
             }
         }
     }
-    selected_rows
-        .sort_unstable_by(|left, right| left.requirement_identity.cmp(right.requirement_identity));
+    if demanded_boundaries.is_empty() {
+        return Ok(());
+    }
+    if !selected_rows
+        .is_sorted_by(|left, right| left.requirement_identity <= right.requirement_identity)
+    {
+        selected_rows.sort_unstable_by(|left, right| {
+            left.requirement_identity.cmp(right.requirement_identity)
+        });
+    }
 
     let mut diagnostics = Vec::new();
     for requirement in demanded_boundaries {
         let actual_requirement = selected.selected_requirement_identity(requirement);
         let first =
             selected_rows.partition_point(|row| row.requirement_identity < actual_requirement);
-        let matches = selected_rows[first..]
+        let mut matched_row = None;
+        let mut match_count = 0usize;
+        for row in selected_rows[first..]
             .iter()
             .take_while(|row| row.requirement_identity == actual_requirement)
-            .filter(|row| {
-                selected.selected_row_matches_requirement(
-                    requirement,
-                    row.requirement_identity,
-                    plans[row.plan_index].report_fingerprint(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let [selected_row] = matches.as_slice() else {
-            if !matches.is_empty() {
+        {
+            if selected.selected_row_matches_requirement(
+                requirement,
+                row.requirement_identity,
+                plans[row.plan_index].report_fingerprint(),
+            ) {
+                matched_row = Some(row);
+                match_count += 1;
+            }
+        }
+        let Some(selected_row) = matched_row.filter(|_| match_count == 1) else {
+            if match_count > 1 {
                 diagnostics.push(Diagnostic::error(format!(
-                    "Terminal boundary `{requirement}` resolves to {} selected compiler-intrinsic rows", matches.len(),
+                    "Terminal boundary `{requirement}` resolves to {match_count} selected compiler-intrinsic rows",
                 )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             }
             continue;

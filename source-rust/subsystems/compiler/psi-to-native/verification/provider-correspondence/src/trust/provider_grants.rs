@@ -72,10 +72,14 @@ pub fn selected_provider_grants<'grant, 'native>(
         Vec::new()
     };
     let mut selected_rows = selected.plans().iter().enumerate().collect::<Vec<_>>();
-    selected_rows.sort_unstable_by(|(_, left), (_, right)| {
-        application_key(left).cmp(&application_key(right))
-    });
-    let mut resolved_authored = Vec::new();
+    if !selected_rows
+        .is_sorted_by(|(_, left), (_, right)| application_key(left) <= application_key(right))
+    {
+        selected_rows.sort_unstable_by(|(_, left), (_, right)| {
+            application_key(left).cmp(&application_key(right))
+        });
+    }
+    let mut resolved_authored = Vec::with_capacity(authored_grants.len());
     for authored in authored_grants {
         let refusal = |reason: &str| {
             Diagnostic::error(format!("root grant `{}`: {reason}", authored.selector))
@@ -103,8 +107,9 @@ pub fn selected_provider_grants<'grant, 'native>(
         };
         let lookup = |key: (&str, &str)| {
             let first = selected_rows.partition_point(|(_, plan)| application_key(plan) < key);
-            let last = selected_rows.partition_point(|(_, plan)| application_key(plan) <= key);
-            &selected_rows[first..last]
+            let width =
+                selected_rows[first..].partition_point(|(_, plan)| application_key(plan) <= key);
+            &selected_rows[first..first + width]
         };
         let mut matches = lookup((declaration.as_str(), application.as_deref().unwrap_or("")));
         if matches.is_empty()

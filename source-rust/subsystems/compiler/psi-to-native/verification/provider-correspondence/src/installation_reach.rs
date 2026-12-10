@@ -24,11 +24,14 @@ pub fn resolve_installation_reach(
     mut rows: Vec<InstallationReachRow>,
 ) -> Result<(Vec<InstallationReachResolution>, TerminalIdentityTable), Vec<Diagnostic>> {
     use graphs::reach::{ReachResolutionError, ReachRow, resolve};
+    if rows.is_empty() {
+        return Ok((Vec::new(), TerminalIdentityTableBuilder::default().build()));
+    }
     // Name every publisher before resolving: a not-yet-ready competing plan
     // cannot make a foreign requirement look unambiguous.
     let dependencies = {
-        let mut own = std::collections::BTreeMap::new();
-        let mut publishers = std::collections::BTreeMap::new();
+        let mut own = std::collections::HashMap::with_capacity(rows.len());
+        let mut publishers = std::collections::HashMap::with_capacity(rows.len());
         for (position, row) in rows.iter().enumerate() {
             own.entry((
                 row.requirement_identity.as_str(),
