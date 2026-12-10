@@ -1,0 +1,3272 @@
+// AArch64 register-constraint catalog builders, canonical required-key accounting,
+// scalar/normalized-foreign call declarations, and machine-effect classification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/register_model/constraint_catalog.rs`
+// and `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/machine_effects/{machine_effects.rs,scalar_call.rs}` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use physical_model.omg as pm;
+use form_effects.omg as fe;
+use calling_and_keys.omg as ck;
+use saturating_forms.omg as sat;
+
+// --- Validation error codes (`constraint_catalog.rs` & `machine_effects.rs`) ---
+
+public const CAT_ERR_NONE: u8 = 0u8;
+public const CAT_ERR_ARCH_MISMATCH: u8 = 1u8;
+public const CAT_ERR_NON_CANONICAL_MODEL: u8 = 2u8;
+public const CAT_ERR_STRUCTURAL: u8 = 3u8;
+public const CAT_ERR_TARGET_SEMANTICS: u8 = 4u8;
+
+public const EFF_ERR_NONE: u8 = 0u8;
+public const EFF_ERR_ARCH_MISMATCH: u8 = 1u8;
+public const EFF_ERR_UNSUPPORTED_ABI: u8 = 2u8;
+public const EFF_ERR_TARGET_SEMANTIC_MISMATCH: u8 = 3u8;
+public const EFF_ERR_STRUCTURAL: u8 = 4u8;
+
+// Additional MachineMemoryEffect / MachineEncodedMemoryEffect tags (extending `form_effects.omg`).
+public const MEM_READ_POINTER: u8 = 1u8;
+public const MEM_WRITE_POINTER: u8 = 2u8;
+public const MEM_COPY_BYTES: u8 = 3u8;
+public const MEM_ZERO_BYTES: u8 = 5u8;
+public const MEM_READ_ENCODED_SCALAR: u8 = 7u8;
+public const MEM_WRITE_ENCODED_SCALAR: u8 = 9u8;
+public const MEM_SCAN_BYTE_SEQUENCE: u8 = 12u8;
+public const MEM_COMPARE_BYTE_SEQUENCES: u8 = 13u8;
+public const MEM_READ_SCALED_INDEX: u8 = 14u8;
+public const MEM_READ_INDEXED_POINTER: u8 = 15u8;
+public const MEM_WRITE_INDEXED_POINTER: u8 = 16u8;
+public const MEM_PRIVATE_CALLBACK_MAT: u8 = 17u8;
+public const MEM_READ_TABLE_FIELD: u8 = 19u8;
+public const MEM_PACKED_BINARY_16: u8 = 20u8;
+public const MEM_PACKED_TERNARY_16: u8 = 21u8;
+public const MEM_PACKED_VEC_LOAD: u8 = 22u8;
+public const MEM_PACKED_VEC_STORE: u8 = 23u8;
+public const MEM_PACKED_UNARY_16_TO_16: u8 = 24u8;
+public const MEM_PACKED_UNARY_8_TO_16: u8 = 25u8;
+public const MEM_PACKED_UNARY_16_TO_8: u8 = 26u8;
+public const MEM_PACKED_UNARY_4_TO_16: u8 = 27u8;
+public const MEM_PACKED_UNARY_16_TO_4: u8 = 29u8;
+
+// Additional MachineBarrier tags (extending `form_effects.omg`).
+public const BARRIER_CALL: u8 = 3u8;
+
+// MachineCallEffect tags (`machine_effects.rs` & `scalar_call.rs`).
+public const CALL_EFFECT_NONE: u8 = 0u8;
+public const CALL_EFFECT_EXTERNAL_NORMAL: u8 = 1u8;
+public const CALL_EFFECT_SUPERVISOR_NORMAL: u8 = 2u8;
+
+// Additional MachineEncodedControlEffect tags (extending `form_effects.omg`).
+public const CTRL_UNCONDITIONAL_BRANCH: u8 = 1u8;
+public const CTRL_CONDITIONAL_BRANCH: u8 = 2u8;
+public const CTRL_RETURN_INDIRECT_REG: u8 = 3u8;
+public const CTRL_DIRECT_CALL: u8 = 4u8;
+public const CTRL_DIRECT_TAIL_CALL: u8 = 5u8;
+public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 11u8;
+public const CTRL_SUPERVISOR_CALL: u8 = 13u8;
+
+// Canonical AArch64 physical units used by catalog rows and machine effects.
+const UNIT_X30: u16 = 30u16;
+const UNIT_Q0_LO: u16 = 33u16;
+const UNIT_Q0_HI: u16 = 34u16;
+const UNIT_Q1_LO: u16 = 35u16;
+const UNIT_Q1_HI: u16 = 36u16;
+const UNIT_Q2_LO: u16 = 37u16;
+const UNIT_Q2_HI: u16 = 38u16;
+const UNIT_Q3_LO: u16 = 39u16;
+const UNIT_Q3_HI: u16 = 40u16;
+const UNIT_Q28_LO: u16 = 89u16;
+const UNIT_Q28_HI: u16 = 90u16;
+const UNIT_Q29_LO: u16 = 91u16;
+const UNIT_Q29_HI: u16 = 92u16;
+const UNIT_Q30_LO: u16 = 93u16;
+const UNIT_Q30_HI: u16 = 94u16;
+const UNIT_Q31_LO: u16 = 95u16;
+const UNIT_Q31_HI: u16 = 96u16;
+
+// Canonical AArch64 view IDs.
+public const VIEW_X30: u16 = 30u16;
+
+// --- Core operand-shape & implicit/clobber template tags (`constraint_catalog.rs`) ---
+
+public const OP_SHAPE_NONE: u8 = 0u8;
+public const OP_SHAPE_DEF_GPR: u8 = 1u8;
+public const OP_SHAPE_USE_GPR: u8 = 2u8;
+public const OP_SHAPE_USE_DEF_GPR: u8 = 3u8;
+public const OP_SHAPE_USE_USE_GPR: u8 = 4u8;
+public const OP_SHAPE_USE_USE_DEF_GPR: u8 = 5u8;
+public const OP_SHAPE_USE_USE_USE_GPR: u8 = 6u8;
+public const OP_SHAPE_USE_USE_USE_DEF_GPR: u8 = 7u8;
+public const OP_SHAPE_RET_X0: u8 = 8u8;
+public const OP_SHAPE_USE_USE_EARLY_DEF: u8 = 9u8;
+public const OP_SHAPE_3USE_EARLY_DEF: u8 = 10u8;
+public const OP_SHAPE_4USE_GPR: u8 = 11u8;
+public const OP_SHAPE_FLOAT_USE_USE_DEF: u8 = 12u8;
+public const OP_SHAPE_FLOAT_USE_USE: u8 = 13u8;
+public const OP_SHAPE_VEC_USE_DEF: u8 = 14u8;
+public const OP_SHAPE_VEC_USE_USE_DEF: u8 = 15u8;
+
+public const IMP_NONE: u8 = 0u8;
+public const IMP_NZCV_DEF: u8 = 1u8;
+public const IMP_NZCV_USE: u8 = 2u8;
+public const IMP_NZCV_USE_DEF: u8 = 3u8;
+public const IMP_NZCV_PC_USE_PC_DEF: u8 = 4u8;
+public const IMP_PC_USE_DEF: u8 = 5u8;
+public const IMP_SP_USE: u8 = 6u8;
+public const IMP_SP_X30_USE_PC_DEF: u8 = 7u8;
+public const IMP_FPCR_USE_NZCV_DEF: u8 = 8u8;
+public const IMP_SP_FPCR_USE: u8 = 9u8;
+public const IMP_SP_FPCR_USE_FPCR_DEF: u8 = 10u8;
+
+public const CLOB_NONE: u8 = 0u8;
+public const CLOB_NZCV: u8 = 1u8;
+public const CLOB_Q0: u8 = 2u8;
+public const CLOB_Q0_1: u8 = 3u8;
+public const CLOB_Q0_2: u8 = 4u8;
+public const CLOB_Q0_3: u8 = 5u8;
+public const CLOB_Q31: u8 = 6u8;
+public const CLOB_X9_X15: u8 = 7u8;
+public const CLOB_X9_X10_X11_X15: u8 = 8u8;
+public const CLOB_X9_X16: u8 = 9u8;
+
+// --- AArch64 MachineSemanticKind tags (`machine_effects.rs`) ---
+
+public const MSEM_MATERIALIZE_I64: u16 = 1u16;
+public const MSEM_IMAGE_ADDRESS: u16 = 2u16;
+public const MSEM_COPY_I64: u16 = 3u16;
+public const MSEM_ADD_I64: u16 = 4u16;
+public const MSEM_SUBTRACT_I64: u16 = 5u16;
+public const MSEM_MULTIPLY_I64: u16 = 6u16;
+public const MSEM_MULTIPLY_ADD_I64: u16 = 7u16;
+public const MSEM_EXACT_DIV_U64: u16 = 8u16;
+public const MSEM_EXACT_REM_U64: u16 = 9u16;
+public const MSEM_COMPARE_I64: u16 = 10u16;
+public const MSEM_COMPARE_I64_ZERO: u16 = 11u16;
+public const MSEM_COND_COMPARE_I64: u16 = 12u16;
+public const MSEM_MAT_BOOL_EQ: u16 = 13u16;
+public const MSEM_SELECT_I64: u16 = 14u16;
+public const MSEM_JUMP: u16 = 15u16;
+public const MSEM_COND_BRANCH_NZ: u16 = 16u16;
+public const MSEM_BRANCH_IF_ZERO_I64: u16 = 17u16;
+public const MSEM_RETURN_SCALAR: u16 = 18u16;
+public const MSEM_RETURN_UNIT: u16 = 19u16;
+public const MSEM_RETURN_AGGREGATE: u16 = 20u16;
+public const MSEM_CALL_SCALAR: u16 = 21u16;
+public const MSEM_TAIL_CALL: u16 = 22u16;
+public const MSEM_NORM_FOREIGN_CALL: u16 = 23u16;
+public const MSEM_FRAME_ADDRESS: u16 = 24u16;
+public const MSEM_ADDRESS_OFFSET: u16 = 25u16;
+public const MSEM_LOAD8: u16 = 26u16;
+public const MSEM_LOAD16: u16 = 27u16;
+public const MSEM_LOAD32: u16 = 28u16;
+public const MSEM_LOAD64: u16 = 29u16;
+public const MSEM_LOAD64_PAIR: u16 = 30u16;
+public const MSEM_LOAD_PACKED3: u16 = 31u16;
+public const MSEM_LOAD_PACKED5: u16 = 32u16;
+public const MSEM_LOAD_PACKED6: u16 = 33u16;
+public const MSEM_LOAD_PACKED7: u16 = 34u16;
+public const MSEM_LOAD8_INDEXED: u16 = 35u16;
+public const MSEM_LOAD32_INDEXED: u16 = 36u16;
+public const MSEM_LOAD64_INDEXED: u16 = 37u16;
+public const MSEM_STORE: u16 = 38u16;
+public const MSEM_STORE64_PAIR: u16 = 39u16;
+public const MSEM_STORE_PACKED: u16 = 40u16;
+public const MSEM_STORE_INDEXED: u16 = 41u16;
+public const MSEM_LOAD64_FRAME: u16 = 42u16;
+public const MSEM_STORE64_FRAME: u16 = 43u16;
+public const MSEM_PACKED_LOAD128_FRAME: u16 = 44u16;
+public const MSEM_PACKED_STORE128_FRAME_PAIR: u16 = 45u16;
+public const MSEM_COPY_BYTES: u16 = 46u16;
+public const MSEM_ZERO_BYTES: u16 = 47u16;
+public const MSEM_SCAN_BYTE_SEQ: u16 = 48u16;
+public const MSEM_COMPARE_BYTE_SEQS: u16 = 49u16;
+public const MSEM_LOAD_ENCODED_SCALAR: u16 = 50u16;
+public const MSEM_STORE_ENCODED_SCALAR: u16 = 51u16;
+public const MSEM_ACCESSOR_SCALAR: u16 = 52u16;
+public const MSEM_SCALAR_FLOAT_BINARY_REG: u16 = 53u16;
+public const MSEM_SCALAR_FLOAT_UNARY_REG: u16 = 54u16;
+public const MSEM_SCALAR_FLOAT_COMPARE_REG: u16 = 55u16;
+public const MSEM_SCALAR_FLOAT_COMPARE_FLAGS: u16 = 56u16;
+public const MSEM_PACKED_ADD_I16X8: u16 = 57u16;
+public const MSEM_PACKED_MUL_HIGH_I16X8: u16 = 58u16;
+public const MSEM_PACKED_FMA_F32X4: u16 = 59u16;
+public const MSEM_PACKED_UDOT_ADD_U8X16: u16 = 60u16;
+public const MSEM_PACKED_UDOT_ADD_U8X16_REG: u16 = 61u16;
+public const MSEM_PACKED_LOAD128: u16 = 62u16;
+public const MSEM_PACKED_STORE128: u16 = 63u16;
+public const MSEM_PACKED_LOAD128_PAIR: u16 = 64u16;
+public const MSEM_PACKED_DEINTERLEAVE4_MEM_TO_REGS: u16 = 65u16;
+public const MSEM_PACKED_INTERLEAVE4_REGS_TO_MEM: u16 = 66u16;
+public const MSEM_PACKED_ABS_I16X8: u16 = 67u16;
+public const MSEM_PACKED_WIDEN_U8X8_TO_I16X8: u16 = 68u16;
+public const MSEM_PACKED_NARROW_I16X8_TO_U8X8: u16 = 69u16;
+public const MSEM_PACKED_WIDEN_U8X4_TO_I16X8: u16 = 70u16;
+public const MSEM_PACKED_MOVEMASK_U8X16: u16 = 71u16;
+public const MSEM_PACKED_MOVEMASK_U8X16_REG: u16 = 72u16;
+public const MSEM_PACKED_COPY_128_REG: u16 = 73u16;
+public const MSEM_PACKED_FMA_F32X4_REG: u16 = 74u16;
+public const MSEM_PACKED_TBL2_U8X16_REG: u16 = 75u16;
+public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
+
+// --- Data types ---
+
+public data Aarch64CallbackSpec [copy] {
+    operation_matches: bool;
+    is_field: bool;
+    has_single_reg: bool;
+    field_bytes_ok: bool;
+    field_bytes: u16;
+}
+
+public data NormalizedForeignCallEffect [copy] {
+    ok: bool;
+    constraint: |cc|::RegisterConstraintKey;
+    memory: u8;
+    trap: u8;
+    barrier: u8;
+    call_effect: u8;
+    pre_call_stack_alignment: u16;
+    variant: u32;
+    byte_count: u16;
+    encoded_memory: u8;
+    table_byte_offset: u64;
+    encoded_trap: u8;
+    encoded_control: u8;
+}
+
+public data ScalarCallEffect [copy] {
+    semantic: u16;
+    constraint: |cc|::RegisterConstraintKey;
+    pre_call_stack_alignment: u16;
+    size: |fe|::SizeKnowledge;
+    encoded_control: u8;
+    encoded_trap: u8;
+}
+
+public data MachineEffectDecl [copy] {
+    err: u8;
+    semantic: u16;
+    constraint_variant: u32;
+    memory: u8;
+    trap: u8;
+    barrier: u8;
+    call_effect: u8;
+    alternative_variant: u32;
+    size: |fe|::SizeKnowledge;
+    effects: |fe|::EncodedFormEffects;
+}
+
+// --- Catalog model & effect input validation (`constraint_catalog.rs`, `machine_effects.rs`) ---
+
+public machine digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    eq_at(a, b, 0u64)
+
+    machine eq_at(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> eq_at(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine check_aarch64_catalog_model(
+    arch: u8,
+    model_digest: [u8; 32],
+    canonical_digest: [u8; 32]
+) -> u8
+    terminates?
+{
+    transition arch != |tp|::ARCH_AARCH64 {
+        true -> CAT_ERR_ARCH_MISMATCH,
+        _ -> {
+            match digests_equal(model_digest, canonical_digest) {
+                true -> CAT_ERR_NONE,
+                _ -> CAT_ERR_NON_CANONICAL_MODEL
+            }
+        }
+    }
+}
+
+public machine check_aarch64_effect_catalog_inputs(
+    target: |tp|::NativeTarget,
+    constraints_arch: u8
+) -> u8 {
+    transition target.architecture != |tp|::ARCH_AARCH64 || constraints_arch != |tp|::ARCH_AARCH64 {
+        true -> EFF_ERR_ARCH_MISMATCH,
+        _ -> {
+            match |ck|::aarch64_selected_abi(target) == |ck|::ABI_NONE {
+                true -> EFF_ERR_UNSUPPORTED_ABI,
+                _ -> EFF_ERR_NONE
+            }
+        }
+    }
+}
+
+// Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2705-2729`).
+public machine canonical_required_constraint_total(
+) -> u64 {
+    let per_abi_dynamic: u64 = |ck|::FLOAT_SCALAR_CALL_KEY_COUNT + 2u64 + |ck|::INDIRECT_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_CALL_KEY_COUNT + |ck|::MIXED_AGG_CALL_KEY_COUNT + |ck|::REG_AGG_RET_KEY_COUNT + |ck|::VEC128_UNIT_CALL_KEY_COUNT + |ck|::VEC128_SCALAR_CALL_KEY_COUNT + |ck|::VEC128_AGG_CALL_KEY_COUNT + 1u64;
+    |ck|::AARCH64_REQUIRED_CONSTRAINT_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + |ck|::MIXED_UNIT_CALL_KEY_COUNT + per_abi_dynamic + per_abi_dynamic + 2u64 + 2u64 + |ck|::LINUX_SYSCALL_KEY_COUNT
+}
+
+// --- Flat-pool core constraint-row builder (`constraint_catalog.rs`) ---
+
+machine alloc_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    early_clobber: bool
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: early_clobber
+    }
+}
+
+machine fixed_op(
+    operand: u16,
+    access: u8,
+    class_id: u16,
+    view_id: u16
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: true,
+        fixed_view: view_id,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    }
+}
+
+machine op_shape_len(
+    shape: u8
+) -> u64
+    ensures result <= 4u64
+{
+    match shape {
+        0u8 -> 0u64,
+        1u8 -> 1u64,
+        2u8 -> 1u64,
+        8u8 -> 1u64,
+        3u8 -> 2u64,
+        4u8 -> 2u64,
+        13u8 -> 2u64,
+        14u8 -> 2u64,
+        5u8 -> 3u64,
+        6u8 -> 3u64,
+        9u8 -> 3u64,
+        12u8 -> 3u64,
+        15u8 -> 3u64,
+        7u8 -> 4u64,
+        10u8 -> 4u64,
+        11u8 -> 4u64,
+        _ -> 0u64
+    }
+}
+
+machine op_shape_item(
+    shape: u8,
+    idx: u64
+) -> |cc|::RegisterOperandConstraint
+    requires idx < 4u64
+{
+    let pos: u16 = idx as u16;
+    match shape {
+        1u8 -> alloc_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false),
+        2u8 -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        8u8 -> fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(0u8)),
+        3u8 -> {
+            match idx == 0u64 {
+                true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                _ -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+            }
+        },
+        4u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        5u8 -> {
+            match idx < 2u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+            }
+        },
+        6u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        7u8 -> {
+            match idx < 3u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                _ -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+            }
+        },
+        9u8 -> {
+            match idx < 2u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
+            }
+        },
+        10u8 -> {
+            match idx < 3u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+                _ -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
+            }
+        },
+        11u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
+        12u8 -> {
+            match idx < 2u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
+                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_FLOAT64, false)
+            }
+        },
+        13u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
+        14u8 -> {
+            match idx == 0u64 {
+                true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
+                _ -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
+            }
+        },
+        15u8 -> {
+            match idx < 2u64 {
+                true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
+                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
+            }
+        },
+        _ -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false)
+    }
+}
+
+machine imp_use_len(
+    imp: u8
+) -> u64
+    ensures result <= 2u64
+{
+    match imp {
+        2u8 -> 1u64,
+        3u8 -> 1u64,
+        5u8 -> 1u64,
+        6u8 -> 1u64,
+        8u8 -> 1u64,
+        4u8 -> 2u64,
+        7u8 -> 2u64,
+        9u8 -> 2u64,
+        10u8 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine imp_use_unit(
+    imp: u8,
+    idx: u64
+) -> u16 {
+    match imp {
+        2u8 -> |fe|::UNIT_NZCV,
+        3u8 -> |fe|::UNIT_NZCV,
+        4u8 -> {
+            match idx == 0u64 {
+                true -> |fe|::UNIT_NZCV,
+                _ -> |fe|::UNIT_PC
+            }
+        },
+        5u8 -> |fe|::UNIT_PC,
+        6u8 -> |fe|::UNIT_SP,
+        7u8 -> {
+            match idx == 0u64 {
+                true -> UNIT_X30,
+                _ -> |fe|::UNIT_SP
+            }
+        },
+        8u8 -> |fe|::UNIT_FPCR,
+        9u8 -> {
+            match idx == 0u64 {
+                true -> |fe|::UNIT_SP,
+                _ -> |fe|::UNIT_FPCR
+            }
+        },
+        10u8 -> {
+            match idx == 0u64 {
+                true -> |fe|::UNIT_SP,
+                _ -> |fe|::UNIT_FPCR
+            }
+        },
+        _ -> 0u16
+    }
+}
+
+machine imp_def_len(
+    imp: u8
+) -> u64
+    ensures result <= 1u64
+{
+    match imp {
+        1u8 -> 1u64,
+        3u8 -> 1u64,
+        4u8 -> 1u64,
+        5u8 -> 1u64,
+        7u8 -> 1u64,
+        8u8 -> 1u64,
+        10u8 -> 1u64,
+        _ -> 0u64
+    }
+}
+
+machine imp_def_unit(
+    imp: u8
+) -> u16 {
+    match imp {
+        1u8 -> |fe|::UNIT_NZCV,
+        3u8 -> |fe|::UNIT_NZCV,
+        8u8 -> |fe|::UNIT_NZCV,
+        4u8 -> |fe|::UNIT_PC,
+        5u8 -> |fe|::UNIT_PC,
+        7u8 -> |fe|::UNIT_PC,
+        10u8 -> |fe|::UNIT_FPCR,
+        _ -> 0u16
+    }
+}
+
+machine clob_len(
+    clob: u8
+) -> u64
+    ensures result <= 8u64
+{
+    match clob {
+        1u8 -> 1u64,
+        2u8 -> 2u64,
+        3u8 -> 4u64,
+        4u8 -> 6u64,
+        5u8 -> 8u64,
+        6u8 -> 2u64,
+        7u8 -> 2u64,
+        8u8 -> 4u64,
+        9u8 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+machine clob_unit(
+    clob: u8,
+    idx: u64
+) -> u16 {
+    match clob {
+        1u8 -> |fe|::UNIT_NZCV,
+        2u8 -> {
+            match idx == 0u64 {
+                true -> UNIT_Q0_LO,
+                _ -> UNIT_Q0_HI
+            }
+        },
+        3u8 -> {
+            match idx {
+                0u64 -> UNIT_Q0_LO,
+                1u64 -> UNIT_Q0_HI,
+                2u64 -> UNIT_Q1_LO,
+                _ -> UNIT_Q1_HI
+            }
+        },
+        4u8 -> {
+            match idx {
+                0u64 -> UNIT_Q0_LO,
+                1u64 -> UNIT_Q0_HI,
+                2u64 -> UNIT_Q1_LO,
+                3u64 -> UNIT_Q1_HI,
+                4u64 -> UNIT_Q2_LO,
+                _ -> UNIT_Q2_HI
+            }
+        },
+        5u8 -> {
+            match idx {
+                0u64 -> UNIT_Q0_LO,
+                1u64 -> UNIT_Q0_HI,
+                2u64 -> UNIT_Q1_LO,
+                3u64 -> UNIT_Q1_HI,
+                4u64 -> UNIT_Q2_LO,
+                5u64 -> UNIT_Q2_HI,
+                6u64 -> UNIT_Q3_LO,
+                _ -> UNIT_Q3_HI
+            }
+        },
+        6u8 -> {
+            match idx == 0u64 {
+                true -> UNIT_Q31_LO,
+                _ -> UNIT_Q31_HI
+            }
+        },
+        7u8 -> {
+            match idx == 0u64 {
+                true -> |fe|::UNIT_X9,
+                _ -> |fe|::UNIT_X15
+            }
+        },
+        8u8 -> {
+            match idx {
+                0u64 -> |fe|::UNIT_X9,
+                1u64 -> |fe|::UNIT_X10,
+                2u64 -> |fe|::UNIT_X11,
+                _ -> |fe|::UNIT_X15
+            }
+        },
+        9u8 -> {
+            match idx == 0u64 {
+                true -> |fe|::UNIT_X9,
+                _ -> |fe|::UNIT_X16
+            }
+        },
+        _ -> 0u16
+    }
+}
+
+public machine append_core_constraint_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor,
+    key: |cc|::RegisterConstraintKey,
+    op_shape: u8,
+    imp: u8,
+    clob: u8
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let n_ops: u64 = op_shape_len(op_shape);
+    let n_uses: u64 = imp_use_len(imp);
+    let n_defs: u64 = imp_def_len(imp);
+    let n_clobs: u64 = clob_len(clob);
+    let n_units: u64 = n_uses + n_defs + n_clobs;
+    transition !cur.ok || cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.unit_len > 1000000000u64 {
+        true -> |ck|::CallRowPoolCursor {
+                ok: false,
+                row_len: cur.row_len,
+                op_len: cur.op_len,
+                unit_len: cur.unit_len
+            },
+        _ -> {
+            transition cur.op_len + n_ops > op_pool.length || cur.unit_len + n_units > unit_pool.length {
+                true -> |ck|::CallRowPoolCursor {
+                        ok: false,
+                        row_len: cur.row_len,
+                        op_len: cur.op_len,
+                        unit_len: cur.unit_len
+                    },
+                _ -> {
+                    let op_start: u64 = cur.op_len;
+                    let op_end: u64 = op_start + n_ops;
+                    write_ops(op_pool, op_start, op_shape, 0u64, n_ops);
+
+                    let use_start: u64 = cur.unit_len;
+                    let use_end: u64 = use_start + n_uses;
+                    write_uses(unit_pool, use_start, imp, 0u64, n_uses);
+
+                    let def_start: u64 = use_end;
+                    let def_end: u64 = def_start + n_defs;
+                    write_def(unit_pool, def_start, imp, n_defs);
+
+                    let clob_start: u64 = def_end;
+                    let clob_end: u64 = clob_start + n_clobs;
+                    write_clobs(unit_pool, clob_start, clob, 0u64, n_clobs);
+
+                    let id_u16: u16 = cur.row_len as u16;
+                    rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
+                        id: id_u16,
+                        key: key,
+                        operands: |rv|::SliceRange { start: op_start, end: op_end },
+                        implicit_uses: |rv|::SliceRange { start: use_start, end: use_end },
+                        implicit_defs: |rv|::SliceRange { start: def_start, end: def_end },
+                        clobbers: |rv|::SliceRange { start: clob_start, end: clob_end }
+                    };
+                    |ck|::CallRowPoolCursor {
+                        ok: true,
+                        row_len: cur.row_len + 1u64,
+                        op_len: op_end,
+                        unit_len: clob_end
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_ops(
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        base: u64,
+        shape: u8,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && count <= 4u64 && base <= 1000000000u64 && base + count <= op_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                op_pool[base + i] = op_shape_item(shape, i);
+                write_ops(op_pool, base, shape, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_uses(
+        unit_pool: @mutable [u16],
+        base: u64,
+        imp: u8,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && count <= 2u64 && base <= 1000000000u64 && base + count <= unit_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                unit_pool[base + i] = imp_use_unit(imp, i);
+                write_uses(unit_pool, base, imp, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_def(
+        unit_pool: @mutable [u16],
+        base: u64,
+        imp: u8,
+        count: u64
+    )
+        requires count <= 1u64 && base <= 1000000002u64 && base + count <= unit_pool.length
+    {
+        transition count == 1u64 {
+            true -> {
+                unit_pool[base] = imp_def_unit(imp);
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine write_clobs(
+        unit_pool: @mutable [u16],
+        base: u64,
+        clob: u8,
+        i: u64,
+        count: u64
+    )
+        requires i <= count && count <= 8u64 && base <= 1000000003u64 && base + count <= unit_pool.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                unit_pool[base + i] = clob_unit(clob, i);
+                write_clobs(unit_pool, base, clob, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Appends a representative core set of AArch64 register-constraint rows in sorted key order
+// (`constraint_catalog.rs:351-2697`) so callers and validators can exercise the full catalog contract.
+public machine append_aarch64_core_sample_rows(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    cur: |ck|::CallRowPoolCursor
+) -> |ck|::CallRowPoolCursor
+    terminates?
+{
+    let c0: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        cur,
+        |ck|::key_ret(|ck|::RET_AAPCS64_I64),
+        OP_SHAPE_RET_X0,
+        IMP_SP_X30_USE_PC_DEF,
+        CLOB_NONE
+    );
+    let c1: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c0,
+        |ck|::key_ret(|ck|::RET_DARWIN_I64),
+        OP_SHAPE_RET_X0,
+        IMP_SP_X30_USE_PC_DEF,
+        CLOB_NONE
+    );
+    let c2: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c1,
+        |ck|::key_ret(|ck|::RET_AAPCS64_UNIT),
+        OP_SHAPE_NONE,
+        IMP_SP_X30_USE_PC_DEF,
+        CLOB_NONE
+    );
+    let c3: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c2,
+        |ck|::key_ret(|ck|::RET_DARWIN_UNIT),
+        OP_SHAPE_NONE,
+        IMP_SP_X30_USE_PC_DEF,
+        CLOB_NONE
+    );
+    let c4: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c3,
+        |ck|::key_insn(|ck|::INSN_MATERIALIZE_I64),
+        OP_SHAPE_DEF_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c5: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c4,
+        |ck|::key_insn(|ck|::INSN_COPY_I64),
+        OP_SHAPE_USE_DEF_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c6: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c5,
+        |ck|::key_insn(|ck|::INSN_COMPARE_I64_ZERO),
+        OP_SHAPE_USE_GPR,
+        IMP_NZCV_DEF,
+        CLOB_NONE
+    );
+    let c7: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c6,
+        |ck|::key_insn(|ck|::INSN_CONDITIONAL_BRANCH),
+        OP_SHAPE_NONE,
+        IMP_NZCV_PC_USE_PC_DEF,
+        CLOB_NONE
+    );
+    let c8: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c7,
+        |ck|::key_insn(|ck|::INSN_ADD_I64),
+        OP_SHAPE_USE_USE_DEF_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c9: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c8,
+        |ck|::key_insn(|ck|::INSN_SUBTRACT_I64),
+        OP_SHAPE_USE_USE_DEF_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c10: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c9,
+        |ck|::key_insn(|ck|::INSN_COMPARE_I64),
+        OP_SHAPE_USE_USE_GPR,
+        IMP_NZCV_DEF,
+        CLOB_NONE
+    );
+    let c11: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c10,
+        |ck|::key_insn(|ck|::INSN_JUMP),
+        OP_SHAPE_NONE,
+        IMP_PC_USE_DEF,
+        CLOB_NONE
+    );
+    let c12: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c11,
+        |ck|::key_insn(|ck|::INSN_FRAME_ADDRESS),
+        OP_SHAPE_DEF_GPR,
+        IMP_SP_USE,
+        CLOB_NONE
+    );
+    let c13: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c12,
+        |ck|::key_insn(|ck|::INSN_CRASH),
+        OP_SHAPE_NONE,
+        IMP_PC_USE_DEF,
+        CLOB_NONE
+    );
+    let c14: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c13,
+        |ck|::key_insn(|ck|::INSN_ATOMIC_FENCE),
+        OP_SHAPE_NONE,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c15: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c14,
+        |ck|::key_insn(|ck|::INSN_MEMORY_FENCE),
+        OP_SHAPE_NONE,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c16: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c15,
+        |ck|::key_insn(|ck|::INSN_ACCESSOR_READ),
+        OP_SHAPE_USE_DEF_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c17: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c16,
+        |ck|::key_insn(|ck|::INSN_ACCESSOR_WRITE),
+        OP_SHAPE_USE_USE_GPR,
+        IMP_NONE,
+        CLOB_NONE
+    );
+    let c18: |ck|::CallRowPoolCursor = append_core_constraint_row(
+        rows,
+        op_pool,
+        unit_pool,
+        c17,
+        |ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_READ),
+        OP_SHAPE_DEF_GPR,
+        IMP_NONE,
+        CLOB_X9_X15
+    );
+    append_core_constraint_row(rows, op_pool, unit_pool, c18, |ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_WRITE), OP_SHAPE_USE_GPR, IMP_NONE, CLOB_X9_X10_X11_X15)
+}
+
+// --- Scalar & Normalized Foreign Call Effects (`machine_effects/scalar_call.rs`) ---
+
+public machine aarch64_normalized_foreign_call_base_key(
+    target: |tp|::NativeTarget,
+    is_supervisor: bool
+) -> |ck|::OptKey {
+    let abi: u8 = |ck|::aarch64_selected_abi(target);
+    transition abi == |ck|::ABI_NONE {
+        true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
+        _ -> {
+            transition is_supervisor {
+                true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
+                _ -> {
+                    match abi == |ck|::ABI_AAPCS64 {
+                        true -> |ck|::OptKey {
+                                some: true,
+                                key: |ck|::key_call(|ck|::CALL_NORM_FOREIGN_AAPCS64)
+                            },
+                        _ -> |ck|::OptKey {
+                                some: true,
+                                key: |ck|::key_call(|ck|::CALL_NORM_FOREIGN_DARWIN)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_call_declaration(
+    semantic: u16,
+    constraint: |cc|::RegisterConstraintKey
+) -> ScalarCallEffect {
+    let max_bytes: u16 = match semantic == MSEM_NORM_FOREIGN_CALL {
+        true -> 20u16,
+        _ -> 4u16
+    };
+    let size: |fe|::SizeKnowledge = match semantic == MSEM_NORM_FOREIGN_CALL {
+        true -> |fe|::SizeKnowledge {
+                kind: |fe|::SIZE_ENCODER_RESOLVED,
+                minimum_bytes: 4u16,
+                has_maximum: true,
+                maximum_bytes: max_bytes
+            },
+        _ -> |fe|::SizeKnowledge {
+                kind: |fe|::SIZE_EXACT,
+                minimum_bytes: 4u16,
+                has_maximum: true,
+                maximum_bytes: 4u16
+            }
+    };
+    let control: u8 = match semantic == MSEM_TAIL_CALL {
+        true -> CTRL_DIRECT_TAIL_CALL,
+        _ -> CTRL_DIRECT_CALL
+    };
+    ScalarCallEffect {
+        semantic: semantic,
+        constraint: constraint,
+        pre_call_stack_alignment: 16u16,
+        size: size,
+        encoded_control: control,
+        encoded_trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT
+    }
+}
+
+public machine classify_normalized_foreign_call(
+    target: |tp|::NativeTarget,
+    is_supervisor: bool,
+    is_table: bool,
+    table_byte_offset: u64,
+    callbacks: @[Aarch64CallbackSpec]
+) -> NormalizedForeignCallEffect
+    terminates?
+{
+    let base: |ck|::OptKey = aarch64_normalized_foreign_call_base_key(target, is_supervisor);
+    transition !base.some || (is_supervisor && callbacks.length > 0u64) {
+        true -> fail_foreign(),
+        _ -> walk_callbacks(base.key, is_supervisor, is_table, table_byte_offset, callbacks, 0u64, 0u16, 0u16, 0u16)
+    }
+
+    machine fail_foreign(
+    ) -> NormalizedForeignCallEffect {
+        NormalizedForeignCallEffect {
+            ok: false,
+            constraint: |ck|::key_call(0u32),
+            memory: |fe|::MEM_NONE,
+            trap: |fe|::TRAP_NEVER,
+            barrier: |fe|::BARRIER_NONE,
+            call_effect: CALL_EFFECT_NONE,
+            pre_call_stack_alignment: 0u16,
+            variant: 0u32,
+            byte_count: 0u16,
+            encoded_memory: |fe|::MEM_NONE,
+            table_byte_offset: 0u64,
+            encoded_trap: |fe|::TRAP_NEVER,
+            encoded_control: |fe|::CTRL_FALL_THROUGH
+        }
+    }
+
+    machine walk_callbacks(
+        key: |cc|::RegisterConstraintKey,
+        is_supervisor: bool,
+        is_table: bool,
+        table_byte_offset: u64,
+        callbacks: @[Aarch64CallbackSpec],
+        i: u64,
+        reg_dests: u16,
+        field_dests: u16,
+        cb_bytes: u16
+    ) -> NormalizedForeignCallEffect
+        requires i <= callbacks.length
+        terminates?
+    {
+        transition i < callbacks.length {
+            true -> {
+                let cb: Aarch64CallbackSpec = callbacks[i];
+                transition !cb.operation_matches || !cb.has_single_reg {
+                    true -> fail_foreign(),
+                    _ -> {
+                        transition cb.is_field {
+                            true -> {
+                                transition !cb.field_bytes_ok || field_dests == 65535u16 || (cb.field_bytes as u32) >(65535u32 - (cb_bytes as u32)) {
+                                    true -> fail_foreign(),
+                                    _ ->
+                                        walk_callbacks(
+                                            key,
+                                            is_supervisor,
+                                            is_table,
+                                            table_byte_offset,
+                                            callbacks,
+                                            i + 1u64,
+                                            reg_dests,
+                                            field_dests + 1u16,
+                                            cb_bytes + cb.field_bytes
+                                        )
+                                }
+                            },
+                            _ -> {
+                                transition reg_dests == 65535u16 || 8u32 >(65535u32 - (cb_bytes as u32)) {
+                                    true -> fail_foreign(),
+                                    _ ->
+                                        walk_callbacks(
+                                            key,
+                                            is_supervisor,
+                                            is_table,
+                                            table_byte_offset,
+                                            callbacks,
+                                            i + 1u64,
+                                            reg_dests + 1u16,
+                                            field_dests,
+                                            cb_bytes + 8u16
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> finish_foreign(key, is_supervisor, is_table, table_byte_offset, reg_dests, field_dests, cb_bytes)
+        }
+    }
+
+    machine finish_foreign(
+        key: |cc|::RegisterConstraintKey,
+        is_supervisor: bool,
+        is_table: bool,
+        table_byte_offset: u64,
+        reg_dests: u16,
+        field_dests: u16,
+        cb_bytes: u16
+    ) -> NormalizedForeignCallEffect {
+        let has_reg: u32 = match reg_dests != 0u16 {
+            true -> 1u32,
+            _ -> 0u32
+        };
+        let has_field: u32 = match field_dests != 0u16 {
+            true -> 2u32,
+            _ -> 0u32
+        };
+        let variant: u32 = has_reg + has_field;
+        transition !is_supervisor && !is_table && cb_bytes > 65531u16 {
+            true -> fail_foreign(),
+            _ -> {
+                let byte_count: u16 = match is_supervisor || is_table {
+                    true -> 20u16,
+                    _ -> {
+                        4u16 + cb_bytes
+                    }
+                };
+                let memory: u8 = match field_dests != 0u16 {
+                    true -> MEM_PRIVATE_CALLBACK_MAT,
+                    _ -> {
+                        match is_table {
+                            true -> MEM_READ_POINTER,
+                            _ -> |fe|::MEM_NONE
+                        }
+                    }
+                };
+                let trap: u8 = match field_dests != 0u16 || is_table {
+                    true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                    _ -> |fe|::TRAP_NEVER
+                };
+                let call_effect: u8 = match is_supervisor {
+                    true -> CALL_EFFECT_SUPERVISOR_NORMAL,
+                    _ -> CALL_EFFECT_EXTERNAL_NORMAL
+                };
+                let align: u16 = match is_supervisor {
+                    true -> 0u16,
+                    _ -> 16u16
+                };
+                let enc_mem: u8 = match is_table {
+                    true -> MEM_READ_TABLE_FIELD,
+                    _ -> {
+                        match field_dests != 0u16 {
+                            true -> MEM_PRIVATE_CALLBACK_MAT,
+                            _ -> |fe|::MEM_NONE
+                        }
+                    }
+                };
+                let enc_ctrl: u8 = match is_supervisor {
+                    true -> CTRL_SUPERVISOR_CALL,
+                    _ -> {
+                        match is_table {
+                            true -> CTRL_INDIRECT_EXTERNAL_CALL,
+                            _ -> CTRL_DIRECT_CALL
+                        }
+                    }
+                };
+                NormalizedForeignCallEffect {
+                    ok: true,
+                    constraint: key,
+                    memory: memory,
+                    trap: trap,
+                    barrier: BARRIER_CALL,
+                    call_effect: call_effect,
+                    pre_call_stack_alignment: align,
+                    variant: variant,
+                    byte_count: byte_count,
+                    encoded_memory: enc_mem,
+                    table_byte_offset: table_byte_offset,
+                    encoded_trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                    encoded_control: enc_ctrl
+                }
+            }
+        }
+    }
+}
+
+// --- AArch64 Machine Effect Classification (`machine_effects/machine_effects.rs`) ---
+
+public machine aarch64_target_has_dotprod(
+    target: |tp|::NativeTarget
+) -> bool {
+    |tp|::native_target_eq(target, |tp|::target_macos_arm64())
+}
+
+public machine aarch64_packed_load_width(
+    sem: u16
+) -> u16
+    ensures result <= 7u16
+{
+    match sem {
+        31u16 -> 3u16,
+        32u16 -> 5u16,
+        33u16 -> 6u16,
+        34u16 -> 7u16,
+        _ -> 0u16
+    }
+}
+
+public machine aarch64_semantic_memory_effect(
+    sem: u16,
+    accessor_write: bool
+) -> u8 {
+    match sem {
+        52u16 -> {
+            match accessor_write {
+                true -> MEM_WRITE_POINTER,
+                _ -> MEM_READ_POINTER
+            }
+        },
+        46u16 -> MEM_COPY_BYTES,
+        47u16 -> MEM_ZERO_BYTES,
+        50u16 -> MEM_READ_ENCODED_SCALAR,
+        51u16 -> MEM_WRITE_ENCODED_SCALAR,
+        48u16 -> MEM_SCAN_BYTE_SEQUENCE,
+        49u16 -> MEM_COMPARE_BYTE_SEQUENCES,
+        26u16 -> MEM_READ_POINTER,
+        27u16 -> MEM_READ_POINTER,
+        28u16 -> MEM_READ_POINTER,
+        29u16 -> MEM_READ_POINTER,
+        30u16 -> MEM_READ_POINTER,
+        31u16 -> MEM_READ_POINTER,
+        32u16 -> MEM_READ_POINTER,
+        33u16 -> MEM_READ_POINTER,
+        34u16 -> MEM_READ_POINTER,
+        35u16 -> MEM_READ_POINTER,
+        36u16 -> MEM_READ_POINTER,
+        37u16 -> MEM_READ_POINTER,
+        38u16 -> MEM_WRITE_POINTER,
+        39u16 -> MEM_WRITE_POINTER,
+        40u16 -> MEM_WRITE_POINTER,
+        41u16 -> MEM_WRITE_POINTER,
+        42u16 -> |fe|::MEM_READ_FRAME_STORAGE,
+        44u16 -> |fe|::MEM_READ_FRAME_STORAGE,
+        43u16 -> |fe|::MEM_WRITE_FRAME_STORAGE,
+        45u16 -> |fe|::MEM_WRITE_FRAME_STORAGE,
+        57u16 -> MEM_PACKED_BINARY_16,
+        58u16 -> MEM_PACKED_BINARY_16,
+        59u16 -> MEM_PACKED_TERNARY_16,
+        60u16 -> MEM_PACKED_TERNARY_16,
+        62u16 -> MEM_PACKED_VEC_LOAD,
+        64u16 -> MEM_PACKED_VEC_LOAD,
+        65u16 -> MEM_PACKED_VEC_LOAD,
+        63u16 -> MEM_PACKED_VEC_STORE,
+        66u16 -> MEM_PACKED_VEC_STORE,
+        67u16 -> MEM_PACKED_UNARY_16_TO_16,
+        68u16 -> MEM_PACKED_UNARY_8_TO_16,
+        69u16 -> MEM_PACKED_UNARY_16_TO_8,
+        70u16 -> MEM_PACKED_UNARY_4_TO_16,
+        71u16 -> MEM_PACKED_UNARY_16_TO_4,
+        _ -> |fe|::MEM_NONE
+    }
+}
+
+public machine aarch64_semantic_trap_behavior(
+    sem: u16
+) -> u8 {
+    let mem: u8 = aarch64_semantic_memory_effect(sem, false);
+    match mem != |fe|::MEM_NONE {
+        true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        _ -> |fe|::TRAP_NEVER
+    }
+}
+
+public machine aarch64_semantic_barrier(
+    sem: u16
+) -> u8 {
+    match sem {
+        52u16 -> |fe|::BARRIER_EXTERNAL_EFFECT,
+        15u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        16u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        17u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        18u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        19u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        20u16 -> |fe|::BARRIER_CONTROL_FLOW,
+        _ -> |fe|::BARRIER_NONE
+    }
+}
+
+public machine aarch64_semantic_alternative_variant(
+    sem: u16,
+    has_dotprod: bool
+) -> u32 {
+    match (sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG) && !has_dotprod {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+machine size_exact(
+    bytes: u16
+) -> |fe|::SizeKnowledge {
+    |fe|::SizeKnowledge {
+        kind: |fe|::SIZE_EXACT,
+        minimum_bytes: bytes,
+        has_maximum: true,
+        maximum_bytes: bytes
+    }
+}
+
+machine size_range(
+    min_b: u16,
+    max_b: u16
+) -> |fe|::SizeKnowledge {
+    |fe|::SizeKnowledge {
+        kind: |fe|::SIZE_ENCODER_RESOLVED,
+        minimum_bytes: min_b,
+        has_maximum: true,
+        maximum_bytes: max_b
+    }
+}
+
+machine size_open(
+    min_b: u16
+) -> |fe|::SizeKnowledge {
+    |fe|::SizeKnowledge {
+        kind: |fe|::SIZE_ENCODER_RESOLVED,
+        minimum_bytes: min_b,
+        has_maximum: false,
+        maximum_bytes: 0u16
+    }
+}
+
+public machine aarch64_semantic_size(
+    sem: u16,
+    has_dotprod: bool
+) -> |fe|::SizeKnowledge {
+    let pw: u16 = aarch64_packed_load_width(sem);
+    transition pw >= 3u16 {
+        true -> size_exact((2u16 * pw - 1u16) * 4u16),
+        _ -> {
+            match sem {
+                1u16 -> size_range(4u16, 16u16),
+                2u16 -> size_exact(8u16),
+                3u16 -> size_range(0u16, 4u16),
+                9u16 -> size_exact(8u16),
+                16u16 -> size_range(4u16, 8u16),
+                17u16 -> size_range(4u16, 8u16),
+                24u16 -> size_range(4u16, |fe|::MAX_ADDRESS_BYTES * 2u16 + 4u16),
+                25u16 -> size_range(4u16, |fe|::MAX_ADDRESS_BYTES),
+                40u16 -> size_range(24u16, 56u16),
+                42u16 -> size_range(4u16, |fe|::MAX_STORE64_BYTES + |fe|::MAX_ADDRESS_BYTES + 8u16),
+                43u16 -> size_range(4u16, |fe|::MAX_STORE64_BYTES + |fe|::MAX_ADDRESS_BYTES + 8u16),
+                44u16 -> size_range(4u16, |fe|::MAX_STORE64_BYTES + |fe|::MAX_ADDRESS_BYTES + 8u16),
+                45u16 -> size_range(4u16, |fe|::MAX_STORE64_BYTES + |fe|::MAX_ADDRESS_BYTES + 8u16),
+                46u16 -> size_exact(68u16),
+                47u16 -> size_exact(124u16),
+                48u16 -> size_open(20u16),
+                49u16 -> size_open(32u16),
+                50u16 -> size_open(16u16),
+                51u16 -> size_open(16u16),
+                53u16 -> size_range(4u16, 8u16),
+                55u16 -> size_exact(8u16),
+                57u16 -> size_exact(16u16),
+                58u16 -> size_exact(24u16),
+                59u16 -> size_exact(20u16),
+                60u16 -> {
+                    match has_dotprod {
+                        true -> size_exact(20u16),
+                        _ -> size_exact(40u16)
+                    }
+                },
+                61u16 -> {
+                    match has_dotprod {
+                        true -> size_range(4u16, 12u16),
+                        _ -> size_exact(24u16)
+                    }
+                },
+                65u16 -> size_range(4u16, 20u16),
+                66u16 -> size_range(4u16, 24u16),
+                67u16 -> size_exact(12u16),
+                68u16 -> size_exact(12u16),
+                69u16 -> size_exact(12u16),
+                70u16 -> size_exact(12u16),
+                71u16 -> size_exact(52u16),
+                72u16 -> size_exact(44u16),
+                73u16 -> size_range(0u16, 4u16),
+                74u16 -> size_range(4u16, 12u16),
+                75u16 -> size_range(4u16, 20u16),
+                _ -> size_exact(4u16)
+            }
+        }
+    }
+}
+
+machine ul0(
+) -> |fe|::UnitList {
+    |fe|::UnitList {
+        len: 0u8,
+        units: [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16]
+    }
+}
+
+machine ul1(
+    u0: u16
+) -> |fe|::UnitList {
+    |fe|::UnitList {
+        len: 1u8,
+        units: [u0, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16]
+    }
+}
+
+machine ul2(
+    u0: u16,
+    u1: u16
+) -> |fe|::UnitList {
+    |fe|::UnitList {
+        len: 2u8,
+        units: [u0, u1, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16]
+    }
+}
+
+machine ul4(
+    u0: u16,
+    u1: u16,
+    u2: u16,
+    u3: u16
+) -> |fe|::UnitList {
+    |fe|::UnitList { len: 4u8, units: [u0, u1, u2, u3, 0u16, 0u16, 0u16, 0u16] }
+}
+
+machine ul6(
+    u0: u16,
+    u1: u16,
+    u2: u16,
+    u3: u16,
+    u4: u16,
+    u5: u16
+) -> |fe|::UnitList {
+    |fe|::UnitList { len: 6u8, units: [u0, u1, u2, u3, u4, u5, 0u16, 0u16] }
+}
+
+machine ul8(
+    u0: u16,
+    u1: u16,
+    u2: u16,
+    u3: u16,
+    u4: u16,
+    u5: u16,
+    u6: u16,
+    u7: u16
+) -> |fe|::UnitList {
+    |fe|::UnitList { len: 8u8, units: [u0, u1, u2, u3, u4, u5, u6, u7] }
+}
+
+machine make_eff(
+    rc: u8,
+    r0: u16,
+    r1: u16,
+    r2: u16,
+    r3: u16,
+    wc: u8,
+    w0: u16,
+    w1: u16,
+    w2: u16,
+    w3: u16,
+    uses: |fe|::UnitList,
+    defs: |fe|::UnitList,
+    clobs: |fe|::UnitList,
+    mem: u8,
+    ptr: u16,
+    mbytes: u16,
+    trap: u8,
+    ctrl: u8
+) -> |fe|::EncodedFormEffects {
+    |fe|::EncodedFormEffects {
+        read_count: rc,
+        reads: [r0, r1, r2, r3],
+        write_count: wc,
+        writes: [w0, w1, w2, w3],
+        uses: uses,
+        defs: defs,
+        clobbers: clobs,
+        memory_tag: mem,
+        memory_sp_or_ptr: ptr,
+        memory_bytes: mbytes,
+        memory_atomic_ordinal: 0u8,
+        trap: trap,
+        control: ctrl
+    }
+}
+
+public machine aarch64_semantic_encoded_effects(
+    sem: u16,
+    accessor_write: bool,
+    accessor_bytes: u16,
+    has_dotprod: bool
+) -> |fe|::EncodedFormEffects {
+    let q0_only: |fe|::UnitList = ul2(UNIT_Q0_LO, UNIT_Q0_HI);
+    let q0_1: |fe|::UnitList = ul4(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI);
+    let q0_2: |fe|::UnitList = ul6(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI, UNIT_Q2_LO, UNIT_Q2_HI);
+    let q0_3: |fe|::UnitList = ul8(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI, UNIT_Q2_LO, UNIT_Q2_HI, UNIT_Q3_LO, UNIT_Q3_HI);
+    let q28_31: |fe|::UnitList = ul8(UNIT_Q28_LO, UNIT_Q28_HI, UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
+    let q30_31: |fe|::UnitList = ul4(UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
+    let q31_only: |fe|::UnitList = ul2(UNIT_Q31_LO, UNIT_Q31_HI);
+    match sem {
+        1u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        2u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        3u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        4u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        5u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        6u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        7u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                1u8,
+                3u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        8u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        9u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        10u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        11u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        12u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_NZCV),
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        13u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        14u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        15u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_PC),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_UNCONDITIONAL_BRANCH
+            ),
+        16u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul2(|fe|::UNIT_NZCV, |fe|::UNIT_PC),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_CONDITIONAL_BRANCH
+            ),
+        17u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_PC),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_CONDITIONAL_BRANCH
+            ),
+        18u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(UNIT_X30),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                VIEW_X30,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_RETURN_INDIRECT_REG
+            ),
+        19u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(UNIT_X30),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                VIEW_X30,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_RETURN_INDIRECT_REG
+            ),
+        20u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(UNIT_X30),
+                ul1(|fe|::UNIT_PC),
+                ul0(),
+                |fe|::MEM_NONE,
+                VIEW_X30,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                CTRL_RETURN_INDIRECT_REG
+            ),
+        24u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_SP),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        25u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        26u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                1u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        27u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                2u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        28u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                4u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        29u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                8u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        30u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        31u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                3u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        32u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                5u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        33u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                6u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        34u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_POINTER,
+                0u16,
+                7u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        35u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_INDEXED_POINTER,
+                0u16,
+                1u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        36u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_SCALED_INDEX,
+                0u16,
+                4u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        37u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_READ_SCALED_INDEX,
+                0u16,
+                8u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        38u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_WRITE_POINTER,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        39u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_WRITE_POINTER,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        40u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_WRITE_POINTER,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        41u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_WRITE_INDEXED_POINTER,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        42u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_SP),
+                ul0(),
+                ul0(),
+                |fe|::MEM_READ_FRAME_STORAGE,
+                |fe|::VIEW_SP,
+                8u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        43u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_SP),
+                ul0(),
+                ul0(),
+                |fe|::MEM_WRITE_FRAME_STORAGE,
+                |fe|::VIEW_SP,
+                8u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        44u16 ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_SP),
+                ul0(),
+                ul0(),
+                |fe|::MEM_READ_FRAME_STORAGE,
+                |fe|::VIEW_SP,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        45u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_SP),
+                ul0(),
+                ul0(),
+                |fe|::MEM_WRITE_FRAME_STORAGE,
+                |fe|::VIEW_SP,
+                32u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        46u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                2u8,
+                3u16,
+                4u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_COPY_BYTES,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        47u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_ZERO_BYTES,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        48u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                3u8,
+                2u16,
+                3u16,
+                4u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_SCAN_BYTE_SEQUENCE,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        49u16 ->
+            make_eff(
+                4u8,
+                0u16,
+                1u16,
+                2u16,
+                3u16,
+                4u8,
+                4u16,
+                5u16,
+                6u16,
+                7u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_COMPARE_BYTE_SEQUENCES,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        50u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                4u8,
+                2u16,
+                3u16,
+                4u16,
+                5u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_READ_ENCODED_SCALAR,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        51u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                3u8,
+                3u16,
+                4u16,
+                5u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                MEM_WRITE_ENCODED_SCALAR,
+                0u16,
+                0u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        52u16 -> {
+            match accessor_write {
+                true ->
+                    make_eff(
+                        2u8,
+                        0u16,
+                        1u16,
+                        0u16,
+                        0u16,
+                        0u8,
+                        0u16,
+                        0u16,
+                        0u16,
+                        0u16,
+                        ul0(),
+                        ul0(),
+                        ul0(),
+                        MEM_WRITE_POINTER,
+                        0u16,
+                        0u16,
+                        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                        |fe|::CTRL_FALL_THROUGH
+                    ),
+                _ ->
+                    make_eff(
+                        1u8,
+                        0u16,
+                        0u16,
+                        0u16,
+                        0u16,
+                        1u8,
+                        1u16,
+                        0u16,
+                        0u16,
+                        0u16,
+                        ul0(),
+                        ul0(),
+                        ul0(),
+                        MEM_READ_POINTER,
+                        0u16,
+                        accessor_bytes,
+                        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                        |fe|::CTRL_FALL_THROUGH
+                    )
+            }
+        },
+        53u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_FPCR),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        54u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_FPCR),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        55u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_FPCR),
+                ul0(),
+                ul1(|fe|::UNIT_NZCV),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        56u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul1(|fe|::UNIT_FPCR),
+                ul1(|fe|::UNIT_NZCV),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        57u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_1,
+                MEM_PACKED_BINARY_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        58u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_3,
+                MEM_PACKED_BINARY_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        59u16 ->
+            make_eff(
+                4u8,
+                0u16,
+                1u16,
+                2u16,
+                3u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_2,
+                MEM_PACKED_TERNARY_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        60u16 -> {
+            let clob: |fe|::UnitList = match has_dotprod {
+                true -> q0_2,
+                _ -> q0_3
+            };
+            make_eff(
+                4u8,
+                0u16,
+                1u16,
+                2u16,
+                3u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                clob,
+                MEM_PACKED_TERNARY_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            )
+        },
+        61u16 -> {
+            let clob: |fe|::UnitList = match has_dotprod {
+                true -> q31_only,
+                _ -> q28_31
+            };
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                1u8,
+                3u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                clob,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            )
+        },
+        62u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_PACKED_VEC_LOAD,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        63u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_PACKED_VEC_STORE,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        64u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                MEM_PACKED_VEC_LOAD,
+                0u16,
+                32u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        65u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                4u8,
+                1u16,
+                2u16,
+                3u16,
+                4u16,
+                ul0(),
+                ul0(),
+                q28_31,
+                MEM_PACKED_VEC_LOAD,
+                0u16,
+                64u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        66u16 ->
+            make_eff(
+                4u8,
+                0u16,
+                1u16,
+                2u16,
+                3u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q28_31,
+                MEM_PACKED_VEC_STORE,
+                0u16,
+                64u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        67u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_only,
+                MEM_PACKED_UNARY_16_TO_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        68u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_only,
+                MEM_PACKED_UNARY_8_TO_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        69u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_only,
+                MEM_PACKED_UNARY_16_TO_8,
+                0u16,
+                8u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        70u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_only,
+                MEM_PACKED_UNARY_4_TO_16,
+                0u16,
+                16u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        71u16 ->
+            make_eff(
+                2u8,
+                0u16,
+                1u16,
+                0u16,
+                0u16,
+                1u8,
+                2u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q0_1,
+                MEM_PACKED_UNARY_16_TO_4,
+                0u16,
+                4u16,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        72u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q30_31,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        73u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        74u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                1u8,
+                3u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q31_only,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        75u16 ->
+            make_eff(
+                3u8,
+                0u16,
+                1u16,
+                2u16,
+                0u16,
+                1u8,
+                3u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q28_31,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        _ ->
+            make_eff(
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul0(),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            )
+    }
+}
+
+public machine aarch64_machine_effect_declaration(
+    sem: u16,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32,
+    accessor_write: bool,
+    accessor_bytes: u16
+) -> MachineEffectDecl {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
+    transition input_err != EFF_ERR_NONE {
+        true ->
+            MachineEffectDecl {
+                err: input_err,
+                semantic: sem,
+                constraint_variant: constraint_variant,
+                memory: |fe|::MEM_NONE,
+                trap: |fe|::TRAP_NEVER,
+                barrier: |fe|::BARRIER_NONE,
+                call_effect: CALL_EFFECT_NONE,
+                alternative_variant: 0u32,
+                size: size_exact(0u16),
+                effects: make_eff(
+                    0u8,
+                    0u16,
+                    0u16,
+                    0u16,
+                    0u16,
+                    0u8,
+                    0u16,
+                    0u16,
+                    0u16,
+                    0u16,
+                    ul0(),
+                    ul0(),
+                    ul0(),
+                    |fe|::MEM_NONE,
+                    0u16,
+                    0u16,
+                    |fe|::TRAP_NEVER,
+                    |fe|::CTRL_FALL_THROUGH
+                )
+            },
+        _ -> {
+            transition sem == 0u16 || sem > 75u16 {
+                true ->
+                    MachineEffectDecl {
+                        err: EFF_ERR_TARGET_SEMANTIC_MISMATCH,
+                        semantic: sem,
+                        constraint_variant: constraint_variant,
+                        memory: |fe|::MEM_NONE,
+                        trap: |fe|::TRAP_NEVER,
+                        barrier: |fe|::BARRIER_NONE,
+                        call_effect: CALL_EFFECT_NONE,
+                        alternative_variant: 0u32,
+                        size: size_exact(0u16),
+                        effects: make_eff(
+                            0u8,
+                            0u16,
+                            0u16,
+                            0u16,
+                            0u16,
+                            0u8,
+                            0u16,
+                            0u16,
+                            0u16,
+                            0u16,
+                            ul0(),
+                            ul0(),
+                            ul0(),
+                            |fe|::MEM_NONE,
+                            0u16,
+                            0u16,
+                            |fe|::TRAP_NEVER,
+                            |fe|::CTRL_FALL_THROUGH
+                        )
+                    },
+                _ -> {
+                    let has_dotprod: bool = aarch64_target_has_dotprod(target);
+                    MachineEffectDecl {
+                        err: EFF_ERR_NONE,
+                        semantic: sem,
+                        constraint_variant: constraint_variant,
+                        memory: aarch64_semantic_memory_effect(sem, accessor_write),
+                        trap: aarch64_semantic_trap_behavior(sem),
+                        barrier: aarch64_semantic_barrier(sem),
+                        call_effect: CALL_EFFECT_NONE,
+                        alternative_variant: aarch64_semantic_alternative_variant(sem, has_dotprod),
+                        size: aarch64_semantic_size(sem, has_dotprod),
+                        effects: aarch64_semantic_encoded_effects(sem, accessor_write, accessor_bytes, has_dotprod)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Saturating integer effect summary delegating 1:1 to `saturating_forms.omg`.
+public machine aarch64_saturating_effect_size_and_flags(
+    operation: u8,
+    carrier: u8
+) -> MachineEffectDecl {
+    let real: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
+    let defs: |fe|::UnitList = match |sat|::realization_defines_nzcv(real) {
+        true -> ul1(|fe|::UNIT_NZCV),
+        _ -> ul0()
+    };
+    let op_cnt: u64 = |sat|::realization_operand_count(real);
+    let wc: u8 = match op_cnt >= 2u64 && op_cnt <= 257u64 {
+        true -> {
+            (op_cnt - 2u64) as u8
+        },
+        _ -> 0u8
+    };
+    MachineEffectDecl {
+        err: EFF_ERR_NONE,
+        semantic: 0u16,
+        constraint_variant: 0u32,
+        memory: |fe|::MEM_NONE,
+        trap: |fe|::TRAP_NEVER,
+        barrier: |fe|::BARRIER_NONE,
+        call_effect: CALL_EFFECT_NONE,
+        alternative_variant: 0u32,
+        size: size_exact(|sat|::realization_byte_size(real)),
+        effects: make_eff(
+            2u8,
+            0u16,
+            1u16,
+            0u16,
+            0u16,
+            wc,
+            2u16,
+            3u16,
+            4u16,
+            0u16,
+            ul0(),
+            defs,
+            ul0(),
+            |fe|::MEM_NONE,
+            0u16,
+            0u16,
+            |fe|::TRAP_NEVER,
+            |fe|::CTRL_FALL_THROUGH
+        )
+    }
+}

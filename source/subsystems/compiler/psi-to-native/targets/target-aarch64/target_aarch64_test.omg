@@ -24,6 +24,7 @@ use physical_model.omg as pm;
 use preservation_storage.omg as aps;
 use form_effects.omg as fe;
 use calling_and_keys.omg as ck;
+use catalog_and_effects.omg as ce;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
@@ -761,4 +762,168 @@ machine test_calling_and_keys(
             _ -> false
         }
     }
+}
+
+machine test_catalog_and_machine_effects(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap
+    terminates?
+{
+    let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
+    let win: |tp|::NativeTarget = |tp|::target_windows_arm64();
+    let x86: |tp|::NativeTarget = |tp|::target_linux_x64();
+
+    // Catalog model and effect input validation checks.
+    mutable d0: [u8; 32];
+    mutable d1: [u8; 32];
+    d0[0u64] = 7u8;
+    d1[0u64] = 7u8;
+    assert_true(|ce|::check_aarch64_catalog_model(|tp|::ARCH_AARCH64, d0, d1) == |ce|::CAT_ERR_NONE);
+    assert_true(|ce|::check_aarch64_catalog_model(|tp|::ARCH_X86_64, d0, d1) == |ce|::CAT_ERR_ARCH_MISMATCH);
+    d1[31u64] = 8u8;
+    assert_true(|ce|::check_aarch64_catalog_model(|tp|::ARCH_AARCH64, d0, d1) == |ce|::CAT_ERR_NON_CANONICAL_MODEL);
+
+    assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::check_aarch64_effect_catalog_inputs(mac, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::check_aarch64_effect_catalog_inputs(win, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_NONE);
+    assert_true(|ce|::check_aarch64_effect_catalog_inputs(x86, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_ARCH_MISMATCH);
+    assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
+
+    // Canonical required AArch64 constraint key inventory total (421 + 72*2 + 986*2 + 2 + 2 + 14 = 2555).
+    assert_true(|ce|::canonical_required_constraint_total() == 2555u64);
+
+    // Core constraint rows built into flat pools in strictly sorted key order.
+    let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    let c1: |ck|::CallRowPoolCursor = |ce|::append_aarch64_core_sample_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c0
+    );
+    assert_true(c1.ok && c1.row_len == 20u64);
+    assert_true(bufs.call_rows[0u64].key.family == |cc|::CONSTRAINT_FAMILY_RETURN && bufs.call_rows[0u64].key.variant == |ck|::RET_AAPCS64_I64);
+    assert_true(bufs.call_rows[4u64].key.variant == |ck|::INSN_MATERIALIZE_I64);
+    assert_true(bufs.call_rows[7u64].key.variant == |ck|::INSN_CONDITIONAL_BRANCH);
+    assert_true(bufs.call_rows[18u64].key.variant == |ck|::INSN_SYSTEM_REGISTER_READ);
+
+    // Validate the emitted rows against the canonical AArch64 physical register model.
+    let built: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(built.ok);
+    let req_keys: [|cc|::RegisterConstraintKey; 20] = [
+        |ck|::key_ret(|ck|::RET_AAPCS64_I64),
+        |ck|::key_ret(|ck|::RET_DARWIN_I64),
+        |ck|::key_ret(|ck|::RET_AAPCS64_UNIT),
+        |ck|::key_ret(|ck|::RET_DARWIN_UNIT),
+        |ck|::key_insn(|ck|::INSN_MATERIALIZE_I64),
+        |ck|::key_insn(|ck|::INSN_COPY_I64),
+        |ck|::key_insn(|ck|::INSN_COMPARE_I64_ZERO),
+        |ck|::key_insn(|ck|::INSN_CONDITIONAL_BRANCH),
+        |ck|::key_insn(|ck|::INSN_ADD_I64),
+        |ck|::key_insn(|ck|::INSN_SUBTRACT_I64),
+        |ck|::key_insn(|ck|::INSN_COMPARE_I64),
+        |ck|::key_insn(|ck|::INSN_JUMP),
+        |ck|::key_insn(|ck|::INSN_FRAME_ADDRESS),
+        |ck|::key_insn(|ck|::INSN_CRASH),
+        |ck|::key_insn(|ck|::INSN_ATOMIC_FENCE),
+        |ck|::key_insn(|ck|::INSN_MEMORY_FENCE),
+        |ck|::key_insn(|ck|::INSN_ACCESSOR_READ),
+        |ck|::key_insn(|ck|::INSN_ACCESSOR_WRITE),
+        |ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_READ),
+        |ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_WRITE)
+    ];
+    let cat_res: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @d0,
+        |tp|::ARCH_AARCH64,
+        |tp|::ARCH_AARCH64,
+        101u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @req_keys[..],
+        @bufs.call_rows[0u64..20u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..]
+    );
+    assert_true(cat_res.error == |cc|::CCAT_OK);
+
+    // Normalized foreign call base key & scalar call declaration.
+    let nk_lin: |ck|::OptKey = |ce|::aarch64_normalized_foreign_call_base_key(lin, false);
+    let nk_mac: |ck|::OptKey = |ce|::aarch64_normalized_foreign_call_base_key(mac, false);
+    let nk_sup: |ck|::OptKey = |ce|::aarch64_normalized_foreign_call_base_key(lin, true);
+    assert_true(nk_lin.some && nk_lin.key.variant == |ck|::CALL_NORM_FOREIGN_AAPCS64);
+    assert_true(nk_mac.some && nk_mac.key.variant == |ck|::CALL_NORM_FOREIGN_DARWIN);
+    assert_true(nk_sup.some && nk_sup.key.family == |cc|::CONSTRAINT_FAMILY_SYSTEM_CALL && nk_sup.key.variant == 100u32);
+
+    let sc_tail: |ce|::ScalarCallEffect = |ce|::scalar_call_declaration(|ce|::MSEM_TAIL_CALL, |ck|::key_call(0u32));
+    assert_true(sc_tail.pre_call_stack_alignment == 16u16 && sc_tail.size.minimum_bytes == 4u16 && sc_tail.encoded_control == |ce|::CTRL_DIRECT_TAIL_CALL);
+    let sc_norm: |ce|::ScalarCallEffect = |ce|::scalar_call_declaration(|ce|::MSEM_NORM_FOREIGN_CALL, nk_lin.key);
+    assert_true(sc_norm.size.kind == |fe|::SIZE_ENCODER_RESOLVED && sc_norm.size.maximum_bytes == 20u16 && sc_norm.encoded_control == |ce|::CTRL_DIRECT_CALL);
+
+    // Normalized foreign call classification: direct + reg/field callbacks, table dispatch, supervisor rejection.
+    let cbs_both: [|ce|::Aarch64CallbackSpec; 2] = [
+        |ce|::Aarch64CallbackSpec {
+            operation_matches: true,
+            is_field: false,
+            has_single_reg: true,
+            field_bytes_ok: false,
+            field_bytes: 0u16
+        },
+        |ce|::Aarch64CallbackSpec {
+            operation_matches: true,
+            is_field: true,
+            has_single_reg: true,
+            field_bytes_ok: true,
+            field_bytes: 16u16
+        }
+    ];
+    let nf_both: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(lin, false, false, 0u64, @cbs_both[..]);
+    assert_true(nf_both.ok && nf_both.variant == 3u32 && nf_both.byte_count == 28u16);
+    assert_true(nf_both.memory == |ce|::MEM_PRIVATE_CALLBACK_MAT && nf_both.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT && nf_both.encoded_control == |ce|::CTRL_DIRECT_CALL);
+
+    let cbs_empty: [|ce|::Aarch64CallbackSpec; 0] = [];
+    let nf_tbl: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(mac, false, true, 24u64, @cbs_empty[..]);
+    assert_true(nf_tbl.ok && nf_tbl.byte_count == 20u16 && nf_tbl.memory == |ce|::MEM_READ_POINTER && nf_tbl.encoded_memory == |ce|::MEM_READ_TABLE_FIELD
+        && nf_tbl.encoded_control == |ce|::CTRL_INDIRECT_EXTERNAL_CALL);
+
+    let nf_sup_ok: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(lin, true, false, 0u64, @cbs_empty[..]);
+    assert_true(nf_sup_ok.ok && nf_sup_ok.byte_count == 20u16 && nf_sup_ok.call_effect == |ce|::CALL_EFFECT_SUPERVISOR_NORMAL && nf_sup_ok.encoded_control == |ce|::CTRL_SUPERVISOR_CALL);
+    let nf_sup_bad: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(lin, true, false, 0u64, @cbs_both[..]);
+    assert_true(!nf_sup_bad.ok);
+
+    // Machine-effect declarations: dotprod target difference, packed loads, return x30, saturating, x86 rejection.
+    let d_udot_mac: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_UDOT_ADD_U8X16, mac, 0u32, false, 0u16);
+    let d_udot_lin: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_UDOT_ADD_U8X16, lin, 0u32, false, 0u16);
+    assert_true(d_udot_mac.err == |ce|::EFF_ERR_NONE && d_udot_mac.alternative_variant == 0u32 && d_udot_mac.size.minimum_bytes == 20u16);
+    assert_true(d_udot_lin.err == |ce|::EFF_ERR_NONE && d_udot_lin.alternative_variant == 1u32 && d_udot_lin.size.minimum_bytes == 40u16);
+
+    let d_pack5: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_LOAD_PACKED5, lin, 0u32, false, 0u16);
+    assert_true(d_pack5.err == |ce|::EFF_ERR_NONE && d_pack5.size.minimum_bytes == 36u16 && d_pack5.memory == |ce|::MEM_READ_POINTER && d_pack5.effects.memory_bytes == 5u16);
+
+    let d_ret: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_RETURN_SCALAR, lin, 0u32, false, 0u16);
+    assert_true(d_ret.barrier == |fe|::BARRIER_CONTROL_FLOW && d_ret.effects.control == |ce|::CTRL_RETURN_INDIRECT_REG && d_ret.effects.memory_sp_or_ptr == |ce|::VIEW_X30);
+
+    let d_sub: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_SUBTRACT_I64, lin, |ck|::INSN_SUBTRACT_I64, false, 0u16);
+    assert_true(d_sub.err == |ce|::EFF_ERR_NONE && d_sub.size.minimum_bytes == 4u16 && d_sub.effects.defs.len == 0u8 && d_sub.effects.clobbers.len == 0u8);
+
+    let d_bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_X86_ONLY_UNSUPPORTED, lin, 0u32, false, 0u16);
+    assert_true(d_bad_sem.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+    let d_bad_arch: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_ADD_I64, x86, 0u32, false, 0u16);
+    assert_true(d_bad_arch.err == |ce|::EFF_ERR_ARCH_MISMATCH);
+
+    let d_sat: |ce|::MachineEffectDecl = |ce|::aarch64_saturating_effect_size_and_flags(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64);
+    assert_true(d_sat.size.minimum_bytes == 8u16 && d_sat.effects.defs.len == 1u8 && d_sat.effects.defs.units[0u64] == |fe|::UNIT_NZCV);
 }
