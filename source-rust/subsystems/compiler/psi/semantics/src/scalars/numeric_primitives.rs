@@ -6,6 +6,7 @@
 use numerics::intrinsics::NumericIntrinsic;
 use numerics::intrinsics::PrimitiveFloatBinaryOperation;
 use semantic_vocabulary::{IeeeFloatComparisonKind, Proposition, ScalarTerm, ScalarType, ValueId};
+use std::borrow::Cow;
 
 /// Shared comparison metadata used for both result contracts and predicates;
 /// caller has already verified the declaration.
@@ -126,6 +127,17 @@ pub fn checked_float_machine_candidate(
         .file
         .core_revision_digest()
         .ok_or("checked float machine file has no canonical core revision digest")?;
+    if !module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .any(|candidate| {
+            candidate.boundary == boundary
+                && module.identities.text(candidate.provider_identity) == Some(expected.machine)
+        })
+    {
+        return Err("canonical float operation has no unique proved checked-machine conformance");
+    }
     let expected_declaration = compound(
         NameForm::Nominal,
         [
@@ -171,9 +183,15 @@ pub fn checked_float_machine_candidate(
 pub fn declaration_kind(
     meaning: NumericIntrinsic,
 ) -> Result<semantic_vocabulary::BoundaryRequirementKind, &'static str> {
-    use language_core::float_operations::FloatDeclarationForm;
     let declaration = declaration_path(meaning)?;
-    match language_core::float_operations::declaration_form(&declaration) {
+    declaration_kind_for_path(&declaration)
+}
+
+fn declaration_kind_for_path(
+    declaration: &str,
+) -> Result<semantic_vocabulary::BoundaryRequirementKind, &'static str> {
+    use language_core::float_operations::FloatDeclarationForm;
+    match language_core::float_operations::declaration_form(declaration) {
         Some(FloatDeclarationForm::Machine) => {
             Ok(semantic_vocabulary::BoundaryRequirementKind::Machine)
         }
@@ -187,9 +205,18 @@ pub fn declaration_kind(
 /// Builds the `ensures` clauses for a supported primitive, with inputs as
 /// values `1..=N` and the result as `N + 1`.
 pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static str> {
+    ensures_with_path_check(meaning, true)
+}
+
+fn ensures_with_path_check(
+    meaning: NumericIntrinsic,
+    verify_path: bool,
+) -> Result<Vec<Proposition>, &'static str> {
     if let Some((target, policy)) = integer_conversion(meaning) {
         use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
-        declaration_path(meaning)?;
+        if verify_path {
+            declaration_path(meaning)?;
+        }
         let (formals, result) = scalar_formals(meaning)?;
         let [source] = formals.as_slice() else {
             return Err("integer conversion has a different argument roster");
@@ -474,12 +501,21 @@ pub fn requires(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static 
 pub fn crash_routes(
     meaning: NumericIntrinsic,
 ) -> Result<Vec<terminal_psi::CrashRouteBucket>, &'static str> {
+    crash_routes_with_path_check(meaning, true)
+}
+
+fn crash_routes_with_path_check(
+    meaning: NumericIntrinsic,
+    verify_path: bool,
+) -> Result<Vec<terminal_psi::CrashRouteBucket>, &'static str> {
     let Some((target, numerics::arithmetic::ArithmeticDomain::Trapping)) =
         integer_conversion(meaning)
     else {
         return Ok(Vec::new());
     };
-    declaration_path(meaning)?;
+    if verify_path {
+        declaration_path(meaning)?;
+    }
     let (formals, _) = scalar_formals(meaning)?;
     let [source] = formals.as_slice() else {
         return Err("integer conversion needs exactly one argument");
@@ -499,9 +535,15 @@ pub fn result_policy(
     meaning: NumericIntrinsic,
 ) -> Result<Option<numerics::arithmetic::ArithmeticDomain>, &'static str> {
     declaration_path(meaning)?;
-    Ok(integer_conversion(meaning).and_then(|(_, policy)| {
+    Ok(result_policy_unchecked(meaning))
+}
+
+fn result_policy_unchecked(
+    meaning: NumericIntrinsic,
+) -> Option<numerics::arithmetic::ArithmeticDomain> {
+    integer_conversion(meaning).and_then(|(_, policy)| {
         (policy != numerics::arithmetic::ArithmeticDomain::Exact).then_some(policy)
-    }))
+    })
 }
 
 /// Checks that `result` matches `meaning`'s scalar type and arithmetic policy
@@ -511,12 +553,27 @@ pub fn result_matches(
     meaning: NumericIntrinsic,
     result: semantic_vocabulary::QualifiedScalarType,
 ) -> bool {
-    if result_scalar_type(meaning).ok() != Some(result.scalar_type) {
+    let Ok(expected_result) = result_scalar_type(meaning) else {
+        return false;
+    };
+    let Ok(policy) = result_policy(meaning) else {
+        return false;
+    };
+    result_matches_with(module, expected_result, policy, result)
+}
+
+fn result_matches_with(
+    module: &terminal_psi::TerminalModule,
+    expected_result: ScalarType,
+    policy: Option<numerics::arithmetic::ArithmeticDomain>,
+    result: semantic_vocabulary::QualifiedScalarType,
+) -> bool {
+    if expected_result != result.scalar_type {
         return false;
     }
-    match result_policy(meaning) {
-        Ok(None) => result.qualifications == semantic_vocabulary::ScalarQualificationSetId::ZERO,
-        Ok(Some(policy)) => {
+    match policy {
+        None => result.qualifications == semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        Some(policy) => {
             let Some([id]) =
                 crate::scalar_qualifications::qualification_domains(module, result.qualifications)
             else {
@@ -532,7 +589,6 @@ pub fn result_matches(
                 policy,
             )
         }
-        Err(_) => false,
     }
 }
 
@@ -552,12 +608,12 @@ pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'sta
     }
 }
 
-fn carrier_name(carrier: numerics::intrinsics::NumericType) -> String {
+fn carrier_name(carrier: numerics::intrinsics::NumericType) -> Cow<'static, str> {
     use numerics::intrinsics::NumericType;
     match carrier {
-        NumericType::F32 => "f32".to_owned(),
-        NumericType::F64 => "f64".to_owned(),
-        NumericType::Integer(carrier) => carrier.to_string(),
+        NumericType::F32 => Cow::Borrowed("f32"),
+        NumericType::F64 => Cow::Borrowed("f64"),
+        NumericType::Integer(carrier) => Cow::Owned(carrier.to_string()),
     }
 }
 
@@ -575,11 +631,20 @@ pub fn validate_boundary(
     let meaning = boundary
         .numeric_intrinsic
         .ok_or("numeric primitive has no closed meaning")?;
-    let expected_ensures = ensures(meaning)?;
+    let declaration = if integer_conversion(meaning).is_some() {
+        Some(declaration_path(meaning)?)
+    } else {
+        None
+    };
+    let expected_ensures = ensures_with_path_check(meaning, false)?;
     let expected_requires = requires(meaning)?;
-    let expected_crashes = crash_routes(meaning)?;
-    let declaration = declaration_path(meaning)?;
-    let kind = declaration_kind(meaning)?;
+    let declaration = match declaration {
+        Some(declaration) => declaration,
+        None => declaration_path(meaning)?,
+    };
+    let expected_crashes = crash_routes_with_path_check(meaning, false)?;
+    let kind = declaration_kind_for_path(&declaration)?;
+    let policy = result_policy_unchecked(meaning);
     let signature = meaning
         .signature()
         .ok_or("numeric primitive has no scalar signature")?;
@@ -587,13 +652,17 @@ pub fn validate_boundary(
         .ok_or("numeric primitive has no scalar operand")?;
     let parameter_name = carrier_name(signature.operand);
     let expected_result = result_scalar_type(meaning)?;
-    let result_name = match expected_result {
+    let result_name: Cow<'static, str> = match expected_result {
         ScalarType::Callable(_) => return Err("numeric primitive has a callable result"),
-        ScalarType::Boolean => "bool".to_owned(),
-        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => "f32".to_owned(),
-        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => "f64".to_owned(),
+        ScalarType::Boolean => Cow::Borrowed("bool"),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
+            Cow::Borrowed("f32")
+        }
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => {
+            Cow::Borrowed("f64")
+        }
         ScalarType::Integer(integer) => {
-            semantic_vocabulary::fixed_integer_type(integer)?.to_string()
+            Cow::Owned(semantic_vocabulary::fixed_integer_type(integer)?.to_string())
         }
     };
     let [owner, state, semantic, callable, parameter, result] = coordinates(
@@ -602,7 +671,7 @@ pub fn validate_boundary(
         &parameter_name,
         signature.operand_count,
         &result_name,
-        result_policy(meaning)?,
+        policy,
     )?;
     let text = |identity| module.identities.text(identity);
     let source = &checked.source;
@@ -691,7 +760,7 @@ pub fn validate_boundary(
         "parameter telescope"
     );
     require!(
-        matches!(boundary.result, BoundaryMachineResult::Scalar(result) if result_matches(module, meaning, result)),
+        matches!(boundary.result, BoundaryMachineResult::Scalar(result) if result_matches_with(module, expected_result, policy, result)),
         "scalar result format"
     );
     require!(
@@ -852,10 +921,24 @@ fn coordinates(
             ordinary(format),
         ],
     );
+    let repeat_joined = |item: &str, count: usize| {
+        if count == 0 {
+            return String::new();
+        }
+        let mut out = String::with_capacity(item.len() * count + count - 1);
+        for index in 0..count {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(item);
+        }
+        out
+    };
     let callable = if kind == semantic_vocabulary::BoundaryRequirementKind::Operator {
+        let operand = ordinary(format);
         format!(
             "operator::{declaration}({})->{}",
-            vec![ordinary(format); arity].join(","),
+            repeat_joined(&operand, arity),
             qualify(ordinary(result), ordinary(result))
         )
     } else {
@@ -869,7 +952,7 @@ fn coordinates(
                         [bare(OwnerForm::Toolchain), atom(Label::Path, declaration)],
                     ),
                 ),
-                atom(CoordinateTag::Parameters, &vec![parameter; arity].join(",")),
+                atom(CoordinateTag::Parameters, &repeat_joined(&parameter, arity)),
                 atom(CoordinateTag::ResultDispatch, &dispatch),
             ],
         )
