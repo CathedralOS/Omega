@@ -1,0 +1,26 @@
+machine hot_loop(buf: @mutable [u8], work: @mutable [u8], i: u64, acc: u64) -> u64
+requires buf.length >= 64u64 && work.length >= 64u64 && i < 64u64 {
+    let a: u64 = buf[i] as u64;
+    let b: u64 = work[i] as u64;
+    buf[i] = ((a + b) & 255u64) as u8;
+    transition i == 0u64 {
+        true -> acc +% a +% b,
+        false -> hot_loop(buf, work, i - 1u64, acc +% a +% b),
+    }
+}
+
+machine main() crashes? Trap {
+    mutable buf: [u8; 64];
+    mutable work: [u8; 64];
+    buf[0] = 1;
+    work[0] = 2;
+    buf[1] = 4;
+    work[1] = 8;
+    let result: u64 = hot_loop(@mutable buf[..], @mutable work[..], 1u64, 18446744073709551615u64);
+    transition result == 14 && buf[1] == 12 && buf[0] == 3 && work[0] == 2 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
