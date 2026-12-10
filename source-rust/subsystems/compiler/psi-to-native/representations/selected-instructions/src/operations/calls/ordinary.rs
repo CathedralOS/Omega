@@ -113,75 +113,101 @@ impl LocalStorageSlotId {
     pub fn encode_identity(self, bytes: &mut Vec<u8>) {
         match self {
             Self::InvocationResult { edge } => {
-                bytes.push(8);
-                crate::codec_bytes::push_encoded(bytes, edge.get().to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 8;
+                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::InvocationArgument {
                 edge,
                 argument_index,
             } => {
-                bytes.push(9);
-                crate::codec_bytes::push_encoded(bytes, edge.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, argument_index.to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 9;
+                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                buf[9..13].copy_from_slice(&argument_index.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::EdgeSnapshot {
                 edge,
                 binding_index,
             } => {
-                bytes.push(6);
-                crate::codec_bytes::push_encoded(bytes, edge.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, binding_index.to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 6;
+                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                buf[9..13].copy_from_slice(&binding_index.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::StructuralCallArgument {
                 operation,
                 argument_index,
             } => {
-                bytes.push(5);
-                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, argument_index.to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 5;
+                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                buf[9..13].copy_from_slice(&argument_index.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::StructuralParameter { place } => {
-                bytes.push(4);
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 4;
+                buf[1..9].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::StructuralBlockParameter { block, place } => {
-                bytes.push(3);
-                crate::codec_bytes::push_encoded(bytes, block.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 3;
+                buf[1..9].copy_from_slice(&block.get().to_le_bytes());
+                buf[9..17].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::Spill { register } => {
-                bytes.push(2);
-                crate::codec_bytes::push_encoded(bytes, register.0.to_le_bytes());
+                let mut buf = [0u8; 5];
+                buf[0] = 2;
+                buf[1..5].copy_from_slice(&register.0.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::Structural { operation, place } => {
-                bytes.push(0);
-                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
+                let mut buf = [0u8; 17];
+                buf[0] = 0;
+                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                buf[9..17].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::BoundaryResult { operation } => {
-                bytes.push(7);
-                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 7;
+                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::Boundary { operation } => {
-                bytes.push(1);
-                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 1;
+                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::Inlined {
                 call_site,
                 slot_index,
             } => {
-                bytes.push(10);
-                crate::codec_bytes::push_encoded(bytes, call_site.to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, slot_index.to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 10;
+                buf[1..5].copy_from_slice(&call_site.to_le_bytes());
+                buf[5..9].copy_from_slice(&slot_index.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::WideScalar { value } => {
-                bytes.push(11);
-                crate::codec_bytes::push_encoded(bytes, value.get().to_le_bytes());
+                let mut buf = [0u8; 9];
+                buf[0] = 11;
+                buf[1..9].copy_from_slice(&value.get().to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
             Self::WideScratch { operation, slot } => {
-                bytes.push(12);
-                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
-                crate::codec_bytes::push_encoded(bytes, slot.to_le_bytes());
+                let mut buf = [0u8; 13];
+                buf[0] = 12;
+                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                buf[9..13].copy_from_slice(&slot.to_le_bytes());
+                bytes.extend_from_slice(&buf);
             }
         }
     }
@@ -214,18 +240,20 @@ pub struct SelectedOutgoingArgumentSlot {
 }
 
 impl SelectedOutgoingArgumentSlot {
-    pub fn reserved_byte_size(&self, stack_alignment: u16) -> Option<u32> {
-        let padding = if self.id.role == OutgoingArgumentSlotRole::ValueCopy {
-            u32::from(self.alignment.saturating_sub(stack_alignment))
+    pub const fn reserved_byte_size(&self, stack_alignment: u16) -> Option<u32> {
+        let padding = if matches!(self.id.role, OutgoingArgumentSlotRole::ValueCopy) {
+            self.alignment.saturating_sub(stack_alignment) as u32
         } else {
             0
         };
         self.byte_size.checked_add(padding)
     }
 
-    pub fn reservation_alignment(&self, stack_alignment: u16) -> u16 {
-        if self.id.role == OutgoingArgumentSlotRole::ValueCopy {
-            self.alignment.min(stack_alignment)
+    pub const fn reservation_alignment(&self, stack_alignment: u16) -> u16 {
+        if matches!(self.id.role, OutgoingArgumentSlotRole::ValueCopy)
+            && stack_alignment < self.alignment
+        {
+            stack_alignment
         } else {
             self.alignment
         }
@@ -391,7 +419,7 @@ impl SelectedBoundarySettlementPayload {
     }
 
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(48);
         match self {
             Self::HostedReadByte {
                 operation,
@@ -432,5 +460,118 @@ impl SelectedBoundarySettlementPayload {
             }
         }
         bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        LocalStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,
+        SelectedOutgoingArgumentSlot,
+    };
+    use crate::VirtualRegisterId;
+    use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, OperationId, PlaceId, ValueId};
+
+    #[test]
+    fn local_storage_slot_predicates_and_identity_bytes_are_distinct_and_exact() {
+        let op = OperationId::new(11).expect("op");
+        let place = PlaceId::new(22).expect("place");
+        let edge = EdgeId::new(33).expect("edge");
+        let block = BlockId::new(44).expect("block");
+        let value = ValueId::new(55).expect("value");
+
+        let structural = LocalStorageSlotId::Structural {
+            operation: op,
+            place,
+        };
+        assert_eq!(structural.operation(), Some(op));
+        assert_eq!(structural.structural_place(), Some(place));
+        let mut bytes = Vec::new();
+        structural.encode_identity(&mut bytes);
+        assert_eq!(bytes.len(), 17);
+        assert_eq!((bytes[0], bytes[1], bytes[9]), (0, 11, 22));
+
+        let spill = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(260),
+        };
+        assert_eq!(spill.operation(), None);
+        assert_eq!(spill.structural_place(), None);
+        bytes.clear();
+        spill.encode_identity(&mut bytes);
+        assert_eq!(bytes, vec![2, 4, 1, 0, 0]);
+
+        let all = [
+            structural,
+            LocalStorageSlotId::Boundary { operation: op },
+            spill,
+            LocalStorageSlotId::StructuralBlockParameter { block, place },
+            LocalStorageSlotId::StructuralParameter { place },
+            LocalStorageSlotId::StructuralCallArgument {
+                operation: op,
+                argument_index: 1,
+            },
+            LocalStorageSlotId::EdgeSnapshot {
+                edge,
+                binding_index: 2,
+            },
+            LocalStorageSlotId::BoundaryResult { operation: op },
+            LocalStorageSlotId::InvocationResult { edge },
+            LocalStorageSlotId::InvocationArgument {
+                edge,
+                argument_index: 3,
+            },
+            LocalStorageSlotId::Inlined {
+                call_site: 4,
+                slot_index: 5,
+            },
+            LocalStorageSlotId::WideScalar { value },
+            LocalStorageSlotId::WideScratch {
+                operation: op,
+                slot: 6,
+            },
+        ];
+        let mut tags = Vec::new();
+        for slot in all {
+            bytes.clear();
+            slot.encode_identity(&mut bytes);
+            assert!(!bytes.is_empty());
+            tags.push(bytes[0]);
+        }
+        tags.sort_unstable();
+        tags.dedup();
+        assert_eq!(tags.len(), all.len());
+    }
+
+    #[test]
+    fn outgoing_argument_slot_reservation_sizing_handles_roles_and_overflow() {
+        let op = OperationId::new(1).expect("op");
+        let arg = SelectedOutgoingArgumentSlot {
+            id: OutgoingArgumentSlotId {
+                invocation_site: InvocationSite::from(op),
+                argument_index: 0,
+                role: OutgoingArgumentSlotRole::Argument,
+            },
+            byte_size: 24,
+            alignment: 32,
+            abi_stack_byte_offset: 0,
+        };
+        assert_eq!(arg.reserved_byte_size(16), Some(24));
+        assert_eq!(arg.reservation_alignment(16), 32);
+
+        let value_copy = SelectedOutgoingArgumentSlot {
+            id: OutgoingArgumentSlotId {
+                role: OutgoingArgumentSlotRole::ValueCopy,
+                ..arg.id
+            },
+            ..arg
+        };
+        assert_eq!(value_copy.reserved_byte_size(16), Some(40));
+        assert_eq!(value_copy.reservation_alignment(16), 16);
+
+        let overflow = SelectedOutgoingArgumentSlot {
+            byte_size: u32::MAX - 5,
+            ..value_copy
+        };
+        assert_eq!(overflow.reserved_byte_size(16), None);
     }
 }

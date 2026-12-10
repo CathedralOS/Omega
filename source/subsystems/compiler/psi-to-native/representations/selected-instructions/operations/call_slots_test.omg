@@ -1,0 +1,120 @@
+// Unit & parity tests for `call_slots.omg`.
+
+use call_slots.omg as cs;
+
+public data CallSlotsTestBufs {
+    dummy: u8;
+}
+
+public trait CallSlotsTests {
+    machine run(
+        bufs: @mutable CallSlotsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CallSlotsTestFn = machine(bufs: @mutable CallSlotsTestBufs) crashes? Trap terminates?;
+
+public machine with_call_slots_bufs<const Test: CallSlotsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CallSlotsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_local_storage_slot_identity_and_outgoing_reservations(
+    bufs: @mutable CallSlotsTestBufs
+)
+    satisfies CallSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 1u8;
+
+    // Structural slot carries both operation and structural_place
+    let st: |cs|::LocalStorageSlotId = |cs|::LocalStorageSlotId {
+        tag: |cs|::LOCAL_SLOT_STRUCTURAL,
+        primary_u64: 11u64,
+        secondary_u64: 22u64,
+        aux_u32: 0u32
+    };
+    let op_st: |cs|::OptionalU64 = |cs|::local_slot_operation(st);
+    let pl_st: |cs|::OptionalU64 = |cs|::local_slot_structural_place(st);
+    require_true(op_st.present && op_st.value == 11u64);
+    require_true(pl_st.present && pl_st.value == 22u64);
+    let enc_st: |cs|::EncodedSlotBytes = |cs|::local_slot_encode_identity(st);
+    require_true(enc_st.len == 17u64 && enc_st.bytes[0] == 0u8 && enc_st.bytes[1] == 11u8 && enc_st.bytes[9] == 22u8);
+
+    // Spill slot carries neither operation nor structural_place
+    let sp: |cs|::LocalStorageSlotId = |cs|::LocalStorageSlotId {
+        tag: |cs|::LOCAL_SLOT_SPILL,
+        primary_u64: 0u64,
+        secondary_u64: 0u64,
+        aux_u32: 260u32
+    };
+    require_true(!|cs|::local_slot_operation(sp).present);
+    require_true(!|cs|::local_slot_structural_place(sp).present);
+    let enc_sp: |cs|::EncodedSlotBytes = |cs|::local_slot_encode_identity(sp);
+    require_true(enc_sp.len == 5u64 && enc_sp.bytes[0] == 2u8 && enc_sp.bytes[1] == 4u8 && enc_sp.bytes[2] == 1u8);
+
+    // WideScratch carries operation and 13-byte encoding
+    let ws: |cs|::LocalStorageSlotId = |cs|::LocalStorageSlotId {
+        tag: |cs|::LOCAL_SLOT_WIDE_SCRATCH,
+        primary_u64: 7u64,
+        secondary_u64: 0u64,
+        aux_u32: 3u32
+    };
+    require_true(|cs|::local_slot_operation(ws).present && |cs|::local_slot_operation(ws).value == 7u64);
+    require_true(!|cs|::local_slot_structural_place(ws).present);
+    let enc_ws: |cs|::EncodedSlotBytes = |cs|::local_slot_encode_identity(ws);
+    require_true(enc_ws.len == 13u64 && enc_ws.bytes[0] == 12u8 && enc_ws.bytes[1] == 7u8 && enc_ws.bytes[9] == 3u8);
+
+    // Outgoing argument slot reservations (Argument vs ValueCopy + overflow check)
+    let arg_slot: |cs|::SelectedOutgoingArgumentSlot = |cs|::SelectedOutgoingArgumentSlot {
+        role: |cs|::OUTGOING_ROLE_ARGUMENT,
+        byte_size: 24u32,
+        alignment: 32u16,
+        abi_stack_byte_offset: 0u32
+    };
+    let r_arg: |cs|::OptionalU32 = |cs|::outgoing_slot_reserved_byte_size(arg_slot, 16u16);
+    require_true(r_arg.present && r_arg.value == 24u32);
+    require_true(|cs|::outgoing_slot_reservation_alignment(arg_slot, 16u16) == 32u16);
+
+    let copy_slot: |cs|::SelectedOutgoingArgumentSlot = |cs|::SelectedOutgoingArgumentSlot {
+        role: |cs|::OUTGOING_ROLE_VALUE_COPY,
+        byte_size: 24u32,
+        alignment: 32u16,
+        abi_stack_byte_offset: 0u32
+    };
+    let r_copy: |cs|::OptionalU32 = |cs|::outgoing_slot_reserved_byte_size(copy_slot, 16u16);
+    require_true(r_copy.present && r_copy.value == 40u32);
+    require_true(|cs|::outgoing_slot_reservation_alignment(copy_slot, 16u16) == 16u16);
+
+    let overflow_slot: |cs|::SelectedOutgoingArgumentSlot = |cs|::SelectedOutgoingArgumentSlot {
+        role: |cs|::OUTGOING_ROLE_VALUE_COPY,
+        byte_size: 4294967290u32,
+        alignment: 32u16,
+        abi_stack_byte_offset: 0u32
+    };
+    require_true(!|cs|::outgoing_slot_reserved_byte_size(overflow_slot, 16u16).present);
+}

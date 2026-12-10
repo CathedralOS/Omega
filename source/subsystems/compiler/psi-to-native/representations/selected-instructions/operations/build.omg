@@ -1,3 +1,4 @@
+use call_slots_test.omg as cstest;
 use operations_test.omg as otest;
 
 machine build(
@@ -5,4 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "selected_instruction_operations" };
     _ = builder.tests.group::<|otest|::OperationsTests::run, |otest|::with_operations_bufs>();
+    _ = builder.tests.group::<|cstest|::CallSlotsTests::run, |cstest|::with_call_slots_bufs>();
 }
