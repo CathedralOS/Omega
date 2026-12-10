@@ -421,11 +421,18 @@ pub(crate) fn encode_unchecked(
     regs: &[u8],
 ) -> Result<Vec<u8>, Error> {
     if let Some((op, carrier)) = sat_op(kind) {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(48);
         append_saturating(&mut bytes, op, carrier, regs)?;
         return Ok(bytes);
     }
-    let mut bytes = Vec::new();
+    let capacity = match kind {
+        Kind::CopyI64 if regs.len() >= 2 && regs[0] == regs[1] => 0,
+        Kind::TrappingInteger { .. } => 40,
+        Kind::PortWrite { .. } => 27,
+        Kind::RegisterAccess { .. } | Kind::AtomicAccess { .. } => 0,
+        _ => 16,
+    };
+    let mut bytes = Vec::with_capacity(capacity);
     match kind {
         Kind::InstalledInterruptCpuCheck { .. }
         | Kind::InstalledInterruptTaskCommit { .. }
