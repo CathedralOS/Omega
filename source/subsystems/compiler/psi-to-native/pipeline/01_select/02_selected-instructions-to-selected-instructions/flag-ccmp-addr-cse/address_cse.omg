@@ -1,0 +1,638 @@
+// Stage 02 AArch64 large-offset page splitting and call-free same-block CSE
+// for `AddressOffset` and `MaterializeI64` over flat zero-allocation tables.
+// Mirrors: `selected_rewrites/vector_promotion/address_cse.rs`
+
+public const MAX_MAT_CSE_DISTANCE: u64 = 32u64;
+public const MAX_ADDR_CSE_DISTANCE: u64 = 64u64;
+
+// Split candidate instruction row:
+// kind: 0 = Other, 1 = AddressOffset, 2 = ScalarMem (Load/Store with scale 1|2|4|8), 3 = CallLike, 4 = MaterializeI64
+public data AddrInstRow [copy] {
+    kind: u8;
+    base_or_src: u32;
+    def_vreg: u32;
+    byte_offset: u32;
+    mem_scale: u32;
+    imm_value: u64;
+    vreg_class: u16;
+    scalar_type: u16;
+    is_protected: bool;
+    is_multi_def_base: bool;
+    is_multi_def_dst: bool;
+    dst_block_local: bool;
+    deleted: bool;
+}
+
+public data SplitCandidateMeta [copy] {
+    def_idx: u64;
+    off1: u32;
+    disqualified: bool;
+    has_hi: bool;
+    target_hi: u32;
+    user_count: u32;
+}
+
+public data SplitSummary [copy] {
+    split_defs: u32;
+    updated_users: u32;
+}
+
+// Compact K-candidate AArch64 large-offset page splitter using O(1) stamp-indexed
+// `cand_stamps`/`cand_slots` mapping vreg -> compact candidate table.
+public machine split_aarch64_large_offsets_in_block(
+    insts: @mutable [AddrInstRow],
+    cand_stamps: @mutable [u32],
+    cand_slots: @mutable [u32],
+    cands: @mutable [SplitCandidateMeta]
+) -> SplitSummary
+    requires cand_stamps.length == cand_slots.length
+    terminates?
+{
+    let cand_count: u64 = collect_candidates(@insts[..], cand_stamps, cand_slots, cands, 1u32);
+    match cand_count == 0u64 {
+        true -> SplitSummary { split_defs: 0u32, updated_users: 0u32 },
+        false -> {
+            verify_uses(@insts[..], @cand_stamps[..], @cand_slots[..], cands, 1u32);
+            apply_splits(insts, @cand_stamps[..], @cand_slots[..], @cands[..], cand_count, 1u32)
+        }
+    }
+}
+
+machine collect_candidates(
+    insts: @[AddrInstRow],
+    cand_stamps: @mutable [u32],
+    cand_slots: @mutable [u32],
+    cands: @mutable [SplitCandidateMeta],
+    gen: u32
+) -> u64
+    requires cand_stamps.length == cand_slots.length
+    ensures result <= cands.length
+    terminates?
+{
+    walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u64)
+
+    machine walk(
+        insts: @[AddrInstRow],
+        cand_stamps: @mutable [u32],
+        cand_slots: @mutable [u32],
+        cands: @mutable [SplitCandidateMeta],
+        gen: u32,
+        pos: u64,
+        count: u64
+    ) -> u64
+        requires cand_stamps.length == cand_slots.length
+        requires pos <= insts.length
+        requires count <= cands.length
+        ensures result <= cands.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: AddrInstRow = insts[pos];
+                let hi: u32 = row.byte_offset & 4294963200u32;
+                let lo: u32 = row.byte_offset & 4095u32;
+                let dst_idx: u64 = row.def_vreg as u64;
+                let eligible: bool = row.kind == 1u8 && hi > 0u32 && lo > 0u32 && !row.is_protected && !row.is_multi_def_dst && dst_idx < cand_stamps.length
+                    && count < cands.length && count <= 4294967295u64;
+                match eligible {
+                    true -> {
+                        cands[count] = SplitCandidateMeta {
+                            def_idx: pos,
+                            off1: row.byte_offset,
+                            disqualified: false,
+                            has_hi: false,
+                            target_hi: 0u32,
+                            user_count: 0u32
+                        };
+                        cand_stamps[dst_idx] = gen;
+                        cand_slots[dst_idx] = count as u32;
+                        walk(insts, cand_stamps, cand_slots, cands, gen, pos + 1u64, count + 1u64)
+                    },
+                    false -> walk(insts, cand_stamps, cand_slots, cands, gen, pos + 1u64, count)
+                }
+            },
+            _ -> count
+        }
+    }
+}
+
+machine verify_uses(
+    insts: @[AddrInstRow],
+    cand_stamps: @[u32],
+    cand_slots: @[u32],
+    cands: @mutable [SplitCandidateMeta],
+    gen: u32
+)
+    requires cand_stamps.length == cand_slots.length
+    terminates?
+{
+    walk(insts, cand_stamps, cand_slots, cands, gen, 0u64)
+
+    machine walk(
+        insts: @[AddrInstRow],
+        cand_stamps: @[u32],
+        cand_slots: @[u32],
+        cands: @mutable [SplitCandidateMeta],
+        gen: u32,
+        pos: u64
+    )
+        requires cand_stamps.length == cand_slots.length
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: AddrInstRow = insts[pos];
+                let src_idx: u64 = row.base_or_src as u64;
+                match src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                    true -> {
+                        let slot: u64 = cand_slots[src_idx] as u64;
+                        match slot < cands.length {
+                            true -> {
+                                let meta: SplitCandidateMeta = cands[slot];
+                                match meta.disqualified {
+                                    true -> {
+                                    },
+                                    false -> {
+                                        let scale_ok: bool = row.mem_scale == 1u32 || row.mem_scale == 2u32 || row.mem_scale == 4u32 || row.mem_scale == 8u32;
+                                        let no_overflow: bool = row.byte_offset <= 4294967295u32 - meta.off1;
+                                        match row.kind == 2u8 && !row.is_protected && scale_ok && no_overflow {
+                                            true -> {
+                                                let combined: u32 = meta.off1 + row.byte_offset;
+                                                let hi: u32 = combined & 4294963200u32;
+                                                let lo: u32 = combined & 4095u32;
+                                                let aligned: bool = (lo & (row.mem_scale - 1u32)) == 0u32;
+                                                let hi_matches: bool = !meta.has_hi || meta.target_hi == hi;
+                                                match hi > 0u32 && aligned && hi_matches {
+                                                    true -> {
+                                                        let next_uc: u32 = match meta.user_count < 4294967295u32 {
+                                                            true -> meta.user_count + 1u32,
+                                                            false -> meta.user_count
+                                                        };
+                                                        cands[slot] = SplitCandidateMeta {
+                                                            def_idx: meta.def_idx,
+                                                            off1: meta.off1,
+                                                            disqualified: false,
+                                                            has_hi: true,
+                                                            target_hi: hi,
+                                                            user_count: next_uc
+                                                        };
+                                                    },
+                                                    false -> {
+                                                        cands[slot] = SplitCandidateMeta {
+                                                            def_idx: meta.def_idx,
+                                                            off1: meta.off1,
+                                                            disqualified: true,
+                                                            has_hi: false,
+                                                            target_hi: 0u32,
+                                                            user_count: 0u32
+                                                        };
+                                                    }
+                                                };
+                                            },
+                                            false -> {
+                                                cands[slot] = SplitCandidateMeta {
+                                                    def_idx: meta.def_idx,
+                                                    off1: meta.off1,
+                                                    disqualified: true,
+                                                    has_hi: false,
+                                                    target_hi: 0u32,
+                                                    user_count: 0u32
+                                                };
+                                            }
+                                        };
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                walk(insts, cand_stamps, cand_slots, cands, gen, pos + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine apply_splits(
+    insts: @mutable [AddrInstRow],
+    cand_stamps: @[u32],
+    cand_slots: @[u32],
+    cands: @[SplitCandidateMeta],
+    cand_count: u64,
+    gen: u32
+) -> SplitSummary
+    requires cand_stamps.length == cand_slots.length
+    requires cand_count <= cands.length
+    terminates?
+{
+    let split_defs: u32 = rewrite_defs(insts, cands, cand_count);
+    let updated_users: u32 = rewrite_users(insts, cand_stamps, cand_slots, cands, gen);
+    SplitSummary { split_defs: split_defs, updated_users: updated_users }
+}
+
+machine rewrite_defs(
+    insts: @mutable [AddrInstRow],
+    cands: @[SplitCandidateMeta],
+    cand_count: u64
+) -> u32
+    requires cand_count <= cands.length
+    terminates?
+{
+    walk(insts, cands, cand_count, 0u64, 0u32)
+
+    machine walk(
+        insts: @mutable [AddrInstRow],
+        cands: @[SplitCandidateMeta],
+        cand_count: u64,
+        pos: u64,
+        count: u32
+    ) -> u32
+        requires cand_count <= cands.length
+        requires pos <= cand_count
+        terminates?
+    {
+        transition pos < cand_count {
+            true -> {
+                let meta: SplitCandidateMeta = cands[pos];
+                match !meta.disqualified && meta.has_hi && meta.user_count > 0u32 && meta.def_idx < insts.length {
+                    true -> {
+                        let row: AddrInstRow = insts[meta.def_idx];
+                        insts[meta.def_idx] = AddrInstRow {
+                            kind: row.kind,
+                            base_or_src: row.base_or_src,
+                            def_vreg: row.def_vreg,
+                            byte_offset: meta.target_hi,
+                            mem_scale: row.mem_scale,
+                            imm_value: row.imm_value,
+                            vreg_class: row.vreg_class,
+                            scalar_type: row.scalar_type,
+                            is_protected: row.is_protected,
+                            is_multi_def_base: row.is_multi_def_base,
+                            is_multi_def_dst: row.is_multi_def_dst,
+                            dst_block_local: row.dst_block_local,
+                            deleted: row.deleted
+                        };
+                        let next_c: u32 = match count < 4294967295u32 {
+                            true -> count + 1u32,
+                            false -> count
+                        };
+                        walk(insts, cands, cand_count, pos + 1u64, next_c)
+                    },
+                    false -> walk(insts, cands, cand_count, pos + 1u64, count)
+                }
+            },
+            _ -> count
+        }
+    }
+}
+
+machine rewrite_users(
+    insts: @mutable [AddrInstRow],
+    cand_stamps: @[u32],
+    cand_slots: @[u32],
+    cands: @[SplitCandidateMeta],
+    gen: u32
+) -> u32
+    requires cand_stamps.length == cand_slots.length
+    terminates?
+{
+    walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u32)
+
+    machine walk(
+        insts: @mutable [AddrInstRow],
+        cand_stamps: @[u32],
+        cand_slots: @[u32],
+        cands: @[SplitCandidateMeta],
+        gen: u32,
+        pos: u64,
+        count: u32
+    ) -> u32
+        requires cand_stamps.length == cand_slots.length
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: AddrInstRow = insts[pos];
+                let src_idx: u64 = row.base_or_src as u64;
+                let updated: bool = match row.kind == 2u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                    true -> {
+                        let slot: u64 = cand_slots[src_idx] as u64;
+                        match slot < cands.length {
+                            true -> {
+                                let meta: SplitCandidateMeta = cands[slot];
+                                match !meta.disqualified && meta.has_hi && meta.user_count > 0u32 && row.byte_offset <= 4294967295u32 - meta.off1 {
+                                    true -> {
+                                        let lo: u32 = (meta.off1 + row.byte_offset) & 4095u32;
+                                        insts[pos] = AddrInstRow {
+                                            kind: row.kind,
+                                            base_or_src: row.base_or_src,
+                                            def_vreg: row.def_vreg,
+                                            byte_offset: lo,
+                                            mem_scale: row.mem_scale,
+                                            imm_value: row.imm_value,
+                                            vreg_class: row.vreg_class,
+                                            scalar_type: row.scalar_type,
+                                            is_protected: row.is_protected,
+                                            is_multi_def_base: row.is_multi_def_base,
+                                            is_multi_def_dst: row.is_multi_def_dst,
+                                            dst_block_local: row.dst_block_local,
+                                            deleted: row.deleted
+                                        };
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                let next_c: u32 = match updated && count < 4294967295u32 {
+                    true -> count + 1u32,
+                    false -> count
+                };
+                walk(insts, cand_stamps, cand_slots, cands, gen, pos + 1u64, next_c)
+            },
+            _ -> count
+        }
+    }
+}
+
+public data PureSeenEntry [copy] {
+    kind: u8;
+    base: u32;
+    byte_offset: u32;
+    imm_value: u64;
+    vreg_class: u16;
+    scalar_type: u16;
+    vreg: u32;
+    inst_idx: u64;
+}
+
+public data CseSummary [copy] {
+    eliminated_count: u32;
+    rewritten_uses: u32;
+}
+
+machine find_seen_match(
+    seen: @[PureSeenEntry],
+    seen_len: u64,
+    kind: u8,
+    base: u32,
+    byte_offset: u32,
+    imm_value: u64,
+    vreg_class: u16,
+    scalar_type: u16
+) -> u64
+    requires seen_len <= seen.length
+    terminates?
+{
+    walk(seen, seen_len, kind, base, byte_offset, imm_value, vreg_class, scalar_type, 0u64)
+
+    machine walk(
+        seen: @[PureSeenEntry],
+        seen_len: u64,
+        kind: u8,
+        base: u32,
+        byte_offset: u32,
+        imm_value: u64,
+        vreg_class: u16,
+        scalar_type: u16,
+        pos: u64
+    ) -> u64
+        requires seen_len <= seen.length
+        requires pos <= seen_len
+        terminates?
+    {
+        transition pos < seen_len {
+            true -> {
+                let e: PureSeenEntry = seen[pos];
+                let same: bool = e.kind == kind && e.vreg_class == vreg_class && e.scalar_type == scalar_type && ((kind == 1u8 && e.base == base
+                    && e.byte_offset == byte_offset) || (kind == 4u8 && e.imm_value == imm_value));
+                match same {
+                    true -> pos,
+                    false -> walk(seen, seen_len, kind, base, byte_offset, imm_value, vreg_class, scalar_type, pos + 1u64)
+                }
+            },
+            _ -> seen_len
+        }
+    }
+}
+
+// Single-pass same-block CSE for `AddressOffset` and `MaterializeI64` across
+// call-free segments using O(1) stamp-indexed `repl_map`.
+public machine cse_same_block_pure_defs(
+    insts: @mutable [AddrInstRow],
+    seen: @mutable [PureSeenEntry],
+    repl_stamps: @mutable [u32],
+    repl_vals: @mutable [u32]
+) -> CseSummary
+    requires repl_stamps.length == repl_vals.length
+    terminates?
+{
+    let eliminated: u32 = collect_cse(insts, seen, repl_stamps, repl_vals, 1u32);
+    match eliminated == 0u32 {
+        true -> CseSummary { eliminated_count: 0u32, rewritten_uses: 0u32 },
+        false -> {
+            let rewritten: u32 = rewrite_cse_uses(insts, @repl_stamps[..], @repl_vals[..], 1u32);
+            CseSummary { eliminated_count: eliminated, rewritten_uses: rewritten }
+        }
+    }
+}
+
+machine collect_cse(
+    insts: @mutable [AddrInstRow],
+    seen: @mutable [PureSeenEntry],
+    repl_stamps: @mutable [u32],
+    repl_vals: @mutable [u32],
+    gen: u32
+) -> u32
+    requires repl_stamps.length == repl_vals.length
+    terminates?
+{
+    walk(insts, seen, repl_stamps, repl_vals, gen, 0u64, 0u64, 0u32)
+
+    machine walk(
+        insts: @mutable [AddrInstRow],
+        seen: @mutable [PureSeenEntry],
+        repl_stamps: @mutable [u32],
+        repl_vals: @mutable [u32],
+        gen: u32,
+        pos: u64,
+        seen_len: u64,
+        eliminated: u32
+    ) -> u32
+        requires repl_stamps.length == repl_vals.length
+        requires pos <= insts.length
+        requires seen_len <= seen.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: AddrInstRow = insts[pos];
+                match row.kind == 3u8 {
+                    true -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, 0u64, eliminated),
+                    false -> {
+                        let raw_base_idx: u64 = row.base_or_src as u64;
+                        let resolved_base: u32 = match raw_base_idx < repl_stamps.length && repl_stamps[raw_base_idx] == gen {
+                            true -> repl_vals[raw_base_idx],
+                            false -> row.base_or_src
+                        };
+                        let is_addr: bool = !row.is_protected && row.kind == 1u8 && resolved_base != row.def_vreg && !row.is_multi_def_base && !row.is_multi_def_dst;
+                        let is_mat: bool = !row.is_protected && row.kind == 4u8 && !row.is_multi_def_dst;
+                        match is_addr || is_mat {
+                            false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated),
+                            true -> {
+                                let max_dist: u64 = match is_addr {
+                                    true -> MAX_ADDR_CSE_DISTANCE,
+                                    false -> MAX_MAT_CSE_DISTANCE
+                                };
+                                let hit: u64 = find_seen_match(
+                                    @seen[..],
+                                    seen_len,
+                                    row.kind,
+                                    resolved_base,
+                                    row.byte_offset,
+                                    row.imm_value,
+                                    row.vreg_class,
+                                    row.scalar_type
+                                );
+                                match hit < seen_len {
+                                    true -> {
+                                        let prev: PureSeenEntry = seen[hit];
+                                        let dst_idx: u64 = row.def_vreg as u64;
+                                        let can_cse: bool = row.dst_block_local && dst_idx < repl_stamps.length && prev.inst_idx <= pos && pos - prev.inst_idx <= max_dist;
+                                        match can_cse {
+                                            true -> {
+                                                repl_stamps[dst_idx] = gen;
+                                                repl_vals[dst_idx] = prev.vreg;
+                                                insts[pos] = AddrInstRow {
+                                                    kind: row.kind,
+                                                    base_or_src: row.base_or_src,
+                                                    def_vreg: row.def_vreg,
+                                                    byte_offset: row.byte_offset,
+                                                    mem_scale: row.mem_scale,
+                                                    imm_value: row.imm_value,
+                                                    vreg_class: row.vreg_class,
+                                                    scalar_type: row.scalar_type,
+                                                    is_protected: row.is_protected,
+                                                    is_multi_def_base: row.is_multi_def_base,
+                                                    is_multi_def_dst: row.is_multi_def_dst,
+                                                    dst_block_local: row.dst_block_local,
+                                                    deleted: true
+                                                };
+                                                let next_el: u32 = match eliminated < 4294967295u32 {
+                                                    true -> eliminated + 1u32,
+                                                    false -> eliminated
+                                                };
+                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, next_el)
+                                            },
+                                            false -> {
+                                                seen[hit] = PureSeenEntry {
+                                                    kind: row.kind,
+                                                    base: resolved_base,
+                                                    byte_offset: row.byte_offset,
+                                                    imm_value: row.imm_value,
+                                                    vreg_class: row.vreg_class,
+                                                    scalar_type: row.scalar_type,
+                                                    vreg: row.def_vreg,
+                                                    inst_idx: pos
+                                                };
+                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match seen_len < seen.length {
+                                            true -> {
+                                                seen[seen_len] = PureSeenEntry {
+                                                    kind: row.kind,
+                                                    base: resolved_base,
+                                                    byte_offset: row.byte_offset,
+                                                    imm_value: row.imm_value,
+                                                    vreg_class: row.vreg_class,
+                                                    scalar_type: row.scalar_type,
+                                                    vreg: row.def_vreg,
+                                                    inst_idx: pos
+                                                };
+                                                walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len + 1u64, eliminated)
+                                            },
+                                            false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> eliminated
+        }
+    }
+}
+
+machine rewrite_cse_uses(
+    insts: @mutable [AddrInstRow],
+    repl_stamps: @[u32],
+    repl_vals: @[u32],
+    gen: u32
+) -> u32
+    requires repl_stamps.length == repl_vals.length
+    terminates?
+{
+    walk(insts, repl_stamps, repl_vals, gen, 0u64, 0u32)
+
+    machine walk(
+        insts: @mutable [AddrInstRow],
+        repl_stamps: @[u32],
+        repl_vals: @[u32],
+        gen: u32,
+        pos: u64,
+        rewritten: u32
+    ) -> u32
+        requires repl_stamps.length == repl_vals.length
+        requires pos <= insts.length
+        terminates?
+    {
+        transition pos < insts.length {
+            true -> {
+                let row: AddrInstRow = insts[pos];
+                let src_idx: u64 = row.base_or_src as u64;
+                let do_rewrite: bool = !row.deleted && src_idx < repl_stamps.length && repl_stamps[src_idx] == gen;
+                match do_rewrite {
+                    true -> {
+                        insts[pos] = AddrInstRow {
+                            kind: row.kind,
+                            base_or_src: repl_vals[src_idx],
+                            def_vreg: row.def_vreg,
+                            byte_offset: row.byte_offset,
+                            mem_scale: row.mem_scale,
+                            imm_value: row.imm_value,
+                            vreg_class: row.vreg_class,
+                            scalar_type: row.scalar_type,
+                            is_protected: row.is_protected,
+                            is_multi_def_base: row.is_multi_def_base,
+                            is_multi_def_dst: row.is_multi_def_dst,
+                            dst_block_local: row.dst_block_local,
+                            deleted: row.deleted
+                        };
+                        let next_r: u32 = match rewritten < 4294967295u32 {
+                            true -> rewritten + 1u32,
+                            false -> rewritten
+                        };
+                        walk(insts, repl_stamps, repl_vals, gen, pos + 1u64, next_r)
+                    },
+                    false -> walk(insts, repl_stamps, repl_vals, gen, pos + 1u64, rewritten)
+                }
+            },
+            _ -> rewritten
+        }
+    }
+}

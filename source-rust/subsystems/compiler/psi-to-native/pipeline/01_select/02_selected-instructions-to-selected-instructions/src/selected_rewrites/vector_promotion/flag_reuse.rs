@@ -219,21 +219,7 @@ fn inst_has_other_live_origin(
         .any(|&(_, r)| r != def_vreg && use_counts.get(r.0 as usize).copied().unwrap_or(0) > 0)
 }
 
-fn get_vreg_assoc<T: Copy>(map: &[(VirtualRegisterId, T)], vreg: VirtualRegisterId) -> Option<T> {
-    map.iter().rev().find(|&&(k, _)| k == vreg).map(|&(_, v)| v)
-}
-
-fn set_vreg_assoc<T: Copy>(map: &mut Vec<(VirtualRegisterId, T)>, vreg: VirtualRegisterId, val: T) {
-    if let Some(entry) = map.iter_mut().find(|(k, _)| *k == vreg) {
-        entry.1 = val;
-    } else {
-        map.push((vreg, val));
-    }
-}
-
-fn remove_vreg_assoc<T>(map: &mut Vec<(VirtualRegisterId, T)>, vreg: VirtualRegisterId) {
-    map.retain(|(k, _)| *k != vreg);
-}
+use selected_instructions::scratch::{StampMap, StampSet};
 
 /// Folds `MaterializeBoolean*` / boolean `SelectI64` + `CompareI64Zero` /
 /// `CompareI64Immediate(0|1)` + `SelectI64` sharing live NZCV flags, and elides
@@ -275,14 +261,11 @@ pub(super) fn fold_select_flag_reuse(
         return false;
     }
 
-    let mut mem_access_insts: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    mem_access_insts.sort_unstable();
-    mem_access_insts.dedup();
-    let has_mem_accesses = !mem_access_insts.is_empty();
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
+    let has_mem_accesses = !function.memory_accesses.is_empty();
     let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     for r in &function.virtual_registers {
         if let Some(inst_id) = origin_instruction(r.origin) {
@@ -293,9 +276,9 @@ pub(super) fn fold_select_flag_reuse(
     let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let mut changed = false;
 
-    // Reusable per-block scratch buffers hoisted out of the block loop.
-    let mut const_01: Vec<(VirtualRegisterId, u8)> = Vec::new();
-    let mut bool_producers: Vec<(VirtualRegisterId, SelectI64Condition)> = Vec::new();
+    // Reusable per-block O(1) scratch maps/buffers hoisted out of the block loop.
+    let mut const_01: StampMap<u8> = StampMap::new();
+    let mut bool_producers: StampMap<SelectI64Condition> = StampMap::new();
     let mut delete: Vec<bool> = Vec::new();
     let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
 
@@ -320,13 +303,10 @@ pub(super) fn fold_select_flag_reuse(
             // 1. Fold `CompareI64Zero(b)` / `CompareI64Immediate(0|1)(b)` when `b`
             //    was materialized from the currently live NZCV flags and every
             //    flag consumer before the next flag write is `SelectI64(NE|EQ)`.
-            if (!has_mem_accesses
-                || mem_access_insts
-                    .binary_search(&block.instructions[i].id)
-                    .is_err())
+            if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && let Some((cond_vreg, nonzero_is_true)) =
                     extract_bool_compare_operand(&block.instructions[i])
-                && let Some(orig_cond) = get_vreg_assoc(&bool_producers, cond_vreg)
+                && let Some(&orig_cond) = bool_producers.get(cond_vreg.0)
             {
                 select_targets.clear();
                 let mut can_fold = true;
@@ -595,10 +575,7 @@ pub(super) fn fold_select_flag_reuse(
             }
 
             // 2. Elide duplicate consecutive compare with identical live operands.
-            if (!has_mem_accesses
-                || mem_access_insts
-                    .binary_search(&block.instructions[i].id)
-                    .is_err())
+            if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
                 && prev_cmp == cur_cmp
@@ -621,8 +598,8 @@ pub(super) fn fold_select_flag_reuse(
             }
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Use) {
-                    remove_vreg_assoc(&mut const_01, op.virtual_register);
-                    remove_vreg_assoc(&mut bool_producers, op.virtual_register);
+                    const_01.remove(op.virtual_register.0);
+                    bool_producers.remove(op.virtual_register.0);
                     if live_cmp.is_some_and(|(_, c)| c.uses_vreg(op.virtual_register)) {
                         live_cmp = None;
                     }
@@ -632,8 +609,7 @@ pub(super) fn fold_select_flag_reuse(
                 .operands
                 .iter()
                 .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
-            if no_fixed && (!has_mem_accesses || mem_access_insts.binary_search(&inst.id).is_err())
-            {
+            if no_fixed && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0)) {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Only tracks boolean/constant producers; unrelated instructions are already invalidated above.
                 match inst.kind {
@@ -643,10 +619,10 @@ pub(super) fn fold_select_flag_reuse(
                     {
                         match value {
                             IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
-                                set_vreg_assoc(&mut const_01, inst.operands[0].virtual_register, 0);
+                                const_01.insert(inst.operands[0].virtual_register.0, 0);
                             }
                             IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
-                                set_vreg_assoc(&mut const_01, inst.operands[0].virtual_register, 1);
+                                const_01.insert(inst.operands[0].virtual_register.0, 1);
                             }
                             IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                         }
@@ -656,11 +632,7 @@ pub(super) fn fold_select_flag_reuse(
                         && inst_reads_nzcv(inst, nzcv_units) =>
                     {
                         if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
-                            set_vreg_assoc(
-                                &mut bool_producers,
-                                inst.operands[0].virtual_register,
-                                cond,
-                            );
+                            bool_producers.insert(inst.operands[0].virtual_register.0, cond);
                         }
                     }
                     SelectedInstructionKind::SelectI64 { condition }
@@ -670,20 +642,16 @@ pub(super) fn fold_select_flag_reuse(
                             && inst.operands[2].access == RegisterOperandAccess::Def
                             && inst_reads_nzcv(inst, nzcv_units) =>
                     {
-                        let t = get_vreg_assoc(&const_01, inst.operands[0].virtual_register);
-                        let f = get_vreg_assoc(&const_01, inst.operands[1].virtual_register);
+                        let t = const_01.get(inst.operands[0].virtual_register.0).copied();
+                        let f = const_01.get(inst.operands[1].virtual_register.0).copied();
                         match (t, f) {
                             (Some(1), Some(0)) => {
-                                set_vreg_assoc(
-                                    &mut bool_producers,
-                                    inst.operands[2].virtual_register,
-                                    condition,
-                                );
+                                bool_producers
+                                    .insert(inst.operands[2].virtual_register.0, condition);
                             }
                             (Some(0), Some(1)) => {
-                                set_vreg_assoc(
-                                    &mut bool_producers,
-                                    inst.operands[2].virtual_register,
+                                bool_producers.insert(
+                                    inst.operands[2].virtual_register.0,
                                     condition.invert(),
                                 );
                             }
@@ -697,11 +665,11 @@ pub(super) fn fold_select_flag_reuse(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(cond) = get_vreg_assoc(&bool_producers, src) {
-                            set_vreg_assoc(&mut bool_producers, dst, cond);
+                        if let Some(&cond) = bool_producers.get(src.0) {
+                            bool_producers.insert(dst.0, cond);
                         }
-                        if let Some(c) = get_vreg_assoc(&const_01, src) {
-                            set_vreg_assoc(&mut const_01, dst, c);
+                        if let Some(&c) = const_01.get(src.0) {
+                            const_01.insert(dst.0, c);
                         }
                     }
                     _ => {}
@@ -727,7 +695,7 @@ pub(super) fn fold_select_flag_reuse(
                             | SelectedInstructionKind::MaterializeI64 { .. }
                     );
                 if !dce_eligible
-                    || (has_mem_accesses && mem_access_insts.binary_search(&inst.id).is_ok())
+                    || (has_mem_accesses && mem_access_insts.contains(inst.id.0))
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
                     || !inst.provenance.obligations.is_empty()
