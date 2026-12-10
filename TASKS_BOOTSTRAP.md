@@ -111,6 +111,13 @@ product. Listing them gives that variant no priority over the other routes.
   with D, then with `omega0`. This is the only self-hosting step.
   Acceptance: `D -> C/omega0 -> C/omega` is deterministic, `omega` recompiles
   C under the same source/target profile, and shared product suites pass.
+  For the final optimized Omega-to-Omega rebuild, pin the selected optimization
+  rules along with the source, target and providers. Have the resulting Omega
+  compiler rebuild that same input and reproduce the optimized compiler bytes.
+  Run the same accepted and rejected product cases through both compiler
+  generations and compare observable results. A construction-tape fixed point
+  without recorded rule selections establishes reproducibility for that
+  construction profile only.
 
 ## P5 - Audited chain closure
 

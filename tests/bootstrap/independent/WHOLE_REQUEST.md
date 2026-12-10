@@ -12,7 +12,9 @@ The accelerated macOS ARM64 route [reproduced the seven-unit construction
 application](../../../wiki/development/bootstrap/macos-arm64.md) from its full
 authored deployment. The second and third tapes were identical, and both
 generations compiled fresh controls. The source root for that result was
-`source/application/construction/`.
+`source/application/construction/`. That run recorded a deterministic tape
+fixed point. The [final optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
+also needs recorded rule selections and corresponding product behavior checks.
 
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
