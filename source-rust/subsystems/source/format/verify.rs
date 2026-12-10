@@ -199,36 +199,39 @@ fn index_after_redundant_import_alias(
     if tokens[as_keyword_index].kind != TokenKind::Keyword(KeywordKind::As) {
         return None;
     }
-    let alias_index = next_code_token_index(tokens, as_keyword_index + 1)?;
-    if tokens[alias_index].kind != TokenKind::Identifier {
+    let alias_identifier_index = next_code_token_index(tokens, as_keyword_index + 1)?;
+    if tokens[alias_identifier_index].kind != TokenKind::Identifier {
         return None;
     }
-    let alias = &source[tokens[alias_index].span.start..tokens[alias_index].span.end];
+    let alias_text =
+        &source[tokens[alias_identifier_index].span.start..tokens[alias_identifier_index].span.end];
 
-    let semicolon_index = next_code_token_index(tokens, alias_index + 1)?;
-    if tokens[semicolon_index].kind != TokenKind::Punctuation(PunctuationKind::Semicolon) {
+    let import_semicolon_index = next_code_token_index(tokens, alias_identifier_index + 1)?;
+    if tokens[import_semicolon_index].kind != TokenKind::Punctuation(PunctuationKind::Semicolon) {
         return None;
     }
 
-    let extension_index = previous_code_token_index(tokens, as_keyword_index)?;
-    if tokens[extension_index].kind != TokenKind::Identifier
-        || &source[tokens[extension_index].span.start..tokens[extension_index].span.end] != "omg"
+    let file_extension_index = previous_code_token_index(tokens, as_keyword_index)?;
+    if tokens[file_extension_index].kind != TokenKind::Identifier
+        || &source[tokens[file_extension_index].span.start..tokens[file_extension_index].span.end]
+            != "omg"
     {
         return None;
     }
-    let dot_index = previous_code_token_index(tokens, extension_index)?;
-    if tokens[dot_index].kind != TokenKind::Punctuation(PunctuationKind::Dot) {
+    let extension_dot_index = previous_code_token_index(tokens, file_extension_index)?;
+    if tokens[extension_dot_index].kind != TokenKind::Punctuation(PunctuationKind::Dot) {
         return None;
     }
-    let stem_index = previous_code_token_index(tokens, dot_index)?;
-    if tokens[stem_index].kind != TokenKind::Identifier
-        || &source[tokens[stem_index].span.start..tokens[stem_index].span.end] != alias
+    let filename_stem_index = previous_code_token_index(tokens, extension_dot_index)?;
+    if tokens[filename_stem_index].kind != TokenKind::Identifier
+        || &source[tokens[filename_stem_index].span.start..tokens[filename_stem_index].span.end]
+            != alias_text
     {
         return None;
     }
-    let before_stem_index = previous_code_token_index(tokens, stem_index)?;
+    let before_filename_index = previous_code_token_index(tokens, filename_stem_index)?;
     if !matches!(
-        tokens[before_stem_index].kind,
+        tokens[before_filename_index].kind,
         TokenKind::Keyword(KeywordKind::Use) | TokenKind::Punctuation(PunctuationKind::Slash)
     ) {
         return None;
@@ -236,25 +239,28 @@ fn index_after_redundant_import_alias(
 
     // Verify we are inside a `use ...;` import statement rather than an
     // expression cast whose tokens happen to look like `/foo.omg as foo;`.
-    let mut scan_index = before_stem_index;
+    let mut import_prefix_token_index = before_filename_index;
     loop {
-        if tokens[scan_index].kind == TokenKind::Keyword(KeywordKind::Use) {
-            let valid_start = match previous_code_token_index(tokens, scan_index) {
-                None => true,
-                Some(preceding_index) => matches!(
-                    tokens[preceding_index].kind,
-                    TokenKind::Punctuation(
-                        PunctuationKind::Semicolon
-                            | PunctuationKind::LeftBrace
-                            | PunctuationKind::RightBrace
-                    )
-                ),
-            };
-            return valid_start.then_some(Some(semicolon_index));
+        if tokens[import_prefix_token_index].kind == TokenKind::Keyword(KeywordKind::Use) {
+            let has_statement_boundary =
+                match previous_code_token_index(tokens, import_prefix_token_index) {
+                    None => true,
+                    Some(before_use_keyword_index) => matches!(
+                        tokens[before_use_keyword_index].kind,
+                        TokenKind::Punctuation(
+                            PunctuationKind::Semicolon
+                                | PunctuationKind::LeftBrace
+                                | PunctuationKind::RightBrace
+                        )
+                    ),
+                };
+            return has_statement_boundary.then_some(Some(import_semicolon_index));
         }
-        if tokens[scan_index].kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+        if tokens[import_prefix_token_index].kind
+            == TokenKind::Punctuation(PunctuationKind::Semicolon)
+        {
             return None;
         }
-        scan_index = previous_code_token_index(tokens, scan_index)?;
+        import_prefix_token_index = previous_code_token_index(tokens, import_prefix_token_index)?;
     }
 }
