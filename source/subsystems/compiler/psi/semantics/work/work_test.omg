@@ -1,0 +1,164 @@
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/writer.omg as rw;
+use {omega_record_storage}/reader.omg as rr;
+use schedule.omg as sch;
+use attribution.omg as attr;
+use meter.omg as mtr;
+
+public trait TerminalWorkTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_schedule_and_meter_budget()
+    satisfies TerminalWorkTests::run
+    crashes? Trap
+    terminates?
+{
+    // Schedule identity rejects zero and distinguishes markers.
+    let zero_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(0u64);
+    require_true(!zero_id.valid);
+    let cur: |sch|::WorkSchedule = |sch|::work_schedule_current();
+    require_true(cur.identity.valid && cur.identity.marker == 1u64);
+    let other_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(2u64);
+    require_true(other_id.valid && other_id.marker != cur.identity.marker);
+    require_true(|sch|::schedule_operation_units(cur, 0u8) == 1u64);
+    require_true(|sch|::schedule_terminator_units(cur, |sch|::TERM_RETURN) == 1u64);
+    require_true(|sch|::terminator_is_single_edge(|sch|::TERM_JUMP));
+    require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
+    require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_STRUCTURAL_CASE));
+
+    // Meter with budget 3: charge operation twice, single-edge terminator once, then exhaust.
+    mutable m: |mtr|::WorkMeter;
+    |mtr|::meter_init_with_budget(@mutable m, 3u64);
+
+    let r1: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable m, 1u64, 0u8);
+    require_true(r1.error == |mtr|::WORK_OK);
+    let r2: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable m, 1u64, 1u8);
+    require_true(r2.error == |mtr|::WORK_OK);
+
+    // Conditional terminator rejected without charging.
+    let cond_err: |mtr|::ChargeOutcome = |mtr|::meter_charge_terminator(@mutable m, |sch|::TERM_CONDITIONAL, 1u64);
+    require_true(cond_err.error == |mtr|::WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED);
+    require_true(m.work_remaining == 1u64);
+
+    // Unowned edge rejected without charging.
+    let owned: [u64; 2] = [10u64, 20u64];
+    let bad_edge: |mtr|::ChargeOutcome = |mtr|::meter_charge_edge(@mutable m, 99u64, |sch|::TERM_CONDITIONAL, @owned[..]);
+    require_true(bad_edge.error == |mtr|::WORK_ERR_EDGE_NOT_OWNED);
+    require_true(m.work_remaining == 1u64);
+
+    // Owned edge succeeds and consumes final unit.
+    let ok_edge: |mtr|::ChargeOutcome = |mtr|::meter_charge_edge(@mutable m, 20u64, |sch|::TERM_CONDITIONAL, @owned[..]);
+    require_true(ok_edge.error == |mtr|::WORK_OK);
+    require_true(m.work_remaining == 0u64);
+    require_true(m.usage.total_units == 3u64);
+
+    // Next charge exhausts cleanly without mutating usage.
+    let exh: |mtr|::ChargeOutcome = |mtr|::meter_charge_terminator(@mutable m, |sch|::TERM_RETURN, 5u64);
+    require_true(exh.error == |mtr|::WORK_ERR_EXHAUSTED);
+    require_true(exh.exhausted.required_units == 1u64);
+    require_true(exh.exhausted.remaining_units == 0u64);
+    require_true(exh.exhausted.work_used == 3u64);
+    require_true(m.usage.total_units == 3u64);
+
+    // Replenish restores budget and detects overflow.
+    require_true(|mtr|::meter_replenish(@mutable m, 2u64) == |mtr|::WORK_OK);
+    require_true(m.work_remaining == 2u64);
+    require_true(|mtr|::meter_replenish(@mutable m, 18446744073709551615u64) == |mtr|::WORK_ERR_BUDGET_OVERFLOW);
+
+    // Verify per-site attribution.
+    let op1: |attr|::WorkAttributionLookup = |mtr|::usage_at(@m.usage, |sch|::site_operation(1u64));
+    require_true(op1.found && op1.row.executions == 2u64 && op1.row.units == 2u64);
+    let ed20: |attr|::WorkAttributionLookup = |mtr|::usage_at(@m.usage, |sch|::site_edge(20u64));
+    require_true(ed20.found && ed20.row.executions == 1u64 && ed20.row.units == 1u64);
+}
+
+public machine test_payment_refusal_sparse_and_wire_roundtrip()
+    satisfies TerminalWorkTests::run
+    crashes? Trap
+    terminates?
+{
+    // Payment source with limit 4 allows 4 charges across dense + sparse sites, then refuses 5th.
+    mutable m: |mtr|::WorkMeter;
+    |mtr|::meter_init_with_payment(@mutable m, |mtr|::payment_with_limit(4u64), true, 10u64);
+
+    // Charge dense op(2), sparse op(100000), dense edge(3), sparse edge(200000).
+    require_true(|mtr|::meter_charge_operation(@mutable m, 2u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable m, 100000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_terminator(@mutable m, |sch|::TERM_JUMP, 3u64).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_terminator(@mutable m, |sch|::TERM_RETURN, 200000u64).error == |mtr|::WORK_OK);
+    require_true(m.usage.total_units == 4u64);
+    require_true(m.work_remaining == 6u64);
+
+    // 5th charge is refused by payment source and leaves local quantum & usage intact.
+    let ref_res: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable m, 5u64, 0u8);
+    require_true(ref_res.error == |mtr|::WORK_ERR_PAYMENT_REFUSED);
+    require_true(m.work_remaining == 6u64);
+    require_true(m.usage.total_units == 4u64);
+    require_true(!|mtr|::usage_at(@m.usage, |sch|::site_operation(5u64)).found);
+
+    // Canonical `record_storage` wire round-trip preserves dense + sparse entries.
+    mutable w: |rw|::RecordWriter;
+    |rw|::rw_init(@mutable w, |lim|::record_limits_default());
+    mutable buf: [u8; 512];
+    let wst: |lim|::RecordStatus = |mtr|::work_usage_write(@m.usage, @mutable w, @mutable buf[..]);
+    require_true(wst.code == |lim|::REC_OK);
+    let written: u64 = w.pos;
+    require_true(written > 0u64 && written <= 512u64);
+    check_roundtrip(@m.usage, @buf[..], written);
+
+    // Reject duplicate keys and zero executions on attribution insert.
+    mutable dup_map: |attr|::WorkAttributionMap;
+    |attr|::attr_map_init(@mutable dup_map);
+    let zero_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(1u64), |sch|::attribution_zero());
+    require_true(zero_st == |attr|::ATTR_ERR_ZERO_EXECUTIONS);
+    let ok_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 1u64, units: 1u64 });
+    require_true(ok_st == |attr|::ATTR_OK);
+    let dup_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 2u64, units: 2u64 });
+    require_true(dup_st == |attr|::ATTR_ERR_DUPLICATE);
+
+    machine check_roundtrip(
+        expected: @|mtr|::WorkUsage,
+        buf: @[u8],
+        written: u64
+    )
+        crashes? Trap
+        terminates?
+    {
+        transition written <= buf.length {
+            true -> {
+                mutable r: |rr|::RecordReader;
+                let init_st: |lim|::RecordStatus = |rr|::rr_init(@mutable r, written, |lim|::record_limits_default());
+                require_true(init_st.code == |lim|::REC_OK);
+                mutable decoded: |mtr|::WorkUsage;
+                let rst: u8 = |mtr|::work_usage_read(@mutable decoded, @mutable r, buf[0..written]);
+                require_true(rst == |mtr|::WORK_OK);
+                require_true(|rr|::rr_finish(@r, buf[0..written]).code == |lim|::REC_OK);
+                require_true(|mtr|::usage_eq(expected, @decoded));
+            },
+            _ -> require_true(false)
+        }
+    }
+}
