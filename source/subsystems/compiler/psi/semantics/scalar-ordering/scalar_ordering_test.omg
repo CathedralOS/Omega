@@ -1,0 +1,125 @@
+use scalar_ordering.omg as so;
+
+public trait ScalarOrderingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_proves_and_known_unsigned()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    // Relations: v0 <= v1, v1 < v2, v2 <= 10; literal v0 = 3.
+    let index_mask: u64 = |so|::bit_u64(0u64) | |so|::bit_u64(1u64) | |so|::bit_u64(2u64) | |so|::bit_u64(3u64);
+    let rels: [|so|::Relation; 4] = [
+        |so|::Relation {
+            left: |so|::term_value(0u64),
+            right: |so|::term_value(1u64),
+            strict: false
+        },
+        |so|::Relation {
+            left: |so|::term_value(1u64),
+            right: |so|::term_value(2u64),
+            strict: true
+        },
+        |so|::Relation {
+            left: |so|::term_value(2u64),
+            right: |so|::term_unsigned(10u64),
+            strict: false
+        },
+        |so|::Relation {
+            left: |so|::term_unsigned(5u64),
+            right: |so|::term_value(3u64),
+            strict: false
+        }
+    ];
+    let lits: [|so|::LiteralEntry; 2] = [
+        |so|::LiteralEntry { value_id: 0u64, literal: 3u64 },
+        |so|::LiteralEntry { value_id: 3u64, literal: 5u64 }
+    ];
+
+    // Transitive strict proof: v0 < v2 and 3 < 10 and v0 < 10 and v0 < v3 (via 3 < 5 <= v3).
+    require_true(|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(0u64), |so|::term_value(2u64), true));
+    require_true(|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(0u64), |so|::term_unsigned(10u64), true));
+    require_true(|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(0u64), |so|::term_value(3u64), true));
+    // Non-strict holds for v0 <= v1, strict does not.
+    require_true(|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(0u64), |so|::term_value(1u64), false));
+    require_true(!|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(0u64), |so|::term_value(1u64), true));
+    // Non-index value (v5) is rejected.
+    require_true(!|so|::proves(@rels[..], 4u64, @lits[..], 2u64, index_mask, |so|::term_value(5u64), |so|::term_unsigned(10u64), false));
+
+    // Unique known unsigned: v0 -> 3, v3 -> 5, v1 -> unknown.
+    let k0: |so|::KnownU64 = |so|::known_unsigned(@rels[..], 4u64, @lits[..], 2u64, index_mask, 0u64);
+    require_true(k0.known && k0.val == 3u64);
+    let k3: |so|::KnownU64 = |so|::known_unsigned(@rels[..], 4u64, @lits[..], 2u64, index_mask, 3u64);
+    require_true(k3.known && k3.val == 5u64);
+    let k1: |so|::KnownU64 = |so|::known_unsigned(@rels[..], 4u64, @lits[..], 2u64, index_mask, 1u64);
+    require_true(!k1.known);
+
+    // Negation swaps endpoints and flips strictness.
+    let neg: |so|::Relation = |so|::relation_negated(rels[1u64]);
+    require_true(|so|::term_eq(neg.left, |so|::term_value(2u64)) && |so|::term_eq(neg.right, |so|::term_value(1u64)) && !neg.strict);
+}
+
+public machine test_storage_intersect_and_edge_bindings()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    let lhs: [|so|::StorageEntry; 3] = [
+        |so|::StorageEntry { place_id: 1u64, has_val: true, val: 42u64 },
+        |so|::StorageEntry { place_id: 2u64, has_val: true, val: 7u64 },
+        |so|::StorageEntry { place_id: 3u64, has_val: true, val: 9u64 }
+    ];
+    let rhs: [|so|::StorageEntry; 2] = [
+        |so|::StorageEntry { place_id: 1u64, has_val: true, val: 42u64 },
+        |so|::StorageEntry { place_id: 2u64, has_val: true, val: 8u64 }
+    ];
+    let empty_s: |so|::StorageEntry = |so|::StorageEntry { place_id: 0u64, has_val: false, val: 0u64 };
+    mutable out: [|so|::StorageEntry; 3] = [empty_s, empty_s, empty_s];
+    let n_out: u64 = |so|::intersect_storage(@lhs[..], 3u64, @rhs[..], 2u64, @mutable out[..]);
+    require_true(n_out == 2u64);
+    require_true(out[0u64].place_id == 1u64 && out[0u64].has_val && out[0u64].val == 42u64);
+    require_true(out[1u64].place_id == 2u64 && !out[1u64].has_val);
+
+    // Edge binding validation.
+    let params: [|so|::EdgeParam; 2] = [
+        |so|::EdgeParam { param_id: 10u64, scalar_type: 1u32 },
+        |so|::EdgeParam { param_id: 11u64, scalar_type: 2u32 }
+    ];
+    let bindings_ok: [|so|::EdgeBinding; 2] = [
+        |so|::EdgeBinding { param_id: 10u64, arg_id: 1u64, scalar_type: 1u32 },
+        |so|::EdgeBinding { param_id: 11u64, arg_id: 2u64, scalar_type: 2u32 }
+    ];
+    let bindings_dup: [|so|::EdgeBinding; 2] = [
+        |so|::EdgeBinding { param_id: 10u64, arg_id: 1u64, scalar_type: 1u32 },
+        |so|::EdgeBinding { param_id: 10u64, arg_id: 2u64, scalar_type: 1u32 }
+    ];
+    let src_types: [|so|::EdgeParam; 2] = [
+        |so|::EdgeParam { param_id: 1u64, scalar_type: 1u32 },
+        |so|::EdgeParam { param_id: 2u64, scalar_type: 2u32 }
+    ];
+    require_true(|so|::validate_edge_bindings(@params[..], 2u64, @bindings_ok[..], 2u64, @src_types[..], 2u64));
+    require_true(!|so|::validate_edge_bindings(@params[..], 2u64, @bindings_dup[..], 2u64, @src_types[..], 2u64));
+    require_true(!|so|::validate_edge_bindings(@params[..], 2u64, @bindings_ok[..], 1u64, @src_types[..], 2u64));
+}
