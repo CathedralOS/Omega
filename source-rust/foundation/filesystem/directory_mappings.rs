@@ -2,7 +2,6 @@
 //! A more specific mount owns its subtree, including missing files.
 
 use crate::bound_directory::BoundDirectory;
-use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -13,11 +12,11 @@ pub enum DirectoryAccess {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DirectoryMappings<B = BoundDirectory>(BTreeMap<String, DirectoryMapping<B>>);
+pub struct DirectoryMappings<B = BoundDirectory>(Vec<(String, DirectoryMapping<B>)>);
 
 impl<B> Default for DirectoryMappings<B> {
     fn default() -> Self {
-        Self(BTreeMap::new())
+        Self(Vec::new())
     }
 }
 
@@ -35,6 +34,13 @@ impl DirectoryMappings {
 }
 
 impl<B> DirectoryMappings<B> {
+    fn get(&self, guest: &str) -> Option<&DirectoryMapping<B>> {
+        self.0
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(guest))
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
     pub fn map_backings<C>(self, mut convert: impl FnMut(B) -> C) -> DirectoryMappings<C> {
         DirectoryMappings(
             self.0
@@ -60,14 +66,20 @@ impl<B> DirectoryMappings<B> {
                 "guest directory must be an absolute canonical path",
             ));
         }
-        let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(guest.into()) else {
-            return Err(io::Error::new(
+        match self
+            .0
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(guest))
+        {
+            Ok(_) => Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "duplicate guest directory",
-            ));
-        };
-        slot.insert(DirectoryMapping { backing, access });
-        Ok(())
+            )),
+            Err(index) => {
+                self.0
+                    .insert(index, (guest.into(), DirectoryMapping { backing, access }));
+                Ok(())
+            }
+        }
     }
 
     /// Re-root an existing grant, preserving every mount that shadows part of
@@ -105,11 +117,9 @@ impl<B> DirectoryMappings<B> {
         from: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a DirectoryMapping<B>)> + 'a {
         let prefix = from.trim_end_matches('/');
-        self.0
-            .range::<str, _>((
-                std::ops::Bound::Included(prefix),
-                std::ops::Bound::Unbounded,
-            ))
+        let start = self.0.partition_point(|(name, _)| name.as_str() < prefix);
+        self.0[start..]
+            .iter()
             .take_while(move |(name, _)| name.starts_with(prefix))
             .filter_map(move |(name, child)| {
                 let suffix = name.strip_prefix(prefix)?.strip_prefix('/')?;
@@ -146,12 +156,12 @@ impl<B> DirectoryMappings<B> {
         if !relative.is_empty() && !valid_components(relative) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let Some(mapping) = self.0.get(path) {
+        if let Some(mapping) = self.get(path) {
             return Ok((mapping, &[]));
         }
         for (offset, _) in path.rmatch_indices('/') {
             let mount = if offset == 0 { "/" } else { &path[..offset] };
-            if let Some(mapping) = self.0.get(mount) {
+            if let Some(mapping) = self.get(mount) {
                 return Ok((mapping, &path.as_bytes()[offset + 1..]));
             }
         }
