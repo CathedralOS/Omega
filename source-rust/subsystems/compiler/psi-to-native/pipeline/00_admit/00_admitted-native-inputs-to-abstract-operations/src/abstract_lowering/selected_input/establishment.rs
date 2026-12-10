@@ -1,7 +1,6 @@
 pub use terminal_semantics::entry_values::TerminalAccessViewEstablishment;
 
 use super::ArtifactLoweringError;
-use std::collections::BTreeSet;
 use terminal_psi::{StructuralAccess, TerminalModule};
 use terminal_semantics::entry_values::TerminalStructuralValue;
 
@@ -25,15 +24,18 @@ pub(super) fn establish_native_access_view_inputs(
         .iter()
         .filter(|row| row.machine == entry)
         .collect::<Vec<_>>();
-    let mut seen = BTreeSet::new();
+    let mut matched: Vec<Option<&TerminalAccessViewEstablishment>> = vec![None; entry_rows.len()];
     for establishment in establishments {
-        if !entry_rows.contains(&&establishment.input) {
+        let Some(slot) = entry_rows
+            .iter()
+            .position(|row| **row == establishment.input)
+        else {
             return Err(ArtifactLoweringError::AccessViewEstablishmentUnexpected {
                 machine: establishment.input.machine,
                 position: establishment.input.position,
             });
-        }
-        if !seen.insert(&establishment.input) {
+        };
+        if matched[slot].replace(establishment).is_some() {
             return Err(ArtifactLoweringError::AccessViewEstablishmentDuplicate {
                 machine: establishment.input.machine,
                 position: establishment.input.position,
@@ -68,11 +70,8 @@ pub(super) fn establish_native_access_view_inputs(
         &terminal_psi::TerminalAccessViewInput,
         &TerminalAccessViewEstablishment,
     )> = Vec::with_capacity(entry_rows.len());
-    for row in entry_rows {
-        let Some(establishment) = establishments
-            .iter()
-            .find(|establishment| establishment.input == *row)
-        else {
+    for (row, establishment) in entry_rows.into_iter().zip(matched) {
+        let Some(establishment) = establishment else {
             return Err(ArtifactLoweringError::AccessViewInputsRequireCustodyLowering);
         };
         for (previous_row, previous) in &bound {

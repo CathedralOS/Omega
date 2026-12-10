@@ -1,0 +1,143 @@
+use establishment_and_atomics.omg as ea;
+
+public trait AdmitAbstractLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_access_view_establishment_matching_duplicates_and_missing()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|ea|::AccessViewInputRow; 2] = [
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: true }
+    ];
+    let ok_ests: [|ea|::AccessViewEstRow; 2] = [
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 1u32,
+            opaque_identity: 20u64,
+            path_len: 1u8,
+            path0: 1u32,
+            path1: 0u32
+        },
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 0u32,
+            opaque_identity: 10u64,
+            path_len: 1u8,
+            path0: 1u32,
+            path1: 0u32
+        }
+    ];
+    let dup_ests: [|ea|::AccessViewEstRow; 2] = [ok_ests[0u64], ok_ests[0u64]];
+    let missing_ests: [|ea|::AccessViewEstRow; 1] = [ok_ests[0u64]];
+    let unexpected_ests: [|ea|::AccessViewEstRow; 1] = [|ea|::AccessViewEstRow { machine_id: 1u32, position: 9u32, opaque_identity: 10u64, path_len: 0u8, path0: 0u32, path1: 0u32 }];
+    require_ok(|ea|::validate_access_view_establishments(@rows[..], @ok_ests[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
+        @rows[..],
+        @dup_ests[..]
+    ) == |ea|::EST_DUPLICATE && |ea|::validate_access_view_establishments(@rows[..], @missing_ests[..]) == |ea|::EST_MISSING && |ea|::validate_access_view_establishments(
+        @rows[..],
+        @unexpected_ests[..]
+    ) == |ea|::EST_UNEXPECTED);
+}
+
+public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let both_shared: [|ea|::AccessViewInputRow; 2] = [
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: false }
+    ];
+    let one_excl: [|ea|::AccessViewInputRow; 2] = [
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
+        |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: true }
+    ];
+    // Same opaque_identity=42, paths [7] and [7, 2] overlap as prefixes.
+    let overlapping: [|ea|::AccessViewEstRow; 2] = [
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 0u32,
+            opaque_identity: 42u64,
+            path_len: 1u8,
+            path0: 7u32,
+            path1: 0u32
+        },
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 1u32,
+            opaque_identity: 42u64,
+            path_len: 2u8,
+            path0: 7u32,
+            path1: 2u32
+        }
+    ];
+    // Disjoint sibling fields [7, 1] and [7, 2] under same opaque_identity=42 do NOT overlap!
+    let disjoint_siblings: [|ea|::AccessViewEstRow; 2] = [
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 0u32,
+            opaque_identity: 42u64,
+            path_len: 2u8,
+            path0: 7u32,
+            path1: 1u32
+        },
+        |ea|::AccessViewEstRow {
+            machine_id: 1u32,
+            position: 1u32,
+            opaque_identity: 42u64,
+            path_len: 2u8,
+            path0: 7u32,
+            path1: 2u32
+        }
+    ];
+    require_ok(|ea|::validate_access_view_establishments(@both_shared[..], @overlapping[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
+        @one_excl[..],
+        @overlapping[..]
+    ) == |ea|::EST_ALIASING && |ea|::validate_access_view_establishments(@one_excl[..], @disjoint_siblings[..]) == |ea|::EST_OK);
+}
+
+public machine test_atomic_reaching_writes_and_residency_edge_collapse()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let dup_single: [|ea|::ReachingFact; 2] = [
+        |ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 55u32 },
+        |ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 55u32 }
+    ];
+    let multi_alt: [|ea|::ReachingFact; 3] = [
+        |ea|::ReachingFact { kind: |ea|::REACHING_INITIAL, op_id: 0u32 },
+        |ea|::ReachingFact { kind: |ea|::REACHING_EFFECT, op_id: 77u32 },
+        |ea|::ReachingFact { kind: |ea|::REACHING_INITIAL, op_id: 0u32 }
+    ];
+    let with_unknown: [|ea|::ReachingFact; 2] = [
+        |ea|::ReachingFact { kind: |ea|::REACHING_INITIAL, op_id: 0u32 },
+        |ea|::ReachingFact { kind: |ea|::REACHING_UNKNOWN, op_id: 0u32 }
+    ];
+    let r_none: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(false, @dup_single[..]);
+    let r_single: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @dup_single[..]);
+    let r_alt: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @multi_alt[..]);
+    let r_unk: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @with_unknown[..]);
+    require_ok(r_none.edge_kind == |ea|::EDGE_NONE && r_single.edge_kind == |ea|::EDGE_WRITE && r_single.single_op_id == 55u32 && r_single.source_count == 1u64
+        && r_alt.edge_kind == |ea|::EDGE_ALTERNATIVES && r_alt.source_count == 2u64 && r_unk.edge_kind == |ea|::EDGE_ERROR);
+}
