@@ -148,7 +148,7 @@ pub fn validate_aarch64_selected_scalar_call_template(
     )
     .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
     let is_tail = matches!(kind, Kind::TailCall { .. });
-    let (_, expected) = if is_tail {
+    let expected = if is_tail {
         expected_tail_call_mechanics(abi, physical, &abi_views)?
     } else if matches!(kind, Kind::InvokeNoNormal { .. }) {
         expected_no_normal_mechanics(abi, physical, &abi_views, &abi_effects)?
@@ -215,36 +215,92 @@ pub(in crate::selected_form_encoding) fn canonical_tail_fixup(
     }
 }
 
+struct CachedCallKeySets {
+    unit: Vec<register_model::RegisterConstraintKey>,
+    float_scalar: Vec<register_model::RegisterConstraintKey>,
+    aggregate: Vec<register_model::RegisterConstraintKey>,
+    no_normal: Vec<register_model::RegisterConstraintKey>,
+}
+
+impl CachedCallKeySets {
+    fn build(darwin: bool) -> Self {
+        let mut unit: Vec<_> = if darwin {
+            crate::aarch64_darwin_register_unit_call_keys()
+                .into_iter()
+                .chain(crate::aarch64_darwin_mixed_unit_call_keys())
+                .chain(crate::aarch64_vector128_unit_call_keys(true))
+                .collect()
+        } else {
+            crate::aarch64_aapcs64_register_unit_call_keys()
+                .into_iter()
+                .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
+                .chain(crate::aarch64_vector128_unit_call_keys(false))
+                .collect()
+        };
+        unit.sort_unstable();
+
+        let mut float_scalar: Vec<_> = crate::aarch64_float_scalar_call_keys(darwin)
+            .into_iter()
+            .chain(crate::aarch64_vector128_scalar_call_keys(darwin))
+            .collect();
+        float_scalar.sort_unstable();
+
+        let mut aggregate: Vec<_> = crate::aarch64_register_aggregate_call_keys(darwin)
+            .into_iter()
+            .chain(crate::aarch64_mixed_aggregate_call_keys(darwin))
+            .chain(crate::aarch64_indirect_aggregate_call_keys(darwin))
+            .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
+            .collect();
+        aggregate.sort_unstable();
+
+        let mut no_normal =
+            Vec::with_capacity(9 + unit.len() + float_scalar.len() + aggregate.len());
+        if darwin {
+            no_normal.extend(crate::aarch64_darwin_register_call_keys());
+        } else {
+            no_normal.extend(aarch64_aapcs64_register_call_keys());
+        }
+        no_normal.extend_from_slice(&unit);
+        no_normal.extend_from_slice(&float_scalar);
+        no_normal.extend_from_slice(&aggregate);
+        no_normal.sort_unstable();
+
+        Self {
+            unit,
+            float_scalar,
+            aggregate,
+            no_normal,
+        }
+    }
+}
+
+fn call_key_sets(darwin: bool) -> &'static CachedCallKeySets {
+    static AAPCS64: std::sync::OnceLock<CachedCallKeySets> = std::sync::OnceLock::new();
+    static DARWIN: std::sync::OnceLock<CachedCallKeySets> = std::sync::OnceLock::new();
+    if darwin {
+        DARWIN.get_or_init(|| CachedCallKeySets::build(true))
+    } else {
+        AAPCS64.get_or_init(|| CachedCallKeySets::build(false))
+    }
+}
+
 fn expected_tail_call_mechanics(
     abi: Aarch64SelectedAbi,
     physical: &ValidatedPhysicalRegisterModel,
     views: &[RegisterViewId],
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), Aarch64ScalarCallTemplateError> {
-    let darwin = abi == Aarch64SelectedAbi::Darwin;
-    let keys: Vec<_> = if darwin {
-        crate::aarch64_darwin_register_unit_call_keys()
-            .into_iter()
-            .chain(crate::aarch64_darwin_mixed_unit_call_keys())
-            .chain(crate::aarch64_vector128_unit_call_keys(true))
-            .collect()
-    } else {
-        crate::aarch64_aapcs64_register_unit_call_keys()
-            .into_iter()
-            .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
-            .chain(crate::aarch64_vector128_unit_call_keys(false))
-            .collect()
-    };
+) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
+    let keys = &call_key_sets(abi == Aarch64SelectedAbi::Darwin).unit;
     let catalog = aarch64_register_constraint_catalog_for(physical);
     let base = catalog
         .constraints
         .iter()
-        .find(|row| keys.contains(&row.key) && row_matches_views(row, views))
+        .find(|row| row_matches_views(row, views) && keys.binary_search(&row.key).is_ok())
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
     let stripped = selected_instructions::calls::tail_call::instantiate_constraint(base, physical)
         .ok_or(Aarch64ScalarCallTemplateError::EffectMismatch)?;
     let mut expected = effects_from_row(&stripped);
     expected.control = MachineEncodedControlEffect::DirectRelativeTailCallV1;
-    Ok((views.to_vec(), expected))
+    Ok(expected)
 }
 
 fn effects_from_row(row: &register_model::RegisterInstructionConstraint) -> MachineEncodedEffects {
@@ -278,34 +334,14 @@ fn expected_no_normal_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), Aarch64ScalarCallTemplateError> {
-    let darwin = abi == Aarch64SelectedAbi::Darwin;
-    let mut keys: Vec<_> = if darwin {
-        crate::aarch64_darwin_register_call_keys()
-            .into_iter()
-            .chain(crate::aarch64_darwin_register_unit_call_keys())
-            .chain(crate::aarch64_darwin_mixed_unit_call_keys())
-            .collect()
-    } else {
-        aarch64_aapcs64_register_call_keys()
-            .into_iter()
-            .chain(crate::aarch64_aapcs64_register_unit_call_keys())
-            .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
-            .collect()
-    };
-    keys.extend(crate::aarch64_float_scalar_call_keys(darwin));
-    keys.extend(crate::aarch64_vector128_unit_call_keys(darwin));
-    keys.extend(crate::aarch64_vector128_scalar_call_keys(darwin));
-    keys.extend(crate::aarch64_register_aggregate_call_keys(darwin));
-    keys.extend(crate::aarch64_mixed_aggregate_call_keys(darwin));
-    keys.extend(crate::aarch64_indirect_aggregate_call_keys(darwin));
-    keys.extend(crate::aarch64_vector128_aggregate_call_keys(darwin));
+) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
+    let keys = &call_key_sets(abi == Aarch64SelectedAbi::Darwin).no_normal;
     let catalog = aarch64_register_constraint_catalog_for(physical);
     for row in &catalog.constraints {
-        if keys.contains(&row.key) && row_matches_views(row, views) {
+        if row_matches_views(row, views) && keys.binary_search(&row.key).is_ok() {
             let expected = effects_from_row(row);
             if &expected == effects {
-                return Ok((views.to_vec(), expected));
+                return Ok(expected);
             }
         }
     }
@@ -317,67 +353,40 @@ fn expected_call_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     views: &[RegisterViewId],
-) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), Aarch64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, Aarch64ScalarCallTemplateError> {
     let darwin = abi == Aarch64SelectedAbi::Darwin;
     let unit = matches!(kind, Kind::CallUnit { .. });
     let aggregate = matches!(kind, Kind::CallAggregate { .. });
     let float_scalar = !unit
         && !aggregate
-        && views.iter().any(|id| {
+        && views.iter().any(|&id| {
             physical
                 .model()
-                .views
-                .iter()
-                .any(|v| v.id == *id && (v.name.starts_with('d') || v.name.starts_with('q')))
+                .view(id)
+                .is_some_and(|v| v.name.starts_with('d') || v.name.starts_with('q'))
         });
     let catalog = aarch64_register_constraint_catalog_for(physical);
     if unit || aggregate || float_scalar {
-        let keys: Vec<_> = if aggregate {
-            crate::aarch64_register_aggregate_call_keys(darwin)
-                .into_iter()
-                .chain(crate::aarch64_mixed_aggregate_call_keys(darwin))
-                .chain(crate::aarch64_indirect_aggregate_call_keys(darwin))
-                .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
-                .collect()
+        let key_sets = call_key_sets(darwin);
+        let keys = if aggregate {
+            &key_sets.aggregate
         } else if float_scalar {
-            crate::aarch64_float_scalar_call_keys(darwin)
-                .into_iter()
-                .chain(crate::aarch64_vector128_scalar_call_keys(darwin))
-                .collect()
-        } else if darwin {
-            crate::aarch64_darwin_register_unit_call_keys()
-                .into_iter()
-                .chain(crate::aarch64_darwin_mixed_unit_call_keys())
-                .chain(crate::aarch64_vector128_unit_call_keys(true))
-                .collect()
+            &key_sets.float_scalar
         } else {
-            crate::aarch64_aapcs64_register_unit_call_keys()
-                .into_iter()
-                .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
-                .chain(crate::aarch64_vector128_unit_call_keys(false))
-                .collect()
+            &key_sets.unit
         };
         let row = catalog
             .constraints
             .iter()
-            .find(|row| keys.contains(&row.key) && row_matches_views(row, views))
+            .find(|row| row_matches_views(row, views) && keys.binary_search(&row.key).is_ok())
             .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-        return Ok((views.to_vec(), effects_from_row(row)));
+        return Ok(effects_from_row(row));
     }
     let arity = views
         .len()
         .checked_sub(1)
         .filter(|&a| a <= 8)
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-    let expected_views: Vec<_> = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
-        .into_iter()
-        .take(arity)
-        .chain(["x0"])
-        .map(|name| physical.model().view_named(name).expect("ABI reg").id)
-        .collect();
-    if views != expected_views {
-        return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
-    }
     let key = if darwin {
         crate::aarch64_darwin_register_call_keys()[arity]
     } else {
@@ -388,7 +397,10 @@ fn expected_call_mechanics(
         .iter()
         .find(|r| r.key == key)
         .expect("canonical scalar-call constraint");
-    Ok((expected_views, effects_from_row(row)))
+    if !row_matches_views(row, views) {
+        return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
+    }
+    Ok(effects_from_row(row))
 }
 
 pub fn encode_aarch64_selected_dynamic_call_template(
@@ -433,7 +445,7 @@ pub fn encode_aarch64_selected_dynamic_call_template(
         .position(|v| *v == selector)
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
     ordinary.remove(pos);
-    let (_, baseline) = expected_call_mechanics(abi, physical, kind, &ordinary)?;
+    let baseline = expected_call_mechanics(abi, physical, kind, &ordinary)?;
     if pos != baseline.external_operand_reads.len() {
         return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
     }

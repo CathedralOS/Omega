@@ -770,7 +770,7 @@ pub fn encode_aarch64_selected_memory_form(
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut words = Vec::with_capacity(usize::from(w) * 2);
+            let mut words = enc::WordBuf::<16>::new();
             if !load {
                 words.push(enc::mov(scratch, val));
             }
@@ -812,7 +812,7 @@ pub fn encode_aarch64_selected_memory_form(
                 )
             };
             Ok(Encoded {
-                bytes: enc::to_bytes(&words),
+                bytes: words.into_bytes(),
                 footprint: mem_footprint(
                     operands,
                     reads,
