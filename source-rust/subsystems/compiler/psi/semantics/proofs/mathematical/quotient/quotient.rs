@@ -38,9 +38,11 @@ fn uv() -> Vec<Level> {
 }
 
 fn uvw() -> Vec<Level> {
-    let mut levels = uv();
-    levels.push(Level::Parameter(2));
-    levels
+    vec![
+        Level::Parameter(0),
+        Level::Parameter(1),
+        Level::Parameter(2),
+    ]
 }
 
 fn carrier_scheme(declaration: u32) -> Syntax {
@@ -81,10 +83,11 @@ fn sound_of(left: Syntax, right: Syntax, evidence: Syntax) -> Syntax {
 /// followed by `rest`.
 fn described(rest: Vec<(&'static str, Syntax)>) -> Vec<(&'static str, Syntax)> {
     let relation = pi("_", v("A"), pi("_", v("A"), ty(1)));
-    [("A", ty(0)), ("R", relation)]
-        .into_iter()
-        .chain(rest)
-        .collect()
+    let mut parameters = Vec::with_capacity(2 + rest.len());
+    parameters.push(("A", ty(0)));
+    parameters.push(("R", relation));
+    parameters.extend(rest);
+    parameters
 }
 
 fn pi_description(rest: Syntax) -> Syntax {
@@ -145,9 +148,12 @@ impl QuotientFamily {
         motive_levels: Vec<Level>,
         arguments: &[TermHandle],
     ) -> TermHandle {
+        let mut levels = Vec::with_capacity(self.levels.len() + motive_levels.len());
+        levels.extend(self.levels.iter().cloned());
+        levels.extend(motive_levels);
         let constant = arena.insert(Term::Constant {
             declaration,
-            levels: self.levels.iter().cloned().chain(motive_levels).collect(),
+            levels,
         });
         let related = arena.apply_arguments(constant, &[self.carrier, self.relation]);
         arena.apply_arguments(related, arguments)

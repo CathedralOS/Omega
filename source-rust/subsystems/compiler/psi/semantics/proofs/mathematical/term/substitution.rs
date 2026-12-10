@@ -108,7 +108,15 @@ pub fn relocate_constants(arena: &mut TermArena, term: TermHandle, offset: u32) 
 /// bodies. Constants retain their explicit level applications. This describes
 /// syntax only; the ordinary kernel judgment still checks every parameter.
 pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 {
-    let mut pending = roots.to_vec();
+    let mut pending = Vec::new();
+    for &root in roots {
+        if arena.has_level_params(root) != Some(false) {
+            pending.push(root);
+        }
+    }
+    if pending.is_empty() {
+        return 0;
+    }
     let mut seen = Vec::<u64>::new();
     let mut arity = 0;
     while let Some(term) = pending.pop() {
@@ -139,7 +147,11 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
             }
             _ => {}
         }
-        pending.extend(node.subterms().iter().map(|(child, _)| child));
+        for (child, _) in node.subterms().iter() {
+            if arena.has_level_params(child) != Some(false) {
+                pending.push(child);
+            }
+        }
     }
     arity
 }

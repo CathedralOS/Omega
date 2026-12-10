@@ -1,0 +1,293 @@
+public data QuotientLawSpec [copy] {
+    valid: bool;
+    takes_carrier_relation: bool;
+    level_arity: u8;
+    extra_arg_count: u8;
+}
+
+public data EquivalenceProofs [copy] {
+    propositional: u32;
+    reflexive: u32;
+    symmetric: u32;
+    transitive: u32;
+}
+
+public data QuotientFamily [copy] {
+    level_u: u32;
+    level_v: u32;
+    carrier: u32;
+    relation: u32;
+}
+
+public data LawApplication [copy] {
+    ok: bool;
+    declaration: u32;
+    level_count: u8;
+    levels: [u32; 3];
+    arg_count: u8;
+    args: [u32; 9];
+}
+
+// Declaration IDs 0..=19 mirror source-rust/.../mathematical/quotient/quotient.rs:
+// 0=IS_SET, 1=QUOTIENT, 2=PROJECT, 3=SET, 4=SOUND, 5=EFFECTIVE, 6=TRANSPORT,
+// 7=ELIM, 8=BETA, 9=ID_TRANS, 10=TRANSPORT_CONST, 11=LIFT, 12=ID_SYM,
+// 13=ID_CANCEL, 14=PROP_IS_SET, 15=BOX_PROP, 16=IND_PROP, 17=COVERAGE,
+// 18=UNIQUE, 19=LIFT_BETA.
+public machine quotient_law_spec(
+    declaration: u32
+) -> QuotientLawSpec {
+    match declaration {
+        0u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 1u8
+            },
+        1u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 0u8
+            },
+        2u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 1u8
+            },
+        3u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 0u8
+            },
+        4u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 3u8
+            },
+        5u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 7u8
+            },
+        6u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 5u8
+            },
+        7u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 5u8
+            },
+        8u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 5u8
+            },
+        9u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 6u8
+            },
+        10u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 5u8
+            },
+        11u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 4u8
+            },
+        12u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 4u8
+            },
+        13u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 4u8
+            },
+        14u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 2u8
+            },
+        15u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: false,
+                level_arity: 1u8,
+                extra_arg_count: 1u8
+            },
+        16u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 4u8
+            },
+        17u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 1u8
+            },
+        18u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 2u8,
+                extra_arg_count: 4u8
+            },
+        19u32 -> QuotientLawSpec {
+                valid: true,
+                takes_carrier_relation: true,
+                level_arity: 3u8,
+                extra_arg_count: 4u8
+            },
+        _ -> QuotientLawSpec {
+                valid: false,
+                takes_carrier_relation: false,
+                level_arity: 0u8,
+                extra_arg_count: 0u8
+            }
+    }
+}
+
+machine empty_application(
+    declaration: u32
+) -> LawApplication {
+    LawApplication {
+        ok: false,
+        declaration: declaration,
+        level_count: 0u8,
+        levels: [0u32, 0u32, 0u32],
+        arg_count: 0u8,
+        args: [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    }
+}
+
+machine copy_extra_args(
+    src: @[u32],
+    dst: @mutable [u32],
+    dst_offset: u64,
+    idx: u64
+)
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx == src.length {
+        true -> {
+        },
+        false -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_extra_args(src, dst, dst_offset, idx + 1u64)
+        }
+    }
+}
+
+public machine build_identity_law_application(
+    declaration: u32,
+    level: u32,
+    args: @[u32]
+) -> LawApplication {
+    let spec: QuotientLawSpec = quotient_law_spec(declaration);
+    match spec.valid && !spec.takes_carrier_relation && spec.level_arity == 1u8 && args.length == (spec.extra_arg_count as u64) {
+        false -> empty_application(declaration),
+        true -> {
+            mutable packed: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+            match args.length <= 9u64 {
+                false -> empty_application(declaration),
+                true -> {
+                    copy_extra_args(args, @mutable packed[..], 0u64, 0u64);
+                    LawApplication {
+                        ok: true,
+                        declaration: declaration,
+                        level_count: 1u8,
+                        levels: [level, 0u32, 0u32],
+                        arg_count: spec.extra_arg_count,
+                        args: packed
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_quotient_law_application(
+    family: QuotientFamily,
+    declaration: u32,
+    has_motive_level: bool,
+    motive_level: u32,
+    extra_args: @[u32]
+) -> LawApplication {
+    let spec: QuotientLawSpec = quotient_law_spec(declaration);
+    let wants_motive: bool = spec.level_arity == 3u8;
+    match spec.valid && spec.takes_carrier_relation && has_motive_level == wants_motive && extra_args.length == (spec.extra_arg_count as u64) {
+        false -> empty_application(declaration),
+        true ->
+            match extra_args.length <= 7u64 {
+                false -> empty_application(declaration),
+                true -> {
+                    mutable packed: [u32; 9] = [
+                        family.carrier,
+                        family.relation,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32
+                    ];
+                    copy_extra_args(extra_args, @mutable packed[..], 2u64, 0u64);
+                    let l2: u32 = match has_motive_level {
+                        true -> motive_level,
+                        false -> 0u32
+                    };
+                    let total_args: u8 = spec.extra_arg_count + 2u8;
+                    LawApplication {
+                        ok: true,
+                        declaration: declaration,
+                        level_count: spec.level_arity,
+                        levels: [family.level_u, family.level_v, l2],
+                        arg_count: total_args,
+                        args: packed
+                    }
+                }
+            }
+    }
+}
+
+public machine build_effective_application(
+    family: QuotientFamily,
+    proofs: EquivalenceProofs,
+    left: u32,
+    right: u32,
+    proof: u32
+) -> LawApplication {
+    let extra: [u32; 7] = [
+        proofs.propositional,
+        proofs.reflexive,
+        proofs.symmetric,
+        proofs.transitive,
+        left,
+        right,
+        proof
+    ];
+    build_quotient_law_application(family, 5u32, false, 0u32, @extra[..])
+}

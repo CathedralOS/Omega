@@ -57,7 +57,41 @@ fn map_parameters<E>(
     match root {
         Level::Constant(value) => return Ok(Level::Constant(*value)),
         Level::Parameter(index) => return parameter(*index),
-        Level::Successor(_) | Level::Maximum(_, _) => {}
+        Level::Successor(inner) => match inner.as_ref() {
+            Level::Constant(value) => {
+                return Ok(Level::Successor(Box::new(Level::Constant(*value))));
+            }
+            Level::Parameter(index) => {
+                return Ok(Level::Successor(Box::new(parameter(*index)?)));
+            }
+            Level::Successor(_) | Level::Maximum(_, _) => {}
+        },
+        Level::Maximum(left, right) => match (left.as_ref(), right.as_ref()) {
+            (Level::Constant(l), Level::Constant(r)) => {
+                return Ok(Level::Maximum(
+                    Box::new(Level::Constant(*l)),
+                    Box::new(Level::Constant(*r)),
+                ));
+            }
+            (Level::Constant(l), Level::Parameter(r)) => {
+                return Ok(Level::Maximum(
+                    Box::new(Level::Constant(*l)),
+                    Box::new(parameter(*r)?),
+                ));
+            }
+            (Level::Parameter(l), Level::Constant(r)) => {
+                return Ok(Level::Maximum(
+                    Box::new(parameter(*l)?),
+                    Box::new(Level::Constant(*r)),
+                ));
+            }
+            (Level::Parameter(l), Level::Parameter(r)) => {
+                let left = parameter(*l)?;
+                let right = parameter(*r)?;
+                return Ok(Level::Maximum(Box::new(left), Box::new(right)));
+            }
+            _ => {}
+        },
     }
     enum Work<'a> {
         Visit(&'a Level),
@@ -107,6 +141,9 @@ impl Clone for Level {
 
 impl PartialEq for Level {
     fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         let mut current = (self, other);
         let mut pending: Vec<(&Level, &Level)> = Vec::new();
         loop {
@@ -386,7 +423,14 @@ fn normal_form(root: &Level) -> NormalLevel {
     form
 }
 
-pub(crate) fn levels_equal(left: &Level, right: &Level) -> bool {
+pub(crate) fn levels_equal(mut left: &Level, mut right: &Level) -> bool {
+    if std::ptr::eq(left, right) {
+        return true;
+    }
+    while let (Level::Successor(l), Level::Successor(r)) = (left, right) {
+        left = l;
+        right = r;
+    }
     match (left, right) {
         (Level::Constant(l), Level::Constant(r)) | (Level::Parameter(l), Level::Parameter(r)) => {
             l == r
@@ -398,7 +442,14 @@ pub(crate) fn levels_equal(left: &Level, right: &Level) -> bool {
     }
 }
 
-pub(crate) fn level_leq(left: &Level, right: &Level) -> bool {
+pub(crate) fn level_leq(mut left: &Level, mut right: &Level) -> bool {
+    if std::ptr::eq(left, right) {
+        return true;
+    }
+    while let (Level::Successor(l), Level::Successor(r)) = (left, right) {
+        left = l;
+        right = r;
+    }
     match (left, right) {
         (Level::Constant(l), Level::Constant(r)) => return l <= r,
         (Level::Constant(0), _) => return true,
