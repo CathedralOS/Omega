@@ -3185,6 +3185,36 @@ public machine lower_acyclic_call_by_id(
     }
 }
 
+machine resolve_acyclic_call_return(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    cid: u64,
+    d: |ptab|::Decl,
+    subst: @|mcor|::TypeSubst
+) -> |lcor|::ParamTypeInfo
+    terminates?
+{
+    let saved_fid: u64 = prog.mods.active_fid;
+    let depth: u64 = mono.cur_depth;
+    prog.mods.active_fid = |lali|::effective_decl_fid(prog, cid, saved_fid);
+    let ret: |lcor|::ParamTypeInfo = match {
+        d.ret_type_len > 0 -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, subst, depth),
+        d.body_len == 0 && d.byte_size > 0 && d.byte_size < 65536 -> |lcor|::ParamTypeInfo {
+                type_id: d.byte_size as u16,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
+            },
+        _ -> |lcor|::ParamTypeInfo {
+                type_id: |fir|::TY_UNIT,
+                elem_type: |fir|::TY_NONE,
+                is_mut: 0
+            }
+    };
+    prog.mods.active_fid = saved_fid;
+    ret
+}
+
 machine lower_acyclic_call_body(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -3206,23 +3236,7 @@ machine lower_acyclic_call_body(
         true -> |mono|::load_subst(mono, d.mono_id),
         _ -> |mono|::empty_subst()
     };
-    let saved_fid: u64 = prog.mods.active_fid;
-    let depth: u64 = mono.cur_depth;
-    prog.mods.active_fid = |lali|::effective_decl_fid(prog, cid, saved_fid);
-    let ret: |lcor|::ParamTypeInfo = match {
-        d.ret_type_len > 0 -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @subst, depth),
-        d.body_len == 0 && d.byte_size > 0 && d.byte_size < 65536 -> |lcor|::ParamTypeInfo {
-                type_id: d.byte_size as u16,
-                elem_type: |fir|::TY_NONE,
-                is_mut: 0
-            },
-        _ -> |lcor|::ParamTypeInfo {
-                type_id: |fir|::TY_UNIT,
-                elem_type: |fir|::TY_NONE,
-                is_mut: 0
-            }
-    };
-    prog.mods.active_fid = saved_fid;
+    let ret: |lcor|::ParamTypeInfo = resolve_acyclic_call_return(src, prog, mono, cid, d, @subst);
     mutable vals: [u64; 32];
     transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
         true -> walk_a(src, prog, mono, ts, cur, cid, contract_id, d.first_param, d.param_count, 0, @mutable vals, @subst, ret, pos, base, ir),
@@ -3458,21 +3472,14 @@ public machine lower_acyclic_call(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[cid];
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
-        let saved_fid: u64 = prog.mods.active_fid;
-        prog.mods.active_fid = d.file_id;
-        let rty: u16 = match d.body_len == 0 && d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-            true -> (d.byte_size as u16),
-            _ ->
-                match d.ret_type_len > 0 {
-                    true -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @empty_s, 0).type_id,
-                    _ -> |fir|::TY_UNIT
-                }
+        let subst: |mcor|::TypeSubst = match d.mono_id > 0 {
+            true -> |mono|::load_subst(mono, d.mono_id),
+            _ -> |mono|::empty_subst()
         };
-        prog.mods.active_fid = saved_fid;
+        let ret: |lcor|::ParamTypeInfo = resolve_acyclic_call_return(src, prog, mono, cid, d, @subst);
         mutable vals: [u64; 32];
-        transition |lcor|::ret_ty_compat(prog, rty, expected_ty) && d.param_count <= 32 {
-            true -> walk_a(src, prog, mono, ts, cur, cid, d.first_param, d.param_count, 0, @mutable vals, rty, pos, base, ir),
+        transition ret.type_id != |fir|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+            true -> walk_a(src, prog, mono, ts, cur, cid, d.first_param, d.param_count, 0, @mutable vals, @subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
     }
@@ -3487,7 +3494,8 @@ public machine lower_acyclic_call(
         pc: u64,
         k: u64,
         vals: @mutable [u64; 32],
-        rty: u16,
+        subst: @|mcor|::TypeSubst,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -3497,11 +3505,11 @@ public machine lower_acyclic_call(
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, rty, |fir|::TY_NONE, pos, ir);
+                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, ret.type_id, ret.elem_type, pos, ir);
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
-            k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, fp, pc, k, vals, rty, pos, base, ir),
+            k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, fp, pc, k, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
     }
@@ -3516,7 +3524,8 @@ public machine lower_acyclic_call(
         pc: u64,
         k: u64,
         vals: @mutable [u64; 32],
-        rty: u16,
+        subst: @|mcor|::TypeSubst,
+        ret: |lcor|::ParamTypeInfo,
         pos: u64,
         base: u64,
         ir: @mutable |fir|::FlatIR
@@ -3524,7 +3533,6 @@ public machine lower_acyclic_call(
         requires pc <= 32, k < 32, cur < 4094
         terminates?
     {
-        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
         let saved_fid: u64 = prog.mods.active_fid;
         let cfid: u64 = match cid > 0 && cid < |arena|::MAX_DECLS {
             true -> prog.decls[cid].file_id,
@@ -3533,7 +3541,7 @@ public machine lower_acyclic_call(
         prog.mods.active_fid = cfid;
         let pti: |lcor|::ParamTypeInfo = match fp == 0 {
             true -> |llfp|::stub_arg_pti(ts, cur),
-            _ -> |llfp|::resolve_param_type_info(src, prog, mono, fp, k, @empty_s)
+            _ -> |llfp|::resolve_param_type_info(src, prog, mono, fp, k, subst)
         };
         prog.mods.active_fid = saved_fid;
         let base_pti: u16 = |fir|::strip_domains(prog, pti.type_id);
@@ -3546,6 +3554,14 @@ public machine lower_acyclic_call(
         let is_at_fld_or_paren: bool = cur < 4090 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_AT && (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN
             || (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_DOT) || (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_MUTABLE
             && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT));
+        let saved_mode: u8 = ir.erased_mode;
+        match fp > 0 && fp < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS && (prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0 {
+            true -> {
+                ir.erased_mode = |fir|::INST_ERASED;
+            },
+            _ -> {
+            }
+        };
         let raw_ar: |lcor|::ExprResult = match base_pti == |fir|::TY_SLICE {
             true ->
                 match arg_is_call && cur < 4092 {
@@ -3621,6 +3637,7 @@ public machine lower_acyclic_call(
             true -> |lcst|::apply_cast(src, prog, ts, ar_inf, pti.type_id, base, ir),
             _ -> ar_inf
         };
+        ir.erased_mode = saved_mode;
         let ar_ty_ok: bool = !arg_is_call || pti.type_id == |fir|::TY_NONE || |fir|::strip_domains(prog, ar.type_id) == base_pti || (base_pti == |fir|::TY_DATA_BASE
             && |fir|::is_data_type(|fir|::strip_domains(prog, ar.type_id)));
         vals[k] = ar.val_id;
@@ -3637,7 +3654,7 @@ public machine lower_acyclic_call(
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
             },
-            ar.val_id > 0 && ar_ty_ok && next_i > cur -> walk_a(src, prog, mono, ts, next_i, cid, fp, pc, k + 1, vals, rty, pos, base, ir),
+            ar.val_id > 0 && ar_ty_ok && next_i > cur -> walk_a(src, prog, mono, ts, next_i, cid, fp, pc, k + 1, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
     }
