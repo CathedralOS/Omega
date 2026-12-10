@@ -177,6 +177,37 @@ impl<'text> Encoder<'text> {
         self.output.extend_from_slice(bytes);
     }
 
+    pub(crate) fn append_length_prefixed(&mut self, count: u64, bytes: &[u8]) {
+        if self.exceeded {
+            return;
+        }
+        let Some(total) = bytes.len().checked_add(8) else {
+            self.exceeded = true;
+            return;
+        };
+        let Some(required) = self.encoded_bytes.checked_add(total) else {
+            self.exceeded = true;
+            return;
+        };
+        if required > self.maximum_bytes {
+            self.exceeded = true;
+            return;
+        }
+        self.encoded_bytes = required;
+        if self.measure_only
+            || (self.text.is_some() && !self.retain_binary_with_text)
+            || self.membership.is_some()
+        {
+            return;
+        }
+        if self.output.try_reserve(total).is_err() {
+            self.exceeded = true;
+            return;
+        }
+        self.output.extend_from_slice(&count.to_le_bytes());
+        self.output.extend_from_slice(bytes);
+    }
+
     pub(crate) fn sequence<T>(
         &mut self,
         values: &[T],

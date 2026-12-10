@@ -11,6 +11,7 @@ use calling_and_representation.omg as cr;
 use public_and_callable_validation.omg as pcv;
 use framing_and_operator_policy.omg as fop;
 use text_encoder_and_membership.omg as tem;
+use recovery_reader_and_intrinsics.omg as rri;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -1602,4 +1603,199 @@ public machine test_membership_framing_owner_labels_and_topology(
     // Excerpt window bounds check (stopped at 300 in 600-byte identity -> 108..364).
     let win: |tem|::ExcerptWindow = |tem|::compute_malformed_excerpt_window(600u64, true, 300u64);
     assert_true(win.start == 108u64 && win.end == 364u64 && win.has_stopped && win.stopped == 300u64);
+}
+
+// Mirrors `encoding/recovery/policy/framing/reader.rs` and `limits.rs`.
+public machine test_recovery_reader_bounds_and_utf8(
+    _bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Caller ceilings are clamped to format defaults.
+    let clamped: |rri|::PackagePolicyRecoveryLimits = |rri|::recovery_limits_bounded(|rri|::PackagePolicyRecoveryLimits {
+        maximum_bytes: 1000000000u64,
+        maximum_field_bytes: 1000000000u64,
+        maximum_sequence_elements: 1000000u64,
+        maximum_owned_bytes: 1000000000u64,
+        maximum_depth: 500u64
+    });
+    assert_true(clamped.maximum_bytes == |rri|::DEFAULT_MAX_RECOVERY_BYTES);
+    assert_true(clamped.maximum_sequence_elements == |rri|::DEFAULT_MAX_RECOVERY_SEQUENCE_ELEMENTS);
+    assert_true(clamped.maximum_depth == |rri|::DEFAULT_MAX_RECOVERY_DEPTH);
+
+    // Input exceeding maximum_bytes fails closed on init.
+    let tiny_lim: |rri|::PackagePolicyRecoveryLimits = |rri|::PackagePolicyRecoveryLimits {
+        maximum_bytes: 4u64,
+        maximum_field_bytes: 4u64,
+        maximum_sequence_elements: 2u64,
+        maximum_owned_bytes: 4u64,
+        maximum_depth: 1u64
+    };
+    let too_big: |rri|::ReaderInitResult = |rri|::reader_init(5u64, tiny_lim);
+    assert_true(too_big.status == |rri|::REC_ERR_INPUT_TOO_LARGE);
+
+    // Invalid UTF-8 fails BEFORE charging owned storage.
+    let bad_utf8: [u8; 10] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xffu8, 0xfeu8];
+    let lim_utf8: |rri|::PackagePolicyRecoveryLimits = |rri|::PackagePolicyRecoveryLimits {
+        maximum_bytes: 64u64,
+        maximum_field_bytes: 64u64,
+        maximum_sequence_elements: 16u64,
+        maximum_owned_bytes: 10u64,
+        maximum_depth: 2u64
+    };
+    let init_u: |rri|::ReaderInitResult = |rri|::reader_init(10u64, lim_utf8);
+    assert_true(init_u.status == |rri|::REC_OK);
+    mutable ru: |rri|::PolicyRecoveryReader = init_u.reader;
+    let bad_str: |rri|::ReadSpanResult = |rri|::reader_utf8_string(@mutable ru, @bad_utf8[..]);
+    assert_true(bad_str.status == |rri|::REC_ERR_INVALID_UTF8);
+    let u_after_bad: |rri|::PackagePolicyRecoveryUsage = |rri|::reader_usage(@ru);
+    assert_true(u_after_bad.owned_bytes == 0u64);
+
+    // Valid UTF-8 string + literal + boolean + nesting + trailing bytes check.
+    // "OK" + len(3) + "abc" + bool(1) + u16(0x0201)
+    let good_buf: [u8; 16] = [
+        79u8,
+        75u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        97u8,
+        98u8,
+        99u8,
+        1u8,
+        1u8,
+        2u8
+    ];
+    let init_g: |rri|::ReaderInitResult = |rri|::reader_init(16u64, lim_utf8);
+    mutable rg: |rri|::PolicyRecoveryReader = init_g.reader;
+    assert_true(|rri|::reader_literal(@mutable rg, @good_buf[..], "OK") == |rri|::REC_OK);
+    let sres: |rri|::ReadSpanResult = |rri|::reader_utf8_string(@mutable rg, @good_buf[..]);
+    assert_true(sres.status == |rri|::REC_OK && sres.start == 10u64 && sres.len == 3u64);
+    let bres: |rri|::ReadBoolResult = |rri|::reader_boolean(@mutable rg, @good_buf[..]);
+    assert_true(bres.status == |rri|::REC_OK && bres.value);
+    // Before reading final u16, finish reports TRAILING_BYTES.
+    assert_true(|rri|::reader_finish(@rg) == |rri|::REC_ERR_TRAILING_BYTES);
+    let u16res: |rri|::ReadU16Result = |rri|::reader_u16(@mutable rg, @good_buf[..]);
+    assert_true(u16res.status == |rri|::REC_OK && u16res.value == 513u16);
+    assert_true(|rri|::reader_finish(@rg) == |rri|::REC_OK);
+
+    // Nesting ceiling enforcement.
+    assert_true(|rri|::reader_enter_nested(@mutable rg) == |rri|::REC_OK);
+    assert_true(|rri|::reader_enter_nested(@mutable rg) == |rri|::REC_OK);
+    assert_true(|rri|::reader_enter_nested(@mutable rg) == |rri|::REC_ERR_NESTING_LIMIT_EXCEEDED);
+    |rri|::reader_exit_nested(@mutable rg);
+    |rri|::reader_exit_nested(@mutable rg);
+
+    // Sequence count exceeding remaining bytes / min_encoded_bytes fails closed.
+    let seq_buf: [u8; 9] = [5u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let init_s: |rri|::ReaderInitResult = |rri|::reader_init(9u64, lim_utf8);
+    mutable rs: |rri|::PolicyRecoveryReader = init_s.reader;
+    let sq: |rri|::ReadU64Result = |rri|::reader_sequence_begin(@mutable rs, @seq_buf[..], 1u64, 8u64);
+    assert_true(sq.status == |rri|::REC_ERR_UNEXPECTED_END);
+}
+
+// Mirrors `encoding/recovery/policy/calling/intrinsic/tests.rs`.
+public machine test_intrinsic_execution_recovery_vocabulary(
+    _bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let lim: |rri|::PackagePolicyRecoveryLimits = |rri|::recovery_limits_default();
+
+    // EmptyRunRelease (tag 16).
+    let b_empty: [u8; 1] = [16u8];
+    mutable r0: |rri|::PolicyRecoveryReader = |rri|::reader_init(1u64, lim).reader;
+    let res0: |rri|::ReadIntrinsicResult = |rri|::decode_intrinsic_execution(@mutable r0, @b_empty[..], 10u16);
+    assert_true(res0.status == |rri|::REC_OK && res0.execution.tag == |rri|::INTRINSIC_EMPTY_RUN_RELEASE);
+    assert_true(|rri|::reader_finish(@r0) == |rri|::REC_OK);
+
+    // StaticInterrupt(ArrivalFrame = 4) -> [17, 4]; invalid code 5 -> REC_ERR_INVALID_TAG.
+    let b_si_ok: [u8; 2] = [17u8, 4u8];
+    mutable r1: |rri|::PolicyRecoveryReader = |rri|::reader_init(2u64, lim).reader;
+    let res1: |rri|::ReadIntrinsicResult = |rri|::decode_intrinsic_execution(@mutable r1, @b_si_ok[..], 10u16);
+    assert_true(res1.status == |rri|::REC_OK && res1.execution.op_code == 4u8 && |rri|::reader_finish(@r1) == |rri|::REC_OK);
+
+    let b_si_bad: [u8; 2] = [17u8, 5u8];
+    mutable r1b: |rri|::PolicyRecoveryReader = |rri|::reader_init(2u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r1b, @b_si_bad[..], 10u16).status == |rri|::REC_ERR_INVALID_TAG);
+
+    // PrimitiveIntegerComparison(Less=2, unsigned 13-bit integer): [7, 2, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0].
+    let b_cmp_ok: [u8; 12] = [7u8, 2u8, 0u8, 0u8, 13u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable r2: |rri|::PolicyRecoveryReader = |rri|::reader_init(12u64, lim).reader;
+    let res2: |rri|::ReadIntrinsicResult = |rri|::decode_intrinsic_execution(@mutable r2, @b_cmp_ok[..], 10u16);
+    assert_true(res2.status == |rri|::REC_OK && res2.execution.op_code == 2u8 && res2.execution.source_numeric.kind == |rri|::NUMERIC_INTEGER
+        && !res2.execution.source_numeric.is_signed && res2.execution.source_numeric.width == 13u64 && |rri|::reader_finish(@r2) == |rri|::REC_OK);
+
+    // Float type inside PrimitiveIntegerComparison is refused with REC_ERR_INVALID_TAG.
+    let b_cmp_float: [u8; 12] = [7u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable r2f: |rri|::PolicyRecoveryReader = |rri|::reader_init(12u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r2f, @b_cmp_float[..], 10u16).status == |rri|::REC_ERR_INVALID_TAG);
+
+    // Zero-width integer or invalid sign byte is refused with REC_ERR_INVALID_VALUE.
+    let b_zero_w: [u8; 12] = [7u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable r2z: |rri|::PolicyRecoveryReader = |rri|::reader_init(12u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r2z, @b_zero_w[..], 10u16).status == |rri|::REC_ERR_INVALID_VALUE);
+
+    let b_bad_sign: [u8; 12] = [7u8, 2u8, 0u8, 2u8, 13u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable r2s: |rri|::PolicyRecoveryReader = |rri|::reader_init(12u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r2s, @b_bad_sign[..], 10u16).status == |rri|::REC_ERR_INVALID_VALUE);
+
+    // NamedFloatConversion(i32 -> f32, Trapping=3): tag 2 + 10B + 10B + 1B = 22B.
+    let b_conv: [u8; 22] = [
+        2u8,
+        0u8,
+        1u8,
+        32u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8
+    ];
+    mutable r3: |rri|::PolicyRecoveryReader = |rri|::reader_init(22u64, lim).reader;
+    let res3: |rri|::ReadIntrinsicResult = |rri|::decode_intrinsic_execution(@mutable r3, @b_conv[..], 10u16);
+    assert_true(res3.status == |rri|::REC_OK && res3.execution.source_numeric.is_signed && res3.execution.source_numeric.width == 32u64 && res3.execution.target_numeric.kind == |rri|::NUMERIC_F32
+        && res3.execution.arith_domain == |rri|::ARITH_TRAPPING && |rri|::reader_finish(@r3) == |rri|::REC_OK);
+
+    // AccessorScalarAccess (tag 8 + 32B contract + 32B commitment + 4B slot + 1B op = 70B).
+    mutable b_acc: [u8; 70];
+    b_acc[0u64] = 8u8;
+    b_acc[1u64] = 0x11u8;
+    b_acc[33u64] = 0x22u8;
+    b_acc[65u64] = 0xcdu8;
+    b_acc[66u64] = 0xabu8;
+    b_acc[67u64] = 0x34u8;
+    b_acc[68u64] = 0x12u8;
+    b_acc[69u64] = 3u8;
+    mutable r4: |rri|::PolicyRecoveryReader = |rri|::reader_init(70u64, lim).reader;
+    let res4: |rri|::ReadIntrinsicResult = |rri|::decode_intrinsic_execution(@mutable r4, @b_acc[..], 10u16);
+    assert_true(res4.status == |rri|::REC_OK && res4.execution.contract[0u64] == 0x11u8 && res4.execution.placement_commitment[0u64] == 0x22u8
+        && res4.execution.access_slot == 0x1234abcdu32 && res4.execution.op_code == 3u8 && |rri|::reader_finish(@r4) == |rri|::REC_OK);
+
+    // Unknown intrinsic tag >= 18 rejected.
+    let b_unk: [u8; 1] = [18u8];
+    mutable r5: |rri|::PolicyRecoveryReader = |rri|::reader_init(1u64, lim).reader;
+    assert_true(|rri|::decode_intrinsic_execution(@mutable r5, @b_unk[..], 10u16).status == |rri|::REC_ERR_INVALID_TAG);
 }
