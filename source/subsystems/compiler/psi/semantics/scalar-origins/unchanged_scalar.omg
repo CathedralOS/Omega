@@ -1,0 +1,398 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/unchanged_scalar.rs`.
+// Resolves the unique unchanged scalar identity through SSA/block incoming chains
+// with direct-origin and single-predecessor fast paths plus memoized explicit-stack DFS.
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_KNOWN: u8 = 1u8;
+public const ORIGIN_INCOMING: u8 = 2u8;
+
+public data ScalarOriginNode [copy] {
+    value_id: u64;
+    kind: u8;
+    identity: u64;
+    incoming_start: u64;
+    incoming_len: u64;
+}
+
+public data CompletedEntry [copy] {
+    value_id: u64;
+    has_identity: bool;
+    identity: u64;
+}
+
+public data DfsFrame [copy] {
+    value_id: u64;
+    next_edge: u64;
+    end_edge: u64;
+    has_expected: bool;
+    expected: u64;
+}
+
+public data IdentityResult [copy] {
+    found: bool;
+    identity: u64;
+    completed_count: u64;
+}
+
+public machine empty_frame(
+) -> DfsFrame {
+    DfsFrame {
+        value_id: 0u64,
+        next_edge: 0u64,
+        end_edge: 0u64,
+        has_expected: false,
+        expected: 0u64
+    }
+}
+
+machine find_origin_loop(
+    nodes: @[ScalarOriginNode],
+    value_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= nodes.length
+    ensures result <= nodes.length
+    terminates?
+{
+    transition (idx == nodes.length) {
+        true -> nodes.length,
+        false -> {
+            transition (nodes[idx].value_id == value_id) {
+                true -> idx,
+                false -> find_origin_loop(nodes, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine stack_contains_loop(
+    stack: @[DfsFrame],
+    depth: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires depth <= stack.length
+    requires idx <= depth
+    terminates?
+{
+    transition (idx == depth) {
+        true -> false,
+        false -> {
+            transition (stack[idx].value_id == target) {
+                true -> true,
+                false -> stack_contains_loop(stack, depth, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_completed_loop(
+    completed: @[CompletedEntry],
+    count: u64,
+    value_id: u64,
+    idx: u64
+) -> u64
+    requires count <= completed.length
+    requires idx <= count
+    ensures result <= completed.length
+    terminates?
+{
+    transition (idx == count) {
+        true -> completed.length,
+        false -> {
+            transition (completed[idx].value_id == value_id) {
+                true -> idx,
+                false -> find_completed_loop(completed, count, value_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine append_completed(
+    completed: @mutable [CompletedEntry],
+    completed_count: u64,
+    value_id: u64,
+    found: bool,
+    identity: u64
+) -> u64
+    requires completed_count <= completed.length
+    ensures result <= completed.length
+{
+    transition (completed_count == completed.length) {
+        true -> completed_count,
+        false -> {
+            completed[completed_count] = CompletedEntry { value_id: value_id, has_identity: found, identity: identity };
+            completed_count + 1u64
+        }
+    }
+}
+
+machine dfs_step(
+    nodes: @[ScalarOriginNode],
+    incoming: @[u64],
+    stack: @mutable [DfsFrame],
+    depth: u64,
+    completed: @mutable [CompletedEntry],
+    completed_count: u64,
+    has_ret: bool,
+    ret_found: bool,
+    ret_identity: u64,
+    fuel: u64
+) -> IdentityResult
+    requires depth <= stack.length
+    requires completed_count <= completed.length
+    ensures result.completed_count <= completed.length
+    terminates?
+{
+    transition (depth == 0u64) {
+        true -> IdentityResult {
+                found: ret_found,
+                identity: ret_identity,
+                completed_count: completed_count
+            },
+        false -> {
+            transition (fuel == 0u64) {
+                true -> IdentityResult {
+                        found: false,
+                        identity: 0u64,
+                        completed_count: completed_count
+                    },
+                false -> {
+                    let top_idx: u64 = depth - 1u64;
+                    let frame: DfsFrame = stack[top_idx];
+                    transition (has_ret) {
+                        true -> {
+                            transition (!ret_found || (frame.has_expected && frame.expected != ret_identity)) {
+                                true -> {
+                                    let next_done: u64 = append_completed(completed, completed_count, frame.value_id, false, 0u64);
+                                    dfs_step(nodes, incoming, stack, top_idx, completed, next_done, true, false, 0u64, fuel - 1u64)
+                                },
+                                false -> {
+                                    stack[top_idx] = DfsFrame {
+                                        value_id: frame.value_id,
+                                        next_edge: frame.next_edge,
+                                        end_edge: frame.end_edge,
+                                        has_expected: true,
+                                        expected: ret_identity
+                                    };
+                                    dfs_step(nodes, incoming, stack, depth, completed, completed_count, false, false, 0u64, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (frame.next_edge >= frame.end_edge || frame.next_edge >= incoming.length) {
+                                true -> {
+                                    let next_done: u64 = append_completed(completed, completed_count, frame.value_id, frame.has_expected, frame.expected);
+                                    dfs_step(nodes, incoming, stack, top_idx, completed, next_done, true, frame.has_expected, frame.expected, fuel - 1u64)
+                                },
+                                false -> {
+                                    let child_id: u64 = incoming[frame.next_edge];
+                                    stack[top_idx] = DfsFrame {
+                                        value_id: frame.value_id,
+                                        next_edge: frame.next_edge + 1u64,
+                                        end_edge: frame.end_edge,
+                                        has_expected: frame.has_expected,
+                                        expected: frame.expected
+                                    };
+                                    let done_idx: u64 = find_completed_loop(completed, completed_count, child_id, 0u64);
+                                    transition (done_idx < completed_count) {
+                                        true -> {
+                                            let entry: CompletedEntry = completed[done_idx];
+                                            dfs_step(
+                                                nodes,
+                                                incoming,
+                                                stack,
+                                                depth,
+                                                completed,
+                                                completed_count,
+                                                true,
+                                                entry.has_identity,
+                                                entry.identity,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            transition (stack_contains_loop(stack, depth, child_id, 0u64)) {
+                                                true -> dfs_step(nodes, incoming, stack, depth, completed, completed_count, true, false, 0u64, fuel - 1u64),
+                                                false -> {
+                                                    let node_idx: u64 = find_origin_loop(nodes, child_id, 0u64);
+                                                    transition (node_idx == nodes.length) {
+                                                        true -> {
+                                                            let next_done: u64 = append_completed(completed, completed_count, child_id, false, 0u64);
+                                                            dfs_step(nodes, incoming, stack, depth, completed, next_done, true, false, 0u64, fuel - 1u64)
+                                                        },
+                                                        false -> {
+                                                            let node: ScalarOriginNode = nodes[node_idx];
+                                                            transition (node.kind == ORIGIN_KNOWN) {
+                                                                true -> {
+                                                                    let next_done: u64 = append_completed(
+                                                                        completed,
+                                                                        completed_count,
+                                                                        child_id,
+                                                                        true,
+                                                                        node.identity
+                                                                    );
+                                                                    dfs_step(
+                                                                        nodes,
+                                                                        incoming,
+                                                                        stack,
+                                                                        depth,
+                                                                        completed,
+                                                                        next_done,
+                                                                        true,
+                                                                        true,
+                                                                        node.identity,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    let n_start: u64 = node.incoming_start;
+                                                                    let n_len: u64 = node.incoming_len;
+                                                                    transition (node.kind == ORIGIN_INCOMING && n_len > 0u64 && n_start < incoming.length
+                                                                            && n_len <= incoming.length - n_start && depth < stack.length) {
+                                                                        false -> {
+                                                                            let next_done: u64 = append_completed(
+                                                                                completed,
+                                                                                completed_count,
+                                                                                child_id,
+                                                                                false,
+                                                                                0u64
+                                                                            );
+                                                                            dfs_step(
+                                                                                nodes,
+                                                                                incoming,
+                                                                                stack,
+                                                                                depth,
+                                                                                completed,
+                                                                                next_done,
+                                                                                true,
+                                                                                false,
+                                                                                0u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        true -> {
+                                                                            stack[depth] = DfsFrame {
+                                                                                value_id: child_id,
+                                                                                next_edge: n_start,
+                                                                                end_edge: n_start + n_len,
+                                                                                has_expected: false,
+                                                                                expected: 0u64
+                                                                            };
+                                                                            dfs_step(
+                                                                                nodes,
+                                                                                incoming,
+                                                                                stack,
+                                                                                depth + 1u64,
+                                                                                completed,
+                                                                                completed_count,
+                                                                                false,
+                                                                                false,
+                                                                                0u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unchanged_scalar_identity(
+    nodes: @[ScalarOriginNode],
+    incoming: @[u64],
+    root_value: u64,
+    stack: @mutable [DfsFrame],
+    completed: @mutable [CompletedEntry],
+    fuel: u64
+) -> IdentityResult
+    ensures result.completed_count <= completed.length
+    terminates?
+{
+    let root_idx: u64 = find_origin_loop(nodes, root_value, 0u64);
+    transition (root_idx == nodes.length) {
+        true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+        false -> {
+            let root: ScalarOriginNode = nodes[root_idx];
+            transition (root.kind == ORIGIN_KNOWN) {
+                true -> IdentityResult { found: true, identity: root.identity, completed_count: 0u64 },
+                false -> {
+                    let r_start: u64 = root.incoming_start;
+                    let r_len: u64 = root.incoming_len;
+                    transition (root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start < incoming.length && r_len <= incoming.length - r_start) {
+                        false -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+                        true -> {
+                            let first_incoming: u64 = incoming[r_start];
+                            transition (r_len == 1u64) {
+                                true -> {
+                                    transition (first_incoming == root_value) {
+                                        true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+                                        false -> {
+                                            let next_idx: u64 = find_origin_loop(nodes, first_incoming, 0u64);
+                                            transition (next_idx == nodes.length) {
+                                                true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+                                                false -> {
+                                                    let next_node: ScalarOriginNode = nodes[next_idx];
+                                                    transition (next_node.kind == ORIGIN_KNOWN) {
+                                                        true -> IdentityResult {
+                                                                found: true,
+                                                                identity: next_node.identity,
+                                                                completed_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            transition (stack.length == 0u64) {
+                                                                true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+                                                                false -> {
+                                                                    stack[0u64] = DfsFrame {
+                                                                        value_id: root_value,
+                                                                        next_edge: r_start,
+                                                                        end_edge: r_start + r_len,
+                                                                        has_expected: false,
+                                                                        expected: 0u64
+                                                                    };
+                                                                    dfs_step(nodes, incoming, stack, 1u64, completed, 0u64, false, false, 0u64, fuel)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (stack.length == 0u64) {
+                                        true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
+                                        false -> {
+                                            stack[0u64] = DfsFrame {
+                                                value_id: root_value,
+                                                next_edge: r_start,
+                                                end_edge: r_start + r_len,
+                                                has_expected: false,
+                                                expected: 0u64
+                                            };
+                                            dfs_step(nodes, incoming, stack, 1u64, completed, 0u64, false, false, 0u64, fuel)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

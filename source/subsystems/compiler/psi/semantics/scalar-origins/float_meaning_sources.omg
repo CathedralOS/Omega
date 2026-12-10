@@ -1,0 +1,644 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/float_meaning_sources.rs`.
+// Indexes a machine's actual IEEE float scalar producers (machine parameters,
+// non-entry-header block parameters, call results, and operation results) with
+// a single-pass strictly-sorted fast path and binary-search lookup.
+
+public const FORMAT_BINARY32: u8 = 0u8;
+public const FORMAT_BINARY64: u8 = 1u8;
+public const FORMAT_NON_FLOAT: u8 = 2u8;
+
+public const CUSTODY_OTHER: u8 = 0u8;
+public const CUSTODY_CALL_COMPOSITION: u8 = 1u8;
+public const CUSTODY_MISSING_ROW: u8 = 2u8;
+
+public const SOURCE_MACHINE_PARAM: u8 = 0u8;
+public const SOURCE_BLOCK_PARAM: u8 = 1u8;
+public const SOURCE_CALL_RESULT: u8 = 2u8;
+public const SOURCE_OP_RESULT: u8 = 3u8;
+public const SOURCE_LIT_BINARY32: u8 = 4u8;
+public const SOURCE_LIT_BINARY64: u8 = 5u8;
+
+public const TERM_LIT_BINARY32: u8 = 0u8;
+public const TERM_LIT_BINARY64: u8 = 1u8;
+public const TERM_VALUE: u8 = 2u8;
+public const TERM_FLOAT_FIELD: u8 = 3u8;
+public const TERM_OTHER: u8 = 4u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_NO_SEMANTIC_ROW: u8 = 1u8;
+public const ERR_DUPLICATE_PRODUCER: u8 = 2u8;
+public const ERR_NO_PRODUCER: u8 = 3u8;
+public const ERR_FORMAT_MISMATCH: u8 = 4u8;
+public const ERR_NEEDS_CAPTURED_FIELD: u8 = 5u8;
+public const ERR_NO_IEEE_SOURCE: u8 = 6u8;
+public const ERR_SOURCE_MISMATCH: u8 = 7u8;
+public const ERR_CAPACITY: u8 = 8u8;
+
+public data ValueParamDecl [copy] {
+    value_id: u64;
+    float_format: u8;
+}
+
+public data BlockHeaderDecl [copy] {
+    block_id: u64;
+    param_start: u64;
+    param_len: u64;
+    op_start: u64;
+    op_len: u64;
+}
+
+public data OperationDecl [copy] {
+    op_id: u64;
+    has_scalar_result: bool;
+    result_id: u64;
+    float_format: u8;
+    custody: u8;
+}
+
+public data FloatSourceEntry [copy] {
+    value_id: u64;
+    kind: u8;
+    owner_id: u64;
+    block_or_op_id: u64;
+    target_id: u64;
+    format: u8;
+    literal_bits: u64;
+}
+
+public data BuildSourcesResult [copy] {
+    error: u8;
+    count: u64;
+    sorted_fast_path: bool;
+}
+
+public data ScalarTermSpec [copy] {
+    kind: u8;
+    value_id: u64;
+    format: u8;
+    literal_bits: u64;
+}
+
+public data SourceLookupResult [copy] {
+    error: u8;
+    source: FloatSourceEntry;
+}
+
+public machine empty_source(
+) -> FloatSourceEntry {
+    FloatSourceEntry {
+        value_id: 0u64,
+        kind: SOURCE_MACHINE_PARAM,
+        owner_id: 0u64,
+        block_or_op_id: 0u64,
+        target_id: 0u64,
+        format: FORMAT_NON_FLOAT,
+        literal_bits: 0u64
+    }
+}
+
+public machine sources_equal(
+    left: FloatSourceEntry,
+    right: FloatSourceEntry
+) -> bool {
+    left.kind == right.kind && left.owner_id == right.owner_id && left.block_or_op_id == right.block_or_op_id && left.target_id == right.target_id
+        && left.format == right.format && left.literal_bits == right.literal_bits
+}
+
+machine params_equal_loop(
+    machine_params: @[ValueParamDecl],
+    block_params: @[ValueParamDecl],
+    start: u64,
+    idx: u64
+) -> bool
+    requires idx <= machine_params.length
+    requires start <= block_params.length
+    requires machine_params.length <= block_params.length - start
+    terminates?
+{
+    transition (idx == machine_params.length) {
+        true -> true,
+        false -> {
+            let a: ValueParamDecl = machine_params[idx];
+            let b: ValueParamDecl = block_params[start + idx];
+            transition (a.value_id == b.value_id && a.float_format == b.float_format) {
+                false -> false,
+                true -> params_equal_loop(machine_params, block_params, start, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine is_entry_header(
+    entry_block_id: u64,
+    block: BlockHeaderDecl,
+    machine_params: @[ValueParamDecl],
+    block_params: @[ValueParamDecl]
+) -> bool
+    terminates?
+{
+    transition (block.block_id != entry_block_id || block.param_len != machine_params.length) {
+        true -> false,
+        false -> {
+            transition (block.param_start <= block_params.length && block.param_len <= block_params.length - block.param_start) {
+                false -> false,
+                true -> params_equal_loop(machine_params, block_params, block.param_start, 0u64)
+            }
+        }
+    }
+}
+
+machine collect_machine_params(
+    owner_id: u64,
+    params: @[ValueParamDecl],
+    idx: u64,
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires idx <= params.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == params.length) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
+        false -> {
+            let p: ValueParamDecl = params[idx];
+            transition (p.float_format == FORMAT_NON_FLOAT) {
+                true -> collect_machine_params(owner_id, params, idx + 1u64, out, count),
+                false -> {
+                    transition (count == out.length) {
+                        true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
+                        false -> {
+                            out[count] = FloatSourceEntry {
+                                value_id: p.value_id,
+                                kind: SOURCE_MACHINE_PARAM,
+                                owner_id: owner_id,
+                                block_or_op_id: 0u64,
+                                target_id: p.value_id,
+                                format: p.float_format,
+                                literal_bits: 0u64
+                            };
+                            collect_machine_params(owner_id, params, idx + 1u64, out, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_block_params(
+    owner_id: u64,
+    block_id: u64,
+    params: @[ValueParamDecl],
+    idx: u64,
+    end: u64,
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires idx <= end
+    requires end <= params.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == end) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
+        false -> {
+            let p: ValueParamDecl = params[idx];
+            transition (p.float_format == FORMAT_NON_FLOAT) {
+                true -> collect_block_params(owner_id, block_id, params, idx + 1u64, end, out, count),
+                false -> {
+                    transition (count == out.length) {
+                        true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
+                        false -> {
+                            out[count] = FloatSourceEntry {
+                                value_id: p.value_id,
+                                kind: SOURCE_BLOCK_PARAM,
+                                owner_id: owner_id,
+                                block_or_op_id: block_id,
+                                target_id: p.value_id,
+                                format: p.float_format,
+                                literal_bits: 0u64
+                            };
+                            collect_block_params(owner_id, block_id, params, idx + 1u64, end, out, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine op_source_kind(
+    custody: u8
+) -> u8 {
+    transition (custody == CUSTODY_CALL_COMPOSITION) {
+        true -> SOURCE_CALL_RESULT,
+        false -> SOURCE_OP_RESULT
+    }
+}
+
+machine collect_block_ops(
+    owner_id: u64,
+    ops: @[OperationDecl],
+    idx: u64,
+    end: u64,
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires idx <= end
+    requires end <= ops.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == end) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
+        false -> {
+            let op: OperationDecl = ops[idx];
+            transition (!op.has_scalar_result || op.float_format == FORMAT_NON_FLOAT) {
+                true -> collect_block_ops(owner_id, ops, idx + 1u64, end, out, count),
+                false -> {
+                    transition (op.custody == CUSTODY_MISSING_ROW) {
+                        true -> BuildSourcesResult {
+                                error: ERR_NO_SEMANTIC_ROW,
+                                count: count,
+                                sorted_fast_path: false
+                            },
+                        false -> {
+                            transition (count == out.length) {
+                                true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
+                                false -> {
+                                    out[count] = FloatSourceEntry {
+                                        value_id: op.result_id,
+                                        kind: op_source_kind(op.custody),
+                                        owner_id: owner_id,
+                                        block_or_op_id: op.op_id,
+                                        target_id: op.result_id,
+                                        format: op.float_format,
+                                        literal_bits: 0u64
+                                    };
+                                    collect_block_ops(owner_id, ops, idx + 1u64, end, out, count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_block_params_if_needed(
+    owner_id: u64,
+    entry_hdr: bool,
+    blk: BlockHeaderDecl,
+    block_params: @[ValueParamDecl],
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (entry_hdr) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
+        false -> {
+            transition (blk.param_start <= block_params.length && blk.param_len <= block_params.length - blk.param_start) {
+                false -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
+                true -> collect_block_params(owner_id, blk.block_id, block_params, blk.param_start, blk.param_start + blk.param_len, out, count)
+            }
+        }
+    }
+}
+
+machine collect_blocks_loop(
+    owner_id: u64,
+    entry_block_id: u64,
+    machine_params: @[ValueParamDecl],
+    blocks: @[BlockHeaderDecl],
+    block_params: @[ValueParamDecl],
+    ops: @[OperationDecl],
+    idx: u64,
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires idx <=
+    blocks.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == blocks.length) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
+        false -> {
+            let blk: BlockHeaderDecl = blocks[idx];
+            let entry_hdr: bool = is_entry_header(entry_block_id, blk, machine_params, block_params);
+            let after_params: BuildSourcesResult = collect_block_params_if_needed(owner_id, entry_hdr, blk, block_params, out, count);
+            transition (after_params.error != ERR_OK) {
+                true -> after_params,
+                false -> {
+                    transition (blk.op_start <= ops.length && blk.op_len <= ops.length - blk.op_start) {
+                        false -> BuildSourcesResult {
+                                error: ERR_CAPACITY,
+                                count: after_params.count,
+                                sorted_fast_path: false
+                            },
+                        true -> {
+                            let after_ops: BuildSourcesResult = collect_block_ops(
+                                owner_id,
+                                ops,
+                                blk.op_start,
+                                blk.op_start + blk.op_len,
+                                out,
+                                after_params.count
+                            );
+                            transition (after_ops.error != ERR_OK) {
+                                true -> after_ops,
+                                false ->
+                                    collect_blocks_loop(owner_id, entry_block_id, machine_params, blocks, block_params, ops, idx + 1u64, out, after_ops.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_strictly_sorted_loop(
+    entries: @[FloatSourceEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length
+    requires idx <= count
+    terminates?
+{
+    transition (count <= 1u64 || idx >= count - 1u64) {
+        true -> true,
+        false -> {
+            transition (entries[idx].value_id >= entries[idx + 1u64].value_id) {
+                true -> false,
+                false -> is_strictly_sorted_loop(entries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_one(
+    entries: @mutable [FloatSourceEntry],
+    key: FloatSourceEntry,
+    pos: u64
+)
+    requires pos < entries.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+            entries[0u64] = key;
+        },
+        false -> {
+            let prev: FloatSourceEntry = entries[pos - 1u64];
+            transition (prev.value_id <= key.value_id) {
+                true -> {
+                    entries[pos] = key;
+                },
+                false -> {
+                    entries[pos] = prev;
+                    insert_one(entries, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_entries_loop(
+    entries: @mutable [FloatSourceEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= entries.length
+    requires idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> {
+        },
+        false -> {
+            let key: FloatSourceEntry = entries[idx];
+            insert_one(entries, key, idx);
+            sort_entries_loop(entries, count, idx + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_loop(
+    entries: @[FloatSourceEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length
+    requires idx <= count
+    terminates?
+{
+    transition (count <= 1u64 || idx >= count - 1u64) {
+        true -> false,
+        false -> {
+            transition (entries[idx].value_id == entries[idx + 1u64].value_id) {
+                true -> true,
+                false -> has_duplicate_loop(entries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine finalize_sorted_sources(
+    out: @mutable [FloatSourceEntry],
+    count: u64
+) -> BuildSourcesResult
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (count <= 1u64) {
+        true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
+        false -> {
+            transition (is_strictly_sorted_loop(out, count, 0u64)) {
+                true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
+                false -> {
+                    sort_entries_loop(out, count, 1u64);
+                    transition (has_duplicate_loop(out, count, 0u64)) {
+                        true -> BuildSourcesResult {
+                                error: ERR_DUPLICATE_PRODUCER,
+                                count: count,
+                                sorted_fast_path: false
+                            },
+                        false -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_float_sources(
+    owner_id: u64,
+    entry_block_id: u64,
+    machine_params: @[ValueParamDecl],
+    blocks: @[BlockHeaderDecl],
+    block_params: @[ValueParamDecl],
+    ops: @[OperationDecl],
+    out: @mutable [FloatSourceEntry]
+) -> BuildSourcesResult
+    ensures result.count <= out.length
+    terminates?
+{
+    let after_machine: BuildSourcesResult = collect_machine_params(owner_id, machine_params, 0u64, out, 0u64);
+    transition (after_machine.error != ERR_OK) {
+        true -> after_machine,
+        false -> {
+            let after_blocks: BuildSourcesResult = collect_blocks_loop(
+                owner_id,
+                entry_block_id,
+                machine_params,
+                blocks,
+                block_params,
+                ops,
+                0u64,
+                out,
+                after_machine.count
+            );
+            transition (after_blocks.error != ERR_OK) {
+                true -> after_blocks,
+                false -> finalize_sorted_sources(out, after_blocks.count)
+            }
+        }
+    }
+}
+
+machine binary_search_value(
+    entries: @[FloatSourceEntry],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= entries.length
+    ensures result <= entries.length
+    terminates?
+{
+    transition (lo == hi) {
+        true -> entries.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u64 = entries[mid].value_id;
+            transition (cur == target) {
+                true -> mid,
+                false -> {
+                    transition (cur < target) {
+                        true -> binary_search_value(entries, mid + 1u64, hi, target),
+                        false -> binary_search_value(entries, lo, mid, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_value_source(
+    entries: @[FloatSourceEntry],
+    count: u64,
+    value_id: u64,
+    format: u8
+) -> SourceLookupResult
+    requires count <= entries.length
+    terminates?
+{
+    let pos: u64 = binary_search_value(entries, 0u64, count, value_id);
+    transition (pos >= count) {
+        true -> SourceLookupResult { error: ERR_NO_PRODUCER, source: empty_source() },
+        false -> {
+            let entry: FloatSourceEntry = entries[pos];
+            transition (entry.format != format) {
+                true -> SourceLookupResult { error: ERR_FORMAT_MISMATCH, source: empty_source() },
+                false -> SourceLookupResult { error: ERR_OK, source: entry }
+            }
+        }
+    }
+}
+
+public machine resolve_term_source(
+    entries: @[FloatSourceEntry],
+    count: u64,
+    term: ScalarTermSpec
+) -> SourceLookupResult
+    requires count <= entries.length
+    terminates?
+{
+    transition (term.kind == TERM_LIT_BINARY32) {
+        true ->
+            SourceLookupResult {
+                error: ERR_OK,
+                source: FloatSourceEntry {
+                    value_id: 0u64,
+                    kind: SOURCE_LIT_BINARY32,
+                    owner_id: 0u64,
+                    block_or_op_id: 0u64,
+                    target_id: 0u64,
+                    format: FORMAT_BINARY32,
+                    literal_bits: term.literal_bits
+                }
+            },
+        false -> {
+            transition (term.kind == TERM_LIT_BINARY64) {
+                true ->
+                    SourceLookupResult {
+                        error: ERR_OK,
+                        source: FloatSourceEntry {
+                            value_id: 0u64,
+                            kind: SOURCE_LIT_BINARY64,
+                            owner_id: 0u64,
+                            block_or_op_id: 0u64,
+                            target_id: 0u64,
+                            format: FORMAT_BINARY64,
+                            literal_bits: term.literal_bits
+                        }
+                    },
+                false -> {
+                    transition (term.kind == TERM_VALUE && term.format != FORMAT_NON_FLOAT) {
+                        true -> lookup_value_source(entries, count, term.value_id, term.format),
+                        false -> {
+                            transition (term.kind == TERM_FLOAT_FIELD) {
+                                true -> SourceLookupResult { error: ERR_NEEDS_CAPTURED_FIELD, source: empty_source() },
+                                false -> SourceLookupResult { error: ERR_NO_IEEE_SOURCE, source: empty_source() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_term_source(
+    entries: @[FloatSourceEntry],
+    count: u64,
+    term: ScalarTermSpec,
+    claimed: FloatSourceEntry
+) -> u8
+    requires count <= entries.length
+    terminates?
+{
+    let resolved: SourceLookupResult = resolve_term_source(entries, count, term);
+    transition (resolved.error != ERR_OK) {
+        true -> resolved.error,
+        false -> {
+            transition (sources_equal(resolved.source, claimed)) {
+                true -> ERR_OK,
+                false -> ERR_SOURCE_MISMATCH
+            }
+        }
+    }
+}

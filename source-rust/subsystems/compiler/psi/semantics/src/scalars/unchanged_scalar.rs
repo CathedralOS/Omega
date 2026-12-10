@@ -47,6 +47,28 @@ pub fn unchanged_scalar_identity<Identity: Clone + Eq>(
     };
     let mut values = values.into_iter();
     let first_incoming = values.next()?;
+    // Fast-path single-predecessor direct hops (`value -> next -> Known(id)` or `None`),
+    // avoiding `active` and `completed` allocations on simple SSA copies.
+    if values.as_slice().is_empty() {
+        if first_incoming == value {
+            return None;
+        }
+        let nested = match origin(first_incoming)? {
+            UnchangedScalarOrigin::Known(identity) => return Some(identity),
+            UnchangedScalarOrigin::Incoming(nested) => nested,
+        };
+        let mut nested = nested.into_iter();
+        let first_nested = nested.next()?;
+        let mut active = vec![value, first_incoming];
+        let mut completed = Vec::new();
+        let first = resolve(first_nested, &mut origin, &mut active, &mut completed)?;
+        for incoming in nested {
+            if resolve(incoming, &mut origin, &mut active, &mut completed)? != first {
+                return None;
+            }
+        }
+        return Some(first);
+    }
     let mut active = vec![value];
     let mut completed = Vec::new();
     let first = resolve(first_incoming, &mut origin, &mut active, &mut completed)?;

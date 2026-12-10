@@ -1,0 +1,203 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/atomic_update.rs`.
+// Evaluates the integer that an atomic read-modify-write installs at the
+// resident's declared width, rejecting non-integer, mismatched, or address carriers.
+
+public const RMW_FETCH_ADD: u8 = 0u8;
+public const RMW_FETCH_SUB: u8 = 1u8;
+public const RMW_FETCH_AND: u8 = 2u8;
+public const RMW_FETCH_OR: u8 = 3u8;
+public const RMW_FETCH_XOR: u8 = 4u8;
+
+public const CARRIER_INTEGER: u8 = 0u8;
+public const CARRIER_BOOLEAN: u8 = 1u8;
+public const CARRIER_FLOAT: u8 = 2u8;
+
+public data AtomicScalarValue [copy] {
+    carrier_kind: u8;
+    is_signed: bool;
+    is_address: bool;
+    bit_width: u8;
+    bits: u64;
+}
+
+public data AtomicUpdateResult [copy] {
+    ok: bool;
+    value: AtomicScalarValue;
+}
+
+public machine width_mask(
+    bit_width: u8
+) -> u64 {
+    transition (bit_width == 8u8) {
+        true -> 255u64,
+        false -> {
+            transition (bit_width == 16u8) {
+                true -> 65535u64,
+                false -> {
+                    transition (bit_width == 32u8) {
+                        true -> 4294967295u64,
+                        false -> {
+                            transition (bit_width == 64u8) {
+                                true -> 18446744073709551615u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wrapping_add_masked(
+    left: u64,
+    right: u64,
+    mask: u64
+) -> u64
+    requires left <= mask
+    requires right <= mask
+{
+    let space: u64 = mask - left;
+    transition (right <= space) {
+        true -> {
+            let rem: u64 = space - right;
+            transition (rem <= mask) {
+                true -> {
+                    mask - rem
+                },
+                false -> 0u64
+            }
+        },
+        false -> {
+            let over: u64 = right - space;
+            transition (over >= 1u64) {
+                true -> {
+                    over - 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine wrapping_sub_masked(
+    left: u64,
+    right: u64,
+    mask: u64
+) -> u64
+    requires left <= mask
+    requires right <= mask
+{
+    transition (left >= right) {
+        true -> {
+            left - right
+        },
+        false -> {
+            let diff: u64 = right - left;
+            transition (diff >= 1u64) {
+                true -> {
+                    let d1: u64 = diff - 1u64;
+                    transition (d1 <= mask) {
+                        true -> {
+                            mask - d1
+                        },
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine atomic_read_modify_write(
+    operation: u8,
+    prior: AtomicScalarValue,
+    operand: AtomicScalarValue
+) -> AtomicUpdateResult {
+    let invalid: AtomicUpdateResult = AtomicUpdateResult { ok: false, value: prior };
+    let both_int: bool = prior.carrier_kind == CARRIER_INTEGER && operand.carrier_kind == CARRIER_INTEGER;
+    let same_type: bool = prior.is_signed == operand.is_signed && prior.is_address == operand.is_address && prior.bit_width == operand.bit_width;
+    let mask: u64 = width_mask(prior.bit_width);
+    transition (!both_int || !same_type || prior.is_address || mask == 0u64) {
+        true -> invalid,
+        false -> {
+            let lhs: u64 = prior.bits & mask;
+            let rhs: u64 = operand.bits & mask;
+            transition (operation == RMW_FETCH_ADD) {
+                true ->
+                    AtomicUpdateResult {
+                        ok: true,
+                        value: AtomicScalarValue {
+                            carrier_kind: prior.carrier_kind,
+                            is_signed: prior.is_signed,
+                            is_address: prior.is_address,
+                            bit_width: prior.bit_width,
+                            bits: wrapping_add_masked(lhs, rhs, mask)
+                        }
+                    },
+                false -> {
+                    transition (operation == RMW_FETCH_SUB) {
+                        true ->
+                            AtomicUpdateResult {
+                                ok: true,
+                                value: AtomicScalarValue {
+                                    carrier_kind: prior.carrier_kind,
+                                    is_signed: prior.is_signed,
+                                    is_address: prior.is_address,
+                                    bit_width: prior.bit_width,
+                                    bits: wrapping_sub_masked(lhs, rhs, mask)
+                                }
+                            },
+                        false -> {
+                            transition (operation == RMW_FETCH_AND) {
+                                true ->
+                                    AtomicUpdateResult {
+                                        ok: true,
+                                        value: AtomicScalarValue {
+                                            carrier_kind: prior.carrier_kind,
+                                            is_signed: prior.is_signed,
+                                            is_address: prior.is_address,
+                                            bit_width: prior.bit_width,
+                                            bits: lhs & rhs
+                                        }
+                                    },
+                                false -> {
+                                    transition (operation == RMW_FETCH_OR) {
+                                        true ->
+                                            AtomicUpdateResult {
+                                                ok: true,
+                                                value: AtomicScalarValue {
+                                                    carrier_kind: prior.carrier_kind,
+                                                    is_signed: prior.is_signed,
+                                                    is_address: prior.is_address,
+                                                    bit_width: prior.bit_width,
+                                                    bits: lhs | rhs
+                                                }
+                                            },
+                                        false -> {
+                                            transition (operation == RMW_FETCH_XOR) {
+                                                true ->
+                                                    AtomicUpdateResult {
+                                                        ok: true,
+                                                        value: AtomicScalarValue {
+                                                            carrier_kind: prior.carrier_kind,
+                                                            is_signed: prior.is_signed,
+                                                            is_address: prior.is_address,
+                                                            bit_width: prior.bit_width,
+                                                            bits: lhs ^ rhs
+                                                        }
+                                                    },
+                                                false -> invalid
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

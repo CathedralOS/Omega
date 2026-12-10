@@ -1,0 +1,382 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_conditions.rs`.
+// Reads condition subjects, provider proof edges, invocation declaration closures,
+// and scalar application dependencies from a published Psi catalog.
+
+public const CALLABLE_BOUNDARY: u8 = 0u8;
+public const CALLABLE_MACHINE: u8 = 1u8;
+
+public const COND_RANGE: u8 = 0u8;
+public const COND_PREDICATE: u8 = 1u8;
+public const COND_COMPLETION: u8 = 2u8;
+
+public const OBS_APPLICATION: u8 = 0u8;
+public const OBS_ENTRY_RESULT: u8 = 1u8;
+public const OBS_LITERAL: u8 = 2u8;
+public const OBS_MISSING: u8 = 3u8;
+
+public const COND_OK: u8 = 0u8;
+public const COND_ERR_MISSING_DECL: u8 = 1u8;
+public const COND_ERR_ABSENT_RANGE: u8 = 2u8;
+public const COND_ERR_ABSENT_COMPLETION: u8 = 3u8;
+public const COND_ERR_ABSENT_OBSERVATION: u8 = 4u8;
+public const COND_ERR_CAPACITY: u8 = 5u8;
+
+public data CallableDeclBinding [copy] {
+    callable_kind: u8;
+    callable_id: u64;
+    declaration_id: u64;
+}
+
+public data ProviderPair [copy] {
+    boundary_id: u64;
+    machine_id: u64;
+}
+
+public data ProofEdge [copy] {
+    requirement_decl: u64;
+    realization_decl: u64;
+}
+
+public data EdgeBuildResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+public data RangeConditionRow [copy] {
+    present: bool;
+    subject_id: u64;
+    requires_address_model: bool;
+    obs_start: u64;
+    obs_len: u64;
+}
+
+public data PredicateConditionRow [copy] {
+    subject_id: u64;
+    obs_start: u64;
+    obs_len: u64;
+}
+
+public data CompletionConditionRow [copy] {
+    present: bool;
+    subject_id: u64;
+    application_id: u64;
+}
+
+public data ObservationLeaf [copy] {
+    kind: u8;
+    application_id: u64;
+}
+
+public data VisitedConditionRow [copy] {
+    subject_id: u64;
+    requires_address_model: bool;
+    cond_kind: u8;
+    position: u64;
+}
+
+machine find_callable_decl_loop(
+    bindings: @[CallableDeclBinding],
+    kind: u8,
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= bindings.length
+    ensures result <= bindings.length
+    terminates?
+{
+    transition (idx == bindings.length) {
+        true -> bindings.length,
+        false -> {
+            let b: CallableDeclBinding = bindings[idx];
+            transition (b.callable_kind == kind && b.callable_id == id) {
+                true -> idx,
+                false -> find_callable_decl_loop(bindings, kind, id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine build_provider_edges_loop(
+    bindings: @[CallableDeclBinding],
+    providers: @[ProviderPair],
+    idx: u64,
+    out: @mutable [ProofEdge],
+    count: u64
+) -> EdgeBuildResult
+    requires idx <= providers.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == providers.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let pair: ProviderPair = providers[idx];
+            let req_idx: u64 = find_callable_decl_loop(bindings, CALLABLE_BOUNDARY, pair.boundary_id, 0u64);
+            transition (req_idx == bindings.length) {
+                true -> EdgeBuildResult { error: COND_ERR_MISSING_DECL, count: count },
+                false -> {
+                    let real_idx: u64 = find_callable_decl_loop(bindings, CALLABLE_MACHINE, pair.machine_id, 0u64);
+                    transition (real_idx == bindings.length) {
+                        true -> EdgeBuildResult { error: COND_ERR_MISSING_DECL, count: count },
+                        false -> {
+                            transition (count == out.length) {
+                                true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
+                                false -> {
+                                    out[count] = ProofEdge {
+                                        requirement_decl: bindings[req_idx].declaration_id,
+                                        realization_decl: bindings[real_idx].declaration_id
+                                    };
+                                    build_provider_edges_loop(bindings, providers, idx + 1u64, out, count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proof_provider_edges(
+    bindings: @[CallableDeclBinding],
+    providers: @[ProviderPair],
+    out: @mutable [ProofEdge]
+) -> EdgeBuildResult
+    ensures result.count <= out.length
+    terminates?
+{
+    build_provider_edges_loop(bindings, providers, 0u64, out, 0u64)
+}
+
+machine visit_ranges_loop(
+    ranges: @[RangeConditionRow],
+    idx: u64,
+    out: @mutable [VisitedConditionRow],
+    count: u64
+) -> EdgeBuildResult
+    requires idx <= ranges.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == ranges.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let row: RangeConditionRow = ranges[idx];
+            transition (!row.present) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: count },
+                false -> {
+                    transition (count == out.length) {
+                        true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
+                        false -> {
+                            out[count] = VisitedConditionRow {
+                                subject_id: row.subject_id,
+                                requires_address_model: row.requires_address_model,
+                                cond_kind: COND_RANGE,
+                                position: idx
+                            };
+                            visit_ranges_loop(ranges, idx + 1u64, out, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visit_predicates_loop(
+    predicates: @[PredicateConditionRow],
+    idx: u64,
+    out: @mutable [VisitedConditionRow],
+    count: u64
+) -> EdgeBuildResult
+    requires idx <= predicates.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == predicates.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            transition (count == out.length) {
+                true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
+                false -> {
+                    let row: PredicateConditionRow = predicates[idx];
+                    out[count] = VisitedConditionRow {
+                        subject_id: row.subject_id,
+                        requires_address_model: false,
+                        cond_kind: COND_PREDICATE,
+                        position: idx
+                    };
+                    visit_predicates_loop(predicates, idx + 1u64, out, count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine visit_completions_loop(
+    completions: @[CompletionConditionRow],
+    idx: u64,
+    out: @mutable [VisitedConditionRow],
+    count: u64
+) -> EdgeBuildResult
+    requires idx <= completions.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == completions.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let row: CompletionConditionRow = completions[idx];
+            transition (!row.present) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_COMPLETION, count: count },
+                false -> {
+                    transition (count == out.length) {
+                        true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
+                        false -> {
+                            out[count] = VisitedConditionRow {
+                                subject_id: row.subject_id,
+                                requires_address_model: true,
+                                cond_kind: COND_COMPLETION,
+                                position: idx
+                            };
+                            visit_completions_loop(completions, idx + 1u64, out, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_condition_rows(
+    ranges: @[RangeConditionRow],
+    predicates: @[PredicateConditionRow],
+    completions: @[CompletionConditionRow],
+    out: @mutable [VisitedConditionRow]
+) -> EdgeBuildResult
+    ensures result.count <= out.length
+    terminates?
+{
+    let after_ranges: EdgeBuildResult = visit_ranges_loop(ranges, 0u64, out, 0u64);
+    transition (after_ranges.error != COND_OK) {
+        true -> after_ranges,
+        false -> {
+            let after_preds: EdgeBuildResult = visit_predicates_loop(predicates, 0u64, out, after_ranges.count);
+            transition (after_preds.error != COND_OK) {
+                true -> after_preds,
+                false -> visit_completions_loop(completions, 0u64, out, after_preds.count)
+            }
+        }
+    }
+}
+
+machine collect_obs_slice_loop(
+    leaves: @[ObservationLeaf],
+    idx: u64,
+    end: u64,
+    out: @mutable [u64],
+    count: u64
+) -> EdgeBuildResult
+    requires idx <= end
+    requires end <= leaves.length
+    requires count <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (idx == end) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let leaf: ObservationLeaf = leaves[idx];
+            transition (leaf.kind == OBS_MISSING) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_OBSERVATION, count: count },
+                false -> {
+                    transition (leaf.kind == OBS_LITERAL) {
+                        true -> collect_obs_slice_loop(leaves, idx + 1u64, end, out, count),
+                        false -> {
+                            transition (count == out.length) {
+                                true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
+                                false -> {
+                                    out[count] = leaf.application_id;
+                                    collect_obs_slice_loop(leaves, idx + 1u64, end, out, count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_condition_applications(
+    ranges: @[RangeConditionRow],
+    predicates: @[PredicateConditionRow],
+    completions: @[CompletionConditionRow],
+    leaves: @[ObservationLeaf],
+    cond_kind: u8,
+    position: u64,
+    out: @mutable [u64]
+) -> EdgeBuildResult
+    ensures result.count <= out.length
+    terminates?
+{
+    transition (cond_kind == COND_COMPLETION) {
+        true -> {
+            transition (position >= completions.length) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_COMPLETION, count: 0u64 },
+                false -> {
+                    let row: CompletionConditionRow = completions[position];
+                    transition (!row.present) {
+                        true -> EdgeBuildResult { error: COND_ERR_ABSENT_COMPLETION, count: 0u64 },
+                        false -> {
+                            transition (out.length == 0u64) {
+                                true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                                false -> {
+                                    out[0u64] = row.application_id;
+                                    EdgeBuildResult { error: COND_OK, count: 1u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (cond_kind == COND_RANGE) {
+                true -> {
+                    transition (position >= ranges.length) {
+                        true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
+                        false -> {
+                            let row: RangeConditionRow = ranges[position];
+                            transition (!row.present) {
+                                true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
+                                false -> {
+                                    transition (row.obs_start <= leaves.length && row.obs_len <= leaves.length - row.obs_start) {
+                                        false -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                                        true -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (position >= predicates.length) {
+                        true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
+                        false -> {
+                            let row: PredicateConditionRow = predicates[position];
+                            transition (row.obs_start <= leaves.length && row.obs_len <= leaves.length - row.obs_start) {
+                                false -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                                true -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
