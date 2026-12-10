@@ -27,12 +27,35 @@ fn resolve_ymm(
 pub(super) fn ymm_high_units(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<RegisterUnitId>, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CANONICAL_YMM_HIGH: std::sync::OnceLock<Vec<RegisterUnitId>> =
+            std::sync::OnceLock::new();
+        let units = CANONICAL_YMM_HIGH.get_or_init(|| {
+            const NAMES: [&str; 16] = [
+                "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9",
+                "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+            ];
+            let mut out = Vec::with_capacity(16);
+            for name in NAMES {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .expect("canonical x86-64 ymm view");
+                out.push(view.units[1]);
+            }
+            register_model::sorted_units(out)
+        });
+        return Ok(units.clone());
+    }
+    const NAMES: [&str; 16] = [
+        "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10",
+        "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+    ];
     let mut units = Vec::with_capacity(16);
-    for index in 0..16 {
-        let name = format!("ymm{index}");
+    for name in NAMES {
         let view = physical
             .model()
-            .view_named(&name)
+            .view_named(name)
             .ok_or(Error::NonCanonicalPhysicalModel)?;
         let &high = view.units.get(1).ok_or(Error::NonCanonicalPhysicalModel)?;
         units.push(high);
@@ -828,5 +851,5 @@ pub(super) fn validate(
     if bytes != expected {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(build_validated(spec, bytes.to_vec()))
+    Ok(build_validated(spec, expected))
 }

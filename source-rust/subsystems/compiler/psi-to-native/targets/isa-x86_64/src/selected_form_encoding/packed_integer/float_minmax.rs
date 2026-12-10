@@ -4,7 +4,7 @@ use super::Insn;
 /// signed-zero ordering (`-0.0 < +0.0`), matching AArch64 `fminnm` / `fmaxnm`
 /// and Psi on all inputs (normal, `±0.0`, `±inf`, single NaN, and both NaN).
 /// Inputs must be in `xmm0` (`a`) and `xmm1` (`b`); clobbers `xmm0..=xmm3`.
-pub(super) fn float_minmax_num_insns(is_max: bool, is_f64: bool, dst: u8) -> Vec<Insn> {
+pub(super) fn float_minmax_num_insns(is_max: bool, is_f64: bool, dst: u8) -> [Insn; 10] {
     let mk_mm = |d, l, r| match (is_max, is_f64) {
         (false, false) => Insn::Vminps {
             destination_xmm: d,
@@ -45,7 +45,7 @@ pub(super) fn float_minmax_num_insns(is_max: bool, is_f64: bool, dst: u8) -> Vec
         }
     };
     if !is_max {
-        vec![
+        [
             mk_mm(2, 0, 1),
             mk_mm(3, 1, 0),
             mk_eq(0, 2, 2),
@@ -82,7 +82,7 @@ pub(super) fn float_minmax_num_insns(is_max: bool, is_f64: bool, dst: u8) -> Vec
             },
         ]
     } else {
-        vec![
+        [
             mk_mm(2, 0, 1),
             mk_mm(3, 1, 0),
             mk_eq(0, 2, 2),
