@@ -22,24 +22,28 @@ pub enum ScalarRepresentationViewPair {
 }
 
 impl ScalarRepresentationViewPair {
-    pub fn classify(source: ScalarType, target: ScalarType) -> Option<Self> {
-        let fixed =
-            |integer: IntegerType, bits: u16| !integer.is_address() && integer.bits() == Some(bits);
+    pub const fn classify(source: ScalarType, target: ScalarType) -> Option<Self> {
         match (source, target) {
             (ScalarType::IeeeFloat(format), ScalarType::Integer(integer))
-                if fixed(integer, format_bits(format)) =>
+                if !integer.is_address()
+                    && matches!(integer.bits(), Some(b) if b == format_bits(format)) =>
             {
                 Some(Self::FloatBits { format, integer })
             }
             (ScalarType::Integer(integer), ScalarType::IeeeFloat(format))
-                if fixed(integer, format_bits(format)) =>
+                if !integer.is_address()
+                    && matches!(integer.bits(), Some(b) if b == format_bits(format)) =>
             {
                 Some(Self::BitsFloat { integer, format })
             }
-            (ScalarType::Boolean, ScalarType::Integer(integer)) if fixed(integer, 8) => {
+            (ScalarType::Boolean, ScalarType::Integer(integer))
+                if !integer.is_address() && matches!(integer.bits(), Some(8)) =>
+            {
                 Some(Self::BooleanByte { integer })
             }
-            (ScalarType::Integer(integer), ScalarType::Boolean) if fixed(integer, 8) => {
+            (ScalarType::Integer(integer), ScalarType::Boolean)
+                if !integer.is_address() && matches!(integer.bits(), Some(8)) =>
+            {
                 Some(Self::ByteBoolean { integer })
             }
             _ => None,
@@ -104,7 +108,7 @@ fn integer_bits(integer: IntegerType, value: IntegerValue) -> Option<u64> {
     if !integer.admits(value) || width > 64 {
         return None;
     }
-    let mask = if integer.bits() == Some(64) {
+    let mask = if width == 64 {
         u64::MAX
     } else {
         (1u64 << width) - 1
@@ -136,13 +140,17 @@ fn integer_from_bits(integer: IntegerType, bits: u64) -> Option<IntegerValue> {
     })
 }
 
-pub fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
+pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
     match stored {
         ScalarType::Integer(integer) if !integer.is_address() => {
-            let bits = integer.bits()?;
-            (bits <= 128 && bits % 8 == 0)
-                .then(|| u8::try_from(bits / 8).ok())
-                .flatten()
+            let Some(bits) = integer.bits() else {
+                return None;
+            };
+            if bits <= 128 && bits % 8 == 0 {
+                Some((bits / 8) as u8)
+            } else {
+                None
+            }
         }
         ScalarType::Callable(_) => Some(8),
         ScalarType::Boolean => Some(1),
@@ -156,22 +164,27 @@ pub fn reference_storage_view_is_compatible(stored: ScalarType, logical: ScalarT
     if reference_storage_byte_width(stored).is_none() {
         return false;
     }
-    if scalar_reference_view_is_total(stored, logical)
-        || ScalarRepresentationViewPair::classify(stored, logical).is_some()
-    {
+    if stored == logical {
         return true;
     }
-    let (ScalarType::Integer(stored), ScalarType::Integer(logical)) = (stored, logical) else {
-        return false;
-    };
-    if logical.is_address() || logical.bits() < stored.bits() {
-        return false;
+    if let (ScalarType::Integer(stored), ScalarType::Integer(logical)) = (stored, logical) {
+        if !stored.is_address()
+            && !logical.is_address()
+            && stored.bits() == logical.bits()
+            && stored.bits().is_some_and(|bits| bits <= 64)
+        {
+            return true;
+        }
+        if logical.is_address() || logical.bits() < stored.bits() {
+            return false;
+        }
+        return match (stored.sign(), logical.sign()) {
+            (IntegerSign::Signed, IntegerSign::Unsigned) => false,
+            (IntegerSign::Unsigned, IntegerSign::Signed) => logical.bits() > stored.bits(),
+            _ => true,
+        };
     }
-    match (stored.sign(), logical.sign()) {
-        (IntegerSign::Signed, IntegerSign::Unsigned) => false,
-        (IntegerSign::Unsigned, IntegerSign::Signed) => logical.bits() > stored.bits(),
-        _ => true,
-    }
+    ScalarRepresentationViewPair::classify(stored, logical).is_some()
 }
 
 pub fn scalar_reference_view_is_total(source: ScalarType, target: ScalarType) -> bool {
@@ -193,9 +206,6 @@ pub fn scalar_reference_view_value(
     target: ScalarType,
     value: ScalarViewValue,
 ) -> Option<ScalarViewValue> {
-    if !scalar_reference_view_is_total(source, target) {
-        return None;
-    }
     if source == target {
         return match (source, value) {
             (ScalarType::Boolean, ScalarViewValue::Boolean(_)) => Some(value),
@@ -212,16 +222,25 @@ pub fn scalar_reference_view_value(
             _ => None,
         };
     }
-    if let (
-        ScalarType::Integer(source),
-        ScalarType::Integer(target),
-        ScalarViewValue::Integer(value),
-    ) = (source, target, value)
-    {
+    if let (ScalarType::Integer(source), ScalarType::Integer(target)) = (source, target) {
+        if source.is_address()
+            || target.is_address()
+            || source.bits() != target.bits()
+            || !source.bits().is_some_and(|bits| bits <= 64)
+        {
+            return None;
+        }
+        let ScalarViewValue::Integer(value) = value else {
+            return None;
+        };
         return Some(ScalarViewValue::Integer(integer_from_bits(
             target,
             integer_bits(source, value)?,
         )?));
     }
-    ScalarRepresentationViewPair::classify(source, target)?.view(value)
+    let pair = ScalarRepresentationViewPair::classify(source, target)?;
+    if pair.requires_landing() {
+        return None;
+    }
+    pair.view(value)
 }

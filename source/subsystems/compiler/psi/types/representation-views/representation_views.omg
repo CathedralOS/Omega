@@ -1,0 +1,83 @@
+// Representation view declaration resolution against supplied storage.
+// 1:1 port of source-rust/subsystems/compiler/psi/types/representation_views.rs.
+
+use scalars.omg as sc;
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_OTHER: u8 = 3u8;
+
+public const VIEW_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data ViewTypeDecl [copy] {
+    id: u32;
+    shape_kind: u8;
+    scalar: |sc|::ScalarTypeDesc;
+}
+
+machine find_unique_view_step(
+    decls: @[ViewTypeDecl],
+    idx: u64,
+    len: u64,
+    view_id: u32,
+    found: bool,
+    found_idx: u64
+) -> u64
+    requires idx <= len
+    requires len <= decls.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition found {
+                true -> found_idx,
+                false -> VIEW_NOT_FOUND
+            }
+        },
+        false -> {
+            transition decls[idx].id == view_id {
+                true -> {
+                    transition found {
+                        true -> VIEW_NOT_FOUND,
+                        false -> find_unique_view_step(decls, idx + 1u64, len, view_id, true, idx)
+                    }
+                },
+                false -> find_unique_view_step(decls, idx + 1u64, len, view_id, found, found_idx)
+            }
+        }
+    }
+}
+
+public machine resolve_view_declaration(
+    decls: @[ViewTypeDecl],
+    len: u64,
+    view_id: u32,
+    has_stored: bool,
+    stored: |sc|::ScalarTypeDesc
+) -> u64
+    requires len <= decls.length
+    terminates?
+{
+    let idx: u64 = find_unique_view_step(decls, 0u64, len, view_id, false, 0u64);
+    transition idx < len {
+        false -> VIEW_NOT_FOUND,
+        true -> {
+            let decl: ViewTypeDecl = decls[idx];
+            transition has_stored {
+                true -> {
+                    transition decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && |sc|::reference_storage_view_is_compatible(stored, decl.scalar) {
+                        true -> idx,
+                        false -> VIEW_NOT_FOUND
+                    }
+                },
+                false -> {
+                    transition decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_FIXED_ARRAY {
+                        true -> idx,
+                        false -> VIEW_NOT_FOUND
+                    }
+                }
+            }
+        }
+    }
+}

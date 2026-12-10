@@ -1,0 +1,439 @@
+// Scalar representation view classification, compatibility, byte widths, and bit-level conversion.
+// 1:1 port of source-rust/subsystems/compiler/psi/types/representation_views/scalars.rs.
+
+public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_FLOAT32: u8 = 2u8;
+public const SCALAR_FLOAT64: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+public const SCALAR_OTHER: u8 = 5u8;
+
+public const PAIR_NONE: u8 = 0u8;
+public const PAIR_FLOAT_BITS: u8 = 1u8;
+public const PAIR_BITS_FLOAT: u8 = 2u8;
+public const PAIR_BOOLEAN_BYTE: u8 = 3u8;
+public const PAIR_BYTE_BOOLEAN: u8 = 4u8;
+
+public data ScalarTypeDesc [copy] {
+    kind: u8;
+    is_address: bool;
+    is_signed: bool;
+    bits: u16;
+    callable_id: u32;
+}
+
+public data ViewPairResult [copy] {
+    kind: u8;
+    float_bits: u16;
+    int_signed: bool;
+    int_bits: u16;
+}
+
+public data ScalarViewValue [copy] {
+    present: bool;
+    kind: u8;
+    bool_val: bool;
+    // Raw low bits for unsigned/float, or signed i64 for signed integer.
+    u_bits: u64;
+    i_val: i64;
+}
+
+public data ByteWidthResult [copy] {
+    present: bool;
+    bytes: u8;
+}
+
+public machine scalar_type_eq(
+    a: ScalarTypeDesc,
+    b: ScalarTypeDesc
+) -> bool {
+    transition a.kind != b.kind {
+        true -> false,
+        false -> {
+            transition a.kind == SCALAR_INTEGER {
+                true -> {
+                    a.is_address == b.is_address && a.is_signed == b.is_signed && a.bits == b.bits
+                },
+                false -> {
+                    transition a.kind == SCALAR_CALLABLE {
+                        true -> {
+                            a.callable_id == b.callable_id
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_fixed_int_bits(
+    s: ScalarTypeDesc,
+    expected_bits: u16
+) -> bool {
+    s.kind == SCALAR_INTEGER && !s.is_address && s.bits == expected_bits
+}
+
+public machine view_pair_classify(
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc
+) -> ViewPairResult {
+    transition (source.kind == SCALAR_FLOAT32 && is_fixed_int_bits(target, 32u16)) || (source.kind == SCALAR_FLOAT64 && is_fixed_int_bits(target, 64u16)) {
+        true -> ViewPairResult {
+                kind: PAIR_FLOAT_BITS,
+                float_bits: target.bits,
+                int_signed: target.is_signed,
+                int_bits: target.bits
+            },
+        false -> {
+            transition (target.kind == SCALAR_FLOAT32 && is_fixed_int_bits(source, 32u16)) || (target.kind == SCALAR_FLOAT64 && is_fixed_int_bits(source, 64u16)) {
+                true -> ViewPairResult {
+                        kind: PAIR_BITS_FLOAT,
+                        float_bits: source.bits,
+                        int_signed: source.is_signed,
+                        int_bits: source.bits
+                    },
+                false -> {
+                    transition source.kind == SCALAR_BOOLEAN && is_fixed_int_bits(target, 8u16) {
+                        true -> ViewPairResult {
+                                kind: PAIR_BOOLEAN_BYTE,
+                                float_bits: 0u16,
+                                int_signed: target.is_signed,
+                                int_bits: 8u16
+                            },
+                        false -> {
+                            transition is_fixed_int_bits(source, 8u16) && target.kind == SCALAR_BOOLEAN {
+                                true -> ViewPairResult {
+                                        kind: PAIR_BYTE_BOOLEAN,
+                                        float_bits: 0u16,
+                                        int_signed: source.is_signed,
+                                        int_bits: 8u16
+                                    },
+                                false -> ViewPairResult {
+                                        kind: PAIR_NONE,
+                                        float_bits: 0u16,
+                                        int_signed: false,
+                                        int_bits: 0u16
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine view_pair_requires_landing(
+    pair: ViewPairResult
+) -> bool {
+    pair.kind == PAIR_BYTE_BOOLEAN
+}
+
+machine mask_for_bits(
+    bits: u16
+) -> u64 {
+    transition bits == 8u16 {
+        true -> 255u64,
+        false -> {
+            transition bits == 16u16 {
+                true -> 65535u64,
+                false -> {
+                    transition bits == 32u16 {
+                        true -> 4294967295u64,
+                        false -> 18446744073709551615u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sign_extend_bits(
+    bits: u16,
+    raw: u64
+) -> i64 {
+    transition bits == 8u16 {
+        true -> {
+            let v: u64 = raw & 255u64;
+            transition v < 128u64 {
+                true -> v as i64,
+                false -> (v as i64) - 256i64
+            }
+        },
+        false -> {
+            transition bits == 16u16 {
+                true -> {
+                    let v: u64 = raw & 65535u64;
+                    transition v < 32768u64 {
+                        true -> v as i64,
+                        false -> (v as i64) - 65536i64
+                    }
+                },
+                false -> {
+                    transition bits == 32u16 {
+                        true -> {
+                            let v: u64 = raw & 4294967295u64;
+                            transition v < 2147483648u64 {
+                                true -> v as i64,
+                                false -> (v as i64) - 4294967296i64
+                            }
+                        },
+                        false -> {
+                            transition raw <= 9223372036854775807u64 {
+                                true -> raw as i64,
+                                false -> {
+                                    let mag: u64 = raw - 9223372036854775808u64;
+                                    ((mag as i64) - 9223372036854775807i64) - 1i64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine integer_from_bits(
+    is_signed: bool,
+    bits: u16,
+    raw: u64
+) -> ScalarViewValue {
+    let masked: u64 = raw & mask_for_bits(bits);
+    transition is_signed {
+        true -> ScalarViewValue {
+                present: true,
+                kind: SCALAR_INTEGER,
+                bool_val: false,
+                u_bits: masked,
+                i_val: sign_extend_bits(bits, masked)
+            },
+        false -> ScalarViewValue {
+                present: true,
+                kind: SCALAR_INTEGER,
+                bool_val: false,
+                u_bits: masked,
+                i_val: 0i64
+            }
+    }
+}
+
+machine invalid_view_value(
+) -> ScalarViewValue {
+    ScalarViewValue {
+        present: false,
+        kind: SCALAR_OTHER,
+        bool_val: false,
+        u_bits: 0u64,
+        i_val: 0i64
+    }
+}
+
+public machine view_pair_apply(
+    pair: ViewPairResult,
+    val: ScalarViewValue
+) -> ScalarViewValue {
+    transition !val.present {
+        true -> invalid_view_value(),
+        false -> {
+            transition pair.kind == PAIR_FLOAT_BITS {
+                true -> {
+                    transition (pair.float_bits == 32u16 && val.kind == SCALAR_FLOAT32) || (pair.float_bits == 64u16 && val.kind == SCALAR_FLOAT64) {
+                        true -> integer_from_bits(pair.int_signed, pair.int_bits, val.u_bits),
+                        false -> invalid_view_value()
+                    }
+                },
+                false -> {
+                    transition pair.kind == PAIR_BITS_FLOAT && val.kind == SCALAR_INTEGER {
+                        true -> {
+                            let masked: u64 = val.u_bits & mask_for_bits(pair.int_bits);
+                            transition pair.float_bits == 32u16 {
+                                true -> ScalarViewValue {
+                                        present: true,
+                                        kind: SCALAR_FLOAT32,
+                                        bool_val: false,
+                                        u_bits: masked,
+                                        i_val: 0i64
+                                    },
+                                false -> ScalarViewValue {
+                                        present: true,
+                                        kind: SCALAR_FLOAT64,
+                                        bool_val: false,
+                                        u_bits: masked,
+                                        i_val: 0i64
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition pair.kind == PAIR_BOOLEAN_BYTE && val.kind == SCALAR_BOOLEAN {
+                                true -> {
+                                    transition val.bool_val {
+                                        true -> integer_from_bits(pair.int_signed, 8u16, 1u64),
+                                        false -> integer_from_bits(pair.int_signed, 8u16, 0u64)
+                                    }
+                                },
+                                false -> {
+                                    transition pair.kind == PAIR_BYTE_BOOLEAN && val.kind == SCALAR_INTEGER {
+                                        true -> {
+                                            let b: u64 = val.u_bits & 255u64;
+                                            transition b == 0u64 {
+                                                true -> ScalarViewValue {
+                                                        present: true,
+                                                        kind: SCALAR_BOOLEAN,
+                                                        bool_val: false,
+                                                        u_bits: 0u64,
+                                                        i_val: 0i64
+                                                    },
+                                                false -> {
+                                                    transition b == 1u64 {
+                                                        true ->
+                                                            ScalarViewValue {
+                                                                present: true,
+                                                                kind: SCALAR_BOOLEAN,
+                                                                bool_val: true,
+                                                                u_bits: 1u64,
+                                                                i_val: 0i64
+                                                            },
+                                                        false -> invalid_view_value()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> invalid_view_value()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_storage_byte_width(
+    stored: ScalarTypeDesc
+) -> ByteWidthResult {
+    transition stored.kind == SCALAR_INTEGER && !stored.is_address && stored.bits > 0u16 && stored.bits <= 128u16 && (stored.bits % 8u16) == 0u16 {
+        true -> ByteWidthResult { present: true, bytes: (stored.bits / 8u16) as u8 },
+        false -> {
+            transition stored.kind == SCALAR_CALLABLE || stored.kind == SCALAR_FLOAT64 {
+                true -> ByteWidthResult { present: true, bytes: 8u8 },
+                false -> {
+                    transition stored.kind == SCALAR_BOOLEAN {
+                        true -> ByteWidthResult { present: true, bytes: 1u8 },
+                        false -> {
+                            transition stored.kind == SCALAR_FLOAT32 {
+                                true -> ByteWidthResult { present: true, bytes: 4u8 },
+                                false -> ByteWidthResult { present: false, bytes: 0u8 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_reference_view_is_total(
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc
+) -> bool {
+    transition scalar_type_eq(source, target) {
+        true -> true,
+        false -> {
+            transition source.kind == SCALAR_INTEGER && target.kind == SCALAR_INTEGER {
+                true -> {
+                    !source.is_address && !target.is_address && source.bits == target.bits && source.bits > 0u16 && source.bits <= 64u16
+                },
+                false -> {
+                    let pair: ViewPairResult = view_pair_classify(source, target);
+                    pair.kind != PAIR_NONE && !view_pair_requires_landing(pair)
+                }
+            }
+        }
+    }
+}
+
+public machine reference_storage_view_is_compatible(
+    stored: ScalarTypeDesc,
+    logical: ScalarTypeDesc
+) -> bool {
+    transition !reference_storage_byte_width(stored).present {
+        true -> false,
+        false -> {
+            transition scalar_type_eq(stored, logical) {
+                true -> true,
+                false -> {
+                    transition stored.kind == SCALAR_INTEGER && logical.kind == SCALAR_INTEGER {
+                        true -> {
+                            transition !stored.is_address && !logical.is_address && stored.bits == logical.bits && stored.bits > 0u16 && stored.bits <= 64u16 {
+                                true -> true,
+                                false -> {
+                                    transition logical.is_address || logical.bits < stored.bits {
+                                        true -> false,
+                                        false -> {
+                                            transition stored.is_signed && !logical.is_signed {
+                                                true -> false,
+                                                false -> {
+                                                    transition !stored.is_signed && logical.is_signed {
+                                                        true -> {
+                                                            logical.bits > stored.bits
+                                                        },
+                                                        false -> true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            view_pair_classify(stored, logical).kind != PAIR_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_reference_view_value(
+    source: ScalarTypeDesc,
+    target: ScalarTypeDesc,
+    val: ScalarViewValue
+) -> ScalarViewValue {
+    transition !val.present {
+        true -> invalid_view_value(),
+        false -> {
+            transition scalar_type_eq(source, target) {
+                true -> {
+                    transition val.kind == source.kind {
+                        true -> val,
+                        false -> invalid_view_value()
+                    }
+                },
+                false -> {
+                    transition source.kind == SCALAR_INTEGER && target.kind == SCALAR_INTEGER {
+                        true -> {
+                            transition !source.is_address && !target.is_address && source.bits == target.bits && source.bits > 0u16 && source.bits <= 64u16
+                                    && val.kind == SCALAR_INTEGER {
+                                true -> integer_from_bits(target.is_signed, target.bits, val.u_bits),
+                                false -> invalid_view_value()
+                            }
+                        },
+                        false -> {
+                            let pair: ViewPairResult = view_pair_classify(source, target);
+                            transition pair.kind != PAIR_NONE && !view_pair_requires_landing(pair) {
+                                true -> view_pair_apply(pair, val),
+                                false -> invalid_view_value()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
