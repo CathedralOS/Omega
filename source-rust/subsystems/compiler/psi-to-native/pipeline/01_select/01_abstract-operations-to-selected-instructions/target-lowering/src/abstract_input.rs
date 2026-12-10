@@ -105,12 +105,20 @@ pub(crate) fn admit_abstract_body(
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let unit = build_unit(
+    let mut unit = build_unit(
         &input,
         target,
         terminal_work::WorkSchedule::CURRENT.identity(),
     )?;
-    let (plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
+        plan.structural_types = plan
+            .structural_types
+            .with_disable_x86_64_internal_vector128(true);
+        unit.structural_types = unit
+            .structural_types
+            .with_disable_x86_64_internal_vector128(true);
+    }
     let program = optimization_unit::OptimizedAbstractProgram::unoptimized(
         std::sync::Arc::new(plan),
         unit,

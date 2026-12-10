@@ -101,7 +101,12 @@ impl<'a> NativeGeometry<'a> {
         policy: crate::CallingPolicy,
         referent: ValueShape,
     ) -> ValueShape {
-        internal_owned_value_shape(policy, referent, self.is_internal_vector128_type(root))
+        internal_owned_value_shape(
+            policy,
+            referent,
+            self.is_internal_vector128_type(root),
+            self.resolver.inputs.disable_x86_64_internal_vector128,
+        )
     }
 
     pub fn storage_inputs(&self) -> StorageLayoutInputs<'a> {
@@ -591,7 +596,12 @@ impl<'a> StructuralLayouts<'a> {
         policy: crate::CallingPolicy,
         referent: ValueShape,
     ) -> ValueShape {
-        internal_owned_value_shape(policy, referent, self.is_internal_vector128_type(root))
+        internal_owned_value_shape(
+            policy,
+            referent,
+            self.is_internal_vector128_type(root),
+            self.inputs.disable_x86_64_internal_vector128,
+        )
     }
 
     pub fn field_shape(
@@ -706,8 +716,13 @@ fn internal_owned_value_shape(
     policy: crate::CallingPolicy,
     referent: ValueShape,
     is_vector128: bool,
+    disable_x86_64_internal_vector128: bool,
 ) -> ValueShape {
-    if is_vector128 && supports_internal_vector128(policy) && referent.byte_size == 16 {
+    let policy_allows = match policy {
+        crate::CallingPolicy::SystemVAMD64 => !disable_x86_64_internal_vector128,
+        _ => supports_internal_vector128(policy),
+    };
+    if is_vector128 && policy_allows && referent.byte_size == 16 {
         ValueShape::vector128(referent.alignment)
     } else {
         referent
@@ -1816,6 +1831,92 @@ mod storage_layout_tests {
             .shape(owned)
             .unwrap(),
             ValueShape::integer(8, 8)
+        );
+    }
+
+    #[test]
+    fn disable_x86_64_internal_vector128_gates_system_v_but_preserves_aapcs64() {
+        let u64_id = StructuralTypeId::new(1).unwrap();
+        let pair_id = StructuralTypeId::new(2).unwrap();
+        let rows = vec![
+            declaration(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .unwrap(),
+                )),
+            ),
+            declaration(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: u64_id,
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+        ];
+        let enabled_geo =
+            NativeGeometry::with_storage_inputs(&rows, StorageLayoutInputs::default()).unwrap();
+        let enabled_lay =
+            StructuralLayouts::with_storage_inputs(rows.iter(), StorageLayoutInputs::default())
+                .unwrap();
+        let disabled_inputs = StorageLayoutInputs {
+            disable_x86_64_internal_vector128: true,
+            ..Default::default()
+        };
+        let disabled_geo = NativeGeometry::with_storage_inputs(&rows, disabled_inputs).unwrap();
+        let disabled_lay =
+            StructuralLayouts::with_storage_inputs(rows.iter(), disabled_inputs).unwrap();
+
+        let referent = enabled_geo.shape(pair_id).unwrap();
+        assert_eq!(referent, ValueShape::integer(16, 8));
+
+        // Default (SelectedPackedVectorPromotion enabled): SystemVAMD64 promotes [u64; 2] to Vector128.
+        assert_eq!(
+            enabled_geo.internal_owned_value_shape(
+                pair_id,
+                crate::CallingPolicy::SystemVAMD64,
+                referent
+            ),
+            ValueShape::vector128(8)
+        );
+        assert_eq!(
+            enabled_lay.internal_owned_value_shape(
+                pair_id,
+                crate::CallingPolicy::SystemVAMD64,
+                referent
+            ),
+            ValueShape::vector128(8)
+        );
+
+        // Disabled (no-vector-promotion): SystemVAMD64 keeps integer referent (no VEX XMM ABI).
+        assert_eq!(
+            disabled_geo.internal_owned_value_shape(
+                pair_id,
+                crate::CallingPolicy::SystemVAMD64,
+                referent
+            ),
+            referent
+        );
+        assert_eq!(
+            disabled_lay.internal_owned_value_shape(
+                pair_id,
+                crate::CallingPolicy::SystemVAMD64,
+                referent
+            ),
+            referent
+        );
+
+        // AArch64 NEON is architectural baseline and unaffected by the x86-64 VEX gate.
+        assert_eq!(
+            disabled_geo.internal_owned_value_shape(
+                pair_id,
+                crate::CallingPolicy::Aapcs64,
+                referent
+            ),
+            ValueShape::vector128(8)
         );
     }
 }

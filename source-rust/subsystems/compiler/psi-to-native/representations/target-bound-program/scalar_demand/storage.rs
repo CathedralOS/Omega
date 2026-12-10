@@ -188,6 +188,7 @@ impl ScalarDemand<'_> {
                 owned_sequences: self.owned_sequence_bounds,
                 package_witnesses: &witnesses,
                 execution_owners: self.execution_owners,
+                ..Default::default()
             },
         )
         .map_err(|error| format!("native storage declarations: {error:?}"))?

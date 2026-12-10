@@ -29,6 +29,7 @@ struct LayoutFacts {
     owned_sequences: Vec<(StructuralTypeId, u64)>,
     package_witnesses: Vec<StructuralTypeId>,
     execution_owners: Vec<runtime_abi::ExecutionOwnerHome>,
+    disable_x86_64_internal_vector128: bool,
 }
 
 impl LayoutFacts {
@@ -36,6 +37,7 @@ impl LayoutFacts {
         self.owned_sequences.is_empty()
             && self.package_witnesses.is_empty()
             && self.execution_owners.is_empty()
+            && !self.disable_x86_64_internal_vector128
     }
 }
 
@@ -45,6 +47,7 @@ pub struct StorageLayoutInputs<'a> {
     pub owned_sequences: &'a [(StructuralTypeId, u64)],
     pub package_witnesses: &'a [StructuralTypeId],
     pub execution_owners: &'a [runtime_abi::ExecutionOwnerHome],
+    pub disable_x86_64_internal_vector128: bool,
 }
 
 impl StorageLayoutInputs<'_> {
@@ -175,11 +178,17 @@ impl StructuralTypeCatalog {
         self
     }
 
+    pub fn with_disable_x86_64_internal_vector128(mut self, disable: bool) -> Self {
+        Arc::make_mut(&mut self.6).disable_x86_64_internal_vector128 = disable;
+        self
+    }
+
     pub fn storage_inputs(&self) -> StorageLayoutInputs<'_> {
         StorageLayoutInputs {
             owned_sequences: &self.6.owned_sequences,
             package_witnesses: &self.6.package_witnesses,
             execution_owners: &self.6.execution_owners,
+            disable_x86_64_internal_vector128: self.6.disable_x86_64_internal_vector128,
         }
     }
 
