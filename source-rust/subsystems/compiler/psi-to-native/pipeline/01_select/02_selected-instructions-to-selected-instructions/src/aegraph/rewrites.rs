@@ -31,6 +31,7 @@
      - `ShrSImm(x, k)` <-> `ShrUImm(x, k)` when `ValueRange(x)` proves `0 <= x <= i64::MAX`
 */
 
+use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
 
 use super::egraph::{AeGraph, EClassId, ENode};
@@ -87,6 +88,16 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_vec_sra_narrow_u8x8: bool,
     /// Whether `PackedMaterializeZero` (`movi v, #0` / `pxor xmm, xmm`) is available.
     pub(crate) has_vec_zero: bool,
+    /// Whether `PackedAddI16x8Reg` (`add.8h` / `vpaddw`) is available.
+    pub(crate) has_vec_add_i16x8: bool,
+    /// Whether `PackedSubI16x8Reg` (`sub.8h` / `vpsubw`) is available.
+    pub(crate) has_vec_sub_i16x8: bool,
+    /// Whether `PackedMulI16x8Reg` (`mul.8h` / `vpmullw`) is available.
+    pub(crate) has_vec_mul_i16x8: bool,
+    /// Whether `PackedShiftRightArithmeticI16x8Reg` (`sshr.8h` / `vpsraw`) is available.
+    pub(crate) has_vec_sra_i16x8: bool,
+    /// Whether `PackedPackI32x4PairToI16x8SaturatingReg` is available for recursive narrowing.
+    pub(crate) has_vec_pack_i32x4_to_i16x8: bool,
     /// Statically known flag outcome from a preceding constant/self compare, if any.
     pub(crate) known_flags: Option<KnownFlagOutcome>,
 }
@@ -989,7 +1000,226 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
         }
+
+        ENode::VecWidenU8x8ToI16x8(a)
+        | ENode::VecWidenLowI16x8ToI32x4(a)
+        | ENode::VecWidenHighI16x8ToI32x4(a)
+        | ENode::VecSraI32x4(a, _) => {
+            if eg.is_vec_zero(a) && caps.has_vec_zero {
+                equivs.push((class, ENode::VecZero));
+            }
+        }
+
+        ENode::VecSatAddI16x8(a, b) => {
+            if eg.is_vec_zero(a) {
+                unions.push((class, b));
+            }
+            if eg.is_vec_zero(b) {
+                unions.push((class, a));
+            }
+            // Range-proven non-overflowing saturating add -> exact `VecAddI16x8`.
+            if caps.has_vec_add_i16x8
+                && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && let (Some(lo), Some(hi)) = (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
+                && lo >= i128::from(i16::MIN)
+                && hi <= i128::from(i16::MAX)
+            {
+                equivs.push((class, ENode::VecAddI16x8(a, b)));
+            }
+        }
+
+        ENode::VecSatSubI16x8(a, b) => {
+            if a == b && caps.has_vec_zero {
+                equivs.push((class, ENode::VecZero));
+                return;
+            }
+            if eg.is_vec_zero(b) {
+                unions.push((class, a));
+            }
+            // Range-proven non-overflowing saturating sub -> exact `VecSubI16x8`.
+            if caps.has_vec_sub_i16x8
+                && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && let (Some(lo), Some(hi)) = (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
+                && lo >= i128::from(i16::MIN)
+                && hi <= i128::from(i16::MAX)
+            {
+                equivs.push((class, ENode::VecSubI16x8(a, b)));
+            }
+        }
+
+        ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+            if eg.is_vec_zero(lo) && eg.is_vec_zero(hi) && caps.has_vec_zero {
+                equivs.push((class, ENode::VecZero));
+                return;
+            }
+            // Identity round-trip: `Pack(WidenLow(x), WidenHigh(x)) == x`.
+            if let Some(x) = match_widen_pair(eg, lo, hi) {
+                unions.push((class, x));
+                return;
+            }
+            // Range-proven SIMD width narrowing (`i32x4` pair -> `i16x8` 2x lane throughput):
+            // Only fires when `ProvedValueRanges` / interval transfer proves BOTH halves
+            // stay strictly inside `[-32768, 32767]` so 16-bit arithmetic cannot overflow
+            // and produces bit-for-bit identical lanes to saturating 32-bit pack.
+            if !class_fits_in_i16(eg, lo) || !class_fits_in_i16(eg, hi) {
+                return;
+            }
+            let lo_nodes: Vec<_> = eg.class_nodes(lo).to_vec();
+            let hi_nodes: Vec<_> = eg.class_nodes(hi).to_vec();
+            for &l_nid in &lo_nodes {
+                let l_node = eg.node(l_nid);
+                for &h_nid in &hi_nodes {
+                    let h_node = eg.node(h_nid);
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Only matching i32x4 arithmetic pairs narrow to 2x-throughput i16x8.
+                    match (l_node, h_node) {
+                        (ENode::VecAddU32x4(la, lb), ENode::VecAddU32x4(ha, hb))
+                            if caps.has_vec_add_i16x8 =>
+                        {
+                            if let Some((a16, b16)) =
+                                resolve_commutative_narrow_pair(eg, la, lb, ha, hb, caps)
+                            {
+                                equivs.push((class, ENode::VecAddI16x8(a16, b16)));
+                            }
+                        }
+                        (ENode::VecSubI32x4(la, lb), ENode::VecSubI32x4(ha, hb))
+                            if caps.has_vec_sub_i16x8 =>
+                        {
+                            if let (Some(a16), Some(b16)) = (
+                                resolve_narrow_i16x8_operand(eg, la, ha, caps),
+                                resolve_narrow_i16x8_operand(eg, lb, hb, caps),
+                            ) {
+                                equivs.push((class, ENode::VecSubI16x8(a16, b16)));
+                            }
+                        }
+                        (ENode::VecMulI32x4(la, lb), ENode::VecMulI32x4(ha, hb))
+                            if caps.has_vec_mul_i16x8 =>
+                        {
+                            if let Some((a16, b16)) =
+                                resolve_commutative_narrow_pair(eg, la, lb, ha, hb, caps)
+                            {
+                                equivs.push((class, ENode::VecMulI16x8(a16, b16)));
+                            }
+                        }
+                        (
+                            ENode::VecMulAddI32x4 {
+                                lhs: la,
+                                rhs: lb,
+                                addend: lc,
+                            },
+                            ENode::VecMulAddI32x4 {
+                                lhs: ha,
+                                rhs: hb,
+                                addend: hc,
+                            },
+                        ) if caps.has_vec_mul_add_i16x8 => {
+                            if let (Some((a16, b16)), Some(c16)) = (
+                                resolve_commutative_narrow_pair(eg, la, lb, ha, hb, caps),
+                                resolve_narrow_i16x8_operand(eg, lc, hc, caps),
+                            ) {
+                                equivs.push((
+                                    class,
+                                    ENode::VecMulAddI16x8 {
+                                        lhs: a16,
+                                        rhs: b16,
+                                        addend: c16,
+                                    },
+                                ));
+                            }
+                        }
+                        (ENode::VecSraI32x4(la, k1), ENode::VecSraI32x4(ha, k2))
+                            if k1 == k2 && (1..=15).contains(&k1) && caps.has_vec_sra_i16x8 =>
+                        {
+                            if let Some(a16) = resolve_narrow_i16x8_operand(eg, la, ha, caps) {
+                                equivs.push((class, ENode::VecSraI16x8(a16, k1)));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
+}
+
+#[inline]
+const fn fits_in_i16(range: ValueRange) -> bool {
+    range.min >= i16::MIN as i128 && range.max <= i16::MAX as i128
+}
+
+#[inline]
+fn class_fits_in_i16(eg: &AeGraph, class: EClassId) -> bool {
+    eg.value_range(class).is_some_and(fits_in_i16)
+}
+
+/// Returns `Some(x)` iff `lo` contains `VecWidenLowI16x8ToI32x4(x)` and `hi`
+/// contains `VecWidenHighI16x8ToI32x4(x)` for the same canonical `i16x8` class `x`.
+fn match_widen_pair(eg: &AeGraph, lo: EClassId, hi: EClassId) -> Option<EClassId> {
+    for &l_nid in eg.class_nodes(lo) {
+        if let ENode::VecWidenLowI16x8ToI32x4(lx) = eg.node(l_nid) {
+            let lx_canon = eg.find_const(lx);
+            for &h_nid in eg.class_nodes(hi) {
+                if let ENode::VecWidenHighI16x8ToI32x4(hx) = eg.node(h_nid)
+                    && eg.find_const(hx) == lx_canon
+                {
+                    return Some(lx_canon);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolves an `(lo_i32x4, hi_i32x4)` operand pair into an equivalent `i16x8`
+/// e-class when both halves are proved to fit in signed `i16`.
+fn resolve_narrow_i16x8_operand(
+    eg: &mut AeGraph,
+    lo: EClassId,
+    hi: EClassId,
+    caps: TargetRewriteCaps,
+) -> Option<EClassId> {
+    if eg.is_vec_zero(lo) && eg.is_vec_zero(hi) && caps.has_vec_zero {
+        return Some(eg.add(ENode::VecZero));
+    }
+    if let Some(x) = match_widen_pair(eg, lo, hi) {
+        return Some(x);
+    }
+    if caps.has_vec_pack_i32x4_to_i16x8 && class_fits_in_i16(eg, lo) && class_fits_in_i16(eg, hi) {
+        return Some(eg.add(ENode::VecPackI32x4PairToI16x8Sat(lo, hi)));
+    }
+    None
+}
+
+/// Resolves commutative `(la, lb)` + `(ha, hb)` pairs, trying both direct and
+/// swapped operand alignments so canonical e-class ordering never blocks narrowing.
+fn resolve_commutative_narrow_pair(
+    eg: &mut AeGraph,
+    la: EClassId,
+    lb: EClassId,
+    ha: EClassId,
+    hb: EClassId,
+    caps: TargetRewriteCaps,
+) -> Option<(EClassId, EClassId)> {
+    // Prefer direct widen-pair match first to avoid synthesizing intermediate packs.
+    if let (Some(a16), Some(b16)) = (match_widen_pair(eg, la, ha), match_widen_pair(eg, lb, hb)) {
+        return Some((a16, b16));
+    }
+    if let (Some(a16), Some(b16)) = (match_widen_pair(eg, la, hb), match_widen_pair(eg, lb, ha)) {
+        return Some((a16, b16));
+    }
+    if let (Some(a16), Some(b16)) = (
+        resolve_narrow_i16x8_operand(eg, la, ha, caps),
+        resolve_narrow_i16x8_operand(eg, lb, hb, caps),
+    ) {
+        return Some((a16, b16));
+    }
+    if let (Some(a16), Some(b16)) = (
+        resolve_narrow_i16x8_operand(eg, la, hb, caps),
+        resolve_narrow_i16x8_operand(eg, lb, ha, caps),
+    ) {
+        return Some((a16, b16));
+    }
+    None
 }
 
 fn add_shifted_bitwise_rewrites(

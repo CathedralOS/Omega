@@ -180,6 +180,20 @@ pub(crate) enum ENode {
     VecOrU32x4(EClassId, EClassId),
     /// 128-bit `i16x8` bitwise AND (commutative).
     VecAndI16x8(EClassId, EClassId),
+    /// Widen `u8x8` to `i16x8` zero-extending (`uxtl.8h` / `vpmovzxbw`); proves lane range `[0, 255]`.
+    VecWidenU8x8ToI16x8(EClassId),
+    /// Sign-extend low 4 `i16` lanes of `i16x8` to `i32x4` (`sxtl.4s` / `vpmovsxwd`).
+    VecWidenLowI16x8ToI32x4(EClassId),
+    /// Sign-extend high 4 `i16` lanes of `i16x8` to `i32x4` (`sxtl2.4s`).
+    VecWidenHighI16x8ToI32x4(EClassId),
+    /// Pack `(low_i32x4, high_i32x4)` to `i16x8` with signed saturation (`sqxtn`+`sqxtn2` / `vpackssdw`).
+    VecPackI32x4PairToI16x8Sat(EClassId, EClassId),
+    /// 128-bit `i32x4` arithmetic shift right by immediate (`1..=31`).
+    VecSraI32x4(EClassId, u8),
+    /// 128-bit `i16x8` signed saturating addition (`sqadd.8h` / `vpaddsw`, commutative).
+    VecSatAddI16x8(EClassId, EClassId),
+    /// 128-bit `i16x8` signed saturating subtraction (`sqsub.8h` / `vpsubsw`).
+    VecSatSubI16x8(EClassId, EClassId),
 }
 
 impl ENode {
@@ -234,7 +248,14 @@ impl ENode {
             | Self::VecXorU32x4(..)
             | Self::VecAndU32x4(..)
             | Self::VecOrU32x4(..)
-            | Self::VecAndI16x8(..) => RegFileClass::Vec128,
+            | Self::VecAndI16x8(..)
+            | Self::VecWidenU8x8ToI16x8(_)
+            | Self::VecWidenLowI16x8ToI32x4(_)
+            | Self::VecWidenHighI16x8ToI32x4(_)
+            | Self::VecPackI32x4PairToI16x8Sat(..)
+            | Self::VecSraI32x4(..)
+            | Self::VecSatAddI16x8(..)
+            | Self::VecSatSubI16x8(..) => RegFileClass::Vec128,
         }
     }
 
@@ -257,7 +278,11 @@ impl ENode {
             | Self::Sext(a, _)
             | Self::VecSraI16x8(a, _)
             | Self::VecNarrowI16x8ToU8x8Sat(a)
-            | Self::VecSraNarrowI16x8ToU8x8Sat(a, _) => ([a, z, z], 1),
+            | Self::VecSraNarrowI16x8ToU8x8Sat(a, _)
+            | Self::VecWidenU8x8ToI16x8(a)
+            | Self::VecWidenLowI16x8ToI32x4(a)
+            | Self::VecWidenHighI16x8ToI32x4(a)
+            | Self::VecSraI32x4(a, _) => ([a, z, z], 1),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -280,7 +305,10 @@ impl ENode {
             | Self::VecXorU32x4(a, b)
             | Self::VecAndU32x4(a, b)
             | Self::VecOrU32x4(a, b)
-            | Self::VecAndI16x8(a, b) => ([a, b, z], 2),
+            | Self::VecAndI16x8(a, b)
+            | Self::VecPackI32x4PairToI16x8Sat(a, b)
+            | Self::VecSatAddI16x8(a, b)
+            | Self::VecSatSubI16x8(a, b) => ([a, b, z], 2),
             Self::Select {
                 true_val,
                 false_val,
@@ -475,6 +503,18 @@ impl ENode {
                 let (x, y) = ord_pair(a, b);
                 Self::VecAndI16x8(x, y)
             }
+            Self::VecWidenU8x8ToI16x8(a) => Self::VecWidenU8x8ToI16x8(find(a)),
+            Self::VecWidenLowI16x8ToI32x4(a) => Self::VecWidenLowI16x8ToI32x4(find(a)),
+            Self::VecWidenHighI16x8ToI32x4(a) => Self::VecWidenHighI16x8ToI32x4(find(a)),
+            Self::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+                Self::VecPackI32x4PairToI16x8Sat(find(lo), find(hi))
+            }
+            Self::VecSraI32x4(a, c) => Self::VecSraI32x4(find(a), c),
+            Self::VecSatAddI16x8(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecSatAddI16x8(x, y)
+            }
+            Self::VecSatSubI16x8(a, b) => Self::VecSatSubI16x8(find(a), find(b)),
         }
     }
 
@@ -738,6 +778,38 @@ impl ENode {
             }
             Self::VecAndI16x8(a, b) => {
                 mix(48);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecWidenU8x8ToI16x8(a) => {
+                mix(49);
+                mix(u64::from(a.0));
+            }
+            Self::VecWidenLowI16x8ToI32x4(a) => {
+                mix(50);
+                mix(u64::from(a.0));
+            }
+            Self::VecWidenHighI16x8ToI32x4(a) => {
+                mix(51);
+                mix(u64::from(a.0));
+            }
+            Self::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+                mix(52);
+                mix(u64::from(lo.0));
+                mix(u64::from(hi.0));
+            }
+            Self::VecSraI32x4(a, c) => {
+                mix(53);
+                mix(u64::from(a.0));
+                mix(u64::from(c));
+            }
+            Self::VecSatAddI16x8(a, b) => {
+                mix(54);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecSatSubI16x8(a, b) => {
+                mix(55);
                 mix(u64::from(a.0));
                 mix(u64::from(b.0));
             }
@@ -1094,6 +1166,18 @@ impl AeGraph {
             }
             self.class_nodes[c] = kept;
         }
+        // Re-derive sound intervals after union-find merges so newly refined
+        // child ranges propagate to parent e-classes.
+        let order = self.topological_order();
+        for c in order {
+            let nodes = self.class_nodes[c.0 as usize].clone();
+            for nid in nodes {
+                let node = self.nodes[nid.0 as usize];
+                if let Some(r) = self.derive_node_range(&node) {
+                    self.refine_value_range(c, r);
+                }
+            }
+        }
     }
 
     /// Returns `true` if `target` is reachable from `start` through child edges.
@@ -1224,17 +1308,231 @@ impl AeGraph {
                     None
                 }
             }
+            ENode::Add(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let lo = ra.min.checked_add(rb.min)?;
+                let hi = ra.max.checked_add(rb.max)?;
+                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
+                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+            }
+            ENode::Sub(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let lo = ra.min.checked_sub(rb.max)?;
+                let hi = ra.max.checked_sub(rb.min)?;
+                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
+                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+            }
+            ENode::Mul(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let p1 = ra.min.checked_mul(rb.min)?;
+                let p2 = ra.min.checked_mul(rb.max)?;
+                let p3 = ra.max.checked_mul(rb.min)?;
+                let p4 = ra.max.checked_mul(rb.max)?;
+                let lo = p1.min(p2).min(p3).min(p4);
+                let hi = p1.max(p2).max(p3).max(p4);
+                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
+                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+                (fits_i64 || fits_u64).then(|| ValueRange::new(lo, hi)).flatten()
+            }
+            ENode::And(a, b) => {
+                let u64_carrier = ValueRange {
+                    min: 0,
+                    max: i128::from(u64::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
+                        Some(ra.bitwise_and(rb, u64_carrier))
+                    }
+                    (Some(ra), None) if ra.min >= 0 && ra.max <= u64_carrier.max => {
+                        ValueRange::new(0, ra.max)
+                    }
+                    (None, Some(rb)) if rb.min >= 0 && rb.max <= u64_carrier.max => {
+                        ValueRange::new(0, rb.max)
+                    }
+                    _ => None,
+                }
+            }
+            ENode::VecZero => ValueRange::new(0, 0),
+            ENode::VecWidenU8x8ToI16x8(_) => ValueRange::new(0, 255),
+            ENode::VecWidenLowI16x8ToI32x4(a) | ENode::VecWidenHighI16x8ToI32x4(a) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                self.value_range(a)
+                    .and_then(|r| r.intersect(i16_carrier))
+                    .or(Some(i16_carrier))
+            }
+            ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+                let i16_min = i128::from(i16::MIN);
+                let i16_max = i128::from(i16::MAX);
+                if let (Some(r_lo), Some(r_hi)) = (self.value_range(lo), self.value_range(hi)) {
+                    let hull = r_lo.union(r_hi);
+                    ValueRange::new(
+                        hull.min.clamp(i16_min, i16_max),
+                        hull.max.clamp(i16_min, i16_max),
+                    )
+                } else {
+                    ValueRange::new(i16_min, i16_max)
+                }
+            }
+            ENode::VecAddU32x4(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let i32_carrier = ValueRange {
+                    min: i128::from(i32::MIN),
+                    max: i128::from(i32::MAX),
+                };
+                let lo = ra.min.checked_add(rb.min)?;
+                let hi = ra.max.checked_add(rb.max)?;
+                (lo >= i32_carrier.min && hi <= i32_carrier.max)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
+            }
+            ENode::VecSubI32x4(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let i32_carrier = ValueRange {
+                    min: i128::from(i32::MIN),
+                    max: i128::from(i32::MAX),
+                };
+                let lo = ra.min.checked_sub(rb.max)?;
+                let hi = ra.max.checked_sub(rb.min)?;
+                (lo >= i32_carrier.min && hi <= i32_carrier.max)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
+            }
+            ENode::VecMulI32x4(a, b) => {
+                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
+                let i32_carrier = ValueRange {
+                    min: i128::from(i32::MIN),
+                    max: i128::from(i32::MAX),
+                };
+                let p1 = ra.min.checked_mul(rb.min)?;
+                let p2 = ra.min.checked_mul(rb.max)?;
+                let p3 = ra.max.checked_mul(rb.min)?;
+                let p4 = ra.max.checked_mul(rb.max)?;
+                let lo = p1.min(p2).min(p3).min(p4);
+                let hi = p1.max(p2).max(p3).max(p4);
+                (lo >= i32_carrier.min && hi <= i32_carrier.max)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
+            }
+            ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
+                let (rl, rr, ra) = (
+                    self.value_range(lhs)?,
+                    self.value_range(rhs)?,
+                    self.value_range(addend)?,
+                );
+                let i32_carrier = ValueRange {
+                    min: i128::from(i32::MIN),
+                    max: i128::from(i32::MAX),
+                };
+                let p1 = rl.min.checked_mul(rr.min)?;
+                let p2 = rl.min.checked_mul(rr.max)?;
+                let p3 = rl.max.checked_mul(rr.min)?;
+                let p4 = rl.max.checked_mul(rr.max)?;
+                let p_lo = p1.min(p2).min(p3).min(p4);
+                let p_hi = p1.max(p2).max(p3).max(p4);
+                let lo = p_lo.checked_add(ra.min)?;
+                let hi = p_hi.checked_add(ra.max)?;
+                (p_lo >= i32_carrier.min
+                    && p_hi <= i32_carrier.max
+                    && lo >= i32_carrier.min
+                    && hi <= i32_carrier.max)
+                    .then(|| ValueRange::new(lo, hi))
+                    .flatten()
+            }
+            ENode::VecSraI32x4(a, count) if (1..=31).contains(&count) => {
+                let ra = self.value_range(a)?;
+                if ra.min >= i128::from(i32::MIN) && ra.max <= i128::from(i32::MAX) {
+                    ValueRange::new(
+                        i128::from((ra.min as i32) >> count),
+                        i128::from((ra.max as i32) >> count),
+                    )
+                } else {
+                    None
+                }
+            }
+            ENode::VecAddI16x8(a, b) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                }
+            }
+            ENode::VecSubI16x8(a, b) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                }
+            }
+            ENode::VecMulI16x8(a, b) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                }
+            }
+            ENode::VecSatAddI16x8(a, b) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                }
+            }
+            ENode::VecSatSubI16x8(a, b) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                match (self.value_range(a), self.value_range(b)) {
+                    (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                }
+            }
+            ENode::VecSraI16x8(a, count) if (1..=16).contains(&count) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                if let Some(ra) = self.value_range(a)
+                    && ra.min >= i16_carrier.min
+                    && ra.max <= i16_carrier.max
+                {
+                    let shift = count.min(15);
+                    ValueRange::new(
+                        i128::from((ra.min as i16) >> shift),
+                        i128::from((ra.max as i16) >> shift),
+                    )
+                } else {
+                    Some(i16_carrier)
+                }
+            }
+            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => ValueRange::new(
+                i128::from(i16::MIN),
+                i128::from(i16::MAX),
+            ),
             ENode::External(_)
-            | ENode::Add(..)
-            | ENode::Sub(..)
-            | ENode::Mul(..)
             | ENode::AddImm(..)
             | ENode::SubImm(..)
             | ENode::AddShiftedLeft { .. }
             | ENode::ShiftedAlu { .. }
             | ENode::Madd { .. }
             | ENode::ShlImm(..)
-            | ENode::And(..)
             | ENode::Or(..)
             | ENode::Xor(..)
             | ENode::Not(_)
@@ -1244,19 +1542,10 @@ impl AeGraph {
             | ENode::ShrUImm(..)
             | ENode::ShrSImm(..)
             | ENode::ExternalVec(_)
-            | ENode::VecZero
-            | ENode::VecAddI16x8(..)
-            | ENode::VecSubI16x8(..)
-            | ENode::VecMulI16x8(..)
-            | ENode::VecMulAddI16x8 { .. }
-            | ENode::VecMulSubI16x8 { .. }
             | ENode::VecSraI16x8(..)
+            | ENode::VecSraI32x4(..)
             | ENode::VecNarrowI16x8ToU8x8Sat(_)
             | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
-            | ENode::VecAddU32x4(..)
-            | ENode::VecSubI32x4(..)
-            | ENode::VecMulI32x4(..)
-            | ENode::VecMulAddI32x4 { .. }
             | ENode::VecAddF32x4(..)
             | ENode::VecSubF32x4(..)
             | ENode::VecMulF32x4(..)

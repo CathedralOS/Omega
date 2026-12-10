@@ -20,6 +20,8 @@
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
+#[cfg(test)]
+pub(crate) mod cost_calibrator;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 pub(crate) mod rewrites;
@@ -124,10 +126,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
         }
         if let Some(ranges) = proved_value_ranges
             && let VirtualRegisterOrigin::EntryParameter { source_value, .. } = vr.origin
-            && matches!(
-                vr.scalar_type,
-                ScalarType::Integer(int) if int.bits() == Some(64)
-            )
+            && (is_vec128[idx]
+                || matches!(
+                    vr.scalar_type,
+                    ScalarType::Integer(int) if int.bits().is_some_and(|b| b <= 64)
+                ))
             && let Some(r) = ranges.parameter(source_value)
         {
             entry_ranges[idx] = Some(r);
@@ -202,6 +205,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
             entry_ranges[idx] = None;
         }
     }
+
+    // Forward single-def SSA interval propagation across blocks and pure-region
+    // barriers so loop bodies and multi-region blocks preserve proved scalar and
+    // SIMD lane ranges on `External` / `ExternalVec` leaves.
+    propagate_function_vreg_ranges(function, &def_count, &mut entry_ranges);
 
     // Sorted barrier instruction IDs from memory_accesses & boundary_settlements.
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
@@ -423,6 +431,273 @@ fn compute_live_implicit_units(
     live_after
 }
 
+/// Propagates proved `ValueRange` intervals forward across single-def SSA
+/// instructions in `function` so multi-region blocks and loop bodies retain
+/// proved scalar and 128-bit vector lane intervals across memory/branch barriers.
+fn propagate_function_vreg_ranges(
+    function: &SelectedFunction,
+    def_count: &[u32],
+    ranges: &mut [Option<operation_evidence::value_ranges::ValueRange>],
+) {
+    use operation_evidence::value_ranges::ValueRange;
+
+    let i16_carrier = ValueRange {
+        min: i128::from(i16::MIN),
+        max: i128::from(i16::MAX),
+    };
+    let i32_carrier = ValueRange {
+        min: i128::from(i32::MIN),
+        max: i128::from(i32::MAX),
+    };
+    let u64_carrier = ValueRange {
+        min: 0,
+        max: i128::from(u64::MAX),
+    };
+
+    for _pass in 0..2 {
+        let mut changed = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                let n_ops = inst.operands.len();
+                if n_ops == 0 {
+                    continue;
+                }
+                let last = &inst.operands[n_ops - 1];
+                if last.access != RegisterOperandAccess::Def {
+                    continue;
+                }
+                let dst_idx = last.virtual_register.0 as usize;
+                if dst_idx >= ranges.len() || def_count[dst_idx] != 1 {
+                    continue;
+                }
+                let get = |op_idx: usize| -> Option<ValueRange> {
+                    let idx = inst.operands.get(op_idx)?.virtual_register.0 as usize;
+                    ranges.get(idx).copied().flatten()
+                };
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Only pure, side-effect-free single-def scalar/vector ops propagate ranges.
+                let derived: Option<ValueRange> = match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 { value } => {
+                        integer_value_to_u64(value)
+                            .and_then(|c| ValueRange::new(i128::from(c), i128::from(c)))
+                    }
+                    SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::PackedCopy128Reg => get(0),
+                    SelectedInstructionKind::ZeroExtendU8 => {
+                        let base = ValueRange { min: 0, max: 255 };
+                        match get(0) {
+                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                            _ => Some(base),
+                        }
+                    }
+                    SelectedInstructionKind::ZeroExtendU16 => {
+                        let base = ValueRange { min: 0, max: 65535 };
+                        match get(0) {
+                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                            _ => Some(base),
+                        }
+                    }
+                    SelectedInstructionKind::ZeroExtendU32 => {
+                        let base = ValueRange {
+                            min: 0,
+                            max: i128::from(u32::MAX),
+                        };
+                        match get(0) {
+                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                            _ => Some(base),
+                        }
+                    }
+                    SelectedInstructionKind::SignExtendI8 => ValueRange::new(-128, 127),
+                    SelectedInstructionKind::SignExtendI16 => Some(i16_carrier),
+                    SelectedInstructionKind::SignExtendI32 => Some(i32_carrier),
+                    SelectedInstructionKind::BitwiseAndI64Mask { width }
+                        if (1..=63).contains(&width) =>
+                    {
+                        let base = ValueRange {
+                            min: 0,
+                            max: (1i128 << width) - 1,
+                        };
+                        match get(0) {
+                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                            _ => Some(base),
+                        }
+                    }
+                    SelectedInstructionKind::BitwiseAndI64 => match (get(0), get(1)) {
+                        (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
+                            Some(ra.bitwise_and(rb, u64_carrier))
+                        }
+                        (Some(ra), None) if ra.min >= 0 && ra.max <= u64_carrier.max => {
+                            ValueRange::new(0, ra.max)
+                        }
+                        (None, Some(rb)) if rb.min >= 0 && rb.max <= u64_carrier.max => {
+                            ValueRange::new(0, rb.max)
+                        }
+                        _ => None,
+                    },
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                        if (1..=63).contains(&shift) =>
+                    {
+                        if let Some(r) = get(0)
+                            && r.min >= 0
+                            && r.max <= u64_carrier.max
+                        {
+                            ValueRange::new(r.min >> shift, r.max >> shift)
+                        } else {
+                            ValueRange::new(0, i128::from(u64::MAX >> shift))
+                        }
+                    }
+                    SelectedInstructionKind::ShiftRightI64Immediate { shift }
+                        if (1..=63).contains(&shift) =>
+                    {
+                        if let Some(r) = get(0)
+                            && r.min >= i128::from(i64::MIN)
+                            && r.max <= i128::from(i64::MAX)
+                        {
+                            ValueRange::new(
+                                i128::from((r.min as i64) >> shift),
+                                i128::from((r.max as i64) >> shift),
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                    SelectedInstructionKind::PackedMaterializeZero => ValueRange::new(0, 0),
+                    SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => ValueRange::new(0, 255),
+                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+                    | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => get(0)
+                        .and_then(|r| r.intersect(i16_carrier))
+                        .or(Some(i16_carrier)),
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                        match (get(0), get(1)) {
+                            (Some(rl), Some(rh)) => {
+                                let hull = rl.union(rh);
+                                ValueRange::new(
+                                    hull.min.clamp(i16_carrier.min, i16_carrier.max),
+                                    hull.max.clamp(i16_carrier.min, i16_carrier.max),
+                                )
+                            }
+                            _ => Some(i16_carrier),
+                        }
+                    }
+                    SelectedInstructionKind::PackedAddI16x8Reg => match (get(0), get(1)) {
+                        (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
+                        _ => Some(i16_carrier),
+                    },
+                    SelectedInstructionKind::PackedSubI16x8Reg => match (get(0), get(1)) {
+                        (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
+                        _ => Some(i16_carrier),
+                    },
+                    SelectedInstructionKind::PackedMulI16x8Reg => match (get(0), get(1)) {
+                        (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
+                        _ => Some(i16_carrier),
+                    },
+                    SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
+                        match (get(0), get(1)) {
+                            (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
+                            _ => Some(i16_carrier),
+                        }
+                    }
+                    SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
+                        match (get(0), get(1)) {
+                            (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
+                            _ => Some(i16_carrier),
+                        }
+                    }
+                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
+                        if (1..=16).contains(&count) =>
+                    {
+                        if let Some(ra) = get(0)
+                            && ra.min >= i16_carrier.min
+                            && ra.max <= i16_carrier.max
+                        {
+                            let shift = count.min(15);
+                            ValueRange::new(
+                                i128::from((ra.min as i16) >> shift),
+                                i128::from((ra.max as i16) >> shift),
+                            )
+                        } else {
+                            Some(i16_carrier)
+                        }
+                    }
+                    SelectedInstructionKind::PackedAddU32x4Reg => {
+                        if let (Some(ra), Some(rb)) = (get(0), get(1))
+                            && let (Some(lo), Some(hi)) =
+                                (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
+                            && lo >= i32_carrier.min
+                            && hi <= i32_carrier.max
+                        {
+                            ValueRange::new(lo, hi)
+                        } else {
+                            None
+                        }
+                    }
+                    SelectedInstructionKind::PackedSubI32x4Reg => {
+                        if let (Some(ra), Some(rb)) = (get(0), get(1))
+                            && let (Some(lo), Some(hi)) =
+                                (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
+                            && lo >= i32_carrier.min
+                            && hi <= i32_carrier.max
+                        {
+                            ValueRange::new(lo, hi)
+                        } else {
+                            None
+                        }
+                    }
+                    SelectedInstructionKind::PackedMulI32x4Reg => {
+                        if let (Some(ra), Some(rb)) = (get(0), get(1))
+                            && let (Some(p1), Some(p2), Some(p3), Some(p4)) = (
+                                ra.min.checked_mul(rb.min),
+                                ra.min.checked_mul(rb.max),
+                                ra.max.checked_mul(rb.min),
+                                ra.max.checked_mul(rb.max),
+                            )
+                        {
+                            let lo = p1.min(p2).min(p3).min(p4);
+                            let hi = p1.max(p2).max(p3).max(p4);
+                            if lo >= i32_carrier.min && hi <= i32_carrier.max {
+                                ValueRange::new(lo, hi)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count }
+                        if (1..=31).contains(&count) =>
+                    {
+                        if let Some(ra) = get(0)
+                            && ra.min >= i32_carrier.min
+                            && ra.max <= i32_carrier.max
+                        {
+                            ValueRange::new(
+                                i128::from((ra.min as i32) >> count),
+                                i128::from((ra.max as i32) >> count),
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(new_r) = derived {
+                    let updated = match ranges[dst_idx] {
+                        Some(existing) => existing.intersect(new_r).or(Some(existing)),
+                        None => Some(new_r),
+                    };
+                    if updated != ranges[dst_idx] {
+                        ranges[dst_idx] = updated;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 #[inline]
 fn row_safe_for_live_units(
     row: &RegisterInstructionConstraint,
@@ -615,6 +890,27 @@ fn is_pure_aegraph_inst(
             SelectedInstructionKind::PackedBitAndI16x8Reg => {
                 n_ops == 3 && emit_rows.vec.and_i16x8.is_some()
             }
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
+                n_ops == 2 && emit_rows.vec.widen_u8x8_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg => {
+                n_ops == 2 && emit_rows.vec.widen_low_i16x8_i32x4.is_some()
+            }
+            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => {
+                n_ops == 2 && emit_rows.vec.widen_high_i16x8_i32x4.is_some()
+            }
+            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                n_ops == 3 && emit_rows.vec.pack_i32x4_pair_i16x8_sat.is_some()
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count } => {
+                n_ops == 2 && (1..=31).contains(&count) && emit_rows.vec.sra_i32x4.is_some()
+            }
+            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.sat_add_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.sat_sub_i16x8.is_some()
+            }
             _ => false,
         };
     }
@@ -734,13 +1030,13 @@ fn optimize_pure_region(
             ENode::External(v)
         };
         let c = eg.add(leaf);
-        if !is_vec128[idx] {
-            if let Some(val) = known_consts[idx] {
-                eg.add_equivalent(c, ENode::Const(val));
-            }
-            if let Some(range) = entry_ranges[idx] {
-                eg.refine_value_range(c, range);
-            }
+        if !is_vec128[idx]
+            && let Some(val) = known_consts[idx]
+        {
+            eg.add_equivalent(c, ENode::Const(val));
+        }
+        if let Some(range) = entry_ranges[idx] {
+            eg.refine_value_range(c, range);
         }
         let canon = eg.find(c);
         vreg_to_class[idx] = Some(canon);
@@ -1142,6 +1438,51 @@ fn optimize_pure_region(
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecWidenU8x8ToI16x8(a);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecWidenLowI16x8ToI32x4(a);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecWidenHighI16x8ToI32x4(a);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                let lo = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let hi = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecPackI32x4PairToI16x8Sat(lo, hi);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count } => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecSraI32x4(a, count);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSatAddI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSatSubI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
             _ => return None,
         };
         vreg_to_class[dst.0 as usize] = Some(class);
@@ -1448,6 +1789,13 @@ struct VecEmitRows<'env> {
     and_u32x4: Option<KeyRow<'env>>,
     or_u32x4: Option<KeyRow<'env>>,
     and_i16x8: Option<KeyRow<'env>>,
+    widen_u8x8_i16x8: Option<KeyRow<'env>>,
+    widen_low_i16x8_i32x4: Option<KeyRow<'env>>,
+    widen_high_i16x8_i32x4: Option<KeyRow<'env>>,
+    pack_i32x4_pair_i16x8_sat: Option<KeyRow<'env>>,
+    sra_i32x4: Option<KeyRow<'env>>,
+    sat_add_i16x8: Option<KeyRow<'env>>,
+    sat_sub_i16x8: Option<KeyRow<'env>>,
 }
 
 /// Resolved target constraint rows used when emitting extracted `ENode`s.
@@ -1537,6 +1885,16 @@ impl<'env> EmitRows<'env> {
             and_u32x4: resolve_opt(keys.packed_bit_and_u32x4_reg, 3),
             or_u32x4: resolve_opt(keys.packed_bit_or_u32x4_reg, 3),
             and_i16x8: resolve_opt(keys.packed_bit_and_i16x8_reg, 3),
+            widen_u8x8_i16x8: resolve_opt(keys.packed_widen_u8x8_to_i16x8_reg, 2),
+            widen_low_i16x8_i32x4: resolve_opt(keys.packed_widen_low_i16x8_to_i32x4_reg, 2),
+            widen_high_i16x8_i32x4: resolve_opt(keys.packed_widen_high_i16x8_to_i32x4_reg, 2),
+            pack_i32x4_pair_i16x8_sat: resolve_opt(
+                keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg,
+                3,
+            ),
+            sra_i32x4: resolve_opt(keys.packed_shift_right_i32x4_reg, 2),
+            sat_add_i16x8: resolve_opt(keys.packed_saturating_add_i16x8_reg, 3),
+            sat_sub_i16x8: resolve_opt(keys.packed_saturating_sub_i16x8_reg, 3),
         };
         let vec128_class = vec
             .copy_128
@@ -1612,6 +1970,26 @@ impl<'env> EmitRows<'env> {
             has_vec_zero: self
                 .vec
                 .zero
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_add_i16x8: self
+                .vec
+                .add_i16x8
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_sub_i16x8: self
+                .vec
+                .sub_i16x8
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_mul_i16x8: self
+                .vec
+                .mul_i16x8
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_sra_i16x8: self
+                .vec
+                .sra_i16x8
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_pack_i32x4_to_i16x8: self
+                .vec
+                .pack_i32x4_pair_i16x8_sat
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             known_flags,
         }
@@ -1786,6 +2164,39 @@ impl<'env> EmitRows<'env> {
                 None => return false,
             },
             ENode::VecAndI16x8(..) => match self.vec.and_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecWidenU8x8ToI16x8(_) => match self.vec.widen_u8x8_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecWidenLowI16x8ToI32x4(_) => match self.vec.widen_low_i16x8_i32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecWidenHighI16x8ToI32x4(_) => match self.vec.widen_high_i16x8_i32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecPackI32x4PairToI16x8Sat(..) => match self.vec.pack_i32x4_pair_i16x8_sat {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSraI32x4(_, count) => {
+                if !(1..=31).contains(&count) {
+                    return false;
+                }
+                match self.vec.sra_i32x4 {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
+            ENode::VecSatAddI16x8(..) => match self.vec.sat_add_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSatSubI16x8(..) => match self.vec.sat_sub_i16x8 {
                 Some((_, r)) => r,
                 None => return false,
             },
@@ -2240,6 +2651,69 @@ impl<'env> EmitRows<'env> {
                 let (key, row) = self.vec.and_i16x8?;
                 make(
                     SelectedInstructionKind::PackedBitAndI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecWidenU8x8ToI16x8(a) => {
+                let (key, row) = self.vec.widen_u8x8_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecWidenLowI16x8ToI32x4(a) => {
+                let (key, row) = self.vec.widen_low_i16x8_i32x4?;
+                make(
+                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecWidenHighI16x8ToI32x4(a) => {
+                let (key, row) = self.vec.widen_high_i16x8_i32x4?;
+                make(
+                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+                let (key, row) = self.vec.pack_i32x4_pair_i16x8_sat?;
+                make(
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                    key,
+                    row,
+                    &[resolve(lo)?, resolve(hi)?, dst],
+                )
+            }
+            ENode::VecSraI32x4(a, count) => {
+                let (key, row) = self.vec.sra_i32x4?;
+                make(
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count },
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecSatAddI16x8(a, b) => {
+                let (key, row) = self.vec.sat_add_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedSaturatingAddI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecSatSubI16x8(a, b) => {
+                let (key, row) = self.vec.sat_sub_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedSaturatingSubI16x8Reg,
                     key,
                     row,
                     &[resolve(a)?, resolve(b)?, dst],
@@ -3581,6 +4055,507 @@ mod tests {
 
         let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
         assert!(changed);
+        selected_instructions::compaction::prune_dead_metadata(&mut func);
+        selected_instructions::compaction::renumber_function(&mut func);
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
+        use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+        use semantic_vocabulary::ValueId;
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let gpr64_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
+            let widen_lo_key = keys.packed_widen_low_i16x8_to_i32x4_reg.unwrap();
+            let widen_lo_row = env.constraint(widen_lo_key).unwrap();
+            let widen_hi_key = keys.packed_widen_high_i16x8_to_i32x4_reg.unwrap();
+            let widen_hi_row = env.constraint(widen_hi_key).unwrap();
+            let mul32_key = keys.packed_mul_i32x4_reg.unwrap();
+            let mul32_row = env.constraint(mul32_key).unwrap();
+            let pack_key = keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg.unwrap();
+            let pack_row = env.constraint(pack_key).unwrap();
+            let to_gpr_key = keys.packed_to_gpr64.unwrap();
+            let to_gpr_row = env.constraint(to_gpr_key).unwrap();
+            let vec128_class = widen_lo_row.operands[0].class;
+
+            let build_case = |range_a: ValueRange, range_b: ValueRange| {
+                // Entry params: v0 (a: i16x8), v1 (b: i16x8).
+                // v2 = WidenLow(v0), v3 = WidenHigh(v0)
+                // v4 = WidenLow(v1), v5 = WidenHigh(v1)
+                // v6 = MulI32x4(v2, v4), v7 = MulI32x4(v3, v5)
+                // v8 = PackI32x4PairToI16x8Sat(v6, v7)
+                // v9 = PackedToGpr64(v8) (return root)
+                let mk = |id: u32,
+                          kind: SelectedInstructionKind,
+                          key: RegisterConstraintKey,
+                          row: &RegisterInstructionConstraint,
+                          regs: &[VirtualRegisterId]| SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind,
+                    constraint: key,
+                    operands: make_operands(row, regs),
+                    implicit_uses: row.implicit_uses.clone(),
+                    implicit_defs: row.implicit_defs.clone(),
+                    clobbers: row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                };
+                let insts = vec![
+                    mk(
+                        0,
+                        SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                        widen_lo_key,
+                        widen_lo_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                    ),
+                    mk(
+                        1,
+                        SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                        widen_hi_key,
+                        widen_hi_row,
+                        &[VirtualRegisterId(0), VirtualRegisterId(3)],
+                    ),
+                    mk(
+                        2,
+                        SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                        widen_lo_key,
+                        widen_lo_row,
+                        &[VirtualRegisterId(1), VirtualRegisterId(4)],
+                    ),
+                    mk(
+                        3,
+                        SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                        widen_hi_key,
+                        widen_hi_row,
+                        &[VirtualRegisterId(1), VirtualRegisterId(5)],
+                    ),
+                    mk(
+                        4,
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        mul32_key,
+                        mul32_row,
+                        &[
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(4),
+                            VirtualRegisterId(6),
+                        ],
+                    ),
+                    mk(
+                        5,
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        mul32_key,
+                        mul32_row,
+                        &[
+                            VirtualRegisterId(3),
+                            VirtualRegisterId(5),
+                            VirtualRegisterId(7),
+                        ],
+                    ),
+                    mk(
+                        6,
+                        SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                        pack_key,
+                        pack_row,
+                        &[
+                            VirtualRegisterId(6),
+                            VirtualRegisterId(7),
+                            VirtualRegisterId(8),
+                        ],
+                    ),
+                    mk(
+                        7,
+                        SelectedInstructionKind::PackedToGpr64,
+                        to_gpr_key,
+                        to_gpr_row,
+                        &[VirtualRegisterId(8), VirtualRegisterId(9)],
+                    ),
+                ];
+
+                let (mut func, env, keys, _) =
+                    build_single_block_fn(target, 2, 8, insts, VirtualRegisterId(9));
+                let val_a = ValueId::new(100).unwrap();
+                let val_b = ValueId::new(101).unwrap();
+                let contracts = Arc::make_mut(&mut func.contracts);
+                for vr in &mut contracts.virtual_registers {
+                    if vr.id.0 <= 8 {
+                        vr.class = vec128_class;
+                        vr.scalar_type = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 128).unwrap(),
+                        );
+                    }
+                    if vr.id == VirtualRegisterId(0) {
+                        vr.origin = VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: val_a,
+                        };
+                    } else if vr.id == VirtualRegisterId(1) {
+                        vr.origin = VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 1,
+                            source_value: val_b,
+                        };
+                    }
+                }
+                let ranges = MachineValueRanges {
+                    parameters: vec![(val_a, range_a), (val_b, range_b)],
+                    return_range: None,
+                };
+                (func, env, keys, ranges)
+            };
+
+            // Positive twin: a, b in [0, 127] => a*b in [0, 16129] <= 32767 (fits in i16).
+            let (mut pos_func, pos_env, pos_keys, pos_ranges) = build_case(
+                ValueRange::new(0, 127).unwrap(),
+                ValueRange::new(0, 127).unwrap(),
+            );
+            let pos_changed = optimize_function_aegraph(
+                &mut pos_func,
+                &pos_env,
+                &pos_keys,
+                gpr64_class,
+                Some(&pos_ranges),
+            );
+            assert!(
+                pos_changed,
+                "positive twin on {target:?} must narrow i32x4 mul-pack to i16x8"
+            );
+            let pos_kinds: Vec<_> = pos_func.blocks[0]
+                .instructions
+                .iter()
+                .map(|i| i.kind)
+                .collect();
+            assert!(
+                pos_kinds.contains(&SelectedInstructionKind::PackedMulI16x8Reg),
+                "expected PackedMulI16x8Reg on {target:?}, got {pos_kinds:?}"
+            );
+            assert!(
+                !pos_kinds.contains(&SelectedInstructionKind::PackedMulI32x4Reg),
+                "expected i32x4 mul eliminated on {target:?}, got {pos_kinds:?}"
+            );
+            assert_eq!(
+                pos_func.blocks[0].instructions.len(),
+                2,
+                "7-op i32x4 chain + to_gpr must collapse to 2 ops (mul.8h + to_gpr)"
+            );
+            selected_instructions::compaction::prune_dead_metadata(&mut pos_func);
+            selected_instructions::compaction::renumber_function(&mut pos_func);
+            selected_instructions::verify_selected_function_invariants(&pos_func).unwrap();
+
+            // Negative twin: a, b in [0, 255] => a*b in [0, 65025] > 32767 (can overflow i16!).
+            let (mut neg_func, neg_env, neg_keys, neg_ranges) = build_case(
+                ValueRange::new(0, 255).unwrap(),
+                ValueRange::new(0, 255).unwrap(),
+            );
+            let _ = optimize_function_aegraph(
+                &mut neg_func,
+                &neg_env,
+                &neg_keys,
+                gpr64_class,
+                Some(&neg_ranges),
+            );
+            let neg_kinds: Vec<_> = neg_func.blocks[0]
+                .instructions
+                .iter()
+                .map(|i| i.kind)
+                .collect();
+            assert!(
+                !neg_kinds.contains(&SelectedInstructionKind::PackedMulI16x8Reg),
+                "negative twin on {target:?} MUST NOT narrow overflowing mul to i16x8: {neg_kinds:?}"
+            );
+            assert!(
+                neg_kinds.contains(&SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg),
+                "negative twin on {target:?} must preserve saturating pack: {neg_kinds:?}"
+            );
+            selected_instructions::compaction::prune_dead_metadata(&mut neg_func);
+            selected_instructions::compaction::renumber_function(&mut neg_func);
+            selected_instructions::verify_selected_function_invariants(&neg_func).unwrap();
+        }
+    }
+
+    #[test]
+    fn aegraph_range_proven_simd_narrowing_propagates_u8_widen_across_memory_barrier() {
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr64_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
+        let load_vec_key = keys.packed_load_128.unwrap();
+        let load_vec_row = env.constraint(load_vec_key).unwrap();
+        let widen_u8_key = keys.packed_widen_u8x8_to_i16x8_reg.unwrap();
+        let widen_u8_row = env.constraint(widen_u8_key).unwrap();
+        let widen_lo_key = keys.packed_widen_low_i16x8_to_i32x4_reg.unwrap();
+        let widen_lo_row = env.constraint(widen_lo_key).unwrap();
+        let widen_hi_key = keys.packed_widen_high_i16x8_to_i32x4_reg.unwrap();
+        let widen_hi_row = env.constraint(widen_hi_key).unwrap();
+        let add32_key = keys.packed_add_u32x4_reg.unwrap();
+        let add32_row = env.constraint(add32_key).unwrap();
+        let pack_key = keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg.unwrap();
+        let pack_row = env.constraint(pack_key).unwrap();
+        let to_gpr_key = keys.packed_to_gpr64.unwrap();
+        let to_gpr_row = env.constraint(to_gpr_key).unwrap();
+        let vec128_class = widen_u8_row.operands[0].class;
+
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  key: RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Region 1: v1 = WidenU8x8ToI16x8(raw_a) -> proves [0, 255]
+        //           v2 = WidenU8x8ToI16x8(raw_b) -> proves [0, 255]
+        // Barrier:  v3 = PackedLoad128(ptr)       (splits pure region!)
+        // Region 2: widen v1, v2 to i32x4 pairs, add ([0, 510] <= 32767), pack to i16x8.
+        let insts = vec![
+            mk(
+                0,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load_vec_key,
+                load_vec_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+                load_vec_key,
+                load_vec_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(2)],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                widen_u8_key,
+                widen_u8_row,
+                &[VirtualRegisterId(1), VirtualRegisterId(3)],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                widen_u8_key,
+                widen_u8_row,
+                &[VirtualRegisterId(2), VirtualRegisterId(4)],
+            ),
+            // Memory barrier between Region 1 and Region 2!
+            mk(
+                4,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
+                load_vec_key,
+                load_vec_row,
+                &[VirtualRegisterId(0), VirtualRegisterId(5)],
+            ),
+            mk(
+                5,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                widen_lo_key,
+                widen_lo_row,
+                &[VirtualRegisterId(3), VirtualRegisterId(6)],
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                widen_hi_key,
+                widen_hi_row,
+                &[VirtualRegisterId(3), VirtualRegisterId(7)],
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                widen_lo_key,
+                widen_lo_row,
+                &[VirtualRegisterId(4), VirtualRegisterId(8)],
+            ),
+            mk(
+                8,
+                SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                widen_hi_key,
+                widen_hi_row,
+                &[VirtualRegisterId(4), VirtualRegisterId(9)],
+            ),
+            mk(
+                9,
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                add32_key,
+                add32_row,
+                &[
+                    VirtualRegisterId(6),
+                    VirtualRegisterId(8),
+                    VirtualRegisterId(10),
+                ],
+            ),
+            mk(
+                10,
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                add32_key,
+                add32_row,
+                &[
+                    VirtualRegisterId(7),
+                    VirtualRegisterId(9),
+                    VirtualRegisterId(11),
+                ],
+            ),
+            mk(
+                11,
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                pack_key,
+                pack_row,
+                &[
+                    VirtualRegisterId(10),
+                    VirtualRegisterId(11),
+                    VirtualRegisterId(12),
+                ],
+            ),
+            mk(
+                12,
+                SelectedInstructionKind::PackedToGpr64,
+                to_gpr_key,
+                to_gpr_row,
+                &[VirtualRegisterId(12), VirtualRegisterId(13)],
+            ),
+        ];
+
+        let (mut func, env, keys, _) =
+            build_single_block_fn(target, 1, 13, insts, VirtualRegisterId(13));
+        let contracts = Arc::make_mut(&mut func.contracts);
+        for vr in &mut contracts.virtual_registers {
+            if (1..=12).contains(&vr.id.0) {
+                vr.class = vec128_class;
+                vr.scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+            }
+        }
+
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, None);
+        assert!(
+            changed,
+            "u8->i16 range [0, 255] must propagate across barrier and narrow i32x4 add to i16x8"
+        );
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
+            "expected PackedAddI16x8Reg after cross-barrier narrowing, got {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&SelectedInstructionKind::PackedAddU32x4Reg),
+            "expected i32x4 add eliminated, got {kinds:?}"
+        );
+        selected_instructions::compaction::prune_dead_metadata(&mut func);
+        selected_instructions::compaction::renumber_function(&mut func);
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn aegraph_range_proven_simd_chained_mul_add_collapses_to_single_mla_i16x8_on_aarch64() {
+        use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+        use semantic_vocabulary::ValueId;
+
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr64_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
+        let widen_lo_key = keys.packed_widen_low_i16x8_to_i32x4_reg.unwrap();
+        let widen_lo_row = env.constraint(widen_lo_key).unwrap();
+        let widen_hi_key = keys.packed_widen_high_i16x8_to_i32x4_reg.unwrap();
+        let widen_hi_row = env.constraint(widen_hi_key).unwrap();
+        let mul32_key = keys.packed_mul_i32x4_reg.unwrap();
+        let mul32_row = env.constraint(mul32_key).unwrap();
+        let add32_key = keys.packed_add_u32x4_reg.unwrap();
+        let add32_row = env.constraint(add32_key).unwrap();
+        let pack_key = keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg.unwrap();
+        let pack_row = env.constraint(pack_key).unwrap();
+        let to_gpr_key = keys.packed_to_gpr64.unwrap();
+        let to_gpr_row = env.constraint(to_gpr_key).unwrap();
+        let vec128_class = widen_lo_row.operands[0].class;
+
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  key: RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Entry params: v0 (a in [-100, 100]), v1 (b in [-100, 100]), v2 (c in [-1000, 1000]).
+        // 11-op i32x4 widen-mul-add-pack chain -> must collapse to single `PackedMulAddI16x8Reg` (mla.8h)!
+        let insts = vec![
+            mk(0, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(0), VirtualRegisterId(3)]),
+            mk(1, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(0), VirtualRegisterId(4)]),
+            mk(2, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(1), VirtualRegisterId(5)]),
+            mk(3, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(1), VirtualRegisterId(6)]),
+            mk(4, SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_key, widen_lo_row, &[VirtualRegisterId(2), VirtualRegisterId(7)]),
+            mk(5, SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg, widen_hi_key, widen_hi_row, &[VirtualRegisterId(2), VirtualRegisterId(8)]),
+            mk(6, SelectedInstructionKind::PackedMulI32x4Reg, mul32_key, mul32_row, &[VirtualRegisterId(3), VirtualRegisterId(5), VirtualRegisterId(9)]),
+            mk(7, SelectedInstructionKind::PackedMulI32x4Reg, mul32_key, mul32_row, &[VirtualRegisterId(4), VirtualRegisterId(6), VirtualRegisterId(10)]),
+            mk(8, SelectedInstructionKind::PackedAddU32x4Reg, add32_key, add32_row, &[VirtualRegisterId(9), VirtualRegisterId(7), VirtualRegisterId(11)]),
+            mk(9, SelectedInstructionKind::PackedAddU32x4Reg, add32_key, add32_row, &[VirtualRegisterId(10), VirtualRegisterId(8), VirtualRegisterId(12)]),
+            mk(10, SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg, pack_key, pack_row, &[VirtualRegisterId(11), VirtualRegisterId(12), VirtualRegisterId(13)]),
+            mk(11, SelectedInstructionKind::PackedToGpr64, to_gpr_key, to_gpr_row, &[VirtualRegisterId(13), VirtualRegisterId(14)]),
+        ];
+
+        let (mut func, env, keys, _) =
+            build_single_block_fn(target, 3, 12, insts, VirtualRegisterId(14));
+        let val_a = ValueId::new(200).unwrap();
+        let val_b = ValueId::new(201).unwrap();
+        let val_c = ValueId::new(202).unwrap();
+        let contracts = Arc::make_mut(&mut func.contracts);
+        for vr in &mut contracts.virtual_registers {
+            if vr.id.0 <= 13 {
+                vr.class = vec128_class;
+                vr.scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+            }
+            if vr.id == VirtualRegisterId(0) {
+                vr.origin = VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: val_a,
+                };
+            } else if vr.id == VirtualRegisterId(1) {
+                vr.origin = VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: val_b,
+                };
+            } else if vr.id == VirtualRegisterId(2) {
+                vr.origin = VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 2,
+                    source_value: val_c,
+                };
+            }
+        }
+        let ranges = MachineValueRanges {
+            parameters: vec![
+                (val_a, ValueRange::new(-100, 100).unwrap()),
+                (val_b, ValueRange::new(-100, 100).unwrap()),
+                (val_c, ValueRange::new(-1000, 1000).unwrap()),
+            ],
+            return_range: None,
+        };
+
+        let changed =
+            optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, Some(&ranges));
+        assert!(changed, "11-op i32x4 mul-add-pack chain must collapse to mla.8h");
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                SelectedInstructionKind::PackedMulAddI16x8Reg,
+                SelectedInstructionKind::PackedToGpr64,
+            ],
+            "expected 11-op i32x4 chain to collapse to single PackedMulAddI16x8Reg (mla.8h)"
+        );
         selected_instructions::compaction::prune_dead_metadata(&mut func);
         selected_instructions::compaction::renumber_function(&mut func);
         selected_instructions::verify_selected_function_invariants(&func).unwrap();
