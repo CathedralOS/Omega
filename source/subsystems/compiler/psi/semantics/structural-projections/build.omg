@@ -1,0 +1,8 @@
+use structural_projections_test.omg as sptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_projections" };
+    _ = builder.tests.group::<|sptest|::PsiSemanticsStructuralProjectionsTests::run>();
+}

@@ -53,11 +53,18 @@ pub fn structural_window_projection<'types>(
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
 ) -> Option<StructuralWindowProjection> {
-    let mut complete = path.to_vec();
-    if let Some(identity) = field {
-        let field = crate::projected_field_declaration(types.clone(), root, path, identity)?;
-        field.field_type.as_structural()?;
-        complete.push(StructuralPathSegment::Field(field.identity));
+    let extra_field = match field {
+        Some(identity) => {
+            let field = crate::projected_field_declaration(types.clone(), root, path, identity)?;
+            field.field_type.as_structural()?;
+            Some(StructuralPathSegment::Field(field.identity))
+        }
+        None => None,
+    };
+    let mut complete = Vec::with_capacity(path.len() + usize::from(extra_field.is_some()));
+    complete.extend_from_slice(path);
+    if let Some(segment) = extra_field {
+        complete.push(segment);
     }
     let structural_type = crate::structural::primitive_place::projection_tip_with_policy(
         types.clone(),

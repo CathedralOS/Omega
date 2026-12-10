@@ -1,0 +1,182 @@
+use static_path.omg as sp;
+use structural_window.omg as sw;
+
+public trait PsiSemanticsStructuralProjectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine structural_path_overlap_and_disjoint_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable segs: [|sp|::PathSegment; 8];
+    // [0..2]: Field(1), FixedRange(2..5)
+    segs[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    segs[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_RANGE, a: 2u64, b: 5u64 };
+    // [2..4]: Field(1), FixedIndex(4) -> overlaps [2..5)
+    segs[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    segs[3u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
+    // [4..6]: Field(1), FixedIndex(5) -> disjoint from [2..5)
+    segs[4u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    segs[5u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 5u64, b: 0u64 };
+    // [6..7]: RuntimeIndex(idx=9, obl=1), RuntimeIndex(idx=9, obl=77)
+    segs[6u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
+    segs[7u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 77u64 };
+
+    let range_span: |sp|::PathSpan = |sp|::PathSpan { start: 0u64, len: 2u64 };
+    let idx4_span: |sp|::PathSpan = |sp|::PathSpan { start: 2u64, len: 2u64 };
+    let idx5_span: |sp|::PathSpan = |sp|::PathSpan { start: 4u64, len: 2u64 };
+    let rt_a: |sp|::PathSpan = |sp|::PathSpan { start: 6u64, len: 1u64 };
+    let rt_b: |sp|::PathSpan = |sp|::PathSpan { start: 7u64, len: 1u64 };
+
+    expect(|sp|::structural_paths_may_overlap(@segs[..], range_span, idx4_span));
+    expect(!|sp|::structural_paths_may_overlap(@segs[..], range_span, idx5_span));
+    expect(|sp|::structural_paths_select_same_location(@segs[..], rt_a, rt_b));
+
+    mutable projected: [|sp|::PathSpan; 1];
+    projected[0u64] = range_span;
+
+    // Disjoint when no whole memberships and projected range [2..5) misses index 5.
+    expect(|sp|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx5_span));
+    expect(!|sp|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx4_span));
+    expect(!|sp|::structural_memberships_disjoint_from_write(true, @segs[..], @projected[..], 1u64, idx5_span));
+}
+
+machine canonical_projection_and_qualification_carrier_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1: Sum with Case(10) -> Field(100) -> 2
+    // 2: FixedArray[4] of 3
+    // 3: Reference -> 4 (Leaf)
+    mutable types: [|sp|::SpTypeRow; 4];
+    types[0u64] = |sp|::SpTypeRow {
+        type_id: 1u32,
+        shape: |sp|::SP_SHAPE_SUM,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        items_start: 0u64,
+        items_len: 1u64
+    };
+    types[1u64] = |sp|::SpTypeRow {
+        type_id: 2u32,
+        shape: |sp|::SP_SHAPE_FIXED_ARRAY,
+        child_type: 3u32,
+        has_literal_len: true,
+        literal_len: 4u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[2u64] = |sp|::SpTypeRow {
+        type_id: 3u32,
+        shape: |sp|::SP_SHAPE_REFERENCE,
+        child_type: 4u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[3u64] = |sp|::SpTypeRow {
+        type_id: 4u32,
+        shape: |sp|::SP_SHAPE_LEAF,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+
+    mutable fields: [|sp|::SpFieldRow; 2];
+    fields[0u64] = |sp|::SpFieldRow { field_id: 100u32, erased: false, child_type: 2u32 };
+    fields[1u64] = |sp|::SpFieldRow { field_id: 101u32, erased: true, child_type: 2u32 };
+
+    mutable cases: [|sp|::SpCaseRow; 1];
+    cases[0u64] = |sp|::SpCaseRow { case_id: 10u32, fields_start: 0u64, fields_len: 2u64 };
+
+    mutable path: [|sp|::PathSegment; 4];
+    path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 10u64, b: 0u64 };
+    path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 100u64, b: 0u64 };
+    path[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_ALL_ELEMENTS, a: 0u64, b: 0u64 };
+    path[3u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
+
+    // Case(10) -> Field(100) -> AllElements -> Referent reaches Leaf (4).
+    let ok: |sp|::TipResult = |sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 4u64);
+    expect(ok.found && ok.type_id == 4u32);
+
+    // Dangling Case without Field is rejected.
+    let dangling: |sp|::TipResult = |sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 1u64);
+    expect(!dangling.found);
+
+    // Erased field is rejected.
+    path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 101u64, b: 0u64 };
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 2u64).found);
+
+    // Out-of-bounds FixedIndex(4) on FixedArray[4] rejected.
+    path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 100u64, b: 0u64 };
+    path[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 3u64).found);
+}
+
+machine structural_window_child_origins_and_policy_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable path: [|sp|::PathSegment; 2];
+    path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
+
+    // Field before Referent does not select a child of the referent; extra field does.
+    expect(!|sw|::structural_window_selects_child(@path[..], 2u64, false));
+    expect(|sw|::structural_window_selects_child(@path[..], 2u64, true));
+    expect(|sw|::structural_window_selects_child(@path[..], 1u64, false));
+
+    // Window origins: live storage or non-linear parameter with admitting access.
+    mutable params: [|sw|::WindowParamRow; 2];
+    params[0u64] = |sw|::WindowParamRow {
+        place_id: 1u32,
+        access: |sw|::SW_ACCESS_MUTABLE,
+        multiplicity: |sw|::SW_MULT_AFFINE
+    };
+    params[1u64] = |sw|::WindowParamRow {
+        place_id: 2u32,
+        access: |sw|::SW_ACCESS_MUTABLE,
+        multiplicity: |sw|::SW_MULT_LINEAR
+    };
+
+    mutable origins: [|sw|::WindowOriginRow; 2];
+    origins[0u64] = |sw|::WindowOriginRow { place_id: 1u32, is_live_storage: false };
+    origins[1u64] = |sw|::WindowOriginRow { place_id: 99u32, is_live_storage: true };
+
+    expect(|sw|::structural_window_origins(@params[..], @origins[..], 2u64, |sw|::SW_ACCESS_SHARED));
+    expect(!|sw|::structural_window_origins(@params[..], @origins[..], 0u64, |sw|::SW_ACCESS_SHARED));
+
+    // Linear parameter is refused even with matching access.
+    origins[0u64] = |sw|::WindowOriginRow { place_id: 2u32, is_live_storage: false };
+    expect(!|sw|::structural_window_origins(@params[..], @origins[..], 1u64, |sw|::SW_ACCESS_SHARED));
+
+    // Segment policy checks.
+    expect(|sw|::structural_window_step_admitted(|sp|::SP_SEG_FIXED_INDEX, |sp|::SP_SHAPE_FIXED_ARRAY, true));
+    expect(!|sw|::structural_window_step_admitted(|sp|::SP_SEG_FIXED_INDEX, |sp|::SP_SHAPE_ELEMENT_VIEW, false));
+    expect(|sw|::structural_window_step_admitted(|sp|::SP_SEG_RUNTIME_INDEX, |sp|::SP_SHAPE_ELEMENT_VIEW, false));
+    expect(!|sw|::structural_window_step_admitted(|sp|::SP_SEG_ALL_ELEMENTS, |sp|::SP_SHAPE_FIXED_ARRAY, true));
+}

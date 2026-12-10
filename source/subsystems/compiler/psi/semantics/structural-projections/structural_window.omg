@@ -1,0 +1,179 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/projections/structural_window.rs`.
+use static_path.omg as sp;
+
+public const SW_ACCESS_OWNED: u8 = 0u8;
+public const SW_ACCESS_SHARED: u8 = 1u8;
+public const SW_ACCESS_MUTABLE: u8 = 2u8;
+public const SW_ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const SW_MULT_UNRESTRICTED: u8 = 0u8;
+public const SW_MULT_AFFINE: u8 = 1u8;
+public const SW_MULT_LINEAR: u8 = 2u8;
+
+public data WindowParamRow [copy] {
+    place_id: u32;
+    access: u8;
+    multiplicity: u8;
+}
+
+public data WindowOriginRow [copy] {
+    place_id: u32;
+    is_live_storage: bool;
+}
+
+// Mirrors `StructuralAccess::admits_referent(parameter.access)`.
+public machine access_admits_referent(
+    required_access: u8,
+    param_access: u8
+) -> bool
+    terminates?
+{
+    transition required_access == SW_ACCESS_SHARED {
+        true -> {
+            param_access == SW_ACCESS_SHARED || param_access == SW_ACCESS_MUTABLE
+        },
+        false -> {
+            transition required_access == SW_ACCESS_MUTABLE {
+                true -> {
+                    param_access == SW_ACCESS_MUTABLE
+                },
+                false -> {
+                    transition required_access == SW_ACCESS_WRITE_ONLY {
+                        true -> {
+                            param_access == SW_ACCESS_MUTABLE || param_access == SW_ACCESS_WRITE_ONLY
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine param_admits_origin_step(
+    params: @[WindowParamRow],
+    idx: u64,
+    place_id: u32,
+    required_access: u8
+) -> bool
+    requires idx <= params.length
+    terminates?
+{
+    transition idx == params.length {
+        true -> false,
+        false -> {
+            let p: WindowParamRow = params[idx];
+            transition p.place_id == place_id && access_admits_referent(required_access, p.access) && p.multiplicity != SW_MULT_LINEAR {
+                true -> true,
+                false -> param_admits_origin_step(params, idx + 1u64, place_id, required_access)
+            }
+        }
+    }
+}
+
+machine window_origins_step(
+    params: @[WindowParamRow],
+    origins: @[WindowOriginRow],
+    idx: u64,
+    len: u64,
+    required_access: u8
+) -> bool
+    requires idx <= len
+    requires len <= origins.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let o: WindowOriginRow = origins[idx];
+            transition o.is_live_storage || param_admits_origin_step(params, 0u64, o.place_id, required_access) {
+                false -> false,
+                true -> window_origins_step(params, origins, idx + 1u64, len, required_access)
+            }
+        }
+    }
+}
+
+// Mirrors `structural_window_origins`.
+public machine structural_window_origins(
+    params: @[WindowParamRow],
+    origins: @[WindowOriginRow],
+    origins_len: u64,
+    required_access: u8
+) -> bool
+    requires origins_len <= origins.length
+    terminates?
+{
+    transition origins_len == 0u64 {
+        true -> false,
+        false -> window_origins_step(params, origins, 0u64, origins_len, required_access)
+    }
+}
+
+machine selects_child_rev_step(
+    path: @[|sp|::PathSegment],
+    pos: u64
+) -> bool
+    requires pos <= path.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> false,
+        false -> {
+            let idx: u64 = pos - 1u64;
+            let k: u8 = path[idx].kind;
+            transition k == |sp|::SP_SEG_REFERENT {
+                true -> false,
+                false -> {
+                    transition k == |sp|::SP_SEG_FIELD || k == |sp|::SP_SEG_FIXED_INDEX || k == |sp|::SP_SEG_RUNTIME_INDEX {
+                        true -> true,
+                        false -> selects_child_rev_step(path, idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural_window_selects_child`.
+public machine structural_window_selects_child(
+    path: @[|sp|::PathSegment],
+    len: u64,
+    has_extra_field: bool
+) -> bool
+    requires len <= path.length
+    terminates?
+{
+    transition has_extra_field {
+        true -> true,
+        false -> selects_child_rev_step(path, len)
+    }
+}
+
+// Mirrors `structural_window_projection` per-segment policy predicate.
+public machine structural_window_step_admitted(
+    seg_kind: u8,
+    current_shape: u8,
+    has_literal_len: bool
+) -> bool
+    terminates?
+{
+    transition seg_kind == |sp|::SP_SEG_FIELD || seg_kind == |sp|::SP_SEG_CASE || seg_kind == |sp|::SP_SEG_REFERENT {
+        true -> true,
+        false -> {
+            transition seg_kind == |sp|::SP_SEG_FIXED_INDEX {
+                true -> {
+                    current_shape == |sp|::SP_SHAPE_FIXED_ARRAY && has_literal_len
+                },
+                false -> {
+                    transition seg_kind == |sp|::SP_SEG_RUNTIME_INDEX {
+                        true -> {
+                            current_shape == |sp|::SP_SHAPE_FIXED_ARRAY || current_shape == |sp|::SP_SHAPE_ELEMENT_VIEW
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
