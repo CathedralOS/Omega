@@ -1,0 +1,148 @@
+use partial_affine.omg as pa;
+
+public trait PartialAffineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_prefix_free_and_syntax()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    // Paths stored in `segs`:
+    //   p0 = [Field(1)]                 (0..1)
+    //   p1 = [Field(1), FixedIndex(2)]  (1..3)
+    //   p2 = [Field(2), Case(3)]        (3..5)
+    //   p3 = [Field(3), Other(9)]       (5..7)
+    let segs: [|pa|::PathSeg; 7] = [
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIXED_INDEX, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 3u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_OTHER, id: 9u64 }
+    ];
+    let p0: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
+    let p1: |pa|::PathSlice = |pa|::PathSlice { start: 1u64, len: 2u64 };
+    let p2: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 2u64 };
+    let p3: |pa|::PathSlice = |pa|::PathSlice { start: 5u64, len: 2u64 };
+    let empty: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 0u64 };
+
+    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], p1, false));
+    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], p2, false));
+    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], p3, false));
+    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], empty, false));
+    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], empty, true));
+
+    require_true(|pa|::path_starts_with(@segs[..], p1, p0));
+    require_true(!|pa|::path_starts_with(@segs[..], p2, p0));
+
+    let disjoint: [|pa|::PathSlice; 2] = [p1, p2];
+    let overlapping: [|pa|::PathSlice; 3] = [p0, p1, p2];
+    require_true(|pa|::is_prefix_free_sorted(@segs[..], @disjoint[..]));
+    require_true(!|pa|::is_prefix_free_sorted(@segs[..], @overlapping[..]));
+}
+
+public machine test_record_and_array_residuals()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    // Record with 4 fields:
+    //   0: field 10 (structural, type 100)
+    //   1: field 20 (scalar, no structural child)
+    //   2: field 30 (structural, type 300)
+    //   3: field 40 (erased!)
+    let fields: [|pa|::RecordFieldDesc; 4] = [
+        |pa|::RecordFieldDesc {
+            field_id: 10u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 100u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 20u64,
+            is_erased: false,
+            has_structural_child: false,
+            child_type: 0u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 30u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 300u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 40u64,
+            is_erased: true,
+            has_structural_child: true,
+            child_type: 400u64
+        }
+    ];
+    let zero_item: |pa|::ResidualItem = |pa|::ResidualItem { seg_kind: 0u32, seg_id: 0u64, child_type: 0u64 };
+    mutable out: [|pa|::ResidualItem; 8] = [
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item
+    ];
+
+    // Unscoped partition fails because field 3 is erased.
+    let unscoped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, 0u64, false, 0u64, 8u64, @mutable out[..]);
+    require_true(unscoped.status == |pa|::PART_ERR_INVALID);
+
+    // Scoped partition covering fields {0, 1, 2} (excluding erased sibling 3) succeeds in reverse order!
+    let scope012: u64 = |pa|::bit_u64(0u64) | |pa|::bit_u64(1u64) | |pa|::bit_u64(2u64);
+    let scoped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, 0u64, true, scope012, 8u64, @mutable out[..]);
+    require_true(scoped.status == |pa|::PART_OK && scoped.count == 2u64);
+    require_true(out[0u64].seg_id == 30u64 && out[0u64].child_type == 300u64);
+    require_true(out[1u64].seg_id == 10u64 && out[1u64].child_type == 100u64);
+
+    // Moving field 2 leaves only field 0.
+    let moved2: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, |pa|::bit_u64(2u64), true, scope012, 8u64, @mutable out[..]);
+    require_true(moved2.status == |pa|::PART_OK && moved2.count == 1u64);
+    require_true(out[0u64].seg_id == 10u64);
+
+    // FixedArray of length 4 with elements {1, 3} moved leaves {2, 0} in reverse order.
+    let arr_res: |pa|::ResidualResult = |pa|::fixed_array_residuals(4u64, 77u64, |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64), false, 0u64, 8u64, @mutable out[..]);
+    require_true(arr_res.status == |pa|::PART_OK && arr_res.count == 2u64);
+    require_true(out[0u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[0u64].seg_id == 2u64 && out[0u64].child_type == 77u64);
+    require_true(out[1u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[1u64].seg_id == 0u64 && out[1u64].child_type == 77u64);
+
+    // Region vacancy: when moved covers all requested regions, count == 0.
+    let vacant: |pa|::ResidualResult = |pa|::fixed_array_residuals(
+        4u64,
+        77u64,
+        |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64),
+        true,
+        |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64),
+        0u64,
+        @mutable out[..]
+    );
+    require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
+}
