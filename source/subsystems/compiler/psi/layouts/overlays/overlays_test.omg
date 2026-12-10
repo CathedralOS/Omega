@@ -1,0 +1,149 @@
+// Functional tests for PSI overlay bit placements, shared-bit value checking, and overlapping-field sweep-line.
+
+use overlay.omg as ov;
+use target_layouts.omg as tl;
+
+public data TestBufs {
+    frags: [|ov|::FragmentSpec; 4];
+    ov_fields: [|ov|::OverlayFieldSpec; 4];
+    ov_values: [|ov|::FieldValueEntry; 4];
+    ov_members: [|ov|::OverlayMemberRow; 4];
+    intervals: [|tl|::BitInterval; 8];
+    pairs: [|tl|::OverlapPair; 16];
+    target_members: [|tl|::TargetOverlayMember; 4];
+}
+
+public trait OverlaysTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: LE/BE direct bit addresses, fragmented bit addresses, and shared-bit agreement checks.
+public machine bit_address_and_overlay_check_test(
+    bufs: @mutable TestBufs
+)
+    satisfies OverlaysTests::run
+    crashes? Trap
+    terminates?
+{
+    // 16-bit direct field at byte offset 4: LE bit 0 -> byte 4 bit 0 (32), bit 8 -> byte 5 bit 0 (40); BE flips bytes.
+    require_true(|ov|::direct_bit_address(4u64, 16u64, true, 0u64) == 32u64);
+    require_true(|ov|::direct_bit_address(4u64, 16u64, true, 8u64) == 40u64);
+    require_true(|ov|::direct_bit_address(4u64, 16u64, false, 0u64) == 40u64);
+    require_true(|ov|::direct_bit_address(4u64, 16u64, false, 8u64) == 32u64);
+
+    // Fragmented placement: source bits [0..4) -> container byte 2 lsb 4 -> addr 20..23.
+    bufs.frags[0u64] = |ov|::FragmentSpec {
+        source_lsb: 0u64,
+        width: 4u64,
+        destination_lsb: 4u64,
+        container_byte_offset: 2u64
+    };
+    require_true(|ov|::fragmented_bit_address(@bufs.frags[..], 1u64, 2u64) == 22u64);
+    require_true(|ov|::fragmented_bit_address(@bufs.frags[..], 1u64, 5u64) == |ov|::ADDR_INVALID);
+
+    // Overlay group: field 1 owns physical bits [10, 11], field 2 owns physical bits [11, 12] -> bit 11 is shared!
+    mutable f1: |ov|::OverlayFieldSpec;
+    f1.field_id = 1u32;
+    f1.bit_addrs[0u64] = 10u64;
+    f1.bit_addrs[1u64] = 11u64;
+    f1.bit_len = 2u64;
+
+    mutable f2: |ov|::OverlayFieldSpec;
+    f2.field_id = 2u32;
+    f2.bit_addrs[0u64] = 11u64;
+    f2.bit_addrs[1u64] = 12u64;
+    f2.bit_len = 2u64;
+
+    bufs.ov_fields[0u64] = f1;
+    bufs.ov_fields[1u64] = f2;
+
+    // Agreeing values: f1 = 0b10 (bit1=1), f2 = 0b01 (bit0=1) -> OK!
+    bufs.ov_values[0u64] = |ov|::FieldValueEntry { field_id: 1u32, known: true, value: 2u64 };
+    bufs.ov_values[1u64] = |ov|::FieldValueEntry { field_id: 2u32, known: true, value: 1u64 };
+    require_true(|ov|::overlay_check_group_values(@bufs.ov_fields[..], 2u64, @bufs.ov_values[..], 2u64) == |ov|::OVERLAY_OK);
+
+    // Disagreeing values: f2 = 0b10 (bit0=0 != f1 bit1=1) -> ERR_DISAGREE!
+    bufs.ov_values[1u64].value = 2u64;
+    require_true(|ov|::overlay_check_group_values(@bufs.ov_fields[..], 2u64, @bufs.ov_values[..], 2u64) == |ov|::OVERLAY_ERR_DISAGREE);
+
+    // Unknown value on shared bit -> ERR_UNPROVED!
+    bufs.ov_values[1u64].known = false;
+    require_true(|ov|::overlay_check_group_values(@bufs.ov_fields[..], 2u64, @bufs.ov_values[..], 2u64) == |ov|::OVERLAY_ERR_UNPROVED);
+}
+
+// Test 2: Sweep-line OverlappingFields construction, symmetric intersection lookup, and sibling counting.
+public machine overlapping_fields_sweep_test(
+    bufs: @mutable TestBufs
+)
+    satisfies OverlaysTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty fast-path.
+    require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], 0u64, 1u32, 2u32));
+
+    // Sorted intervals: f1=[0,16), f2=[8,24), f1=[16,20) (duplicate pair), f3=[24,32) (touching at 24 -> disjoint!).
+    bufs.intervals[0u64] = |tl|::BitInterval { start: 0u64, end: 16u64, field_id: 1u32 };
+    bufs.intervals[1u64] = |tl|::BitInterval { start: 8u64, end: 24u64, field_id: 2u32 };
+    bufs.intervals[2u64] = |tl|::BitInterval { start: 16u64, end: 20u64, field_id: 1u32 };
+    bufs.intervals[3u64] = |tl|::BitInterval { start: 24u64, end: 32u64, field_id: 3u32 };
+
+    let plen: u64 = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[..]);
+    require_true(plen == 2u64);
+    require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 1u32, 2u32));
+    require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 1u32));
+    require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 3u32));
+    require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 1u32, 3u32));
+    require_true(|tl|::overlapping_fields_siblings_count(@bufs.pairs[..], plen, 1u32) == 1u64);
+    require_true(|tl|::overlapping_fields_siblings_count(@bufs.pairs[..], plen, 3u32) == 0u64);
+}
+
+// Test 3: Binary-search group lookups in OverlayFields and TargetLayoutRealization.
+public machine group_lookup_test(
+    bufs: @mutable TestBufs
+)
+    satisfies OverlaysTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.ov_members[0u64] = |ov|::OverlayMemberRow { record: 1u32, field: 2u32, group_idx: 0u64 };
+    bufs.ov_members[1u64] = |ov|::OverlayMemberRow { record: 1u32, field: 5u32, group_idx: 1u64 };
+    bufs.ov_members[2u64] = |ov|::OverlayMemberRow { record: 3u32, field: 1u32, group_idx: 2u64 };
+
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 1u32, 5u32) == 1u64);
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 3u32, 1u32) == 2u64);
+    require_true(|ov|::overlay_member_group_lookup(@bufs.ov_members[..], 3u64, 1u32, 4u32) == |ov|::GROUP_NOT_FOUND);
+
+    bufs.target_members[0u64] = |tl|::TargetOverlayMember { field: 2u32, group: 10u64 };
+    bufs.target_members[1u64] = |tl|::TargetOverlayMember { field: 7u32, group: 20u64 };
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 7u32) == 20u64);
+    require_true(|tl|::realization_overlay_group(@bufs.target_members[..], 2u64, 4u32) == |tl|::TARGET_GROUP_NOT_FOUND);
+}
