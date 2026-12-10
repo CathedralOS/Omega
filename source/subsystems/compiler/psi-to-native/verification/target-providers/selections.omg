@@ -1,0 +1,1594 @@
+// Selected checked adapter headers, invocation rows, candidate rosters, and
+// canonical checked provider specializations.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/target-providers/selections.rs` 1:1.
+
+use synchronous_invocations.omg as si;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_NOT_CHECKED_ADAPTER: u8 = 1u8;
+public const SEL_ERR_PACKAGE_MISMATCH: u8 = 2u8;
+public const SEL_ERR_EMPTY_CALLABLE: u8 = 3u8;
+public const SEL_ERR_NO_TARGET: u8 = 4u8;
+public const SEL_ERR_NO_HEADER: u8 = 5u8;
+public const SEL_ERR_DUPLICATE_HEADER: u8 = 6u8;
+public const SEL_ERR_NO_DECLARATION: u8 = 7u8;
+public const SEL_ERR_HEADER_MISMATCH: u8 = 8u8;
+public const SEL_ERR_NO_SELECTING_DECL: u8 = 9u8;
+public const SEL_ERR_NO_CANDIDATE: u8 = 10u8;
+public const SEL_ERR_DUPLICATE_REALIZATION: u8 = 11u8;
+public const SEL_ERR_MISSING_REQUIRED_INSTANCE: u8 = 12u8;
+public const SEL_ERR_EMPTY_ASSOCIATION_IDENTITY: u8 = 13u8;
+public const SEL_ERR_CAPACITY: u8 = 14u8;
+
+public data ProofCallableHeader [copy] {
+    declaration_id: u32;
+    callable_ok: bool;
+    callable_id: u64;
+    has_package: bool;
+    package_key: |si|::Digest32;
+    product_eligible: bool;
+    supplies_checked_body: bool;
+    type_parameter_count: u32;
+}
+
+public data ProofCallableAssociation [copy] {
+    declaration_id: u32;
+    machine_id: u64;
+}
+
+public data ProviderCandidateConformance [copy] {
+    boundary_id: u64;
+    requirement_identity: u64;
+    source_requirement_identity: u64;
+    declaration_application_id: u64;
+    receiving_application_id: u64;
+    provider_identity: u64;
+    provider_declaration_id: u64;
+    candidate_identity: u64;
+    source_candidate_identity: u64;
+    has_source_candidate_package: bool;
+    source_candidate_package_key: |si|::Digest32;
+    candidate_machine_id: u64;
+}
+
+public data RequiredProviderInstance [copy] {
+    requirement_identity: u64;
+    candidate_identity: u64;
+    declaration_application_id: u64;
+    receiving_application_id: u64;
+}
+
+public data ProviderInstanceRequirementGroup [copy] {
+    template_requirement_id: u64;
+    has_package: bool;
+    package_key: |si|::Digest32;
+    has_selecting_declaration: bool;
+    selecting_declaration_id: u64;
+    source_candidate_identity: u64;
+    instances_start: u64;
+    instances_len: u64;
+}
+
+public data ProviderInstallationSelection [copy] {
+    boundary_id: u64;
+    candidate_machine_id: u64;
+    provider_identity: u64;
+    provider_declaration_id: u64;
+}
+
+public data SelectedCheckedInvocationCandidate [copy] {
+    candidate_index: u64;
+    header_index: u64;
+}
+
+public data SelectedCheckedInvocationRow [copy] {
+    plan_index: u64;
+    row_index: u64;
+    candidates_start: u64;
+    candidates_len: u64;
+}
+
+public data SelectedRequirementSpecialization [copy] {
+    provider_plan_report_identity: |si|::Digest32;
+    selected_requirement_identity: u64;
+    selected_machine_identity: u64;
+    requirement_identity: u64;
+    machine_identity: u64;
+}
+
+public data HeaderLookupResult [copy] {
+    status: u8;
+    header_index: u64;
+}
+
+public machine opt_pkg_eq(
+    a_has: bool,
+    a: |si|::Digest32,
+    b_has: bool,
+    b: |si|::Digest32
+) -> bool {
+    a_has == b_has && (!a_has || |si|::digest_eq(a, b))
+}
+
+public machine selected_plan_target_ok(
+    plan: |si|::ProviderPlanSpec
+) -> bool {
+    plan.target_id != 0u64
+}
+
+machine find_adapter_header_loop(
+    machine_id: u64,
+    has_pkg: bool,
+    pkg: |si|::Digest32,
+    headers: @[ProofCallableHeader],
+    i: u64,
+    match_count: u64,
+    first_idx: u64
+) -> HeaderLookupResult
+    requires i <= headers.length
+    terminates?
+{
+    transition i < headers.length {
+        true -> {
+            let h: ProofCallableHeader = headers[i];
+            let matched: bool = h.product_eligible && opt_pkg_eq(h.has_package, h.package_key, has_pkg, pkg) && h.callable_ok && h.callable_id == machine_id;
+            transition matched {
+                true -> {
+                    transition match_count == 0u64 {
+                        true -> find_adapter_header_loop(machine_id, has_pkg, pkg, headers, i + 1u64, 1u64, i),
+                        _ -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
+                    }
+                },
+                _ -> find_adapter_header_loop(machine_id, has_pkg, pkg, headers, i + 1u64, match_count, first_idx)
+            }
+        },
+        _ ->
+            match match_count == 1u64 {
+                true -> HeaderLookupResult { status: SEL_OK, header_index: first_idx },
+                _ -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
+            }
+    }
+}
+
+public machine selected_checked_adapter_header(
+    plan: |si|::ProviderPlanSpec,
+    row: |si|::PlanRowSpec,
+    headers: @[ProofCallableHeader]
+) -> HeaderLookupResult
+    terminates?
+{
+    transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
+        true -> HeaderLookupResult { status: SEL_ERR_NOT_CHECKED_ADAPTER, header_index: 0u64 },
+        _ -> {
+            transition !opt_pkg_eq(row.has_machine_package, row.machine_package_key, plan.has_origin_package, plan.origin_package_key) {
+                true -> HeaderLookupResult { status: SEL_ERR_PACKAGE_MISMATCH, header_index: 0u64 },
+                _ -> {
+                    transition row.machine_identity == 0u64 {
+                        true -> HeaderLookupResult { status: SEL_ERR_EMPTY_CALLABLE, header_index: 0u64 },
+                        _ -> {
+                            transition !selected_plan_target_ok(plan) {
+                                true -> HeaderLookupResult { status: SEL_ERR_NO_TARGET, header_index: 0u64 },
+                                _ -> find_adapter_header_loop(row.machine_identity, row.has_machine_package, row.machine_package_key, headers, 0u64, 0u64, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Find the receiver application declaring `req_id` (inherited requirement uses its
+// declaring receiver, not the child view). Returns the expected application_id
+// (0 when unparameterized), or u64::MAX when no receiver declares the requirement.
+machine req_in_slice_loop(
+    req_ids: @[u64],
+    start: u64,
+    len: u64,
+    req_id: u64,
+    i: u64
+) -> bool
+    requires start <= req_ids.length && len <= req_ids.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition req_ids[start + i] == req_id {
+                true -> true,
+                _ -> req_in_slice_loop(req_ids, start, len, req_id, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine receiver_has_req(
+    rec: |si|::ReceiverApplicationSpec,
+    receiver_reqs: @[u64],
+    req_id: u64
+) -> bool
+    terminates?
+{
+    transition rec.req_start > receiver_reqs.length || rec.req_len > receiver_reqs.length - rec.req_start {
+        true -> false,
+        _ -> req_in_slice_loop(receiver_reqs, rec.req_start, rec.req_len, req_id, 0u64)
+    }
+}
+
+machine find_declaring_receiver_app_loop(
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    start: u64,
+    len: u64,
+    req_id: u64,
+    i: u64,
+    found: bool,
+    best_app: u64
+) -> u64
+    requires start <= receivers.length && len <= receivers.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let rec: |si|::ReceiverApplicationSpec = receivers[start + i];
+            let has_req: bool = receiver_has_req(rec, receiver_reqs, req_id);
+            transition has_req {
+                true -> {
+                    // Prefer the deepest/declaring receiver (later in receiver_applications list,
+                    // where parent traits appear after child views).
+                    let expected: u64 = match rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 {
+                        true -> 0u64,
+                        _ -> rec.application_id
+                    };
+                    find_declaring_receiver_app_loop(receivers, receiver_reqs, start, len, req_id, i + 1u64, true, expected)
+                },
+                _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, start, len, req_id, i + 1u64, found, best_app)
+            }
+        },
+        _ ->
+            match found {
+                true -> best_app,
+                _ -> 0u64
+            }
+    }
+}
+
+machine candidate_duplicate_coord_loop(
+    candidates: @[ProviderCandidateConformance],
+    out_positions: @[u64],
+    end_pos: u64,
+    cand: ProviderCandidateConformance,
+    i: u64
+) -> bool
+    requires end_pos <= out_positions.length && i <= end_pos
+    terminates?
+{
+    transition i < end_pos {
+        true -> {
+            let prev_idx: u64 = out_positions[i];
+            transition prev_idx < candidates.length {
+                true -> {
+                    let prev: ProviderCandidateConformance = candidates[prev_idx];
+                    let same_coord: bool = prev.boundary_id == cand.boundary_id && prev.requirement_identity == cand.requirement_identity && prev.declaration_application_id == cand.declaration_application_id
+                        && prev.receiving_application_id == cand.receiving_application_id;
+                    transition same_coord {
+                        true -> true,
+                        _ -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
+                    }
+                },
+                _ -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine match_row_candidates_loop(
+    plan: |si|::ProviderPlanSpec,
+    row: |si|::PlanRowSpec,
+    expected_app: u64,
+    candidates: @[ProviderCandidateConformance],
+    ci: u64,
+    out_start: u64,
+    out_positions: @mutable [u64],
+    out_count: @mutable u64
+) -> u8
+    requires ci <= candidates.length
+    terminates?
+{
+    transition ci < candidates.length {
+        true -> {
+            let cand: ProviderCandidateConformance = candidates[ci];
+            let req_matches: bool = cand.source_requirement_identity == row.requirement_identity || cand.source_requirement_identity == row.declared_requirement_identity;
+            let matched: bool = cand.provider_identity == plan.provider_type_id && cand.provider_declaration_id == plan.provider_declaration_id
+                && req_matches && cand.source_candidate_identity == row.machine_identity && opt_pkg_eq(
+                cand.has_source_candidate_package,
+                cand.source_candidate_package_key,
+                row.has_machine_package,
+                row.machine_package_key
+            ) && cand.declaration_application_id == expected_app && cand.receiving_application_id == expected_app;
+            transition matched {
+                true -> {
+                    let cur: u64 = $out_count;
+                    transition out_start > cur || cur >= out_positions.length {
+                        true -> SEL_ERR_CAPACITY,
+                        _ -> {
+                            let dup: bool = candidate_duplicate_coord_loop(candidates, out_positions, cur, cand, out_start);
+                            transition dup {
+                                true -> SEL_ERR_DUPLICATE_REALIZATION,
+                                _ -> {
+                                    out_positions[cur] = ci;
+                                    $out_count = cur + 1u64;
+                                    match_row_candidates_loop(plan, row, expected_app, candidates, ci + 1u64, out_start, out_positions, out_count)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> match_row_candidates_loop(plan, row, expected_app, candidates, ci + 1u64, out_start, out_positions, out_count)
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine required_instance_present_loop(
+    req_inst: RequiredProviderInstance,
+    candidates: @[ProviderCandidateConformance],
+    out_positions: @[u64],
+    out_start: u64,
+    out_len: u64,
+    i: u64
+) -> bool
+    requires out_start <= out_positions.length && out_len <= out_positions.length - out_start && i <= out_len
+    terminates?
+{
+    transition i < out_len {
+        true -> {
+            let idx: u64 = out_positions[out_start + i];
+            transition idx < candidates.length {
+                true -> {
+                    let c: ProviderCandidateConformance = candidates[idx];
+                    let ok: bool = c.requirement_identity == req_inst.requirement_identity && c.candidate_identity == req_inst.candidate_identity
+                        && c.declaration_application_id == req_inst.declaration_application_id && c.receiving_application_id == req_inst.receiving_application_id;
+                    transition ok {
+                        true -> true,
+                        _ -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
+                    }
+                },
+                _ -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_req_group_instances_loop(
+    instances: @[RequiredProviderInstance],
+    start: u64,
+    len: u64,
+    i: u64,
+    candidates: @[ProviderCandidateConformance],
+    out_positions: @[u64],
+    out_start: u64,
+    out_len: u64
+) -> bool
+    requires start <= instances.length && len <= instances.length - start && i <= len
+    requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let inst: RequiredProviderInstance = instances[start + i];
+            let present: bool = required_instance_present_loop(inst, candidates, out_positions, out_start, out_len, 0u64);
+            transition !present {
+                true -> false,
+                _ -> check_req_group_instances_loop(instances, start, len, i + 1u64, candidates, out_positions, out_start, out_len)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_instance_requirements_loop(
+    plan: |si|::ProviderPlanSpec,
+    row: |si|::PlanRowSpec,
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    candidates: @[ProviderCandidateConformance],
+    out_positions: @[u64],
+    out_start: u64,
+    out_len: u64,
+    gi: u64
+) -> u8
+    requires gi <= req_groups.length
+    requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
+    terminates?
+{
+    transition gi < req_groups.length {
+        true -> {
+            let g: ProviderInstanceRequirementGroup = req_groups[gi];
+            let applies: bool = (g.template_requirement_id == row.requirement_identity || g.template_requirement_id == row.declared_requirement_identity)
+                && opt_pkg_eq(g.has_package, g.package_key, row.has_machine_package, row.machine_package_key) && (!g.has_selecting_declaration
+                || g.selecting_declaration_id == plan.provider_declaration_id) && g.source_candidate_identity == row.machine_identity;
+            transition applies {
+                true -> {
+                    transition g.instances_start > req_instances.length || g.instances_len > req_instances.length - g.instances_start {
+                        true -> SEL_ERR_MISSING_REQUIRED_INSTANCE,
+                        _ -> {
+                            let all_present: bool = check_req_group_instances_loop(
+                                req_instances,
+                                g.instances_start,
+                                g.instances_len,
+                                0u64,
+                                candidates,
+                                out_positions,
+                                out_start,
+                                out_len
+                            );
+                            transition !all_present {
+                                true -> SEL_ERR_MISSING_REQUIRED_INSTANCE,
+                                _ ->
+                                    check_instance_requirements_loop(
+                                        plan,
+                                        row,
+                                        req_groups,
+                                        req_instances,
+                                        candidates,
+                                        out_positions,
+                                        out_start,
+                                        out_len,
+                                        gi + 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                _ -> check_instance_requirements_loop(plan, row, req_groups, req_instances, candidates, out_positions, out_start, out_len, gi + 1u64)
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public data ProjectedRowSlice [copy] {
+    row_index: u64;
+    positions_start: u64;
+    positions_len: u64;
+}
+
+machine resolve_expected_app(
+    plan: |si|::ProviderPlanSpec,
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    req_id: u64
+) -> u64
+    terminates?
+{
+    transition plan.receivers_start > receivers.length || plan.receivers_len > receivers.length - plan.receivers_start {
+        true -> 0u64,
+        _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, plan.receivers_start, plan.receivers_len, req_id, 0u64, false, 0u64)
+    }
+}
+
+machine project_plan_rows_loop(
+    plan: |si|::ProviderPlanSpec,
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    r_start: u64,
+    r_len: u64,
+    ri: u64,
+    out_rows: @mutable [ProjectedRowSlice],
+    out_row_count: @mutable u64,
+    out_positions: @mutable [u64],
+    out_pos_count: @mutable u64
+) -> u8
+    requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
+    terminates?
+{
+    transition ri < r_len {
+        true -> {
+            let row: |si|::PlanRowSpec = rows[r_start + ri];
+            transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
+                true ->
+                    project_plan_rows_loop(
+                        plan,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        r_start,
+                        r_len,
+                        ri + 1u64,
+                        out_rows,
+                        out_row_count,
+                        out_positions,
+                        out_pos_count
+                    ),
+                _ -> {
+                    let expected_app: u64 = resolve_expected_app(plan, receivers, receiver_reqs, row.declared_requirement_identity);
+                    let p_start: u64 = $out_pos_count;
+                    let m_st: u8 = match_row_candidates_loop(plan, row, expected_app, candidates, 0u64, p_start, out_positions, out_pos_count);
+                    transition m_st != SEL_OK {
+                        true -> m_st,
+                        _ -> {
+                            let p_end: u64 = $out_pos_count;
+                            transition p_end < p_start || p_end > out_positions.length {
+                                true -> SEL_ERR_CAPACITY,
+                                _ -> {
+                                    let req_st: u8 = check_instance_requirements_loop(
+                                        plan,
+                                        row,
+                                        req_groups,
+                                        req_instances,
+                                        candidates,
+                                        out_positions,
+                                        p_start,
+                                        p_end - p_start,
+                                        0u64
+                                    );
+                                    transition req_st != SEL_OK {
+                                        true -> req_st,
+                                        _ -> {
+                                            let rc: u64 = $out_row_count;
+                                            transition rc >= out_rows.length {
+                                                true -> SEL_ERR_CAPACITY,
+                                                _ -> {
+                                                    out_rows[rc] = ProjectedRowSlice {
+                                                        row_index: r_start + ri,
+                                                        positions_start: p_start,
+                                                        positions_len: p_end - p_start
+                                                    };
+                                                    $out_row_count = rc + 1u64;
+                                                    project_plan_rows_loop(
+                                                        plan,
+                                                        rows,
+                                                        receivers,
+                                                        receiver_reqs,
+                                                        candidates,
+                                                        req_groups,
+                                                        req_instances,
+                                                        r_start,
+                                                        r_len,
+                                                        ri + 1u64,
+                                                        out_rows,
+                                                        out_row_count,
+                                                        out_positions,
+                                                        out_pos_count
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public machine selected_provider_candidate_rows(
+    plan: |si|::ProviderPlanSpec,
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    out_rows: @mutable [ProjectedRowSlice],
+    out_row_count: @mutable u64,
+    out_positions: @mutable [u64],
+    out_pos_count: @mutable u64
+) -> u8
+    terminates?
+{
+    transition !plan.has_provider_declaration || plan.provider_declaration_id == 0u64 {
+        true -> SEL_ERR_NO_SELECTING_DECL,
+        _ -> {
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+                true -> SEL_ERR_CAPACITY,
+                _ ->
+                    project_plan_rows_loop(
+                        plan,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        plan.rows_start,
+                        plan.rows_len,
+                        0u64,
+                        out_rows,
+                        out_row_count,
+                        out_positions,
+                        out_pos_count
+                    )
+            }
+        }
+    }
+}
+
+machine find_callable_declaration_loop(
+    callables: @[ProofCallableAssociation],
+    machine_id: u64,
+    i: u64
+) -> u64
+    requires i <= callables.length
+    terminates?
+{
+    transition i < callables.length {
+        true -> {
+            transition callables[i].machine_id == machine_id {
+                true -> i,
+                _ -> find_callable_declaration_loop(callables, machine_id, i + 1u64)
+            }
+        },
+        _ -> callables.length
+    }
+}
+
+machine find_header_by_decl_loop(
+    headers: @[ProofCallableHeader],
+    decl_id: u32,
+    i: u64,
+    count: u64,
+    first_idx: u64
+) -> HeaderLookupResult
+    requires i <= headers.length
+    terminates?
+{
+    transition i < headers.length {
+        true -> {
+            transition headers[i].declaration_id == decl_id {
+                true -> {
+                    transition count == 0u64 {
+                        true -> find_header_by_decl_loop(headers, decl_id, i + 1u64, 1u64, i),
+                        _ -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
+                    }
+                },
+                _ -> find_header_by_decl_loop(headers, decl_id, i + 1u64, count, first_idx)
+            }
+        },
+        _ ->
+            match count == 1u64 {
+                true -> HeaderLookupResult { status: SEL_OK, header_index: first_idx },
+                _ -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
+            }
+    }
+}
+
+machine authenticate_candidates_loop(
+    row: |si|::PlanRowSpec,
+    candidates: @[ProviderCandidateConformance],
+    positions: @[u64],
+    pos_start: u64,
+    pos_len: u64,
+    pi: u64,
+    callables: @[ProofCallableAssociation],
+    headers: @[ProofCallableHeader],
+    out_cands: @mutable [SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8
+    requires pos_start <= positions.length && pos_len <= positions.length - pos_start && pi <= pos_len
+    terminates?
+{
+    transition pi < pos_len {
+        true -> {
+            let c_idx: u64 = positions[pos_start + pi];
+            transition c_idx >= candidates.length {
+                true -> SEL_ERR_CAPACITY,
+                _ -> {
+                    let cand: ProviderCandidateConformance = candidates[c_idx];
+                    let assoc_idx: u64 = find_callable_declaration_loop(callables, cand.candidate_machine_id, 0u64);
+                    transition assoc_idx >= callables.length {
+                        true -> SEL_ERR_NO_DECLARATION,
+                        _ -> {
+                            let decl_id: u32 = callables[assoc_idx].declaration_id;
+                            let hres: HeaderLookupResult = find_header_by_decl_loop(headers, decl_id, 0u64, 0u64, 0u64);
+                            transition hres.status != SEL_OK {
+                                true -> hres.status,
+                                _ -> {
+                                    transition hres.header_index >= headers.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            let h: ProofCallableHeader = headers[hres.header_index];
+                                            let ok: bool = h.product_eligible && h.supplies_checked_body && opt_pkg_eq(
+                                                h.has_package,
+                                                h.package_key,
+                                                row.has_machine_package,
+                                                row.machine_package_key
+                                            ) && h.callable_ok && h.callable_id == cand.candidate_identity;
+                                            transition !ok {
+                                                true -> SEL_ERR_HEADER_MISMATCH,
+                                                _ -> {
+                                                    let cc: u64 = $out_cand_count;
+                                                    transition cc >= out_cands.length {
+                                                        true -> SEL_ERR_CAPACITY,
+                                                        _ -> {
+                                                            out_cands[cc] = SelectedCheckedInvocationCandidate {
+                                                                candidate_index: c_idx,
+                                                                header_index: hres.header_index
+                                                            };
+                                                            $out_cand_count = cc + 1u64;
+                                                            authenticate_candidates_loop(
+                                                                row,
+                                                                candidates,
+                                                                positions,
+                                                                pos_start,
+                                                                pos_len,
+                                                                pi + 1u64,
+                                                                callables,
+                                                                headers,
+                                                                out_cands,
+                                                                out_cand_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine plan_has_checked_adapter_loop(
+    rows: @[|si|::PlanRowSpec],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= rows.length && len <= rows.length - start && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
+                true -> true,
+                _ -> plan_has_checked_adapter_loop(rows, start, len, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine plan_has_checked_adapter(
+    plan: |si|::ProviderPlanSpec,
+    rows: @[|si|::PlanRowSpec]
+) -> bool
+    terminates?
+{
+    transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+        true -> false,
+        _ -> plan_has_checked_adapter_loop(rows, plan.rows_start, plan.rows_len, 0u64)
+    }
+}
+
+machine build_invocation_rows_for_proj_loop(
+    plan_index: u64,
+    plan: |si|::ProviderPlanSpec,
+    rows: @[|si|::PlanRowSpec],
+    candidates: @[ProviderCandidateConformance],
+    callables: @[ProofCallableAssociation],
+    headers: @[ProofCallableHeader],
+    proj_rows: @[ProjectedRowSlice],
+    proj_start: u64,
+    proj_len: u64,
+    pi: u64,
+    proj_positions: @[u64],
+    out_inv_rows: @mutable [SelectedCheckedInvocationRow],
+    out_inv_row_count: @mutable u64,
+    out_cands: @mutable [SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8
+    requires proj_start <= proj_rows.length && proj_len <= proj_rows.length - proj_start && pi <= proj_len
+    terminates?
+{
+    transition pi < proj_len {
+        true -> {
+            let pr: ProjectedRowSlice = proj_rows[proj_start + pi];
+            transition pr.row_index >= rows.length {
+                true -> SEL_ERR_CAPACITY,
+                _ -> {
+                    let row: |si|::PlanRowSpec = rows[pr.row_index];
+                    transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
+                        true -> SEL_ERR_NOT_CHECKED_ADAPTER,
+                        _ -> {
+                            transition !opt_pkg_eq(row.has_machine_package, row.machine_package_key, plan.has_origin_package, plan.origin_package_key) {
+                                true -> SEL_ERR_PACKAGE_MISMATCH,
+                                _ -> {
+                                    transition !selected_plan_target_ok(plan) {
+                                        true -> SEL_ERR_NO_TARGET,
+                                        _ -> {
+                                            let ps: u64 = pr.positions_start;
+                                            let pl: u64 = pr.positions_len;
+                                            transition ps > proj_positions.length {
+                                                true -> SEL_ERR_CAPACITY,
+                                                _ -> {
+                                                    transition pl > proj_positions.length - ps {
+                                                        true -> SEL_ERR_CAPACITY,
+                                                        _ -> {
+                                                            let c_start: u64 = $out_cand_count;
+                                                            let st: u8 = authenticate_candidates_loop(
+                                                                row,
+                                                                candidates,
+                                                                proj_positions,
+                                                                ps,
+                                                                pl,
+                                                                0u64,
+                                                                callables,
+                                                                headers,
+                                                                out_cands,
+                                                                out_cand_count
+                                                            );
+                                                            transition st != SEL_OK {
+                                                                true -> st,
+                                                                _ -> {
+                                                                    let c_end: u64 = $out_cand_count;
+                                                                    let rc: u64 = $out_inv_row_count;
+                                                                    transition rc >= out_inv_rows.length || c_end < c_start {
+                                                                        true -> SEL_ERR_CAPACITY,
+                                                                        _ -> {
+                                                                            out_inv_rows[rc] = SelectedCheckedInvocationRow {
+                                                                                plan_index: plan_index,
+                                                                                row_index: pr.row_index,
+                                                                                candidates_start: c_start,
+                                                                                candidates_len: c_end - c_start
+                                                                            };
+                                                                            $out_inv_row_count = rc + 1u64;
+                                                                            build_invocation_rows_for_proj_loop(
+                                                                                plan_index,
+                                                                                plan,
+                                                                                rows,
+                                                                                candidates,
+                                                                                callables,
+                                                                                headers,
+                                                                                proj_rows,
+                                                                                proj_start,
+                                                                                proj_len,
+                                                                                pi + 1u64,
+                                                                                proj_positions,
+                                                                                out_inv_rows,
+                                                                                out_inv_row_count,
+                                                                                out_cands,
+                                                                                out_cand_count
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public data SelectionScratch {
+    proj_rows: [ProjectedRowSlice; 128];
+    proj_positions: [u64; 256];
+}
+
+machine selected_checked_invocation_rows_loop(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    callables: @[ProofCallableAssociation],
+    headers: @[ProofCallableHeader],
+    pi: u64,
+    scratch: @mutable SelectionScratch,
+    out_inv_rows: @mutable [SelectedCheckedInvocationRow],
+    out_inv_row_count: @mutable u64,
+    out_cands: @mutable [SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8
+    requires pi <= plans.length
+    terminates?
+{
+    transition pi < plans.length {
+        true -> {
+            let plan: |si|::ProviderPlanSpec = plans[pi];
+            let has_checked: bool = plan_has_checked_adapter(plan, rows);
+            transition !has_checked {
+                true ->
+                    selected_checked_invocation_rows_loop(
+                        plans,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        callables,
+                        headers,
+                        pi + 1u64,
+                        scratch,
+                        out_inv_rows,
+                        out_inv_row_count,
+                        out_cands,
+                        out_cand_count
+                    ),
+                _ -> {
+                    mutable proj_row_count: u64 = 0u64;
+                    mutable proj_pos_count: u64 = 0u64;
+                    let proj_st: u8 = selected_provider_candidate_rows(
+                        plan,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        @mutable scratch.proj_rows[..],
+                        @mutable proj_row_count,
+                        @mutable scratch.proj_positions[..],
+                        @mutable proj_pos_count
+                    );
+                    transition proj_st != SEL_OK {
+                        true -> proj_st,
+                        _ -> {
+                            transition proj_row_count > scratch.proj_rows.length {
+                                true -> SEL_ERR_CAPACITY,
+                                _ -> {
+                                    let inv_st: u8 = build_invocation_rows_for_proj_loop(
+                                        pi,
+                                        plan,
+                                        rows,
+                                        candidates,
+                                        callables,
+                                        headers,
+                                        @scratch.proj_rows[..],
+                                        0u64,
+                                        proj_row_count,
+                                        0u64,
+                                        @scratch.proj_positions[..],
+                                        out_inv_rows,
+                                        out_inv_row_count,
+                                        out_cands,
+                                        out_cand_count
+                                    );
+                                    transition inv_st != SEL_OK {
+                                        true -> inv_st,
+                                        _ ->
+                                            selected_checked_invocation_rows_loop(
+                                                plans,
+                                                rows,
+                                                receivers,
+                                                receiver_reqs,
+                                                candidates,
+                                                req_groups,
+                                                req_instances,
+                                                callables,
+                                                headers,
+                                                pi + 1u64,
+                                                scratch,
+                                                out_inv_rows,
+                                                out_inv_row_count,
+                                                out_cands,
+                                                out_cand_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public machine selected_checked_invocation_rows(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    callables: @[ProofCallableAssociation],
+    headers: @[ProofCallableHeader],
+    scratch: @mutable SelectionScratch,
+    out_inv_rows: @mutable [SelectedCheckedInvocationRow],
+    out_inv_row_count: @mutable u64,
+    out_cands: @mutable [SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8
+    terminates?
+{
+    selected_checked_invocation_rows_loop(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        callables,
+        headers,
+        0u64,
+        scratch,
+        out_inv_rows,
+        out_inv_row_count,
+        out_cands,
+        out_cand_count
+    )
+}
+
+public machine installation_eq(
+    a: ProviderInstallationSelection,
+    b: ProviderInstallationSelection
+) -> bool {
+    a.boundary_id == b.boundary_id && a.candidate_machine_id == b.candidate_machine_id && a.provider_identity == b.provider_identity && a.provider_declaration_id == b.provider_declaration_id
+}
+
+public machine installation_lt(
+    a: ProviderInstallationSelection,
+    b: ProviderInstallationSelection
+) -> bool {
+    match a.boundary_id != b.boundary_id {
+        true -> a.boundary_id < b.boundary_id,
+        _ ->
+            match a.candidate_machine_id != b.candidate_machine_id {
+                true -> a.candidate_machine_id < b.candidate_machine_id,
+                _ ->
+                    match a.provider_identity != b.provider_identity {
+                        true -> a.provider_identity < b.provider_identity,
+                        _ -> a.provider_declaration_id < b.provider_declaration_id
+                    }
+            }
+    }
+}
+
+machine insert_sorted_unique_installation(
+    arr: @mutable [ProviderInstallationSelection],
+    count: @mutable u64,
+    item: ProviderInstallationSelection,
+    i: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = $count;
+    transition n > arr.length || i > n {
+        true -> SEL_ERR_CAPACITY,
+        _ -> {
+            transition i < n {
+                true -> {
+                    let cur: ProviderInstallationSelection = arr[i];
+                    transition installation_eq(cur, item) {
+                        true -> SEL_OK,
+                        _ -> {
+                            transition installation_lt(item, cur) {
+                                true -> {
+                                    transition n >= arr.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            shift_installations_right(arr, n, i);
+                                            arr[i] = item;
+                                            $count = n + 1u64;
+                                            SEL_OK
+                                        }
+                                    }
+                                },
+                                _ -> insert_sorted_unique_installation(arr, count, item, i + 1u64)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition n >= arr.length {
+                        true -> SEL_ERR_CAPACITY,
+                        _ -> {
+                            arr[n] = item;
+                            $count = n + 1u64;
+                            SEL_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_installations_right(
+    arr: @mutable [ProviderInstallationSelection],
+    pos: u64,
+    target: u64
+)
+    requires pos < arr.length && target <= pos
+    terminates?
+{
+    transition pos > target {
+        true -> {
+            arr[pos] = arr[pos - 1u64];
+            shift_installations_right(arr, pos - 1u64, target)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine append_proj_installations_loop(
+    plan: |si|::ProviderPlanSpec,
+    candidates: @[ProviderCandidateConformance],
+    positions: @[u64],
+    pos_start: u64,
+    pos_len: u64,
+    i: u64,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8
+    requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
+    terminates?
+{
+    transition i < pos_len {
+        true -> {
+            let c_idx: u64 = positions[pos_start + i];
+            transition c_idx >= candidates.length {
+                true -> SEL_ERR_CAPACITY,
+                _ -> {
+                    let cand: ProviderCandidateConformance = candidates[c_idx];
+                    let item: ProviderInstallationSelection = ProviderInstallationSelection {
+                        boundary_id: cand.boundary_id,
+                        candidate_machine_id: cand.candidate_machine_id,
+                        provider_identity: plan.provider_type_id,
+                        provider_declaration_id: plan.provider_declaration_id
+                    };
+                    let st: u8 = insert_sorted_unique_installation(out_installs, out_count, item, 0u64);
+                    transition st != SEL_OK {
+                        true -> st,
+                        _ -> append_proj_installations_loop(plan, candidates, positions, pos_start, pos_len, i + 1u64, out_installs, out_count)
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine roster_proj_rows_loop(
+    plan: |si|::ProviderPlanSpec,
+    candidates: @[ProviderCandidateConformance],
+    proj_rows: @[ProjectedRowSlice],
+    proj_len: u64,
+    ri: u64,
+    proj_positions: @[u64],
+    require_non_empty: bool,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8
+    requires proj_len <= proj_rows.length && ri <= proj_len
+    terminates?
+{
+    transition ri < proj_len {
+        true -> {
+            let pr: ProjectedRowSlice = proj_rows[ri];
+            transition require_non_empty && pr.positions_len == 0u64 {
+                true -> SEL_ERR_NO_CANDIDATE,
+                _ -> {
+                    transition pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
+                        true -> SEL_ERR_CAPACITY,
+                        _ -> {
+                            let st: u8 = append_proj_installations_loop(
+                                plan,
+                                candidates,
+                                proj_positions,
+                                pr.positions_start,
+                                pr.positions_len,
+                                0u64,
+                                out_installs,
+                                out_count
+                            );
+                            transition st != SEL_OK {
+                                true -> st,
+                                _ ->
+                                    roster_proj_rows_loop(
+                                        plan,
+                                        candidates,
+                                        proj_rows,
+                                        proj_len,
+                                        ri + 1u64,
+                                        proj_positions,
+                                        require_non_empty,
+                                        out_installs,
+                                        out_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine collect_roster_plans_loop(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    require_non_empty: bool,
+    pi: u64,
+    scratch: @mutable SelectionScratch,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8
+    requires pi <= plans.length
+    terminates?
+{
+    transition pi < plans.length {
+        true -> {
+            let plan: |si|::ProviderPlanSpec = plans[pi];
+            let has_checked: bool = plan_has_checked_adapter(plan, rows);
+            transition !has_checked {
+                true ->
+                    collect_roster_plans_loop(
+                        plans,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        require_non_empty,
+                        pi + 1u64,
+                        scratch,
+                        out_installs,
+                        out_count
+                    ),
+                _ -> {
+                    mutable proj_row_count: u64 = 0u64;
+                    mutable proj_pos_count: u64 = 0u64;
+                    let st: u8 = selected_provider_candidate_rows(
+                        plan,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        @mutable scratch.proj_rows[..],
+                        @mutable proj_row_count,
+                        @mutable scratch.proj_positions[..],
+                        @mutable proj_pos_count
+                    );
+                    transition st != SEL_OK {
+                        true -> st,
+                        _ -> {
+                            transition proj_row_count > scratch.proj_rows.length {
+                                true -> SEL_ERR_CAPACITY,
+                                _ -> {
+                                    let r_st: u8 = roster_proj_rows_loop(
+                                        plan,
+                                        candidates,
+                                        @scratch.proj_rows[..],
+                                        proj_row_count,
+                                        0u64,
+                                        @scratch.proj_positions[..],
+                                        require_non_empty,
+                                        out_installs,
+                                        out_count
+                                    );
+                                    transition r_st != SEL_OK {
+                                        true -> r_st,
+                                        _ ->
+                                            collect_roster_plans_loop(
+                                                plans,
+                                                rows,
+                                                receivers,
+                                                receiver_reqs,
+                                                candidates,
+                                                req_groups,
+                                                req_instances,
+                                                require_non_empty,
+                                                pi + 1u64,
+                                                scratch,
+                                                out_installs,
+                                                out_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public machine checked_candidate_roster(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    scratch: @mutable SelectionScratch,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_count = 0u64;
+    collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, true, 0u64, scratch, out_installs, out_count)
+}
+
+public machine selected_checked_installations(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    scratch: @mutable SelectionScratch,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_count = 0u64;
+    collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, false, 0u64, scratch, out_installs, out_count)
+}
+
+machine close_specs_positions_loop(
+    plan: |si|::ProviderPlanSpec,
+    template_req_id: u64,
+    candidates: @[ProviderCandidateConformance],
+    positions: @[u64],
+    pos_start: u64,
+    pos_len: u64,
+    i: u64,
+    out_specs: @mutable [SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8
+    requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
+    terminates?
+{
+    transition i < pos_len {
+        true -> {
+            let c_idx: u64 = positions[pos_start + i];
+            transition c_idx >= candidates.length {
+                true -> SEL_ERR_CAPACITY,
+                _ -> {
+                    let cand: ProviderCandidateConformance = candidates[c_idx];
+                    transition cand.requirement_identity == 0u64 || cand.source_candidate_identity == 0u64 || cand.candidate_identity == 0u64 {
+                        true -> SEL_ERR_EMPTY_ASSOCIATION_IDENTITY,
+                        _ -> {
+                            let is_identity: bool = cand.requirement_identity == template_req_id && cand.candidate_identity == cand.source_candidate_identity;
+                            transition is_identity {
+                                true ->
+                                    close_specs_positions_loop(plan, template_req_id, candidates, positions, pos_start, pos_len, i + 1u64, out_specs, out_count),
+                                _ -> {
+                                    let sc: u64 = $out_count;
+                                    transition sc >= out_specs.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            out_specs[sc] = SelectedRequirementSpecialization {
+                                                provider_plan_report_identity: plan.report_fingerprint,
+                                                selected_requirement_identity: template_req_id,
+                                                selected_machine_identity: cand.source_candidate_identity,
+                                                requirement_identity: cand.requirement_identity,
+                                                machine_identity: cand.candidate_identity
+                                            };
+                                            $out_count = sc + 1u64;
+                                            close_specs_positions_loop(
+                                                plan,
+                                                template_req_id,
+                                                candidates,
+                                                positions,
+                                                pos_start,
+                                                pos_len,
+                                                i + 1u64,
+                                                out_specs,
+                                                out_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine close_specs_proj_rows_loop(
+    plan: |si|::ProviderPlanSpec,
+    rows: @[|si|::PlanRowSpec],
+    candidates: @[ProviderCandidateConformance],
+    proj_rows: @[ProjectedRowSlice],
+    proj_len: u64,
+    ri: u64,
+    proj_positions: @[u64],
+    out_specs: @mutable [SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8
+    requires proj_len <= proj_rows.length && ri <= proj_len
+    terminates?
+{
+    transition ri < proj_len {
+        true -> {
+            let pr: ProjectedRowSlice = proj_rows[ri];
+            transition pr.row_index >= rows.length || pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
+                true -> SEL_ERR_CAPACITY,
+                _ -> {
+                    let template_req: u64 = rows[pr.row_index].requirement_identity;
+                    let st: u8 = close_specs_positions_loop(
+                        plan,
+                        template_req,
+                        candidates,
+                        proj_positions,
+                        pr.positions_start,
+                        pr.positions_len,
+                        0u64,
+                        out_specs,
+                        out_count
+                    );
+                    transition st != SEL_OK {
+                        true -> st,
+                        _ -> close_specs_proj_rows_loop(plan, rows, candidates, proj_rows, proj_len, ri + 1u64, proj_positions, out_specs, out_count)
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+machine close_specs_plans_loop(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    pi: u64,
+    scratch: @mutable SelectionScratch,
+    out_specs: @mutable [SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8
+    requires pi <= plans.length
+    terminates?
+{
+    transition pi < plans.length {
+        true -> {
+            let plan: |si|::ProviderPlanSpec = plans[pi];
+            let has_checked: bool = plan_has_checked_adapter(plan, rows);
+            transition !has_checked {
+                true ->
+                    close_specs_plans_loop(
+                        plans,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        pi + 1u64,
+                        scratch,
+                        out_specs,
+                        out_count
+                    ),
+                _ -> {
+                    mutable proj_row_count: u64 = 0u64;
+                    mutable proj_pos_count: u64 = 0u64;
+                    let st: u8 = selected_provider_candidate_rows(
+                        plan,
+                        rows,
+                        receivers,
+                        receiver_reqs,
+                        candidates,
+                        req_groups,
+                        req_instances,
+                        @mutable scratch.proj_rows[..],
+                        @mutable proj_row_count,
+                        @mutable scratch.proj_positions[..],
+                        @mutable proj_pos_count
+                    );
+                    transition st != SEL_OK {
+                        true -> st,
+                        _ -> {
+                            transition proj_row_count > scratch.proj_rows.length {
+                                true -> SEL_ERR_CAPACITY,
+                                _ -> {
+                                    let r_st: u8 = close_specs_proj_rows_loop(
+                                        plan,
+                                        rows,
+                                        candidates,
+                                        @scratch.proj_rows[..],
+                                        proj_row_count,
+                                        0u64,
+                                        @scratch.proj_positions[..],
+                                        out_specs,
+                                        out_count
+                                    );
+                                    transition r_st != SEL_OK {
+                                        true -> r_st,
+                                        _ ->
+                                            close_specs_plans_loop(
+                                                plans,
+                                                rows,
+                                                receivers,
+                                                receiver_reqs,
+                                                candidates,
+                                                req_groups,
+                                                req_instances,
+                                                pi + 1u64,
+                                                scratch,
+                                                out_specs,
+                                                out_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SEL_OK
+    }
+}
+
+public machine close_checked_provider_specializations(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    scratch: @mutable SelectionScratch,
+    out_specs: @mutable [SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8
+    terminates?
+{
+    $out_count = 0u64;
+    close_specs_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, 0u64, scratch, out_specs, out_count)
+}

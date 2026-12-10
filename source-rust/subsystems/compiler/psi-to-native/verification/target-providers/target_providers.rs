@@ -85,13 +85,21 @@ impl TerminalTargetProviderSelection {
             self.plans.clone(),
         )?;
         let expected = checked_candidate_roster(&self.plans, artifact.module())?;
-        let mut supplied = self.checked_candidates.iter().collect::<Vec<_>>();
-        supplied.sort();
-        if !supplied.into_iter().eq(&expected) {
+        if self.checked_candidates.len() != expected.len() {
             return Err(
                 "checked installations differ from the complete canonical selected-provider roster"
                     .into(),
             );
+        }
+        if self.checked_candidates != expected {
+            let mut supplied = self.checked_candidates.iter().collect::<Vec<_>>();
+            supplied.sort();
+            if !supplied.into_iter().eq(&expected) {
+                return Err(
+                    "checked installations differ from the complete canonical selected-provider roster"
+                        .into(),
+                );
+            }
         }
         admit_checked_roster(artifact, target, &selected, &expected, analyses)
     }
@@ -115,8 +123,10 @@ pub fn admit_selected_checked_providers_with_analyses(
     for matched in selected_checked_candidates(selected.plans(), artifact.module())? {
         supplied.extend(matched.installations());
     }
-    supplied.sort();
-    supplied.dedup();
+    if supplied.len() > 1 {
+        supplied.sort();
+        supplied.dedup();
+    }
     admit_checked_roster(artifact, target, selected, &supplied, analyses)
 }
 

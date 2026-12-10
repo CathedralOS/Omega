@@ -1,0 +1,1755 @@
+use synchronous_invocations.omg as si;
+use selections.omg as sel;
+use composition.omg as comp;
+use target_providers.omg as tp;
+
+// Shared identity constants for fixture scenarios (matching Rust `tests.rs` 1:1).
+const TGT_MACOS_ARM64: u64 = 10u64;
+const TGT_LINUX_X86_64: u64 = 11u64;
+const TGT_WINDOWS_X86_64: u64 = 12u64;
+
+const ID_CHILD: u64 = 100u64;
+const ID_CHILD_SELECTED: u64 = 101u64;
+const ID_PARENT: u64 = 102u64;
+const ID_PARENT_U64: u64 = 103u64;
+const ID_PARENT_BOOL: u64 = 104u64;
+const ID_CHILD_U8: u64 = 105u64;
+const ID_READ: u64 = 106u64;
+const ID_PARENT_READ: u64 = 107u64;
+const ID_PARENT_READ_4: u64 = 108u64;
+const ID_PARENT_READ_8: u64 = 109u64;
+const ID_SHARED_READ: u64 = 110u64;
+const ID_SHARED_READ_4: u64 = 111u64;
+const ID_SHARED_READ_8: u64 = 112u64;
+const ID_FIRST: u64 = 113u64;
+const ID_FIRST_MAP: u64 = 114u64;
+const ID_SECOND_MAP: u64 = 115u64;
+
+const ID_SERVICE_A: u64 = 200u64;
+const ID_SERVICE_A_RUN: u64 = 201u64;
+const ID_RUN: u64 = 202u64;
+const ID_PROVIDER_A: u64 = 203u64;
+const ID_PROVIDER_A_RUN: u64 = 204u64;
+const ID_MAP_A: u64 = 205u64;
+const ID_PLAN_A_NAME: u64 = 206u64;
+
+const ID_SERVICE_B: u64 = 210u64;
+const ID_SERVICE_B_STEP: u64 = 211u64;
+const ID_STEP: u64 = 212u64;
+const ID_LEAF_B: u64 = 213u64;
+const ID_LEAF_B_STEP: u64 = 214u64;
+const ID_MAP_LEAF_B: u64 = 215u64;
+const ID_PLAN_LEAF_B_NAME: u64 = 216u64;
+const ID_CYCLIC_B: u64 = 217u64;
+const ID_CYCLIC_B_STEP: u64 = 218u64;
+const ID_MAP_CYCLIC_B: u64 = 219u64;
+const ID_PLAN_CYCLIC_B_NAME: u64 = 220u64;
+
+const ID_HANDLER: u64 = 230u64;
+const ID_BUS: u64 = 231u64;
+const ID_BUS_DISPATCH: u64 = 232u64;
+const ID_DISPATCH: u64 = 233u64;
+const ID_BUS_REGISTER: u64 = 234u64;
+const ID_REGISTER: u64 = 235u64;
+const ID_BUS_PROVIDER: u64 = 236u64;
+const ID_BUS_PROVIDER_DISPATCH: u64 = 237u64;
+const ID_BUS_PROVIDER_REGISTER: u64 = 238u64;
+const ID_MAP_BUS: u64 = 239u64;
+const ID_PLAN_BUS_NAME: u64 = 240u64;
+const ID_NATIVE_BRIDGE_CB: u64 = 241u64;
+
+public data Trap [copy] {}
+
+public data TargetProvidersTestBufs {
+    tp_scratch: |tp|::TargetProviderScratch;
+    inv_rows: [|sel|::SelectedCheckedInvocationRow; 16];
+    inv_cands: [|sel|::SelectedCheckedInvocationCandidate; 32];
+    proj_rows: [|sel|::ProjectedRowSlice; 16];
+    proj_pos: [u64; 32];
+    roster_a: [|sel|::ProviderInstallationSelection; 32];
+    roster_b: [|sel|::ProviderInstallationSelection; 32];
+    specs_a: [|sel|::SelectedRequirementSpecialization; 32];
+    specs_b: [|sel|::SelectedRequirementSpecialization; 32];
+    preimages: [|si|::Digest32; 16];
+}
+
+public trait TargetProvidersTests {
+    machine run(
+        bufs: @mutable TargetProvidersTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TargetProvidersTestFn = machine(bufs: @mutable TargetProvidersTestBufs) crashes? Trap terminates?;
+
+public machine with_target_providers_bufs<const Test: TargetProvidersTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TargetProvidersTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_child_plan(
+    target_id: u64,
+    owner_id: u64,
+    has_origin_pkg: bool,
+    origin_pkg: |si|::Digest32
+) -> |si|::ProviderPlanSpec {
+    |si|::ProviderPlanSpec {
+        name_id: ID_CHILD_SELECTED,
+        target_id: target_id,
+        provider_type_id: ID_FIRST,
+        has_provider_declaration: owner_id != 0u64,
+        provider_declaration_id: owner_id,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: has_origin_pkg,
+        origin_package_key: origin_pkg,
+        plan_digest: |si|::digest_from_u64(1u64),
+        report_fingerprint: |si|::digest_from_u64(101u64),
+        plan_identity_preimage: |si|::digest_from_u64(1001u64),
+        schema_trait_name_id: ID_CHILD,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(501u64),
+        schema_surface_digest: |si|::digest_from_u64(601u64),
+        receivers_start: 0u64,
+        receivers_len: 2u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    }
+}
+
+machine make_child_row(
+) -> |si|::PlanRowSpec {
+    |si|::PlanRowSpec {
+        method_name_id: ID_READ,
+        requirement_identity: ID_PARENT_READ,
+        declared_requirement_identity: ID_PARENT_READ,
+        binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+        machine_identity: ID_SHARED_READ,
+        has_machine_package: false,
+        machine_package_key: |si|::digest_zero()
+    }
+}
+
+machine make_candidate(
+    boundary_id: u64,
+    machine_id: u64,
+    req_id: u64,
+    src_req_id: u64,
+    decl_app: u64,
+    recv_app: u64,
+    provider_id: u64,
+    owner_id: u64,
+    cand_id: u64,
+    src_cand_id: u64
+) -> |sel|::ProviderCandidateConformance {
+    |sel|::ProviderCandidateConformance {
+        boundary_id: boundary_id,
+        requirement_identity: req_id,
+        source_requirement_identity: src_req_id,
+        declaration_application_id: decl_app,
+        receiving_application_id: recv_app,
+        provider_identity: provider_id,
+        provider_declaration_id: owner_id,
+        candidate_identity: cand_id,
+        source_candidate_identity: src_cand_id,
+        has_source_candidate_package: false,
+        source_candidate_package_key: |si|::digest_zero(),
+        candidate_machine_id: machine_id
+    }
+}
+
+// Test 1: selected_checked_adapter_header + selected_checked_invocation_rows + missing target + all 9 refusals.
+machine test_headers_and_invocation_rows(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let receivers: [|si|::ReceiverApplicationSpec; 2] = [
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_CHILD,
+            trait_name_id: ID_CHILD,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        },
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_PARENT_U64,
+            trait_name_id: ID_PARENT,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 1u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        }
+    ];
+    let receiver_reqs: [u64; 1] = [ID_PARENT_READ];
+    let rows: [|si|::PlanRowSpec; 1] = [make_child_row()];
+    let candidates: [|sel|::ProviderCandidateConformance; 4] = [
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ),
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_SECOND_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_SECOND_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
+    ];
+    let req_instances: [|sel|::RequiredProviderInstance; 2] = [
+        |sel|::RequiredProviderInstance {
+            requirement_identity: ID_PARENT_READ_4,
+            candidate_identity: ID_SHARED_READ_4,
+            declaration_application_id: ID_PARENT_U64,
+            receiving_application_id: ID_PARENT_U64
+        },
+        |sel|::RequiredProviderInstance {
+            requirement_identity: ID_PARENT_READ_8,
+            candidate_identity: ID_SHARED_READ_8,
+            declaration_application_id: ID_PARENT_U64,
+            receiving_application_id: ID_PARENT_U64
+        }
+    ];
+    let req_groups: [|sel|::ProviderInstanceRequirementGroup; 1] = [|sel|::ProviderInstanceRequirementGroup { template_requirement_id: ID_PARENT_READ, has_package: false, package_key: |si|::digest_zero(), has_selecting_declaration: true, selecting_declaration_id: ID_FIRST_MAP, source_candidate_identity: ID_SHARED_READ, instances_start: 0u64, instances_len: 2u64 }];
+    let callables: [|sel|::ProofCallableAssociation; 2] = [
+        |sel|::ProofCallableAssociation { declaration_id: 1u32, machine_id: 1u64 },
+        |sel|::ProofCallableAssociation { declaration_id: 2u32, machine_id: 2u64 }
+    ];
+    let headers: [|sel|::ProofCallableHeader; 3] = [
+        |sel|::ProofCallableHeader {
+            declaration_id: 1u32,
+            callable_ok: true,
+            callable_id: ID_SHARED_READ_4,
+            has_package: false,
+            package_key: |si|::digest_zero(),
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 0u32
+        },
+        |sel|::ProofCallableHeader {
+            declaration_id: 2u32,
+            callable_ok: true,
+            callable_id: ID_SHARED_READ_8,
+            has_package: false,
+            package_key: |si|::digest_zero(),
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 0u32
+        },
+        |sel|::ProofCallableHeader {
+            declaration_id: 3u32,
+            callable_ok: true,
+            callable_id: ID_SHARED_READ,
+            has_package: false,
+            package_key: |si|::digest_zero(),
+            product_eligible: true,
+            supplies_checked_body: true,
+            type_parameter_count: 1u32
+        }
+    ];
+
+    let plan_ok: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, false, |si|::digest_zero());
+    let hres: |sel|::HeaderLookupResult = |sel|::selected_checked_adapter_header(plan_ok, rows[0u64], @headers[..]);
+    require_true(hres.status == |sel|::SEL_OK);
+    require_true(hres.header_index == 2u64);
+
+    let plans_ok: [|si|::ProviderPlanSpec; 1] = [plan_ok];
+    mutable inv_row_count: u64 = 0u64;
+    mutable inv_cand_count: u64 = 0u64;
+    let st_ok: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_ok == |sel|::SEL_OK);
+    require_true(inv_row_count == 1u64);
+    require_true(inv_cand_count == 2u64);
+    require_true(bufs.inv_cands[1u64].candidate_index == 1u64);
+    require_true(bufs.inv_cands[1u64].header_index == 1u64);
+
+    // Missing deployment target must be refused for both adapter header and invocation rows.
+    let plan_no_target: |si|::ProviderPlanSpec = make_child_plan(0u64, ID_FIRST_MAP, false, |si|::digest_zero());
+    let hres_nt: |sel|::HeaderLookupResult = |sel|::selected_checked_adapter_header(plan_no_target, rows[0u64], @headers[..]);
+    require_true(hres_nt.status == |sel|::SEL_ERR_NO_TARGET);
+
+    let plans_nt: [|si|::ProviderPlanSpec; 1] = [plan_no_target];
+    inv_row_count = 0u64;
+    inv_cand_count = 0u64;
+    let st_nt: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_nt[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_nt == |sel|::SEL_ERR_NO_TARGET);
+
+    // Refusal cases: origin package mismatch, header package mismatch, non-eligible, no body,
+    // missing header, missing association, duplicate header.
+    let plan_bad_origin: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, true, |si|::digest_from_u64(999u64));
+    let plans_bo: [|si|::ProviderPlanSpec; 1] = [plan_bad_origin];
+    let chk_1: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_bo[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(chk_1 == |sel|::SEL_ERR_PACKAGE_MISMATCH);
+
+    let bad_headers_product: [|sel|::ProofCallableHeader; 2] = [
+        |sel|::ProofCallableHeader {
+            declaration_id: 1u32,
+            callable_ok: true,
+            callable_id: ID_SHARED_READ_4,
+            has_package: false,
+            package_key: |si|::digest_zero(),
+            product_eligible: false,
+            supplies_checked_body: true,
+            type_parameter_count: 0u32
+        },
+        headers[1u64]
+    ];
+    let chk_2: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @bad_headers_product[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(chk_2 == |sel|::SEL_ERR_HEADER_MISMATCH);
+
+    let dup_headers: [|sel|::ProofCallableHeader; 3] = [headers[0u64], headers[0u64], headers[1u64]];
+    let chk_3: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @dup_headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(chk_3 == |sel|::SEL_ERR_DUPLICATE_HEADER);
+
+    let empty_callables: [|sel|::ProofCallableAssociation; 0] = [];
+    let chk_4: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @req_groups[..],
+        @req_instances[..],
+        @empty_callables[..],
+        @headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(chk_4 == |sel|::SEL_ERR_NO_DECLARATION);
+
+    // Instance receiving-application mismatch (`Parent<bool>` vs `Parent<u64>`) refused.
+    let bad_inst_cands: [|sel|::ProviderCandidateConformance; 2] = [
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
+    ];
+    let chk_inst: u8 = |sel|::selected_checked_invocation_rows(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @bad_inst_cands[..],
+        @req_groups[..],
+        @req_instances[..],
+        @callables[..],
+        @headers[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(chk_inst == |sel|::SEL_ERR_MISSING_REQUIRED_INSTANCE);
+}
+
+// Test 2: candidate roster, selecting declaration custody, duplicate coordinate refusal,
+// specialization reprojection idempotence, and inherited requirement declaring receiver.
+machine test_roster_specializations_and_inherited_receiver(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let receivers: [|si|::ReceiverApplicationSpec; 2] = [
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_CHILD,
+            trait_name_id: ID_CHILD,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        },
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_PARENT_U64,
+            trait_name_id: ID_PARENT,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 1u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        }
+    ];
+    let receiver_reqs: [u64; 1] = [ID_PARENT_READ];
+    let rows: [|si|::PlanRowSpec; 1] = [make_child_row()];
+    let candidates: [|sel|::ProviderCandidateConformance; 4] = [
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ),
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_SECOND_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_SECOND_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
+    ];
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+
+    let plan_first: [|si|::ProviderPlanSpec; 1] = [make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, false, |si|::digest_zero())];
+    let plan_second: [|si|::ProviderPlanSpec; 1] = [make_child_plan(TGT_MACOS_ARM64, ID_SECOND_MAP, false, |si|::digest_zero())];
+
+    mutable count_a: u64 = 0u64;
+    mutable count_b: u64 = 0u64;
+    let chk_5: u8 = |sel|::checked_candidate_roster(
+        @plan_first[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable count_a
+    );
+    require_true(chk_5 == |sel|::SEL_OK);
+    let chk_6: u8 = |sel|::checked_candidate_roster(
+        @plan_second[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_b[..],
+        @mutable count_b
+    );
+    require_true(chk_6 == |sel|::SEL_OK);
+    require_true(count_a == 2u64);
+    require_true(count_b == 2u64);
+    require_true(bufs.roster_a[0u64].provider_declaration_id == ID_FIRST_MAP);
+    require_true(bufs.roster_b[0u64].provider_declaration_id == ID_SECOND_MAP);
+
+    // Specializations reprojection is deterministic and idempotent.
+    mutable spec_count_a: u64 = 0u64;
+    mutable spec_count_b: u64 = 0u64;
+    let chk_7: u8 = |sel|::close_checked_provider_specializations(
+        @plan_first[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.specs_a[..],
+        @mutable spec_count_a
+    );
+    require_true(chk_7 == |sel|::SEL_OK);
+    let chk_8: u8 = |sel|::close_checked_provider_specializations(
+        @plan_first[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.specs_b[..],
+        @mutable spec_count_b
+    );
+    require_true(chk_8 == |sel|::SEL_OK);
+    require_true(spec_count_a == 2u64);
+    require_true(spec_count_b == 2u64);
+    require_true(bufs.specs_a[0u64].requirement_identity == ID_PARENT_READ_4);
+    require_true(bufs.specs_a[0u64].machine_identity == ID_SHARED_READ_4);
+    require_true(bufs.specs_a[1u64].requirement_identity == ID_PARENT_READ_8);
+    require_true(bufs.specs_a[1u64].machine_identity == ID_SHARED_READ_8);
+
+    // Duplicate coordinates rejected across targets.
+    let dup_candidates: [|sel|::ProviderCandidateConformance; 3] = [
+        candidates[0u64],
+        candidates[1u64],
+        make_candidate(1u64, 5u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ)
+    ];
+    let plan_win: [|si|::ProviderPlanSpec; 1] = [make_child_plan(TGT_WINDOWS_X86_64, ID_FIRST_MAP, false, |si|::digest_zero())];
+    let chk_9: u8 = |sel|::checked_candidate_roster(
+        @plan_win[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @dup_candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable count_a
+    );
+    require_true(chk_9 == |sel|::SEL_ERR_DUPLICATE_REALIZATION);
+
+    // Inherited requirement uses its declaring receiver (unparameterized Parent), NOT parameterized Child<u8>.
+    let inh_receivers: [|si|::ReceiverApplicationSpec; 2] = [
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_CHILD_U8,
+            trait_name_id: ID_CHILD,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 1u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        },
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_PARENT,
+            trait_name_id: ID_PARENT,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        }
+    ];
+    let unparam_cands: [|sel|::ProviderCandidateConformance; 2] = [
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, 0u64, 0u64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, 0u64, 0u64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
+    ];
+    let chk_10: u8 = |sel|::checked_candidate_roster(
+        @plan_first[..],
+        @rows[..],
+        @inh_receivers[..],
+        @receiver_reqs[..],
+        @unparam_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable count_a
+    );
+    require_true(chk_10 == |sel|::SEL_OK);
+    require_true(count_a == 2u64);
+
+    // Child<u8>-stamped candidates must NOT match unparameterized Parent requirement.
+    let child_view_cands: [|sel|::ProviderCandidateConformance; 2] = [
+        make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_CHILD_U8, ID_CHILD_U8, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
+        make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_CHILD_U8, ID_CHILD_U8, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
+    ];
+    let chk_11: u8 = |sel|::checked_candidate_roster(
+        @plan_first[..],
+        @rows[..],
+        @inh_receivers[..],
+        @receiver_reqs[..],
+        @child_view_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable count_a
+    );
+    require_true(chk_11 == |sel|::SEL_ERR_NO_CANDIDATE);
+
+    // Missing selecting declaration refused.
+    let plan_no_decl: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, 0u64, false, |si|::digest_zero());
+    mutable pr_count: u64 = 0u64;
+    mutable pp_count: u64 = 0u64;
+    let chk_12: u8 = |sel|::selected_provider_candidate_rows(
+        plan_no_decl,
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.proj_rows[..],
+        @mutable pr_count,
+        @mutable bufs.proj_pos[..],
+        @mutable pp_count
+    );
+    require_true(chk_12 == |sel|::SEL_ERR_NO_SELECTING_DECL);
+}
+
+// Test 3: provider replacement closing realization-inventory cycle (fused + independent + missing outgoing).
+machine test_composition_cycles_and_independent_providers(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let receivers: [|si|::ReceiverApplicationSpec; 2] = [
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_SERVICE_A,
+            trait_name_id: ID_SERVICE_A,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        },
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_SERVICE_B,
+            trait_name_id: ID_SERVICE_B,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 1u64,
+            req_len: 1u64
+        }
+    ];
+    let receiver_reqs: [u64; 2] = [ID_SERVICE_A_RUN, ID_SERVICE_B_STEP];
+    let methods: [|si|::ServiceMethodSpec; 2] = [
+        |si|::ServiceMethodSpec {
+            name_id: ID_RUN,
+            requirement_owner_id: ID_SERVICE_A,
+            requirement_identity: ID_SERVICE_A_RUN,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 0u64
+        },
+        |si|::ServiceMethodSpec {
+            name_id: ID_STEP,
+            requirement_owner_id: ID_SERVICE_B,
+            requirement_identity: ID_SERVICE_B_STEP,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 0u64
+        }
+    ];
+    let empty_inv: [|si|::ServiceSynchronousInvocation; 0] = [];
+    let rows_acyclic: [|si|::PlanRowSpec; 2] = [
+        |si|::PlanRowSpec {
+            method_name_id: ID_RUN,
+            requirement_identity: ID_SERVICE_A_RUN,
+            declared_requirement_identity: ID_SERVICE_A_RUN,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_PROVIDER_A_RUN,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        },
+        |si|::PlanRowSpec {
+            method_name_id: ID_STEP,
+            requirement_identity: ID_SERVICE_B_STEP,
+            declared_requirement_identity: ID_SERVICE_B_STEP,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_LEAF_B_STEP,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        }
+    ];
+    let rows_cyclic: [|si|::PlanRowSpec; 2] = [
+        rows_acyclic[0u64],
+        |si|::PlanRowSpec {
+            method_name_id: ID_STEP,
+            requirement_identity: ID_SERVICE_B_STEP,
+            declared_requirement_identity: ID_SERVICE_B_STEP,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_CYCLIC_B_STEP,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        }
+    ];
+    let plan_a: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_A_NAME,
+        target_id: TGT_LINUX_X86_64,
+        provider_type_id: ID_PROVIDER_A,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_A,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(10u64),
+        report_fingerprint: |si|::digest_from_u64(110u64),
+        plan_identity_preimage: |si|::digest_from_u64(1010u64),
+        schema_trait_name_id: ID_SERVICE_A,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(210u64),
+        schema_surface_digest: |si|::digest_from_u64(310u64),
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let plan_leaf_b: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_LEAF_B_NAME,
+        target_id: TGT_LINUX_X86_64,
+        provider_type_id: ID_LEAF_B,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_LEAF_B,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(20u64),
+        report_fingerprint: |si|::digest_from_u64(120u64),
+        plan_identity_preimage: |si|::digest_from_u64(1020u64),
+        schema_trait_name_id: ID_SERVICE_B,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(220u64),
+        schema_surface_digest: |si|::digest_from_u64(320u64),
+        receivers_start: 1u64,
+        receivers_len: 1u64,
+        methods_start: 1u64,
+        methods_len: 1u64,
+        rows_start: 1u64,
+        rows_len: 1u64
+    };
+    let plan_cyclic_b: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_CYCLIC_B_NAME,
+        target_id: TGT_LINUX_X86_64,
+        provider_type_id: ID_CYCLIC_B,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_CYCLIC_B,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(30u64),
+        report_fingerprint: |si|::digest_from_u64(130u64),
+        plan_identity_preimage: |si|::digest_from_u64(1030u64),
+        schema_trait_name_id: ID_SERVICE_B,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(220u64),
+        schema_surface_digest: |si|::digest_from_u64(320u64),
+        receivers_start: 1u64,
+        receivers_len: 1u64,
+        methods_start: 1u64,
+        methods_len: 1u64,
+        rows_start: 1u64,
+        rows_len: 1u64
+    };
+
+    let boundaries: [|comp|::BoundaryDeclSpec; 2] = [
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 1u64,
+            identity_id: ID_SERVICE_A_RUN,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        },
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 2u64,
+            identity_id: ID_SERVICE_B_STEP,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        }
+    ];
+    let boundary_calls: [u64; 2] = [2u64, 1u64];
+    let machines: [|comp|::MachineCallNode; 3] = [
+        // Machine 1 = ProviderA::run calls boundary 2 (ServiceB::step)
+        |comp|::MachineCallNode {
+            machine_id: 1u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 1u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        // Machine 2 = LeafB::step (no calls)
+        |comp|::MachineCallNode {
+            machine_id: 2u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        // Machine 3 = CyclicB::step calls boundary 1 (ServiceA::run)
+        |comp|::MachineCallNode {
+            machine_id: 3u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 1u64,
+            boundaries_len: 1u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        }
+    ];
+    let candidates: [|sel|::ProviderCandidateConformance; 3] = [
+        make_candidate(1u64, 1u64, ID_SERVICE_A_RUN, ID_SERVICE_A_RUN, 0u64, 0u64, ID_PROVIDER_A, ID_MAP_A, ID_PROVIDER_A_RUN, ID_PROVIDER_A_RUN),
+        make_candidate(2u64, 2u64, ID_SERVICE_B_STEP, ID_SERVICE_B_STEP, 0u64, 0u64, ID_LEAF_B, ID_MAP_LEAF_B, ID_LEAF_B_STEP, ID_LEAF_B_STEP),
+        make_candidate(2u64, 3u64, ID_SERVICE_B_STEP, ID_SERVICE_B_STEP, 0u64, 0u64, ID_CYCLIC_B, ID_MAP_CYCLIC_B, ID_CYCLIC_B_STEP, ID_CYCLIC_B_STEP)
+    ];
+
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_svcs: [|comp|::ServiceDeclSpec; 0] = [];
+    let empty_sch: [|comp|::ServiceSchemaEntry; 0] = [];
+    let empty_ind: [|comp|::IndependentProviderModuleSpec; 0] = [];
+    let empty_ind_cands: [|comp|::IndependentCandidatePair; 0] = [];
+
+    let plans_acyclic: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_leaf_b];
+    let res_ok: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_acyclic[..],
+        @rows_acyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        2u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_ok.status == |comp|::COMP_OK);
+
+    // Replace LeafB with CyclicB -> cycle refused!
+    let plans_cyclic: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_cyclic_b];
+    let res_cyc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_cyclic[..],
+        @rows_cyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        2u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_cyc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
+    require_true(res_cyc.sync_status == |si|::SYNC_ERR_CYCLE);
+
+    // Independent provider modules: acyclic accepts, missing outgoing refuses, cyclic replacement refuses.
+    let ind_cands: [|comp|::IndependentCandidatePair; 3] = [
+        |comp|::IndependentCandidatePair { requirement_id: ID_SERVICE_A_RUN, machine_id: 1u64 },
+        |comp|::IndependentCandidatePair { requirement_id: ID_SERVICE_B_STEP, machine_id: 2u64 },
+        |comp|::IndependentCandidatePair { requirement_id: ID_SERVICE_B_STEP, machine_id: 3u64 }
+    ];
+    let ind_outgoing: [u64; 2] = [ID_SERVICE_B_STEP, ID_SERVICE_A_RUN];
+    let ind_acyclic: [|comp|::IndependentProviderModuleSpec; 2] = [
+        |comp|::IndependentProviderModuleSpec {
+            plan_digest: plan_a.plan_digest,
+            machines_start: 0u64,
+            machines_len: 1u64,
+            boundaries_start: 1u64,
+            boundaries_len: 1u64,
+            services_start: 0u64,
+            services_len: 0u64,
+            schemas_start: 0u64,
+            schemas_len: 0u64,
+            candidates_start: 0u64,
+            candidates_len: 1u64,
+            outgoing_start: 0u64,
+            outgoing_len: 1u64
+        },
+        |comp|::IndependentProviderModuleSpec {
+            plan_digest: plan_leaf_b.plan_digest,
+            machines_start: 1u64,
+            machines_len: 1u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            services_start: 0u64,
+            services_len: 0u64,
+            schemas_start: 0u64,
+            schemas_len: 0u64,
+            candidates_start: 1u64,
+            candidates_len: 1u64,
+            outgoing_start: 0u64,
+            outgoing_len: 0u64
+        }
+    ];
+    let empty_cands: [|sel|::ProviderCandidateConformance; 0] = [];
+    let ind_ok: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_acyclic[..],
+        @rows_acyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @empty_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        0u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        0u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @ind_acyclic[..],
+        @ind_cands[..],
+        @ind_outgoing[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(ind_ok.status == |comp|::COMP_OK);
+
+    // Missing outgoing requirement on independent module must refuse.
+    let ind_missing_out: [|comp|::IndependentProviderModuleSpec; 2] = [
+        |comp|::IndependentProviderModuleSpec {
+            plan_digest: plan_a.plan_digest,
+            machines_start: 0u64,
+            machines_len: 1u64,
+            boundaries_start: 1u64,
+            boundaries_len: 1u64,
+            services_start: 0u64,
+            services_len: 0u64,
+            schemas_start: 0u64,
+            schemas_len: 0u64,
+            candidates_start: 0u64,
+            candidates_len: 1u64,
+            outgoing_start: 0u64,
+            outgoing_len: 0u64
+        },
+        ind_acyclic[1u64]
+    ];
+    let ind_miss_res: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_acyclic[..],
+        @rows_acyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @empty_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        0u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        0u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @ind_missing_out[..],
+        @ind_cands[..],
+        @ind_outgoing[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(ind_miss_res.status == |comp|::COMP_ERR_ABSENT_OUTGOING_REQ);
+
+    // Swap LeafB for CyclicB across independent modules -> cycle refused.
+    let ind_cyclic: [|comp|::IndependentProviderModuleSpec; 2] = [
+        ind_acyclic[0u64],
+        |comp|::IndependentProviderModuleSpec {
+            plan_digest: plan_cyclic_b.plan_digest,
+            machines_start: 2u64,
+            machines_len: 1u64,
+            boundaries_start: 0u64,
+            boundaries_len: 1u64,
+            services_start: 0u64,
+            services_len: 0u64,
+            schemas_start: 0u64,
+            schemas_len: 0u64,
+            candidates_start: 2u64,
+            candidates_len: 1u64,
+            outgoing_start: 1u64,
+            outgoing_len: 1u64
+        }
+    ];
+    let ind_cyc_res: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_cyclic[..],
+        @rows_cyclic[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @empty_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        0u64,
+        @empty_u64[..],
+        @boundary_calls[..],
+        @empty_u64[..],
+        @boundaries[..],
+        0u64,
+        0u64,
+        @empty_svcs[..],
+        0u64,
+        0u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @ind_cyclic[..],
+        @ind_cands[..],
+        @ind_outgoing[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(ind_cyc_res.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
+    require_true(ind_cyc_res.sync_status == |si|::SYNC_ERR_CYCLE);
+}
+
+// Test 4: reachable entry ceilings, sibling method isolation, and direct native leaf cycles.
+machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let receivers: [|si|::ReceiverApplicationSpec; 2] = [
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_SERVICE_A,
+            trait_name_id: ID_SERVICE_A,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 0u64,
+            req_len: 1u64
+        },
+        |si|::ReceiverApplicationSpec {
+            application_id: ID_BUS,
+            trait_name_id: ID_BUS,
+            has_trait_package: false,
+            trait_package_key: |si|::digest_zero(),
+            arg_count: 0u64,
+            lifetime_arg_count: 0u64,
+            req_start: 1u64,
+            req_len: 2u64
+        }
+    ];
+    let receiver_reqs: [u64; 3] = [ID_SERVICE_A_RUN, ID_BUS_DISPATCH, ID_BUS_REGISTER];
+    let invocations: [|si|::ServiceSynchronousInvocation; 1] = [|si|::ServiceSynchronousInvocation { kind: |si|::INVOCATION_SERVICE, service_id: ID_HANDLER, parameter_index: 0u64, path_len: 0u64, path_hash: 0u64 }];
+    let methods_empty_a: [|si|::ServiceMethodSpec; 3] = [
+        |si|::ServiceMethodSpec {
+            name_id: ID_RUN,
+            requirement_owner_id: ID_SERVICE_A,
+            requirement_identity: ID_SERVICE_A_RUN,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 0u64
+        },
+        |si|::ServiceMethodSpec {
+            name_id: ID_DISPATCH,
+            requirement_owner_id: ID_BUS,
+            requirement_identity: ID_BUS_DISPATCH,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 1u64
+        },
+        |si|::ServiceMethodSpec {
+            name_id: ID_REGISTER,
+            requirement_owner_id: ID_BUS,
+            requirement_identity: ID_BUS_REGISTER,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 0u64
+        }
+    ];
+    let methods_covered_a: [|si|::ServiceMethodSpec; 3] = [
+        |si|::ServiceMethodSpec {
+            name_id: ID_RUN,
+            requirement_owner_id: ID_SERVICE_A,
+            requirement_identity: ID_SERVICE_A_RUN,
+            parameter_count: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 1u64
+        },
+        methods_empty_a[1u64],
+        methods_empty_a[2u64]
+    ];
+    let rows: [|si|::PlanRowSpec; 3] = [
+        |si|::PlanRowSpec {
+            method_name_id: ID_RUN,
+            requirement_identity: ID_SERVICE_A_RUN,
+            declared_requirement_identity: ID_SERVICE_A_RUN,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_PROVIDER_A_RUN,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        },
+        |si|::PlanRowSpec {
+            method_name_id: ID_DISPATCH,
+            requirement_identity: ID_BUS_DISPATCH,
+            declared_requirement_identity: ID_BUS_DISPATCH,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_BUS_PROVIDER_DISPATCH,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        },
+        |si|::PlanRowSpec {
+            method_name_id: ID_REGISTER,
+            requirement_identity: ID_BUS_REGISTER,
+            declared_requirement_identity: ID_BUS_REGISTER,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: ID_BUS_PROVIDER_REGISTER,
+            has_machine_package: false,
+            machine_package_key: |si|::digest_zero()
+        }
+    ];
+    let plan_a: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_A_NAME,
+        target_id: TGT_LINUX_X86_64,
+        provider_type_id: ID_PROVIDER_A,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_A,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(40u64),
+        report_fingerprint: |si|::digest_from_u64(140u64),
+        plan_identity_preimage: |si|::digest_from_u64(1040u64),
+        schema_trait_name_id: ID_SERVICE_A,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(240u64),
+        schema_surface_digest: |si|::digest_from_u64(340u64),
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let plan_bus: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_BUS_NAME,
+        target_id: TGT_LINUX_X86_64,
+        provider_type_id: ID_BUS_PROVIDER,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_BUS,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(50u64),
+        report_fingerprint: |si|::digest_from_u64(150u64),
+        plan_identity_preimage: |si|::digest_from_u64(1050u64),
+        schema_trait_name_id: ID_BUS,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(250u64),
+        schema_surface_digest: |si|::digest_from_u64(350u64),
+        receivers_start: 1u64,
+        receivers_len: 1u64,
+        methods_start: 1u64,
+        methods_len: 2u64,
+        rows_start: 1u64,
+        rows_len: 2u64
+    };
+    let services: [|comp|::ServiceDeclSpec; 2] = [
+        |comp|::ServiceDeclSpec { service_id: 1u64, identity_id: ID_HANDLER },
+        |comp|::ServiceDeclSpec { service_id: 2u64, identity_id: ID_SERVICE_A }
+    ];
+    let sync_svcs: [u64; 2] = [1u64, 2u64];
+    let boundaries: [|comp|::BoundaryDeclSpec; 4] = [
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 1u64,
+            identity_id: ID_SERVICE_A_RUN,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        },
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 2u64,
+            identity_id: ID_BUS_REGISTER,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        },
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 3u64,
+            identity_id: ID_BUS_DISPATCH,
+            sync_entries_start: 0u64,
+            sync_entries_len: 1u64
+        },
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 4u64,
+            identity_id: ID_NATIVE_BRIDGE_CB,
+            sync_entries_start: 1u64,
+            sync_entries_len: 1u64
+        }
+    ];
+    let candidates: [|sel|::ProviderCandidateConformance; 3] = [
+        make_candidate(1u64, 1u64, ID_SERVICE_A_RUN, ID_SERVICE_A_RUN, 0u64, 0u64, ID_PROVIDER_A, ID_MAP_A, ID_PROVIDER_A_RUN, ID_PROVIDER_A_RUN),
+        make_candidate(
+            2u64,
+            2u64,
+            ID_BUS_REGISTER,
+            ID_BUS_REGISTER,
+            0u64,
+            0u64,
+            ID_BUS_PROVIDER,
+            ID_MAP_BUS,
+            ID_BUS_PROVIDER_REGISTER,
+            ID_BUS_PROVIDER_REGISTER
+        ),
+        make_candidate(
+            3u64,
+            3u64,
+            ID_BUS_DISPATCH,
+            ID_BUS_DISPATCH,
+            0u64,
+            0u64,
+            ID_BUS_PROVIDER,
+            ID_MAP_BUS,
+            ID_BUS_PROVIDER_DISPATCH,
+            ID_BUS_PROVIDER_DISPATCH
+        )
+    ];
+
+    let bcalls_isolated: [u64; 1] = [2u64];
+    let bcalls_dispatch: [u64; 1] = [3u64];
+    let bcalls_native_cycle: [u64; 1] = [4u64];
+    let machines: [|comp|::MachineCallNode; 3] = [
+        |comp|::MachineCallNode {
+            machine_id: 1u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 1u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        |comp|::MachineCallNode {
+            machine_id: 2u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        |comp|::MachineCallNode {
+            machine_id: 3u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 1u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        }
+    ];
+
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_sch: [|comp|::ServiceSchemaEntry; 0] = [];
+    let empty_ind: [|comp|::IndependentProviderModuleSpec; 0] = [];
+    let empty_ind_cands: [|comp|::IndependentCandidatePair; 0] = [];
+    let plans_both: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_bus];
+
+    // 1. Sibling method isolation: ServiceA::run calls Bus::register (boundary 2) -> accepts!
+    let res_iso: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_both[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods_empty_a[..],
+        @invocations[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @bcalls_isolated[..],
+        @sync_svcs[..],
+        @boundaries[..],
+        0u64,
+        4u64,
+        @services[..],
+        0u64,
+        2u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_iso.status == |comp|::COMP_OK);
+
+    // 2. ServiceA::run calls Bus::dispatch (boundary 3) -> reaches Handler -> ceiling exceeded!
+    let res_exc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_both[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods_empty_a[..],
+        @invocations[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @bcalls_dispatch[..],
+        @sync_svcs[..],
+        @boundaries[..],
+        0u64,
+        4u64,
+        @services[..],
+        0u64,
+        2u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_exc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
+    require_true(res_exc.sync_status == |si|::SYNC_ERR_CEILING_EXCEEDED);
+    require_true(res_exc.detail_id == ID_HANDLER);
+
+    // 3. Covering Handler on ServiceA::run accepts!
+    let res_cov: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_both[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods_covered_a[..],
+        @invocations[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @bcalls_dispatch[..],
+        @sync_svcs[..],
+        @boundaries[..],
+        0u64,
+        4u64,
+        @services[..],
+        0u64,
+        2u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_cov.status == |comp|::COMP_OK);
+
+    // 4. Direct native leaf whose entry re-enters ServiceA closes a cycle!
+    let plans_only_a: [|si|::ProviderPlanSpec; 1] = [plan_a];
+    let res_nat_cyc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+        @plans_only_a[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods_empty_a[..],
+        @invocations[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        3u64,
+        @empty_u64[..],
+        @bcalls_native_cycle[..],
+        @sync_svcs[..],
+        @boundaries[..],
+        0u64,
+        4u64,
+        @services[..],
+        0u64,
+        2u64,
+        @empty_sch[..],
+        0u64,
+        0u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        bufs.tp_scratch.comp_scratch
+    );
+    require_true(res_nat_cyc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
+    require_true(res_nat_cyc.sync_status == |si|::SYNC_ERR_CYCLE);
+}
+
+// Test 5: folded constants, service schema validation, and end-to-end admit_selection / admit_checked_roster.
+machine test_folded_constants_schemas_and_admission(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
+    let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];
+    let methods: [|si|::ServiceMethodSpec; 1] = [|si|::ServiceMethodSpec { name_id: ID_RUN, requirement_owner_id: ID_SERVICE_A, requirement_identity: ID_SERVICE_A_RUN, parameter_count: 0u64, invocations_start: 0u64, invocations_len: 0u64 }];
+    let empty_inv: [|si|::ServiceSynchronousInvocation; 0] = [];
+    let rows: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: ID_SERVICE_A_RUN, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: ID_PROVIDER_A_RUN, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    let plan_ok: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_A_NAME,
+        target_id: TGT_MACOS_ARM64,
+        provider_type_id: ID_PROVIDER_A,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_A,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(70u64),
+        report_fingerprint: |si|::digest_from_u64(170u64),
+        plan_identity_preimage: |si|::digest_from_u64(1070u64),
+        schema_trait_name_id: ID_SERVICE_A,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(270u64),
+        schema_surface_digest: |si|::digest_from_u64(370u64),
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let plans_ok: [|si|::ProviderPlanSpec; 1] = [plan_ok];
+    let schemas: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 2u64, application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_from_u64(370u64), receivers_start: 0u64, receivers_len: 1u64 }];
+    let provider_sels: [|comp|::ModuleProviderSelectionSpec; 1] = [|comp|::ModuleProviderSelectionSpec { target_id: TGT_MACOS_ARM64, has_provider_package: false, provider_package_key: |si|::digest_zero(), provider_declaration_id: ID_MAP_A, provider_identity: ID_PROVIDER_A, has_provider_application: false, provider_application_id: 0u64, provider_application_unresolved: false, schema_declaration_id: 1u64, schema_application_id: 2u64 }];
+    let candidates: [|sel|::ProviderCandidateConformance; 1] = [make_candidate(1u64, 1u64, ID_SERVICE_A_RUN, ID_SERVICE_A_RUN, 0u64, 0u64, ID_PROVIDER_A, ID_MAP_A, ID_PROVIDER_A_RUN, ID_PROVIDER_A_RUN)];
+    let machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 1u64, callees_start: 0u64, callees_len: 0u64, boundaries_start: 0u64, boundaries_len: 0u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    let folded_deps: [|comp|::FoldedConstantDependencySpec; 1] = [|comp|::FoldedConstantDependencySpec { target_id: TGT_MACOS_ARM64, requirement_id: ID_SERVICE_A_RUN, plan_digest: plan_ok.plan_digest, has_candidate: true, boundary_id: 1u64, machine_id: 1u64, provider_declaration_id: ID_MAP_A }];
+
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_b: [|comp|::BoundaryDeclSpec; 0] = [];
+    let empty_s: [|comp|::ServiceDeclSpec; 0] = [];
+
+    // Service schema validation succeeds; competing duplicate schema refuses.
+    let chk_13: u8 = |comp|::validate_selected_service_schemas(@plans_ok[..], @provider_sels[..], @schemas[..]);
+    require_true(chk_13 == |comp|::COMP_OK);
+    let dup_sels: [|comp|::ModuleProviderSelectionSpec; 2] = [provider_sels[0u64], provider_sels[0u64]];
+    let chk_14: u8 = |comp|::validate_selected_service_schemas(@plans_ok[..], @dup_sels[..], @schemas[..]);
+    require_true(chk_14 == |comp|::COMP_ERR_COMPETING_SCHEMA);
+
+    // Folded constant dependency matching succeeds; target mismatch refuses.
+    mutable pre_count: u64 = 0u64;
+    let chk_15: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_MACOS_ARM64,
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @plans_ok[..],
+        @rows[..],
+        @candidates[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_count
+    );
+    require_true(chk_15 == |comp|::COMP_OK);
+    require_true(pre_count == 1u64);
+    require_true(|si|::digest_eq(bufs.preimages[0u64], plan_ok.plan_identity_preimage));
+    let chk_16: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_MACOS_ARM64,
+        true,
+        TGT_LINUX_X86_64,
+        @folded_deps[..],
+        @plans_ok[..],
+        @rows[..],
+        @candidates[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_count
+    );
+    require_true(chk_16 == |comp|::COMP_ERR_FOLDED_TARGET_MISMATCH);
+
+    // selection_from_plans + admit_selection end-to-end.
+    mutable roster_count: u64 = 0u64;
+    let from_res: |tp|::TargetProviderAdmitResult = |tp|::selection_from_plans(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @provider_sels[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable roster_count
+    );
+    require_true(from_res.status == |tp|::TP_OK);
+    require_true(roster_count == 1u64);
+
+    let supplied_ok: [|sel|::ProviderInstallationSelection; 1] = [bufs.roster_a[0u64]];
+    let admit_ok: |tp|::TargetProviderAdmitResult = |tp|::admit_selection(
+        TGT_MACOS_ARM64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @provider_sels[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @supplied_ok[..],
+        bufs.tp_scratch
+    );
+    require_true(admit_ok.status == |tp|::TP_OK);
+    require_true(admit_ok.admitted_installations == 1u64);
+    require_true(admit_ok.folded_dependency_count == 1u64);
+
+    // Mismatched supplied roster refuses with TP_ERR_ROSTER_DIFFERS.
+    let supplied_empty: [|sel|::ProviderInstallationSelection; 0] = [];
+    let admit_diff: |tp|::TargetProviderAdmitResult = |tp|::admit_selection(
+        TGT_MACOS_ARM64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @provider_sels[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @folded_deps[..],
+        @supplied_empty[..],
+        bufs.tp_scratch
+    );
+    require_true(admit_diff.status == |tp|::TP_ERR_ROSTER_DIFFERS);
+
+    // Missing plan target is NOT treated as a wildcard in admit_checked_roster.
+    let plan_no_tgt: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_A_NAME,
+        target_id: 0u64,
+        provider_type_id: ID_PROVIDER_A,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_A,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(70u64),
+        report_fingerprint: |si|::digest_from_u64(170u64),
+        plan_identity_preimage: |si|::digest_from_u64(1070u64),
+        schema_trait_name_id: ID_SERVICE_A,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(270u64),
+        schema_surface_digest: |si|::digest_from_u64(370u64),
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let plans_nt: [|si|::ProviderPlanSpec; 1] = [plan_no_tgt];
+    let admit_nt: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+        TGT_MACOS_ARM64,
+        @plans_nt[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @folded_deps[..],
+        @supplied_empty[..],
+        0u64,
+        @mutable bufs.tp_scratch.comp_scratch,
+        @mutable bufs.tp_scratch.folded_preimages[..]
+    );
+    require_true(admit_nt.status == |tp|::TP_ERR_NO_TARGET);
+}

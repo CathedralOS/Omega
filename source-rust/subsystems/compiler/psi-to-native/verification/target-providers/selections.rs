@@ -70,8 +70,29 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
     module: &'module terminal_psi::TerminalModule,
 ) -> Result<Vec<SelectedCheckedInvocationRow<'plan, 'module>>, String> {
     let scope = &module.scalars.scalar_applications.proof_scope;
-    let mut rows = Vec::new();
-    for selected in selected_checked_candidates(plans, module)? {
+    let selected_candidates = selected_checked_candidates(plans, module)?;
+    let total_candidates: usize = selected_candidates
+        .iter()
+        .map(|entry| entry.candidates.len())
+        .sum();
+    let headers_by_declaration: Option<
+        Vec<(
+            terminal_psi::ProofDeclarationId,
+            &terminal_psi::ProofCallableHeader,
+        )>,
+    > = if total_candidates > 1 && scope.callable_headers.len() > 1 {
+        let mut index = scope
+            .callable_headers
+            .iter()
+            .map(|(_, header)| (header.declaration, header))
+            .collect::<Vec<_>>();
+        index.sort_unstable_by_key(|(declaration, _)| *declaration);
+        Some(index)
+    } else {
+        None
+    };
+    let mut rows = Vec::with_capacity(selected_candidates.len());
+    for selected in selected_candidates {
         let plan = selected.selected;
         let build_providers::plans::ProviderBinding::CheckedAdapter {
             machine_package_identity,
@@ -90,17 +111,37 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
             let declaration = scope.callable_declaration(callable).ok_or_else(|| {
                 "checked invocation candidate has no canonical proof declaration".to_owned()
             })?;
-            let mut matches = scope
-                .callable_headers
-                .iter()
-                .map(|(_, header)| header)
-                .filter(|header| header.declaration == declaration);
-            let header = matches.next().ok_or_else(|| {
-                "checked invocation candidate has no canonical callable header".to_owned()
-            })?;
-            if matches.next().is_some() {
-                return Err("checked invocation candidate has duplicate callable headers".into());
-            }
+            let header = if let Some(index) = &headers_by_declaration {
+                let first = index.partition_point(|(entry_decl, _)| *entry_decl < declaration);
+                let mut matches = index[first..]
+                    .iter()
+                    .take_while(|(entry_decl, _)| *entry_decl == declaration)
+                    .map(|(_, header)| *header);
+                let header = matches.next().ok_or_else(|| {
+                    "checked invocation candidate has no canonical callable header".to_owned()
+                })?;
+                if matches.next().is_some() {
+                    return Err(
+                        "checked invocation candidate has duplicate callable headers".into(),
+                    );
+                }
+                header
+            } else {
+                let mut matches = scope
+                    .callable_headers
+                    .iter()
+                    .map(|(_, header)| header)
+                    .filter(|header| header.declaration == declaration);
+                let header = matches.next().ok_or_else(|| {
+                    "checked invocation candidate has no canonical callable header".to_owned()
+                })?;
+                if matches.next().is_some() {
+                    return Err(
+                        "checked invocation candidate has duplicate callable headers".into(),
+                    );
+                }
+                header
+            };
             if !header.product_eligible
                 || !header.supplies_checked_body
                 || header.package != *machine_package_identity
@@ -142,8 +183,10 @@ pub(crate) fn checked_candidate_roster(
         }
         selections.extend(matched.installations());
     }
-    selections.sort();
-    selections.dedup();
+    if selections.len() > 1 {
+        selections.sort();
+        selections.dedup();
+    }
     Ok(selections)
 }
 
@@ -153,7 +196,7 @@ pub fn close_checked_provider_specializations(
 ) -> Result<build_providers::selections::SelectedProviderPlanFacts, String> {
     let selected = selected.without_checked_specializations();
     let mut rows = selected.specialized_requirement_rows().to_vec();
-    let mut identities = selected.identities().clone().into_builder();
+    let mut identities = None;
     for matched in selected_checked_candidates(selected.plans(), module)? {
         let plan = matched.selected;
         for candidate in matched.candidates {
@@ -173,19 +216,26 @@ pub fn close_checked_provider_specializations(
             {
                 continue;
             }
+            let table =
+                identities.get_or_insert_with(|| selected.identities().clone().into_builder());
             rows.push(
                 build_providers::selections::SelectedRequirementSpecialization {
                     provider_plan_report_identity: plan.report_fingerprint(),
-                    selected_requirement_identity: identities.intern(template),
-                    selected_machine_identity: identities
+                    selected_requirement_identity: table.intern(template),
+                    selected_machine_identity: table
                         .intern(text(candidate.source_candidate_identity)?),
-                    requirement_identity: identities.intern(requirement),
-                    machine_identity: identities.intern(text(candidate.candidate_identity)?),
+                    requirement_identity: table.intern(requirement),
+                    machine_identity: table.intern(text(candidate.candidate_identity)?),
                 },
             );
         }
     }
-    selected.with_specialized_requirement_rows(rows, &identities.build())
+    if let Some(identities) = identities {
+        selected.with_specialized_requirement_rows(rows, &identities.build())
+    } else {
+        let existing = selected.identities().clone();
+        selected.with_specialized_requirement_rows(rows, &existing)
+    }
 }
 
 pub(crate) struct SelectedCheckedCandidate<'plan, 'terminal> {
@@ -270,29 +320,24 @@ pub fn selected_provider_candidate_rows<'plan>(
         .as_deref()
         .filter(|owner| !owner.is_empty())
         .ok_or("checked provider plan has no exact selecting declaration")?;
-    let rows = plan
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let build_providers::plans::ProviderBinding::CheckedAdapter {
-                machine_identity,
-                machine_package_identity,
-            } = row.binding
-            else {
-                return None;
-            };
-            Some((
-                row,
-                CheckedProviderRow {
-                    requirement: plan.identity_text(row.requirement_identity),
-                    declared_requirement: plan.identity_text(row.declared_requirement_identity),
-                    machine: plan.identity_text(machine_identity),
-                    machine_package: machine_package_identity,
-                },
-            ))
-        })
-        .collect::<Vec<_>>();
-    let (rows, query_rows): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    let mut rows = Vec::with_capacity(plan.rows.len());
+    let mut query_rows = Vec::with_capacity(plan.rows.len());
+    for row in &plan.rows {
+        let build_providers::plans::ProviderBinding::CheckedAdapter {
+            machine_identity,
+            machine_package_identity,
+        } = row.binding
+        else {
+            continue;
+        };
+        rows.push(row);
+        query_rows.push(CheckedProviderRow {
+            requirement: plan.identity_text(row.requirement_identity),
+            declared_requirement: plan.identity_text(row.declared_requirement_identity),
+            machine: plan.identity_text(machine_identity),
+            machine_package: machine_package_identity,
+        });
+    }
     let positions = selected_candidate_positions(
         CheckedProviderQuery {
             name: &plan.name,

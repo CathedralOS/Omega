@@ -185,17 +185,24 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
         selected.iter().map(|_| Vec::new()).collect();
     let mut diagnostics = Vec::new();
     for (source_index, source) in selected.iter().enumerate() {
-        let mut applications = source
-            .rows
-            .iter()
-            .map(|row| row.requirement_identity)
-            .collect::<Vec<_>>();
-        applications.sort_unstable();
-        if applications.windows(2).any(|pair| pair[0] == pair[1])
-            || applications
+        let invalid_applications = if source.rows.len() <= 1 {
+            source
+                .rows
+                .first()
+                .is_some_and(|row| source.identities.text(row.requirement_identity).is_empty())
+        } else {
+            let mut applications = source
+                .rows
                 .iter()
-                .any(|identity| source.identities.text(*identity).is_empty())
-        {
+                .map(|row| row.requirement_identity)
+                .collect::<Vec<_>>();
+            applications.sort_unstable();
+            applications.windows(2).any(|pair| pair[0] == pair[1])
+                || applications
+                    .iter()
+                    .any(|identity| source.identities.text(*identity).is_empty())
+        };
+        if invalid_applications {
             diagnostics.push(diagnostics::Diagnostic::error(format!(
                 "ProviderPlan `{}` synchronous rows have absent or repeated selected applications",
                 source.name
@@ -203,24 +210,24 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             continue;
         }
         for binding in &source.rows {
-            let methods = source
-                .schema
-                .declaration
-                .methods
-                .iter()
-                .filter(|method| {
-                    source
-                        .schema
-                        .row_binds_method(binding, method, &source.identities)
-                })
-                .collect::<Vec<_>>();
-            let [method] = methods.as_slice() else {
+            let mut first_method = None;
+            let mut method_count = 0usize;
+            for method in &source.schema.declaration.methods {
+                if source
+                    .schema
+                    .row_binds_method(binding, method, &source.identities)
+                {
+                    if first_method.is_none() {
+                        first_method = Some(method);
+                    }
+                    method_count += 1;
+                }
+            }
+            let Some(method) = first_method.filter(|_| method_count == 1) else {
                 diagnostics.push(
                     diagnostics::Diagnostic::error(format!(
                         "ProviderPlan `{}` synchronous row `{}` binds {} exact schema methods",
-                        source.name,
-                        binding.method,
-                        methods.len(),
+                        source.name, binding.method, method_count,
                     ))
                     .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid),
                 );
@@ -277,7 +284,9 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             };
             let mut row_edges = Vec::new();
             for invoked in facts.targets {
-                let mut matching_targets: Vec<(usize, &ProviderPlan)> = match &invoked {
+                let mut first_match: Option<(usize, &ProviderPlan)> = None;
+                let mut match_count = 0usize;
+                match &invoked {
                     SynchronousBoundaryTarget::Selected { plan, .. } => {
                         let index = plans_by_digest.get_or_insert_with(|| {
                             let mut entries = match precomputed_digests {
@@ -298,26 +307,34 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         });
                         let first = index
                             .partition_point(|(digest, _)| digest.as_bytes() < plan.as_bytes());
-                        index[first..]
+                        for &(_, target_index) in index[first..]
                             .iter()
                             .take_while(|(digest, _)| digest == plan)
-                            .map(|&(_, target_index)| (target_index, selected[target_index]))
-                            .collect()
-                    }
-                    SynchronousBoundaryTarget::Application { .. } => selected
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, target)| invoked.matches_application(target))
-                        .map(|(index, target)| (index, *target))
-                        .collect(),
-                };
-                match matching_targets.as_mut_slice() {
-                    [] => {}
-                    [(target_index, target_plan)] => {
-                        if !plan_edges[source_index].contains(target_index) {
-                            plan_edges[source_index].push(*target_index);
+                        {
+                            if first_match.is_none() {
+                                first_match = Some((target_index, selected[target_index]));
+                            }
+                            match_count += 1;
                         }
-                        let edge = (*target_index, invoked.target_row(target_plan));
+                    }
+                    SynchronousBoundaryTarget::Application { .. } => {
+                        for (index, &target) in selected.iter().enumerate() {
+                            if invoked.matches_application(target) {
+                                if first_match.is_none() {
+                                    first_match = Some((index, target));
+                                }
+                                match_count += 1;
+                            }
+                        }
+                    }
+                }
+                match (match_count, first_match) {
+                    (0, _) => {}
+                    (1, Some((target_index, target_plan))) => {
+                        if !plan_edges[source_index].contains(&target_index) {
+                            plan_edges[source_index].push(target_index);
+                        }
+                        let edge = (target_index, invoked.target_row(target_plan));
                         if !row_edges.contains(&edge) {
                             row_edges.push(edge);
                         }
@@ -327,7 +344,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         invoked.description(),
                         source.schema.identity_text(source.schema.declaration.trait_name),
                         method.name,
-                        matching_targets.len(),
+                        match_count,
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
                 }
             }
@@ -374,6 +391,23 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     // possible edges must fit the calling requirement's `invokes` ceiling.
     for (plan_index, rows) in rows_by_plan.iter().enumerate() {
         for (row_index, row) in rows.iter().enumerate() {
+            if row.edges.is_empty() {
+                if row.direct_entries.is_empty() {
+                    continue;
+                }
+                if row.direct_entries.len() == 1 {
+                    let entry = &row.direct_entries[0];
+                    if !entry.covered_by(row.allowed_entries) {
+                        diagnostics.push(diagnostics::Diagnostic::error(format!(
+                            "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
+                            selected[row.plan_index].name,
+                            row.requirement,
+                            entry.display_name(),
+                        )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
+                    }
+                    continue;
+                }
+            }
             let reachable = reachable_entries(&rows_by_plan, plan_index, row_index);
             for entry in reachable {
                 if !entry.covered_by(row.allowed_entries) {
@@ -516,18 +550,6 @@ fn exact_authored_invocations(
     plan: &ProviderPlan,
     method: &build_providers::plans::ServiceMethod,
 ) -> Result<Vec<String>, diagnostics::Diagnostic> {
-    ServiceSynchronousInvocation::validate_entries(
-        &method.synchronous_invocations,
-        method.parameter_count,
-    )
-    .map_err(|reason| {
-        diagnostics::Diagnostic::error(format!(
-            "ProviderPlan `{}` exact overload `{}`: {reason}",
-            plan.name,
-            plan.schema.identity_text(method.requirement_identity),
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)
-    })?;
     method
         .synchronous_invocations
         .iter()
