@@ -1,0 +1,197 @@
+// Local storage slot identity & outgoing argument slot reservation sizing.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/operations/calls/ordinary.rs` 1:1.
+
+public const LOCAL_SLOT_STRUCTURAL: u8 = 0u8;
+public const LOCAL_SLOT_BOUNDARY: u8 = 1u8;
+public const LOCAL_SLOT_SPILL: u8 = 2u8;
+public const LOCAL_SLOT_STRUCTURAL_BLOCK_PARAM: u8 = 3u8;
+public const LOCAL_SLOT_STRUCTURAL_PARAM: u8 = 4u8;
+public const LOCAL_SLOT_STRUCTURAL_CALL_ARG: u8 = 5u8;
+public const LOCAL_SLOT_EDGE_SNAPSHOT: u8 = 6u8;
+public const LOCAL_SLOT_BOUNDARY_RESULT: u8 = 7u8;
+public const LOCAL_SLOT_INVOCATION_RESULT: u8 = 8u8;
+public const LOCAL_SLOT_INVOCATION_ARG: u8 = 9u8;
+public const LOCAL_SLOT_INLINED: u8 = 10u8;
+public const LOCAL_SLOT_WIDE_SCALAR: u8 = 11u8;
+public const LOCAL_SLOT_WIDE_SCRATCH: u8 = 12u8;
+
+public const OUTGOING_ROLE_ARGUMENT: u8 = 0u8;
+public const OUTGOING_ROLE_VALUE_COPY: u8 = 1u8;
+
+public data LocalStorageSlotId [copy] {
+    tag: u8;
+    primary_u64: u64;
+    secondary_u64: u64;
+    aux_u32: u32;
+}
+
+public data OptionalU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public data OptionalU32 [copy] {
+    present: bool;
+    value: u32;
+}
+
+public data EncodedSlotBytes [copy] {
+    len: u64;
+    bytes: [u8; 24];
+}
+
+public data SelectedOutgoingArgumentSlot [copy] {
+    role: u8;
+    byte_size: u32;
+    alignment: u16;
+    abi_stack_byte_offset: u32;
+}
+
+public machine local_slot_operation(
+    slot: LocalStorageSlotId
+) -> OptionalU64 {
+    match slot.tag == LOCAL_SLOT_STRUCTURAL || slot.tag == LOCAL_SLOT_STRUCTURAL_CALL_ARG || slot.tag == LOCAL_SLOT_BOUNDARY || slot.tag == LOCAL_SLOT_BOUNDARY_RESULT
+            || slot.tag == LOCAL_SLOT_WIDE_SCRATCH {
+        true -> OptionalU64 { present: true, value: slot.primary_u64 },
+        _ -> OptionalU64 { present: false, value: 0u64 }
+    }
+}
+
+public machine local_slot_structural_place(
+    slot: LocalStorageSlotId
+) -> OptionalU64 {
+    match slot.tag == LOCAL_SLOT_STRUCTURAL_PARAM {
+        true -> OptionalU64 { present: true, value: slot.primary_u64 },
+        _ ->
+            match slot.tag == LOCAL_SLOT_STRUCTURAL || slot.tag == LOCAL_SLOT_STRUCTURAL_BLOCK_PARAM {
+                true -> OptionalU64 { present: true, value: slot.secondary_u64 },
+                _ -> OptionalU64 { present: false, value: 0u64 }
+            }
+    }
+}
+
+machine put_le_u32_24(
+    buf: @mutable [u8; 24],
+    off: u64,
+    v: u32
+)
+    requires off <= 20u64
+{
+    buf[off] = (v & 255u32) as u8;
+    buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
+    buf[off + 2u64] = ((v >> 16u32) & 255u32) as u8;
+    buf[off + 3u64] = ((v >> 24u32) & 255u32) as u8;
+}
+
+machine put_le_u64_24(
+    buf: @mutable [u8; 24],
+    off: u64,
+    v: u64
+)
+    requires off <= 16u64
+{
+    buf[off] = (v & 255u64) as u8;
+    buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
+    buf[off + 2u64] = ((v >> 16u64) & 255u64) as u8;
+    buf[off + 3u64] = ((v >> 24u64) & 255u64) as u8;
+    buf[off + 4u64] = ((v >> 32u64) & 255u64) as u8;
+    buf[off + 5u64] = ((v >> 40u64) & 255u64) as u8;
+    buf[off + 6u64] = ((v >> 48u64) & 255u64) as u8;
+    buf[off + 7u64] = ((v >> 56u64) & 255u64) as u8;
+}
+
+public machine local_slot_encode_identity(
+    slot: LocalStorageSlotId
+) -> EncodedSlotBytes {
+    mutable out: EncodedSlotBytes;
+    out.bytes[0] = slot.tag;
+    match slot.tag {
+        8u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            out.len = 9u64;
+        },
+        9u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            out.len = 13u64;
+        },
+        6u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            out.len = 13u64;
+        },
+        5u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            out.len = 13u64;
+        },
+        4u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            out.len = 9u64;
+        },
+        3u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64_24(@mutable out.bytes, 9u64, slot.secondary_u64);
+            out.len = 17u64;
+        },
+        2u8 -> {
+            put_le_u32_24(@mutable out.bytes, 1u64, slot.aux_u32);
+            out.len = 5u64;
+        },
+        0u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64_24(@mutable out.bytes, 9u64, slot.secondary_u64);
+            out.len = 17u64;
+        },
+        7u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            out.len = 9u64;
+        },
+        1u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            out.len = 9u64;
+        },
+        10u8 -> {
+            put_le_u32_24(@mutable out.bytes, 1u64, (slot.primary_u64 & 4294967295u64) as u32);
+            put_le_u32_24(@mutable out.bytes, 5u64, slot.aux_u32);
+            out.len = 9u64;
+        },
+        11u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            out.len = 9u64;
+        },
+        12u8 -> {
+            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            out.len = 13u64;
+        },
+        _ -> {
+            out.len = 0u64;
+        }
+    };
+    out
+}
+
+public machine outgoing_slot_reserved_byte_size(
+    slot: SelectedOutgoingArgumentSlot,
+    stack_alignment: u16
+) -> OptionalU32 {
+    let padding: u32 = match slot.role == OUTGOING_ROLE_VALUE_COPY && slot.alignment > stack_alignment {
+        true -> (slot.alignment - stack_alignment) as u32,
+        _ -> 0u32
+    };
+    match slot.byte_size <= 4294967295u32 - padding {
+        true -> OptionalU32 { present: true, value: slot.byte_size + padding },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
+public machine outgoing_slot_reservation_alignment(
+    slot: SelectedOutgoingArgumentSlot,
+    stack_alignment: u16
+) -> u16 {
+    match slot.role == OUTGOING_ROLE_VALUE_COPY && stack_alignment < slot.alignment {
+        true -> stack_alignment,
+        _ -> slot.alignment
+    }
+}
