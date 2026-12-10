@@ -67,11 +67,11 @@ impl<'a> CodeToken<'a> {
 pub(crate) struct TokenModel<'a> {
     pub tokens: Vec<CodeToken<'a>>,
     pub comments: Vec<Comment<'a>>,
-    pub eof_leading_comment_start_index: u32,
-    pub eof_leading_comment_count: u32,
-    pub eof_inline_comment_start_index: u32,
-    pub eof_inline_comment_count: u32,
-    pub source_len: usize,
+    pub end_of_file_leading_comment_start_index: u32,
+    pub end_of_file_leading_comment_count: u32,
+    pub end_of_file_inline_comment_start_index: u32,
+    pub end_of_file_inline_comment_count: u32,
+    pub source_byte_length: usize,
 }
 
 impl<'a> TokenModel<'a> {
@@ -102,17 +102,17 @@ impl<'a> TokenModel<'a> {
     }
 
     #[inline]
-    pub(crate) fn eof_leading_comments(&self) -> &[Comment<'a>] {
-        let first_comment_index = self.eof_leading_comment_start_index as usize;
-        &self.comments
-            [first_comment_index..first_comment_index + self.eof_leading_comment_count as usize]
+    pub(crate) fn end_of_file_leading_comments(&self) -> &[Comment<'a>] {
+        let first_comment_index = self.end_of_file_leading_comment_start_index as usize;
+        &self.comments[first_comment_index
+            ..first_comment_index + self.end_of_file_leading_comment_count as usize]
     }
 
     #[inline]
-    pub(crate) fn eof_inline_comments(&self) -> &[Comment<'a>] {
-        let first_comment_index = self.eof_inline_comment_start_index as usize;
-        &self.comments
-            [first_comment_index..first_comment_index + self.eof_inline_comment_count as usize]
+    pub(crate) fn end_of_file_inline_comments(&self) -> &[Comment<'a>] {
+        let first_comment_index = self.end_of_file_inline_comment_start_index as usize;
+        &self.comments[first_comment_index
+            ..first_comment_index + self.end_of_file_inline_comment_count as usize]
     }
 
     pub(crate) fn from_stream(source: &'a str, stream: &TokenStream<'a>) -> Self {
@@ -224,11 +224,11 @@ impl<'a> TokenModel<'a> {
         Self {
             tokens: code_tokens,
             comments,
-            eof_leading_comment_start_index: first_pending_leading_comment_index,
-            eof_leading_comment_count: pending_leading_comment_count,
-            eof_inline_comment_start_index: first_pending_inline_comment_index,
-            eof_inline_comment_count: pending_inline_comment_count,
-            source_len: source.len(),
+            end_of_file_leading_comment_start_index: first_pending_leading_comment_index,
+            end_of_file_leading_comment_count: pending_leading_comment_count,
+            end_of_file_inline_comment_start_index: first_pending_inline_comment_index,
+            end_of_file_inline_comment_count: pending_inline_comment_count,
+            source_byte_length: source.len(),
         }
     }
 }

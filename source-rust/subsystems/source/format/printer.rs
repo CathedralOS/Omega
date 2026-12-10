@@ -16,7 +16,7 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
         model,
         tokens: &model.tokens,
         rules: *rules,
-        output: String::with_capacity(model.source_len + model.source_len / 8),
+        output: String::with_capacity(model.source_byte_length + model.source_byte_length / 8),
         output_line_start_offset: 0,
         matching_delimiter_indexes,
         matching_generic_bracket_indexes,
@@ -24,8 +24,8 @@ pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
         scratch_clauses: Vec::with_capacity(16),
     };
     printer.format_block_items(0, model.tokens.len(), 0, BlockKind::File);
-    printer.emit_end_of_file_comments(model.eof_leading_comments());
-    printer.emit_end_of_file_comments(model.eof_inline_comments());
+    printer.emit_end_of_file_comments(model.end_of_file_leading_comments());
+    printer.emit_end_of_file_comments(model.end_of_file_inline_comments());
     if !printer.output.is_empty() && !printer.output.ends_with('\n') {
         printer.output.push('\n');
     }
