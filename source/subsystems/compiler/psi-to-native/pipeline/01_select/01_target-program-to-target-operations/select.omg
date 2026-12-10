@@ -8,6 +8,8 @@ must carry a valid opcode and admitted target header).
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/01_select/01_target-program-to-target-operations/range_strength_reduce.omg as rsr;
 
 machine fail_ops(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::TargetOpSummary terminates? {
     |tp|::TargetOpSummary {
@@ -91,4 +93,41 @@ public machine select_target_operations(
             _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
         }
     }
+}
+
+// Target ISA capability and register-budget descriptor for `01_select/` passes.
+public machine select_target_caps(hdr: |tp|::TargetProgramHeader) -> |tp|::SelectTargetCaps terminates? {
+    transition hdr.arch {
+        2 -> |tp|::SelectTargetCaps {
+            arch: |tp|::ARCH_AARCH64,
+            has_madd: true,
+            has_msub: true,
+            has_shifted_add: true,
+            gp_reg_budget: 24u8
+        },
+        1 -> |tp|::SelectTargetCaps {
+            arch: |tp|::ARCH_X86_64,
+            has_madd: false,
+            has_msub: false,
+            has_shifted_add: true,
+            gp_reg_budget: 12u8
+        },
+        _ -> |tp|::SelectTargetCaps {
+            arch: hdr.arch,
+            has_madd: false,
+            has_msub: false,
+            has_shifted_add: false,
+            gp_reg_budget: 8u8
+        }
+    }
+}
+
+// Re-export Wave 3 `ProvedValueRanges` strength reduction & static compare folding.
+public machine strength_reduce_from_proved_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    disable_opt: bool
+) -> |rsr|::StrengthReduceCounts terminates? {
+    |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
 }

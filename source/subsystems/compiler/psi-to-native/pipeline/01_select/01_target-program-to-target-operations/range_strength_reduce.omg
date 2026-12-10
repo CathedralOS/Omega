@@ -1,0 +1,671 @@
+/*
+Stage 01_select/01_target-program-to-target-operations — Wave 3 (`#10760`)
+`ProvedValueRanges`-guided strength reduction and static comparison folding.
+
+Mirrors `source-rust/` `#10760` (`value_ranges.rs`, `integer_arithmetic.rs`,
+`boolean_value.rs`, `control.rs`, `jump_contraction.rs`):
+1. Signed power-of-two division and remainder (`i8`..`i64`): when Stage 03
+   `ProvedValueRanges` proves the dividend is non-negative (`min >= 0`) and
+   the divisor is a positive constant power of two `2^k`, rewrites
+   `OP_DIV_TRAP` to 1-cycle logical `OP_SHR` (`TY_U64`, or identity copy for
+   `k == 0`) and `OP_MOD_TRAP` to 1-cycle `OP_BIT_AND` (`OP_CONST_INT(0)` for
+   `k == 0`). Unproved signed dividends keep exact signed lowering so negative
+   dividends (`-9 / 8 == -1`, `-9 % 8 == -1`) remain bit-exact.
+2. Statically-decided comparisons and dead-clamp folding: when `ProvedValueRanges`
+   decides `OP_CMP_{LT,LE,EQ,NEQ}` against a constant or another ranged
+   parameter, folds the compare to `OP_CONST_INT(0/1)`, folds constant
+   `OP_LOG_NOT`, folds constant-condition `OP_BRANCH` to unconditional
+   `OP_JUMP`, and folds constant-condition `OP_SELECT` (e.g. `clamp(x, 0, 255)`
+   with `requires x >= 0 && x <= 255`) straight to `x`.
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/00_admit/00_published-psi-to-target-program/value_ranges_extract.omg as vre;
+
+// Three-valued static comparison verdict:
+public const CMP_UNKNOWN: u8 = 0u8;
+public const CMP_FALSE: u8   = 1u8;
+public const CMP_TRUE: u8    = 2u8;
+
+public data StrengthReduceCounts [copy] {
+    div_rem_reduced: u32;
+    static_cmp_folded: u32;
+    dead_branch_folded: u32;
+}
+
+public machine vr_is_non_negative(r: |vr|::ValueRange) -> bool terminates? {
+    !|vr|::i128_lt(r.min, |vr|::i128_from_u64(0u64))
+}
+
+public machine vr_compare_equal(lhs: |vr|::ValueRange, rhs: |vr|::ValueRange) -> u8 terminates? {
+    let lhs_single: bool = |vr|::i128_eq(lhs.min, lhs.max);
+    let rhs_single: bool = |vr|::i128_eq(rhs.min, rhs.max);
+    transition {
+        lhs_single && rhs_single && |vr|::i128_eq(lhs.min, rhs.min) -> CMP_TRUE,
+        |vr|::i128_lt(lhs.max, rhs.min) || |vr|::i128_lt(rhs.max, lhs.min) -> CMP_FALSE,
+        _ -> CMP_UNKNOWN
+    }
+}
+
+public machine vr_compare_less_than(lhs: |vr|::ValueRange, rhs: |vr|::ValueRange) -> u8 terminates? {
+    transition {
+        |vr|::i128_lt(lhs.max, rhs.min) -> CMP_TRUE,
+        !|vr|::i128_lt(lhs.min, rhs.max) -> CMP_FALSE,
+        _ -> CMP_UNKNOWN
+    }
+}
+
+public machine vr_compare_less_or_equal(lhs: |vr|::ValueRange, rhs: |vr|::ValueRange) -> u8 terminates? {
+    transition {
+        |vr|::i128_le(lhs.max, rhs.min) -> CMP_TRUE,
+        |vr|::i128_lt(rhs.max, lhs.min) -> CMP_FALSE,
+        _ -> CMP_UNKNOWN
+    }
+}
+
+machine pow2_log2_pos(v: u64) -> u64 terminates? {
+    transition v == 0 || (v & (v - 1)) != 0 {
+        true -> 64,
+        _ -> log2_loop(v, 0)
+    }
+
+    machine log2_loop(rem: u64, k: u64) -> u64
+    requires k <= 64 terminates? {
+        transition rem > 1 && k < 64 {
+            true -> log2_loop(rem >> 1, k + 1),
+            _ -> k
+        }
+    }
+}
+
+// Resolve a `ValId` to a proved closed `ValueRange` (either an `OP_CONST_INT`
+// singleton or an immutable entry parameter `OP_READ` in `ranges`).
+machine resolve_val_range(
+    ir: @|fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    vid: u64
+) -> |vr|::OptValueRange terminates? {
+    let empty: |vr|::OptValueRange = |vr|::OptValueRange {
+        some: false,
+        value: |vr|::ValueRange { min: |vr|::i128_from_u64(0u64), max: |vr|::i128_from_u64(0u64) }
+    };
+    transition vid > 0 && vid <= ir.val_count && vid < |fir|::MAX_VALS {
+        true -> check_val(ir, ranges, vid, empty),
+        _ -> empty
+    }
+
+    machine check_val(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        vid: u64,
+        empty: |vr|::OptValueRange
+    ) -> |vr|::OptValueRange
+    requires vid < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> check_def(ir, ranges, vid, di, empty),
+            _ -> empty
+        }
+    }
+
+    machine check_def(
+        ir: @|fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        vid: u64,
+        di: u64,
+        empty: |vr|::OptValueRange
+    ) -> |vr|::OptValueRange
+    requires vid < |fir|::MAX_VALS, di < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[di];
+        transition ins.op {
+            1 -> {
+                let is_sig: bool = |fir|::is_signed_type(ins.type_id);
+                let c: |vr|::I128 = |vre|::i128_from_const_bits(ins.imm, is_sig);
+                |vr|::OptValueRange { some: true, value: |vr|::ValueRange { min: c, max: c } }
+            },
+            2 -> {
+                let pid: u64 = |vre|::val_immutable_param_place(ir, vid);
+                match pid > 0 {
+                    true -> |vr|::machine_ranges_parameter(ranges, pid),
+                    _ -> empty
+                }
+            },
+            _ -> empty
+        }
+    }
+}
+
+// Count total non-erased instruction uses of `target_v` across `ir.insts`.
+machine count_val_uses(ir: @|fir|::FlatIR, target_v: u64) -> u32 terminates? {
+    walk_u(ir, target_v, 1, 0)
+
+    machine walk_u(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 10000u32 {
+            true -> step_u(ir, tv, i, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_u(ir: @|fir|::FlatIR, tv: u64, i: u64, acc: u32) -> u32
+    requires i < |fir|::MAX_INSTS, acc < 10000u32 terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let add_raw: u32 = match erased {
+            true -> 0u32,
+            _ -> inst_uses_val(ir, ir.insts[i], tv)
+        };
+        let add: u32 = match add_raw <= 1004u32 { true -> add_raw, _ -> 1004u32 };
+        let sum_u: u32 = acc + add;
+        let nacc: u32 = match sum_u < 10000u32 { true -> sum_u, _ -> 10000u32 };
+        transition { _ -> walk_u(ir, tv, i + 1, nacc) }
+    }
+
+    machine inst_uses_val(ir: @|fir|::FlatIR, ins: |fir|::Inst, tv: u64) -> u32 terminates? {
+        let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+        let c0: u32 = match ops.val_count >= 1 && (ops.vals[0] as u64) == tv { true -> 1u32, _ -> 0u32 };
+        let c1: u32 = match ops.val_count >= 2 && (ops.vals[1] as u64) == tv { true -> 1u32, _ -> 0u32 };
+        let c2: u32 = match ops.val_count >= 3 && (ops.vals[2] as u64) == tv { true -> 1u32, _ -> 0u32 };
+        let c3: u32 = match ops.val_count >= 4 && (ops.vals[3] as u64) == tv { true -> 1u32, _ -> 0u32 };
+        let ca_raw: u32 = count_call_args(ir, ops.call_args_first as u64, ops.call_args_count as u64, tv, 0, 0);
+        let ca: u32 = match ca_raw <= 1000u32 { true -> ca_raw, _ -> 1000u32 };
+        c0 + c1 + c2 + c3 + ca
+    }
+
+    machine count_call_args(ir: @|fir|::FlatIR, first: u64, cnt: u64, tv: u64, k: u64, acc: u32) -> u32 terminates? {
+        transition k < cnt && first < |fir|::MAX_CALL_ARGS && k < |fir|::MAX_CALL_ARGS && first + k < |fir|::MAX_CALL_ARGS && acc < 1000u32 {
+            true -> step_ca(ir, first, cnt, tv, k, acc),
+            _ -> acc
+        }
+    }
+
+    machine step_ca(ir: @|fir|::FlatIR, first: u64, cnt: u64, tv: u64, k: u64, acc: u32) -> u32
+    requires first < |fir|::MAX_CALL_ARGS, k < |fir|::MAX_CALL_ARGS, first + k < |fir|::MAX_CALL_ARGS, acc < 1000u32 terminates? {
+        let nacc: u32 = match ir.call_args[first + k] == tv { true -> acc + 1u32, _ -> acc };
+        transition { _ -> count_call_args(ir, first, cnt, tv, k + 1, nacc) }
+    }
+}
+
+// Find an existing `OP_CONST_INT` with `imm == want` defined earlier in `ir.insts[1..limit]`.
+machine find_const_before(ir: @|fir|::FlatIR, limit: u64, want: u64) -> u64 terminates? {
+    scan(ir, limit, want, 1)
+
+    machine scan(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64 terminates? {
+        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(ir, limit, want, i),
+            _ -> 0
+        }
+    }
+
+    machine step(ir: @|fir|::FlatIR, limit: u64, want: u64, i: u64) -> u64
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        transition !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+            true -> ins.dst,
+            _ -> scan(ir, limit, want, i + 1)
+        }
+    }
+}
+
+// Run Wave 3 `ProvedValueRanges` strength reductions and static comparison /
+// dead-clamp branch folding on `ir`. Returns zero counts and mutates nothing
+// when `disable_opt == true` or `!hdr.ok || !ir.ok`.
+public machine strength_reduce_from_proved_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @mutable |fir|::FlatIR,
+    ranges: @|vr|::MachineValueRanges,
+    disable_opt: bool
+) -> StrengthReduceCounts terminates? {
+    let zero_c: StrengthReduceCounts = StrengthReduceCounts {
+        div_rem_reduced: 0u32,
+        static_cmp_folded: 0u32,
+        dead_branch_folded: 0u32
+    };
+    transition disable_opt || !hdr.ok || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |fir|::MAX_INSTS {
+        true -> zero_c,
+        _ -> walk(ir, ranges, 1, zero_c)
+    }
+
+    machine walk(
+        ir: @mutable |fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        i: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(ir, ranges, i, counts),
+            _ -> counts
+        }
+    }
+
+    machine step(
+        ir: @mutable |fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        i: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |fir|::Inst = ir.insts[i];
+        let next_c: StrengthReduceCounts = match erased {
+            true -> counts,
+            _ -> dispatch_inst(ir, ranges, i, ins, counts)
+        };
+        transition { _ -> walk(ir, ranges, i + 1, next_c) }
+    }
+
+    machine dispatch_inst(
+        ir: @mutable |fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        i: u64,
+        ins: |fir|::Inst,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        transition ins.op {
+            20 -> try_div_mod(ir, ranges, i, ins, true, counts),
+            21 -> try_div_mod(ir, ranges, i, ins, false, counts),
+            7  -> try_static_cmp(ir, ranges, i, ins, counts),
+            8  -> try_static_cmp(ir, ranges, i, ins, counts),
+            9  -> try_static_cmp(ir, ranges, i, ins, counts),
+            10 -> try_static_cmp(ir, ranges, i, ins, counts),
+            30 -> try_fold_not(ir, i, ins, counts),
+            11 -> try_fold_branch(ir, i, ins, counts),
+            25 -> try_fold_select(ir, i, ins, counts),
+            _  -> counts
+        }
+    }
+
+    // Signed power-of-two `div`/`rem` when dividend is proved `min >= 0`.
+    machine try_div_mod(
+        ir: @mutable |fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        i: u64,
+        ins: |fir|::Inst,
+        is_div: bool,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let pol_ok: bool = ins.imm == |fir|::ARITH_EXACT || ins.imm == |fir|::ARITH_WRAP;
+        let sig: bool = |fir|::is_signed_type(ins.type_id);
+        let w: u64 = |fir|::int_bit_width(ins.type_id);
+        let lhs_r: |vr|::OptValueRange = resolve_val_range(ir, ranges, ins.arg0);
+        let rhs_v: u64 = ins.arg1;
+        let rhs_ok: bool = rhs_v > 0 && rhs_v <= ir.val_count && rhs_v < |fir|::MAX_VALS;
+        transition pol_ok && sig && w >= 8 && w <= 64 && lhs_r.some && vr_is_non_negative(lhs_r.value) && rhs_ok {
+            true -> chk_divisor(ir, i, ins, is_div, w, rhs_v, counts),
+            _ -> counts
+        }
+    }
+
+    machine chk_divisor(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        is_div: bool,
+        w: u64,
+        rhs_v: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, rhs_v < |fir|::MAX_VALS terminates? {
+        let c_di: u64 = ir.vals[rhs_v].def_inst;
+        transition c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS {
+            true -> apply_div_mod(ir, i, ins, is_div, w, rhs_v, c_di, counts),
+            _ -> counts
+        }
+    }
+
+    machine apply_div_mod(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        is_div: bool,
+        w: u64,
+        rhs_v: u64,
+        c_di: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, c_di < |fir|::MAX_INSTS terminates? {
+        let c_ins: |fir|::Inst = ir.insts[c_di];
+        let d: u64 = c_ins.imm;
+        let k: u64 = pow2_log2_pos(d);
+        // For signed width `w`, positive powers of two satisfy `k + 1 < w` (so `2^k <= 2^(w-2)`).
+        let k_ok: bool = c_ins.op == |fir|::OP_CONST_INT && k < 64 && k + 1 < w;
+        transition k_ok {
+            true -> rewrite_div_mod(ir, i, ins, is_div, rhs_v, c_di, k, counts),
+            _ -> counts
+        }
+    }
+
+    machine rewrite_div_mod(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        is_div: bool,
+        rhs_v: u64,
+        c_di: u64,
+        k: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, c_di < |fir|::MAX_INSTS, k < 64 terminates? {
+        let nd: u32 = match counts.div_rem_reduced < 4294967295u32 { true -> counts.div_rem_reduced + 1u32, _ -> counts.div_rem_reduced };
+        let bumped: StrengthReduceCounts = StrengthReduceCounts {
+            div_rem_reduced: nd,
+            static_cmp_folded: counts.static_cmp_folded,
+            dead_branch_folded: counts.dead_branch_folded
+        };
+        transition {
+            is_div && k == 0 -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CAST,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: ins.arg0,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                bumped
+            },
+            !is_div && k == 0 -> {
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CONST_INT,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                bumped
+            },
+            _ -> {
+                let want_imm: u64 = match is_div {
+                    true -> k,
+                    _ -> (1u64 << k) - 1u64
+                };
+                let existing: u64 = find_const_before(ir, i, want_imm);
+                let uses: u32 = match existing > 0 { true -> 0u32, _ -> count_val_uses(ir, rhs_v) };
+                match existing > 0 || uses == 1u32 {
+                    true -> {
+                        let new_rhs: u64 = match existing > 0 {
+                            true -> existing,
+                            _ -> {
+                                ir.insts[c_di] = |fir|::Inst {
+                                    op: |fir|::OP_CONST_INT,
+                                    type_id: |fir|::TY_U64,
+                                    dst: rhs_v,
+                                    arg0: 0,
+                                    arg1: 0,
+                                    imm: want_imm,
+                                    src_tok: ir.insts[c_di].src_tok
+                                };
+                                rhs_v
+                            }
+                        };
+                        ir.insts[i] = match is_div {
+                            true -> |fir|::Inst {
+                                op: |fir|::OP_SHR,
+                                type_id: |fir|::TY_U64,
+                                dst: ins.dst,
+                                arg0: ins.arg0,
+                                arg1: new_rhs,
+                                imm: 0,
+                                src_tok: ins.src_tok
+                            },
+                            _ -> |fir|::Inst {
+                                op: |fir|::OP_BIT_AND,
+                                type_id: ins.type_id,
+                                dst: ins.dst,
+                                arg0: ins.arg0,
+                                arg1: new_rhs,
+                                imm: 0,
+                                src_tok: ins.src_tok
+                            }
+                        };
+                        bumped
+                    },
+                    _ -> counts
+                }
+            }
+        }
+    }
+
+    // Fold statically-decided `OP_CMP_{LT,LE,EQ,NEQ}` to `OP_CONST_INT(0/1)`.
+    machine try_static_cmp(
+        ir: @mutable |fir|::FlatIR,
+        ranges: @|vr|::MachineValueRanges,
+        i: u64,
+        ins: |fir|::Inst,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let lr: |vr|::OptValueRange = resolve_val_range(ir, ranges, ins.arg0);
+        let rr: |vr|::OptValueRange = resolve_val_range(ir, ranges, ins.arg1);
+        transition lr.some && rr.some {
+            true -> {
+                let raw_v: u8 = match ins.op {
+                    7  -> vr_compare_less_than(lr.value, rr.value),
+                    8  -> vr_compare_less_or_equal(lr.value, rr.value),
+                    9  -> vr_compare_equal(lr.value, rr.value),
+                    10 -> match vr_compare_equal(lr.value, rr.value) {
+                        2u8 -> CMP_FALSE,
+                        1u8 -> CMP_TRUE,
+                        _   -> CMP_UNKNOWN
+                    },
+                    _  -> CMP_UNKNOWN
+                };
+                match raw_v == CMP_FALSE || raw_v == CMP_TRUE {
+                    true -> {
+                        let bit: u64 = match raw_v == CMP_TRUE { true -> 1, _ -> 0 };
+                        ir.insts[i] = |fir|::Inst {
+                            op: |fir|::OP_CONST_INT,
+                            type_id: |fir|::TY_BOOL,
+                            dst: ins.dst,
+                            arg0: 0,
+                            arg1: 0,
+                            imm: bit,
+                            src_tok: ins.src_tok
+                        };
+                        let nc: u32 = match counts.static_cmp_folded < 4294967295u32 { true -> counts.static_cmp_folded + 1u32, _ -> counts.static_cmp_folded };
+                        StrengthReduceCounts {
+                            div_rem_reduced: counts.div_rem_reduced,
+                            static_cmp_folded: nc,
+                            dead_branch_folded: counts.dead_branch_folded
+                        }
+                    },
+                    _ -> counts
+                }
+            },
+            _ -> counts
+        }
+    }
+
+    // Fold `OP_LOG_NOT` of a known `OP_CONST_INT` boolean.
+    machine try_fold_not(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let av: u64 = ins.arg0;
+        transition av > 0 && av <= ir.val_count && av < |fir|::MAX_VALS {
+            true -> chk_not(ir, i, ins, av, counts),
+            _ -> counts
+        }
+    }
+
+    machine chk_not(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        av: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, av < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[av].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> apply_not(ir, i, ins, di, counts),
+            _ -> counts
+        }
+    }
+
+    machine apply_not(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        di: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS terminates? {
+        let src: |fir|::Inst = ir.insts[di];
+        transition src.op == |fir|::OP_CONST_INT {
+            true -> {
+                let nb: u64 = match src.imm == 0 { true -> 1, _ -> 0 };
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CONST_INT,
+                    type_id: |fir|::TY_BOOL,
+                    dst: ins.dst,
+                    arg0: 0,
+                    arg1: 0,
+                    imm: nb,
+                    src_tok: ins.src_tok
+                };
+                let nc: u32 = match counts.static_cmp_folded < 4294967295u32 { true -> counts.static_cmp_folded + 1u32, _ -> counts.static_cmp_folded };
+                StrengthReduceCounts {
+                    div_rem_reduced: counts.div_rem_reduced,
+                    static_cmp_folded: nc,
+                    dead_branch_folded: counts.dead_branch_folded
+                }
+            },
+            _ -> counts
+        }
+    }
+
+    // Fold constant-condition `OP_BRANCH` into unconditional `OP_JUMP`.
+    machine try_fold_branch(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let cv: u64 = ins.arg0;
+        transition cv > 0 && cv <= ir.val_count && cv < |fir|::MAX_VALS {
+            true -> chk_br(ir, i, ins, cv, counts),
+            _ -> counts
+        }
+    }
+
+    machine chk_br(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        cv: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, cv < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[cv].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> apply_br(ir, i, ins, di, counts),
+            _ -> counts
+        }
+    }
+
+    machine apply_br(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        di: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS terminates? {
+        let c_ins: |fir|::Inst = ir.insts[di];
+        transition c_ins.op == |fir|::OP_CONST_INT {
+            true -> {
+                let tgt: u64 = match c_ins.imm != 0 { true -> ins.arg1, _ -> ins.imm };
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_JUMP,
+                    type_id: |fir|::TY_NONE,
+                    dst: 0,
+                    arg0: tgt,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                let nb: u32 = match counts.dead_branch_folded < 4294967295u32 { true -> counts.dead_branch_folded + 1u32, _ -> counts.dead_branch_folded };
+                StrengthReduceCounts {
+                    div_rem_reduced: counts.div_rem_reduced,
+                    static_cmp_folded: counts.static_cmp_folded,
+                    dead_branch_folded: nb
+                }
+            },
+            _ -> counts
+        }
+    }
+
+    // Fold constant-condition `OP_SELECT` (e.g. clamp `select(false, 0, x) -> x`).
+    machine try_fold_select(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS terminates? {
+        let cv: u64 = ins.arg0;
+        transition cv > 0 && cv <= ir.val_count && cv < |fir|::MAX_VALS {
+            true -> chk_sel(ir, i, ins, cv, counts),
+            _ -> counts
+        }
+    }
+
+    machine chk_sel(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        cv: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, cv < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[cv].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> apply_sel(ir, i, ins, di, counts),
+            _ -> counts
+        }
+    }
+
+    machine apply_sel(
+        ir: @mutable |fir|::FlatIR,
+        i: u64,
+        ins: |fir|::Inst,
+        di: u64,
+        counts: StrengthReduceCounts
+    ) -> StrengthReduceCounts
+    requires i < |fir|::MAX_INSTS, di < |fir|::MAX_INSTS terminates? {
+        let c_ins: |fir|::Inst = ir.insts[di];
+        transition c_ins.op == |fir|::OP_CONST_INT {
+            true -> {
+                let chosen: u64 = match c_ins.imm != 0 { true -> ins.arg1, _ -> ins.imm };
+                ir.insts[i] = |fir|::Inst {
+                    op: |fir|::OP_CAST,
+                    type_id: ins.type_id,
+                    dst: ins.dst,
+                    arg0: chosen,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: ins.src_tok
+                };
+                let nb: u32 = match counts.dead_branch_folded < 4294967295u32 { true -> counts.dead_branch_folded + 1u32, _ -> counts.dead_branch_folded };
+                StrengthReduceCounts {
+                    div_rem_reduced: counts.div_rem_reduced,
+                    static_cmp_folded: counts.static_cmp_folded,
+                    dead_branch_folded: nb
+                }
+            },
+            _ -> counts
+        }
+    }
+}

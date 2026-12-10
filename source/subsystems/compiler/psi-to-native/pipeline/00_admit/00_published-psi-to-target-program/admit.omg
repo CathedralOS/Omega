@@ -10,6 +10,8 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
+use representations/operation-evidence/value_ranges.omg as vr;
+use pipeline/00_admit/00_published-psi-to-target-program/value_ranges_extract.omg as vre;
 
 // Regalloc architecture IDs matching `02_allocate/03/regalloc.omg`:
 const RA_ARCH_X64_WIN: u8  = 1;
@@ -174,4 +176,15 @@ public machine admit_target_program(
             _ -> fail_hdr(|tp|::NATIVE_ERR_INVALID_TARGET, target)
         }
     }
+}
+
+// Re-export Wave 1 Stage 03 `ProvedValueRanges` side-table extraction at the
+// `00_admit` boundary (additive zero-copy; `admit_target_program` is unchanged).
+public machine admit_value_ranges(
+    hdr: |tp|::TargetProgramHeader,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    out: @mutable |vr|::MachineValueRanges
+) -> bool terminates? {
+    |vre|::admit_value_ranges(hdr, ir, cs, out)
 }
