@@ -1,0 +1,407 @@
+// Logical provider reach closure: binding canonicalization, competing-body detection,
+// fixpoint monotonicity, callback-free root ordering, and interpreter provider admission.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/logical_reach.rs` 1:1.
+
+public const CLOSURE_CONVERGED: u8 = 0u8;
+public const CLOSURE_CONTINUE: u8 = 1u8;
+public const CLOSURE_ERR_COMPETING_BODIES: u8 = 2u8;
+public const CLOSURE_ERR_CHANGED_BODY: u8 = 3u8;
+
+// CompositionMode tags (mirrors `source_selections::CompositionMode`).
+public const COMP_MODE_CHECKED: u8 = 0u8;
+public const COMP_MODE_INDEPENDENT: u8 = 1u8;
+
+// LogicalRealization tags.
+public const REALIZE_CHECKED: u8 = 0u8;
+public const REALIZE_EXTERNAL: u8 = 1u8;
+
+// Interpreter provider admission status codes (mirrors `admit_interpreted_providers`).
+public const INTERP_OK: u8 = 0u8;
+public const INTERP_ERR_REQUIRES_MACHINE_ENTRY: u8 = 1u8;
+public const INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT: u8 = 2u8;
+public const INTERP_ERR_NO_EXTERNAL_BACKING: u8 = 3u8;
+
+public data CallableBoundaryImpl [copy] {
+    boundary: u32;
+    machine_id: u32;
+    has_callable_formal: bool;
+}
+
+public data BindingPair [copy] {
+    boundary: u32;
+    machine_id: u32;
+}
+
+public data SelectedRootOrderResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine binding_pair_lt(
+    a: BindingPair,
+    b: BindingPair
+) -> bool {
+    a.boundary < b.boundary || (a.boundary == b.boundary && a.machine_id < b.machine_id)
+}
+
+public machine binding_pair_eq(
+    a: BindingPair,
+    b: BindingPair
+) -> bool {
+    a.boundary == b.boundary && a.machine_id == b.machine_id
+}
+
+// Sorts `items[0..len]` ascending by `(boundary, machine_id)` and deduplicates in place,
+// returning the new deduplicated length.
+public machine sort_and_dedup_bindings(
+    items: @mutable [BindingPair],
+    len: u64
+) -> u64
+    requires len <= items.length
+    terminates?
+{
+    match len <= 1u64 {
+        true -> len,
+        _ -> {
+            insertion_sort(items, len, 1u64);
+            dedup(items, len, 1u64, 1u64)
+        }
+    }
+
+    machine done() {
+    }
+
+    machine insertion_sort(
+        xs: @mutable [BindingPair],
+        n: u64,
+        i: u64
+    )
+        requires n <= xs.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: BindingPair = xs[i];
+                shift(xs, key, i);
+                insertion_sort(xs, n, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift(
+        xs: @mutable [BindingPair],
+        key: BindingPair,
+        j: u64
+    )
+        requires j < xs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: BindingPair = xs[j - 1u64];
+                match binding_pair_lt(key, prev) {
+                    true -> {
+                        xs[j] = prev;
+                        shift(xs, key, j - 1u64)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+
+    machine dedup(
+        xs: @mutable [BindingPair],
+        n: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires n <= xs.length && read <= n && write <= read && write >= 1u64
+        terminates?
+    {
+        transition read < n {
+            true ->
+                match binding_pair_eq(xs[read], xs[write - 1u64]) {
+                    true -> dedup(xs, n, read + 1u64, write),
+                    _ -> {
+                        xs[write] = xs[read];
+                        dedup(xs, n, read + 1u64, write + 1u64)
+                    }
+                },
+            _ -> write
+        }
+    }
+}
+
+// Mirrors `logical_reach.rs::close_roots_with_analyses` competing-body check,
+// fixpoint convergence test, and monotonicity check over sorted deduplicated bindings.
+public machine advance_binding_closure_step(
+    previous: @[BindingPair],
+    next: @[BindingPair]
+) -> u8
+    terminates?
+{
+    match has_competing_boundary(next, 0u64) {
+        true -> CLOSURE_ERR_COMPETING_BODIES,
+        _ ->
+            match slices_equal(previous, next, 0u64) {
+                true -> CLOSURE_CONVERGED,
+                _ ->
+                    match all_previous_retained(previous, next, 0u64) {
+                        true -> CLOSURE_CONTINUE,
+                        _ -> CLOSURE_ERR_CHANGED_BODY
+                    }
+            }
+    }
+
+    machine has_competing_boundary(
+        xs: @[BindingPair],
+        i: u64
+    ) -> bool
+        requires i <= xs.length
+        terminates?
+    {
+        transition i < xs.length {
+            true ->
+                match i > 0u64 && xs[i - 1u64].boundary == xs[i].boundary {
+                    true -> true,
+                    _ -> has_competing_boundary(xs, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine slices_equal(
+        a: @[BindingPair],
+        b: @[BindingPair],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        terminates?
+    {
+        match a.length != b.length {
+            true -> false,
+            _ -> {
+                transition i < a.length {
+                    true ->
+                        match binding_pair_eq(a[i], b[i]) {
+                            true -> slices_equal(a, b, i + 1u64),
+                            _ -> false
+                        },
+                    _ -> true
+                }
+            }
+        }
+    }
+
+    machine contains_sorted(
+        xs: @[BindingPair],
+        target: BindingPair,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires hi <= xs.length && lo <= hi
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: BindingPair = xs[mid];
+                match binding_pair_eq(v, target) {
+                    true -> true,
+                    _ ->
+                        match binding_pair_lt(v, target) {
+                            true -> contains_sorted(xs, target, mid + 1u64, hi),
+                            _ -> contains_sorted(xs, target, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine all_previous_retained(
+        prev: @[BindingPair],
+        nxt: @[BindingPair],
+        i: u64
+    ) -> bool
+        requires i <= prev.length
+        terminates?
+    {
+        transition i < prev.length {
+            true ->
+                match contains_sorted(nxt, prev[i], 0u64, nxt.length) {
+                    true -> all_previous_retained(prev, nxt, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `close_roots_with_analyses` root ordering: filters `bindings` to those whose
+// boundary is in sorted `selected_requirements`, then orders callback-free roots first
+// by `(has_callable_formal, boundary, machine_id)`.
+public machine order_selected_provider_roots(
+    bindings: @[CallableBoundaryImpl],
+    selected_requirements: @[u32],
+    out: @mutable [CallableBoundaryImpl]
+) -> SelectedRootOrderResult
+    terminates?
+{
+    let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, out, 0u64, 0u64);
+    match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
+        true -> collected,
+        _ -> {
+            sort_roots(out, collected.count, 1u64);
+            collected
+        }
+    }
+
+    machine done() {
+    }
+
+    machine req_contains_sorted(
+        reqs: @[u32],
+        target: u32,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires hi <= reqs.length && lo <= hi
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = reqs[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> req_contains_sorted(reqs, target, mid + 1u64, hi),
+                            _ -> req_contains_sorted(reqs, target, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine collect_selected(
+        bs: @[CallableBoundaryImpl],
+        reqs: @[u32],
+        dst: @mutable [CallableBoundaryImpl],
+        i: u64,
+        written: u64
+    ) -> SelectedRootOrderResult
+        requires i <= bs.length && written <= dst.length
+        terminates?
+    {
+        transition i < bs.length {
+            true ->
+                match req_contains_sorted(reqs, bs[i].boundary, 0u64, reqs.length) {
+                    true ->
+                        match written < dst.length {
+                            true -> {
+                                dst[written] = bs[i];
+                                collect_selected(bs, reqs, dst, i + 1u64, written + 1u64)
+                            },
+                            _ -> SelectedRootOrderResult { ok: false, count: written }
+                        },
+                    _ -> collect_selected(bs, reqs, dst, i + 1u64, written)
+                },
+            _ -> SelectedRootOrderResult { ok: true, count: written }
+        }
+    }
+
+    machine root_lt(
+        a: CallableBoundaryImpl,
+        b: CallableBoundaryImpl
+    ) -> bool {
+        let a_cf: u8 = match a.has_callable_formal {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let b_cf: u8 = match b.has_callable_formal {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        a_cf < b_cf || (a_cf == b_cf && (a.boundary < b.boundary || (a.boundary == b.boundary && a.machine_id < b.machine_id)))
+    }
+
+    machine sort_roots(
+        xs: @mutable [CallableBoundaryImpl],
+        n: u64,
+        i: u64
+    )
+        requires n <= xs.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let key: CallableBoundaryImpl = xs[i];
+                shift_root(xs, key, i);
+                sort_roots(xs, n, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift_root(
+        xs: @mutable [CallableBoundaryImpl],
+        key: CallableBoundaryImpl,
+        j: u64
+    )
+        requires j < xs.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: CallableBoundaryImpl = xs[j - 1u64];
+                match root_lt(key, prev) {
+                    true -> {
+                        xs[j] = prev;
+                        shift_root(xs, key, j - 1u64)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+}
+
+// Mirrors `logical_reach.rs::admit_interpreted_providers` entry and provider admission gates.
+public machine check_interpreted_provider_admission(
+    has_target_selections: bool,
+    entry_is_machine: bool,
+    composition_mode: u8,
+    realization_kind: u8
+) -> u8 {
+    match !has_target_selections {
+        true -> INTERP_OK,
+        _ ->
+            match !entry_is_machine {
+                true -> INTERP_ERR_REQUIRES_MACHINE_ENTRY,
+                _ ->
+                    match composition_mode == COMP_MODE_INDEPENDENT {
+                        true -> INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT,
+                        _ ->
+                            match realization_kind != REALIZE_CHECKED {
+                                true -> INTERP_ERR_NO_EXTERNAL_BACKING,
+                                _ -> INTERP_OK
+                            }
+                    }
+            }
+    }
+}
