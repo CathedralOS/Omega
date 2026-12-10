@@ -1,0 +1,162 @@
+use admission_and_handles.omg as ah;
+
+public data PaTestBufs {
+    handles_out: [|ah|::HandleEntry; 8];
+    bits_out: [|ah|::BitClearEntry; 8];
+}
+
+public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap terminates?;
+
+public machine with_pa_bufs<const Test: PaTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PaTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait ProviderAdmissionTests {
+    machine run(
+        bufs: @mutable PaTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_file_handle_and_bits_clear_two_pointer_join(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Left:  site 1 -> Open, site 3 -> Closed, site 5 -> Open
+    // Right: site 1 -> Open, site 2 -> Closed, site 3 -> Open
+    // Joined:
+    //   site 1 -> Open (Open == Open)
+    //   site 2 -> Unknown (Unacquired != Closed)
+    //   site 3 -> Unknown (Closed != Open)
+    //   site 5 -> Unknown (Open != Unacquired)
+    let left_h: [|ah|::HandleEntry; 3] = [
+        |ah|::HandleEntry { acq_site: 1u64, state: |ah|::HANDLE_OPEN },
+        |ah|::HandleEntry { acq_site: 3u64, state: |ah|::HANDLE_CLOSED },
+        |ah|::HandleEntry { acq_site: 5u64, state: |ah|::HANDLE_OPEN }
+    ];
+    let right_h: [|ah|::HandleEntry; 3] = [
+        |ah|::HandleEntry { acq_site: 1u64, state: |ah|::HANDLE_OPEN },
+        |ah|::HandleEntry { acq_site: 2u64, state: |ah|::HANDLE_CLOSED },
+        |ah|::HandleEntry { acq_site: 3u64, state: |ah|::HANDLE_OPEN }
+    ];
+    let hn: u64 = |ah|::join_handle_maps(@left_h[..], @right_h[..], @mutable bufs.handles_out[..]);
+    require_ok(hn == 4u64);
+    require_ok(bufs.handles_out[0u64].acq_site == 1u64);
+    require_ok(bufs.handles_out[0u64].state == |ah|::HANDLE_OPEN);
+    require_ok(bufs.handles_out[1u64].acq_site == 2u64);
+    require_ok(bufs.handles_out[1u64].state == |ah|::HANDLE_UNKNOWN);
+    require_ok(bufs.handles_out[2u64].acq_site == 3u64);
+    require_ok(bufs.handles_out[2u64].state == |ah|::HANDLE_UNKNOWN);
+    require_ok(bufs.handles_out[3u64].acq_site == 5u64);
+    require_ok(bufs.handles_out[3u64].state == |ah|::HANDLE_UNKNOWN);
+
+    // Bits-clear intersection keeps only non-zero overlapping masks.
+    let left_b: [|ah|::BitClearEntry; 2] = [
+        |ah|::BitClearEntry { value_id: 1u32, mask: 15u64 },
+        |ah|::BitClearEntry { value_id: 2u32, mask: 4u64 }
+    ];
+    let right_b: [|ah|::BitClearEntry; 2] = [
+        |ah|::BitClearEntry { value_id: 1u32, mask: 6u64 },
+        |ah|::BitClearEntry { value_id: 2u32, mask: 8u64 }
+    ];
+    let bn: u64 = |ah|::join_bits_clear_maps(@left_b[..], @right_b[..], @mutable bufs.bits_out[..]);
+    require_ok(bn == 1u64);
+    require_ok(bufs.bits_out[0u64].value_id == 1u32);
+    require_ok(bufs.bits_out[0u64].mask == 6u64);
+}
+
+public machine test_review_context_table_validation(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.handles_out[0u64].acq_site <= 18446744073709551615u64);
+    let bounds_ok: [|ah|::BoundaryDeclRow; 2] = [
+        |ah|::BoundaryDeclRow { boundary_id: 1u32, identity_index: 10u32 },
+        |ah|::BoundaryDeclRow { boundary_id: 2u32, identity_index: 20u32 }
+    ];
+    let bounds_dup_id: [|ah|::BoundaryDeclRow; 2] = [
+        |ah|::BoundaryDeclRow { boundary_id: 1u32, identity_index: 10u32 },
+        |ah|::BoundaryDeclRow { boundary_id: 2u32, identity_index: 10u32 }
+    ];
+    let mechs_ok: [u32; 2] = [1u32, 2u32];
+    let mechs_dup: [u32; 2] = [1u32, 1u32];
+    let binds_ok: [u32; 1] = [1u32];
+    let binds_missing: [u32; 1] = [9u32];
+    let binds_competing: [u32; 2] = [1u32, 1u32];
+
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_ok[..]) == |ah|::CTX_OK);
+    require_ok(|ah|::validate_review_context_tables(@bounds_dup_id[..], @mechs_ok[..], @binds_ok[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_dup[..], @binds_ok[..]) == |ah|::CTX_DUP_MECHANISM);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_missing[..]) == |ah|::CTX_MISSING_MECHANISM);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_competing[..]) == |ah|::CTX_COMPETING_BINDING);
+}
+
+public machine test_static_interrupt_admission_validation(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.bits_out[0u64].mask <= 18446744073709551615u64);
+    let regs: [|ah|::InterruptRegRow; 2] = [
+        |ah|::InterruptRegRow {
+            machine_id: 1u32,
+            operation_id: 10u32,
+            application_index: 0u32,
+            is_reached: true
+        },
+        |ah|::InterruptRegRow {
+            machine_id: 2u32,
+            operation_id: 20u32,
+            application_index: 1u32,
+            is_reached: false
+        }
+    ];
+    let props_ok: [|ah|::InterruptProposalRow; 1] = [|ah|::InterruptProposalRow { machine_id: 1u32, operation_id: 10u32, application_index: 0u32, placement_index: 7u32 }];
+    let props_empty: [|ah|::InterruptProposalRow; 0] = [];
+    let props_dup_placement: [|ah|::InterruptProposalRow; 2] = [
+        |ah|::InterruptProposalRow {
+            machine_id: 1u32,
+            operation_id: 10u32,
+            application_index: 0u32,
+            placement_index: 7u32
+        },
+        |ah|::InterruptProposalRow {
+            machine_id: 2u32,
+            operation_id: 20u32,
+            application_index: 1u32,
+            placement_index: 7u32
+        }
+    ];
+
+    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_ok[..]) == |ah|::INT_OK);
+    require_ok(|ah|::validate_static_interrupt_admission(true, @regs[..], @props_ok[..]) == |ah|::INT_WASM_UNSUPPORTED);
+    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_empty[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
+    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_dup_placement[..]) == |ah|::INT_DUP_PROPOSAL);
+}

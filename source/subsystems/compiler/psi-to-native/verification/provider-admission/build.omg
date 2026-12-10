@@ -1,0 +1,8 @@
+use provider_admission_test.omg as patest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_provider_admission" };
+    _ = builder.tests.group::<|patest|::ProviderAdmissionTests::run, |patest|::with_pa_bufs>();
+}

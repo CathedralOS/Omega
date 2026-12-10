@@ -1,0 +1,537 @@
+// 1:1 port of verification/provider-admission core routines:
+// 1. authority/terminal_authority_policy/file_handle_release.rs (sorted two-pointer BlockState join)
+// 2. authority/terminal_authority_review/context.rs (boundary/mechanism/settlement table validation)
+// 3. entries/static_interrupts/static_interrupts.rs (installed interrupt cohort admission checks)
+// File-handle abstract state lattice.
+public const HANDLE_UNACQUIRED: u8 = 0u8;
+public const HANDLE_OPEN: u8 = 1u8;
+public const HANDLE_CLOSED: u8 = 2u8;
+public const HANDLE_UNKNOWN: u8 = 3u8;
+
+public data HandleEntry [copy] {
+    acq_site: u64;
+    state: u8;
+}
+
+public data BitClearEntry [copy] {
+    value_id: u32;
+    mask: u64;
+}
+
+public data KnownBoolEntry [copy] {
+    value_id: u32;
+    truth: bool;
+}
+
+public machine join_handle_state(
+    a: u8,
+    b: u8
+) -> u8 {
+    match a == b {
+        true -> a,
+        _ -> HANDLE_UNKNOWN
+    }
+}
+
+// Sorted two-pointer merge of two handle maps (absent entries default to
+// HANDLE_UNACQUIRED), mirroring our zero-BTreeSet BlockState::join backport.
+machine join_handles_loop(
+    left: @[HandleEntry],
+    right: @[HandleEntry],
+    li: u64,
+    ri: u64,
+    out: @mutable [HandleEntry],
+    written: u64
+) -> u64
+    requires li <= left.length && ri <= right.length && written <= out.length
+    ensures result <= out.length
+    terminates by out.length - written
+{
+    transition li < left.length || ri < right.length {
+        true -> {
+            match written < out.length {
+                true -> {
+                    match li < left.length && ri < right.length {
+                        true -> {
+                            let l: HandleEntry = left[li];
+                            let r: HandleEntry = right[ri];
+                            match l.acq_site == r.acq_site {
+                                true -> {
+                                    out[written] = HandleEntry {
+                                        acq_site: l.acq_site,
+                                        state: join_handle_state(l.state, r.state)
+                                    };
+                                    join_handles_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
+                                },
+                                _ -> {
+                                    match l.acq_site < r.acq_site {
+                                        true -> {
+                                            out[written] = HandleEntry {
+                                                acq_site: l.acq_site,
+                                                state: join_handle_state(l.state, HANDLE_UNACQUIRED)
+                                            };
+                                            join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
+                                        },
+                                        _ -> {
+                                            out[written] = HandleEntry {
+                                                acq_site: r.acq_site,
+                                                state: join_handle_state(HANDLE_UNACQUIRED, r.state)
+                                            };
+                                            join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            match li < left.length {
+                                true -> {
+                                    let l: HandleEntry = left[li];
+                                    out[written] = HandleEntry {
+                                        acq_site: l.acq_site,
+                                        state: join_handle_state(l.state, HANDLE_UNACQUIRED)
+                                    };
+                                    join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
+                                },
+                                _ -> {
+                                    let r: HandleEntry = right[ri];
+                                    out[written] = HandleEntry {
+                                        acq_site: r.acq_site,
+                                        state: join_handle_state(HANDLE_UNACQUIRED, r.state)
+                                    };
+                                    join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> written
+            }
+        },
+        _ -> written
+    }
+}
+
+public machine join_handle_maps(
+    left: @[HandleEntry],
+    right: @[HandleEntry],
+    out: @mutable [HandleEntry]
+) -> u64
+    ensures result <= out.length
+{
+    join_handles_loop(left, right, 0u64, 0u64, out, 0u64)
+}
+
+// Sorted two-pointer intersection of bits_clear masks.
+machine join_bits_clear_loop(
+    left: @[BitClearEntry],
+    right: @[BitClearEntry],
+    li: u64,
+    ri: u64,
+    out: @mutable [BitClearEntry],
+    written: u64,
+    remaining: u64
+) -> u64
+    requires li <= left.length && ri <= right.length && written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    transition remaining > 0u64 && li < left.length && ri < right.length {
+        true -> {
+            let l: BitClearEntry = left[li];
+            let r: BitClearEntry = right[ri];
+            match l.value_id == r.value_id {
+                true -> {
+                    let both: u64 = l.mask & r.mask;
+                    match both != 0u64 && written < out.length {
+                        true -> {
+                            out[written] = BitClearEntry { value_id: l.value_id, mask: both };
+                            join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64, remaining - 1u64)
+                        },
+                        _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written, remaining - 1u64)
+                    }
+                },
+                _ -> {
+                    match l.value_id < r.value_id {
+                        true -> join_bits_clear_loop(left, right, li + 1u64, ri, out, written, remaining - 1u64),
+                        _ -> join_bits_clear_loop(left, right, li, ri + 1u64, out, written, remaining - 1u64)
+                    }
+                }
+            }
+        },
+        _ -> written
+    }
+}
+
+public machine join_bits_clear_maps(
+    left: @[BitClearEntry],
+    right: @[BitClearEntry],
+    out: @mutable [BitClearEntry]
+) -> u64
+    requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64
+    ensures result <= out.length
+{
+    join_bits_clear_loop(left, right, 0u64, 0u64, out, 0u64, left.length + right.length)
+}
+
+// =========================================================================
+// ReviewContext table validation (`terminal_authority_review/context.rs`)
+// =========================================================================
+
+public const CTX_OK: u32 = 0u32;
+public const CTX_DUP_OR_EMPTY_BOUNDARY: u32 = 1u32;
+public const CTX_DUP_MECHANISM: u32 = 2u32;
+public const CTX_MISSING_MECHANISM: u32 = 3u32;
+public const CTX_COMPETING_BINDING: u32 = 4u32;
+
+public data BoundaryDeclRow [copy] {
+    boundary_id: u32;
+    identity_index: u32;
+}
+
+machine u32_seen_earlier_boundary_id(
+    rows: @[BoundaryDeclRow],
+    target: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= rows.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match rows[scan].boundary_id == target {
+                true -> true,
+                _ -> u32_seen_earlier_boundary_id(rows, target, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine u32_seen_earlier_identity(
+    rows: @[BoundaryDeclRow],
+    target: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= rows.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match rows[scan].identity_index == target {
+                true -> true,
+                _ -> u32_seen_earlier_identity(rows, target, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_boundaries_loop(
+    rows: @[BoundaryDeclRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let r: BoundaryDeclRow = rows[idx];
+            let valid: bool = r.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, r.boundary_id, idx, 0u64) && !u32_seen_earlier_identity(
+                rows,
+                r.identity_index,
+                idx,
+                0u64
+            );
+            match valid {
+                true -> check_boundaries_loop(rows, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine u32_in_prefix(
+    values: @[u32],
+    target: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= values.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            match values[scan] == target {
+                true -> true,
+                _ -> u32_in_prefix(values, target, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine u32_all_unique(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        true -> {
+            match u32_in_prefix(values, values[idx], idx, 0u64) {
+                true -> false,
+                _ -> u32_all_unique(values, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_bindings_loop(
+    mechanism_boundaries: @[u32],
+    native_binding_boundaries: @[u32],
+    idx: u64
+) -> u32
+    requires idx <= native_binding_boundaries.length
+    terminates by native_binding_boundaries.length - idx
+{
+    transition idx < native_binding_boundaries.length {
+        true -> {
+            let b: u32 = native_binding_boundaries[idx];
+            match !u32_in_prefix(mechanism_boundaries, b, mechanism_boundaries.length, 0u64) {
+                true -> CTX_MISSING_MECHANISM,
+                _ -> {
+                    match u32_in_prefix(native_binding_boundaries, b, idx, 0u64) {
+                        true -> CTX_COMPETING_BINDING,
+                        _ -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, idx + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> CTX_OK
+    }
+}
+
+// Mirrors ReviewContext::new table uniqueness and native-binding admission
+// checks without BTreeSet allocations.
+public machine validate_review_context_tables(
+    boundaries: @[BoundaryDeclRow],
+    mechanism_boundaries: @[u32],
+    native_binding_boundaries: @[u32]
+) -> u32 {
+    match !check_boundaries_loop(boundaries, 0u64) {
+        true -> CTX_DUP_OR_EMPTY_BOUNDARY,
+        _ -> {
+            match !u32_all_unique(mechanism_boundaries, 0u64) {
+                true -> CTX_DUP_MECHANISM,
+                _ -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, 0u64)
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Static interrupt cohort admission (`entries/static_interrupts.rs`)
+// =========================================================================
+
+public const INT_OK: u32 = 0u32;
+public const INT_WASM_UNSUPPORTED: u32 = 1u32;
+public const INT_DUP_REGISTRATION: u32 = 2u32;
+public const INT_DUP_PROPOSAL: u32 = 3u32;
+public const INT_UNKNOWN_REGISTRATION: u32 = 4u32;
+public const INT_MISSING_REACHED_HANDLER: u32 = 5u32;
+
+public data InterruptRegRow [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    application_index: u32;
+    is_reached: bool;
+}
+
+public data InterruptProposalRow [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    application_index: u32;
+    placement_index: u32;
+}
+
+machine reg_key_seen_earlier(
+    regs: @[InterruptRegRow],
+    m: u32,
+    op: u32,
+    app: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= regs.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let r: InterruptRegRow = regs[scan];
+            match r.machine_id == m && r.operation_id == op && r.application_index == app {
+                true -> true,
+                _ -> reg_key_seen_earlier(regs, m, op, app, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine regs_unique_loop(
+    regs: @[InterruptRegRow],
+    idx: u64
+) -> bool
+    requires idx <= regs.length
+    terminates by regs.length - idx
+{
+    transition idx < regs.length {
+        true -> {
+            let r: InterruptRegRow = regs[idx];
+            match reg_key_seen_earlier(regs, r.machine_id, r.operation_id, r.application_index, idx, 0u64) {
+                true -> false,
+                _ -> regs_unique_loop(regs, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine reg_matches_proposal(
+    regs: @[InterruptRegRow],
+    p: InterruptProposalRow,
+    idx: u64
+) -> bool
+    requires idx <= regs.length
+    terminates by regs.length - idx
+{
+    transition idx < regs.length {
+        true -> {
+            let r: InterruptRegRow = regs[idx];
+            match r.machine_id == p.machine_id && r.operation_id == p.operation_id && r.application_index == p.application_index {
+                true -> true,
+                _ -> reg_matches_proposal(regs, p, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine proposal_dup_earlier(
+    props: @[InterruptProposalRow],
+    p: InterruptProposalRow,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= props.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let q: InterruptProposalRow = props[scan];
+            match q.application_index == p.application_index || q.placement_index == p.placement_index {
+                true -> true,
+                _ -> proposal_dup_earlier(props, p, limit, scan + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_proposals_loop(
+    regs: @[InterruptRegRow],
+    props: @[InterruptProposalRow],
+    idx: u64
+) -> u32
+    requires idx <= props.length
+    terminates by props.length - idx
+{
+    transition idx < props.length {
+        true -> {
+            let p: InterruptProposalRow = props[idx];
+            match !reg_matches_proposal(regs, p, 0u64) {
+                true -> INT_UNKNOWN_REGISTRATION,
+                _ -> {
+                    match proposal_dup_earlier(props, p, idx, 0u64) {
+                        true -> INT_DUP_PROPOSAL,
+                        _ -> check_proposals_loop(regs, props, idx + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> INT_OK
+    }
+}
+
+machine proposal_covers_app(
+    props: @[InterruptProposalRow],
+    app_idx: u32,
+    idx: u64
+) -> bool
+    requires idx <= props.length
+    terminates by props.length - idx
+{
+    transition idx < props.length {
+        true -> {
+            match props[idx].application_index == app_idx {
+                true -> true,
+                _ -> proposal_covers_app(props, app_idx, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_reached_coverage_loop(
+    regs: @[InterruptRegRow],
+    props: @[InterruptProposalRow],
+    idx: u64
+) -> bool
+    requires idx <= regs.length
+    terminates by regs.length - idx
+{
+    transition idx < regs.length {
+        true -> {
+            let r: InterruptRegRow = regs[idx];
+            match r.is_reached && !proposal_covers_app(props, r.application_index, 0u64) {
+                true -> false,
+                _ -> check_reached_coverage_loop(regs, props, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors static_interrupts.rs::admit roster uniqueness, proposal matching,
+// and reached-handler completeness checks.
+public machine validate_static_interrupt_admission(
+    is_wasm: bool,
+    regs: @[InterruptRegRow],
+    props: @[InterruptProposalRow]
+) -> u32 {
+    match is_wasm {
+        true -> INT_WASM_UNSUPPORTED,
+        _ -> {
+            match !regs_unique_loop(regs, 0u64) {
+                true -> INT_DUP_REGISTRATION,
+                _ -> {
+                    let p_status: u32 = check_proposals_loop(regs, props, 0u64);
+                    match p_status != INT_OK {
+                        true -> p_status,
+                        _ -> {
+                            match check_reached_coverage_loop(regs, props, 0u64) {
+                                true -> INT_OK,
+                                _ -> INT_MISSING_REACHED_HANDLER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
