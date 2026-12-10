@@ -60,7 +60,7 @@ impl TerminalScalarCaptures {
         {
             type_rows.push((value.id, Some(value.scalar_type)));
         }
-        type_rows.sort_by_key(|(id, _)| *id);
+        type_rows.sort_unstable_by_key(|(id, _)| *id);
         let types =
             IdTable::from_rows_with_gaps(type_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut block_rows = machine
@@ -68,7 +68,7 @@ impl TerminalScalarCaptures {
             .iter()
             .map(|block| (block.id, Some(block)))
             .collect::<Vec<_>>();
-        block_rows.sort_by_key(|(id, _)| *id);
+        block_rows.sort_unstable_by_key(|(id, _)| *id);
         let blocks =
             IdTable::from_rows_with_gaps(block_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut result = Self {
@@ -171,7 +171,8 @@ impl TerminalScalarCaptures {
                         edge.case,
                         &edge.payload_fields,
                     )?;
-                    let mut selected = path.clone();
+                    let mut selected = Vec::with_capacity(path.len() + 1);
+                    selected.extend_from_slice(path);
                     selected.push(terminal_psi::StructuralPathSegment::Case(edge.case));
                     target
                         .parameters
@@ -255,13 +256,15 @@ pub fn terminal_resident_value_transfers(
                     );
                     continue;
                 }
-                if step.derivations.iter().any(|(source, destination)| {
-                    graph.storage_derivations.contains(&(
-                        position,
-                        source.clone(),
-                        destination.clone(),
-                    ))
-                }) {
+                if !graph.storage_derivations.is_empty()
+                    && step.derivations.iter().any(|(source, destination)| {
+                        graph.storage_derivations.contains(&(
+                            position,
+                            source.clone(),
+                            destination.clone(),
+                        ))
+                    })
+                {
                     captures.insert(
                         position,
                         ResidentValueCapture::Unresolved(
@@ -320,7 +323,7 @@ fn place_type_index(
             ));
         }
     }
-    parameter_rows.sort_by_key(|(id, _)| *id);
+    parameter_rows.sort_unstable_by_key(|(id, _)| *id);
     let parameter_kinds =
         IdTable::from_rows_with_gaps(parameter_rows, 65_536).map_err(capture_inventory_failure)?;
     let mut declared = machine
@@ -370,7 +373,7 @@ fn place_type_index(
     {
         return Err("scalar capture parameter has no declared storage place");
     }
-    type_rows.sort_by_key(|(id, _)| *id);
+    type_rows.sort_unstable_by_key(|(id, _)| *id);
     IdTable::from_rows_with_gaps(type_rows, 65_536).map_err(capture_inventory_failure)
 }
 
@@ -461,6 +464,7 @@ pub(crate) fn scalar_storage_writes(
                     .result
                     .structural()
                     .ok_or("record initializer has no structural result")?;
+                let mut case_shape = None;
                 for (ordinal, field) in fields.iter().enumerate() {
                     let (RecordFieldValue::Scalar { value, .. }
                     | RecordFieldValue::PendingScalar { value }) = &field.value
@@ -470,10 +474,17 @@ pub(crate) fn scalar_storage_writes(
                     if let OperationKind::EstablishStructuralCase { result_case, .. } =
                         &operation.kind
                     {
-                        let shape = &types
-                            .find(result.structural_type)
-                            .ok_or("case initializer has no declared carrier")?
-                            .shape;
+                        let shape = match case_shape {
+                            Some(shape) => shape,
+                            None => {
+                                let shape = &types
+                                    .find(result.structural_type)
+                                    .ok_or("case initializer has no declared carrier")?
+                                    .shape;
+                                case_shape = Some(shape);
+                                shape
+                            }
+                        };
                         let path = terminal_psi::structural_case_initializer_path(
                             shape,
                             *result_case,

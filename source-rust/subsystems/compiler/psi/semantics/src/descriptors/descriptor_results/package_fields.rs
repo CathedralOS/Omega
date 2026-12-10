@@ -30,11 +30,22 @@ impl DescriptorFlowStep {
             &mut paths,
         )?;
         for (input, output) in paths {
-            let mut from = source.clone();
-            from.path.extend(input);
-            let mut to = destination.clone();
-            to.path.extend(output);
-            self.copy_value(from, to);
+            let mut from_path = Vec::with_capacity(source.path.len() + input.len());
+            from_path.extend_from_slice(&source.path);
+            from_path.extend(input);
+            let mut to_path = Vec::with_capacity(destination.path.len() + output.len());
+            to_path.extend_from_slice(&destination.path);
+            to_path.extend(output);
+            self.copy_value(
+                DescriptorLocation {
+                    root: source.root,
+                    path: from_path,
+                },
+                DescriptorLocation {
+                    root: destination.root,
+                    path: to_path,
+                },
+            );
         }
         Some(())
     }
@@ -124,13 +135,11 @@ fn package_field_paths(
             } else {
                 // Use the same finite expansion admitted by descriptor replay.
                 let count = usize::try_from(length.literal()?).ok()?;
-                if count
-                    .checked_mul(elements.len())?
-                    .checked_add(paths.len())?
-                    > 4096
-                {
+                let extra = count.checked_mul(elements.len())?;
+                if extra.checked_add(paths.len())? > 4096 {
                     return None;
                 }
+                paths.reserve(extra);
                 for index in 0..count {
                     let seg = DescriptorPathSegment::FixedIndex(index as u64);
                     for (input, output) in &elements {
