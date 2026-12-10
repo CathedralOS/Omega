@@ -36,12 +36,18 @@ impl CanonicalBehaviorExclusionSet {
         mut service_identities: Vec<String>,
         mut physical_authority_classes: Vec<TerminalAuthorityClass>,
     ) -> Self {
-        crash_causes.sort_unstable();
-        crash_causes.dedup();
-        service_identities.sort_unstable();
-        service_identities.dedup();
-        physical_authority_classes.sort_unstable();
-        physical_authority_classes.dedup();
+        if crash_causes.len() > 1 {
+            crash_causes.sort_unstable();
+            crash_causes.dedup();
+        }
+        if service_identities.len() > 1 {
+            service_identities.sort_unstable();
+            service_identities.dedup();
+        }
+        if physical_authority_classes.len() > 1 {
+            physical_authority_classes.sort_unstable();
+            physical_authority_classes.dedup();
+        }
         Self {
             crash_causes,
             service_identities,
@@ -227,8 +233,10 @@ impl BehaviorExclusionReceipt {
         realization_identity: Option<[u8; 32]>,
         exclusions: CanonicalBehaviorExclusionSet,
     ) -> Self {
-        selected_machines.sort_unstable();
-        selected_machines.dedup();
+        if selected_machines.len() > 1 {
+            selected_machines.sort_unstable();
+            selected_machines.dedup();
+        }
         let schema = BEHAVIOR_EXCLUSION_SCHEMA_V1;
         let evidence_digest = compute_receipt_digest(
             schema,
@@ -539,8 +547,10 @@ pub fn verify_saved_publication_exclusions(
             "behavior exclusion receipt covers a weaker policy than the receiving composition requires",
         ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
     }
-    let effective = claimed.exclusions.union(required);
-    let resolved = effective.resolve_in_module(inputs.artifact.semantic_module(), false)?;
+    // `claimed.exclusions` already covers every item in `required`.
+    let resolved = claimed
+        .exclusions
+        .resolve_in_module(inputs.artifact.semantic_module(), false)?;
     verify_behavior_exclusions(inputs, &resolved)
 }
 
@@ -577,8 +587,10 @@ fn canonical_scope(module: &TerminalModule, selected: Option<&[MachineId]>) -> V
         Some(machines) => machines.to_vec(),
         None => module.machines.iter().map(|machine| machine.id).collect(),
     };
-    scope.sort_unstable();
-    scope.dedup();
+    if scope.len() > 1 {
+        scope.sort_unstable();
+        scope.dedup();
+    }
     scope
 }
 

@@ -554,14 +554,16 @@ fn inspect_machine<'module>(
                 operation,
                 service,
             } => {
-                for reached in invoked_services(module, [service]) {
-                    if exclusions.excludes_service(reached) {
-                        report.prohibited.push(ProhibitedBehavior {
-                            exclusion: BehaviorExclusion::Service(reached),
-                            entry,
-                            machine: machine.machine,
-                            site: ProhibitedSite::CheckedInstruction { block, operation },
-                        });
+                if !exclusions.services().is_empty() {
+                    for reached in invoked_services(module, [service]) {
+                        if exclusions.excludes_service(reached) {
+                            report.prohibited.push(ProhibitedBehavior {
+                                exclusion: BehaviorExclusion::Service(reached),
+                                entry,
+                                machine: machine.machine,
+                                site: ProhibitedSite::CheckedInstruction { block, operation },
+                            });
+                        }
                     }
                 }
             }
@@ -614,33 +616,39 @@ fn inspect_machine<'module>(
                         if open_callable_contracts.contains(contract) =>
                     {
                         if let Some(callable) = module.execution.callables.contract(*contract) {
-                            for service in invoked_services(
-                                module,
-                                callable.envelope.service_reach.iter().copied(),
-                            ) {
-                                if exclusions.excludes_service(service) {
-                                    report.prohibited.push(ProhibitedBehavior {
-                                        exclusion: BehaviorExclusion::Service(service),
-                                        entry,
-                                        machine: machine.machine,
-                                        site: ProhibitedSite::CheckedInstruction {
-                                            block: block.id,
-                                            operation: operation.id,
-                                        },
-                                    });
+                            if !exclusions.services().is_empty()
+                                && !callable.envelope.service_reach.is_empty()
+                            {
+                                for service in invoked_services(
+                                    module,
+                                    callable.envelope.service_reach.iter().copied(),
+                                ) {
+                                    if exclusions.excludes_service(service) {
+                                        report.prohibited.push(ProhibitedBehavior {
+                                            exclusion: BehaviorExclusion::Service(service),
+                                            entry,
+                                            machine: machine.machine,
+                                            site: ProhibitedSite::CheckedInstruction {
+                                                block: block.id,
+                                                operation: operation.id,
+                                            },
+                                        });
+                                    }
                                 }
                             }
-                            for route in &callable.proof.crash_routes {
-                                if exclusions.excludes_crash_cause(route.cause) {
-                                    report.prohibited.push(ProhibitedBehavior {
-                                        exclusion: BehaviorExclusion::CrashCause(route.cause),
-                                        entry,
-                                        machine: machine.machine,
-                                        site: ProhibitedSite::CheckedInstruction {
-                                            block: block.id,
-                                            operation: operation.id,
-                                        },
-                                    });
+                            if !exclusions.crash_causes().is_empty() {
+                                for route in &callable.proof.crash_routes {
+                                    if exclusions.excludes_crash_cause(route.cause) {
+                                        report.prohibited.push(ProhibitedBehavior {
+                                            exclusion: BehaviorExclusion::CrashCause(route.cause),
+                                            entry,
+                                            machine: machine.machine,
+                                            site: ProhibitedSite::CheckedInstruction {
+                                                block: block.id,
+                                                operation: operation.id,
+                                            },
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -773,14 +781,16 @@ fn inspect_boundary<'module>(
     // (`published_service_ceiling` when `fixed_service_reach` is narrower)
     // defer to the verified selected implementation when complete checked
     // evidence is available, and remain binding conservatively otherwise.
-    for service in invoked_services(module, declaration.fixed_service_reach.iter().copied()) {
-        if exclusions.excludes_service(service) {
-            report.prohibited.push(ProhibitedBehavior {
-                exclusion: BehaviorExclusion::Service(service),
-                entry,
-                machine,
-                site: site.clone(),
-            });
+    if !exclusions.services().is_empty() && !declaration.fixed_service_reach.is_empty() {
+        for service in invoked_services(module, declaration.fixed_service_reach.iter().copied()) {
+            if exclusions.excludes_service(service) {
+                report.prohibited.push(ProhibitedBehavior {
+                    exclusion: BehaviorExclusion::Service(service),
+                    entry,
+                    machine,
+                    site: site.clone(),
+                });
+            }
         }
     }
     let component_verified = verified_components
@@ -823,29 +833,33 @@ fn inspect_boundary<'module>(
         }
     };
     if needs_contract {
-        for service in invoked_services(
-            module,
-            declaration.published_service_ceiling.iter().copied(),
-        ) {
-            if exclusions.excludes_service(service)
-                && !declaration.fixed_service_reach.contains(&service)
-            {
-                report.prohibited.push(ProhibitedBehavior {
-                    exclusion: BehaviorExclusion::Service(service),
-                    entry,
-                    machine,
-                    site: site.clone(),
-                });
+        if !exclusions.services().is_empty() && !declaration.published_service_ceiling.is_empty() {
+            for service in invoked_services(
+                module,
+                declaration.published_service_ceiling.iter().copied(),
+            ) {
+                if exclusions.excludes_service(service)
+                    && !declaration.fixed_service_reach.contains(&service)
+                {
+                    report.prohibited.push(ProhibitedBehavior {
+                        exclusion: BehaviorExclusion::Service(service),
+                        entry,
+                        machine,
+                        site: site.clone(),
+                    });
+                }
             }
         }
-        for bucket in &declaration.crash_routes {
-            if exclusions.excludes_crash_cause(bucket.cause) {
-                report.prohibited.push(ProhibitedBehavior {
-                    exclusion: BehaviorExclusion::CrashCause(bucket.cause),
-                    entry,
-                    machine,
-                    site: site.clone(),
-                });
+        if !exclusions.crash_causes().is_empty() {
+            for bucket in &declaration.crash_routes {
+                if exclusions.excludes_crash_cause(bucket.cause) {
+                    report.prohibited.push(ProhibitedBehavior {
+                        exclusion: BehaviorExclusion::CrashCause(bucket.cause),
+                        entry,
+                        machine,
+                        site: site.clone(),
+                    });
+                }
             }
         }
     }
@@ -868,13 +882,8 @@ fn component_receipt_covers_exclusions(
     exclusions: &BehaviorExclusions,
     component: &VerifiedComponentBoundaryExclusion<'_>,
 ) -> bool {
-    let Ok(required) =
-        crate::CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, consumer_module)
-    else {
-        return false;
-    };
     let receipt_exclusions = component.receipt.exclusions();
-    if !required.crash_causes().iter().all(|cause| {
+    if !exclusions.crash_causes().iter().all(|cause| {
         receipt_exclusions
             .crash_causes()
             .binary_search(cause)
@@ -882,6 +891,14 @@ fn component_receipt_covers_exclusions(
     }) {
         return false;
     }
+    if exclusions.services().is_empty() && exclusions.absent_service_identities().is_empty() {
+        return true;
+    }
+    let Ok(required) =
+        crate::CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, consumer_module)
+    else {
+        return false;
+    };
     for identity in required.service_identities() {
         if receipt_exclusions
             .service_identities()
@@ -912,8 +929,15 @@ fn invoked_services(
     module: &TerminalModule,
     roots: impl IntoIterator<Item = ServiceId>,
 ) -> Vec<ServiceId> {
-    let mut invoked = Vec::new();
     let mut pending: Vec<_> = roots.into_iter().collect();
+    if pending.len() == 1
+        && module
+            .service(pending[0])
+            .is_none_or(|declaration| declaration.parents.is_empty())
+    {
+        return pending;
+    }
+    let mut invoked = Vec::with_capacity(pending.len());
     while let Some(service) = pending.pop() {
         if invoked.contains(&service) {
             continue;

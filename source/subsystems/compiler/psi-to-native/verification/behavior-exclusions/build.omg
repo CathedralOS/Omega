@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use behavior_exclusions_test.omg as bet;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_behavior_exclusions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = builder.tests.group::<|bet|::BehaviorExclusionsTests::run, |bet|::with_behavior_exclusions_bufs>();
+}

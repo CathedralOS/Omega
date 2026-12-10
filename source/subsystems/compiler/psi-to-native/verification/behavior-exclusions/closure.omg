@@ -1,0 +1,1300 @@
+// Pre-optimization semantic reachability closure for behavior exclusions.
+// Keeps prohibited behaviors distinct from gaps in retained evidence.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/behavior-exclusions/closure.rs` 1:1.
+
+use exclusions.omg as ex;
+
+// BehaviorExclusionVerdict tags.
+public const VERDICT_SATISFIED: u8 = 0u8;
+public const VERDICT_PROHIBITED: u8 = 1u8;
+public const VERDICT_INSUFFICIENT_EVIDENCE: u8 = 2u8;
+
+// UnoptimizedBehaviorOperation kinds.
+public const BOP_INVOCATION: u8 = 1u8;
+public const BOP_BOUNDARY_INVOCATION: u8 = 2u8;
+public const BOP_INSTRUCTION_SERVICE: u8 = 3u8;
+public const BOP_CRASH: u8 = 4u8;
+public const BOP_NOMINAL_CLEANUP: u8 = 5u8;
+
+// EvidenceGapKind tags.
+public const GAP_NONE: u8 = 0u8;
+public const GAP_UNKNOWN_CALLEE: u8 = 1u8;
+public const GAP_UNKNOWN_BOUNDARY: u8 = 2u8;
+public const GAP_UNKNOWN_BOUNDARY_SERVICE: u8 = 3u8;
+public const GAP_PROVIDER_REALIZATION: u8 = 4u8;
+public const GAP_UNKNOWN_ENTRY: u8 = 5u8;
+public const GAP_MISSING_UNOPTIMIZED_BEHAVIOR: u8 = 6u8;
+
+// Semantic scope validation errors.
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_ERR_DOES_NOT_COVER_ENTRY: u8 = 1u8;
+public const SCOPE_ERR_PROHIBITED: u8 = 2u8;
+public const SCOPE_ERR_INSUFFICIENT_EVIDENCE: u8 = 3u8;
+public const SCOPE_ERR_NEEDS_SELECTED_SCOPE: u8 = 4u8;
+
+public data ServiceParentsNode [copy] {
+    service_id: u64;
+    parents_start: u64;
+    parents_len: u64;
+}
+
+public data BoundaryNode [copy] {
+    id: u64;
+    is_trait: bool;
+    has_owning_service: bool;
+    fixed_reach_start: u64;
+    fixed_reach_len: u64;
+    ceiling_reach_start: u64;
+    ceiling_reach_len: u64;
+    crash_mask: u8; // bit 0 = Trap, bit 1 = Abort
+    component_verified: bool;
+    provider_error: bool;
+    needs_contract: bool;
+    realizations_start: u64;
+    realizations_len: u64;
+}
+
+public data BehaviorOpNode [copy] {
+    kind: u8;
+    target_id: u64; // callee MachineId, BoundaryMachineId, ServiceId, or CrashCause
+}
+
+public data MachineBehaviorNode [copy] {
+    machine_id: u64;
+    has_unoptimized_behavior: bool;
+    ops_start: u64;
+    ops_len: u64;
+}
+
+public data ClosureReport [copy] {
+    prohibited_count: u64;
+    gap_count: u64;
+    first_gap_kind: u8;
+    first_gap_target: u64;
+}
+
+public machine closure_verdict(
+    report: ClosureReport
+) -> u8 {
+    match report.prohibited_count != 0u64 {
+        true -> VERDICT_PROHIBITED,
+        _ ->
+            match report.gap_count != 0u64 {
+                true -> VERDICT_INSUFFICIENT_EVIDENCE,
+                _ -> VERDICT_SATISFIED
+            }
+    }
+}
+
+machine find_machine_index(
+    machines: @[MachineBehaviorNode],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= machines.length
+    terminates?
+{
+    transition i < machines.length {
+        true -> {
+            transition machines[i].machine_id == id {
+                true -> i,
+                _ -> find_machine_index(machines, id, i + 1u64)
+            }
+        },
+        _ -> machines.length
+    }
+}
+
+machine find_boundary_index(
+    boundaries: @[BoundaryNode],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= boundaries.length
+    terminates?
+{
+    transition i < boundaries.length {
+        true -> {
+            transition boundaries[i].id == id {
+                true -> i,
+                _ -> find_boundary_index(boundaries, id, i + 1u64)
+            }
+        },
+        _ -> boundaries.length
+    }
+}
+
+machine find_service_index(
+    services: @[ServiceParentsNode],
+    id: u64,
+    i: u64
+) -> u64
+    requires i <= services.length
+    terminates?
+{
+    transition i < services.length {
+        true -> {
+            transition services[i].service_id == id {
+                true -> i,
+                _ -> find_service_index(services, id, i + 1u64)
+            }
+        },
+        _ -> services.length
+    }
+}
+
+// Checks whether a root service (or any transitive parent service) is excluded.
+// Uses bounded DFS over the service parent DAG (zero heap allocations).
+machine service_reaches_excluded(
+    services: @[ServiceParentsNode],
+    parent_edges: @[u64],
+    exclusions: |ex|::BehaviorExclusions,
+    root_service: u64
+) -> bool
+    terminates?
+{
+    transition exclusions.service_count == 0u64 {
+        true -> false,
+        _ -> {
+            mutable visited: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            stack[0] = root_service;
+            dfs(services, parent_edges, exclusions, @mutable visited, 0u64, @mutable stack, 1u64, 64u64)
+        }
+    }
+
+    machine in_arr(
+        arr: @[u64],
+        n: u64,
+        val: u64,
+        i: u64
+    ) -> bool
+        requires n <= arr.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition arr[i] == val {
+                    true -> true,
+                    _ -> in_arr(arr, n, val, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine push_parents(
+        parent_edges: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        stack: @mutable [u64; 32],
+        top: u64
+    ) -> u64
+        requires start <= parent_edges.length
+        requires len <= parent_edges.length - start
+        requires i <= len
+        requires top <= 32u64
+        terminates?
+    {
+        transition i < len && top < 32u64 {
+            true -> {
+                stack[top] = parent_edges[start + i];
+                push_parents(parent_edges, start, len, i + 1u64, stack, top + 1u64)
+            },
+            _ -> top
+        }
+    }
+
+    machine dfs(
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        visited: @mutable [u64; 32],
+        v_count: u64,
+        stack: @mutable [u64; 32],
+        top: u64,
+        fuel: u64
+    ) -> bool
+        requires v_count <= 32u64
+        requires top <= 32u64
+        terminates?
+    {
+        transition top == 0u64 || fuel == 0u64 {
+            true -> false,
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let cur: u64 = stack[next_top];
+                transition in_arr(@visited[..], v_count, cur, 0u64) {
+                    true -> dfs(services, parent_edges, exclusions, visited, v_count, stack, next_top, fuel - 1u64),
+                    _ -> {
+                        transition |ex|::excludes_service(exclusions, cur) {
+                            true -> true,
+                            _ -> {
+                                let new_v: u64 = match v_count < 32u64 {
+                                    true -> {
+                                        visited[v_count] = cur;
+                                        v_count + 1u64
+                                    },
+                                    _ -> v_count
+                                };
+                                let sidx: u64 = find_service_index(services, cur, 0u64);
+                                transition sidx >= services.length {
+                                    true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top, fuel - 1u64),
+                                    _ -> {
+                                        let node: ServiceParentsNode = services[sidx];
+                                        let ps: u64 = node.parents_start;
+                                        let pl: u64 = node.parents_len;
+                                        transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
+                                            true -> {
+                                                let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
+                                                transition pushed <= 32u64 {
+                                                    true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, pushed, fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_service_span_excluded(
+    services: @[ServiceParentsNode],
+    parent_edges: @[u64],
+    exclusions: |ex|::BehaviorExclusions,
+    span_items: @[u64],
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= span_items.length
+    requires len <= span_items.length - start
+    requires i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            transition service_reaches_excluded(services, parent_edges, exclusions, span_items[start + i]) {
+                true -> true,
+                _ -> any_service_span_excluded(services, parent_edges, exclusions, span_items, start, len, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine establish_behavior_exclusions(
+    machines: @[MachineBehaviorNode],
+    ops: @[BehaviorOpNode],
+    boundaries: @[BoundaryNode],
+    services: @[ServiceParentsNode],
+    parent_edges: @[u64],
+    service_pool: @[u64],
+    realization_pool: @[u64],
+    entries: @[u64],
+    exclusions: |ex|::BehaviorExclusions
+) -> ClosureReport
+    terminates?
+{
+    transition !|ex|::exclusions_has_semantic(exclusions) {
+        true -> ClosureReport {
+                prohibited_count: 0u64,
+                gap_count: 0u64,
+                first_gap_kind: GAP_NONE,
+                first_gap_target: 0u64
+            },
+        _ -> {
+            mutable visited: [u64; 64] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable v_count: u64 = 0u64;
+            mutable queue: [u64; 64] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable report: ClosureReport = ClosureReport {
+                prohibited_count: 0u64,
+                gap_count: 0u64,
+                first_gap_kind: GAP_NONE,
+                first_gap_target: 0u64
+            };
+            walk_entries(
+                machines,
+                ops,
+                boundaries,
+                services,
+                parent_edges,
+                service_pool,
+                realization_pool,
+                entries,
+                0u64,
+                exclusions,
+                @mutable visited,
+                @mutable v_count,
+                @mutable queue,
+                @mutable report
+            );
+            report
+        }
+    }
+
+    machine record_gap(
+        report: @mutable ClosureReport,
+        kind: u8,
+        target: u64
+    ) {
+        let g: u64 = report.gap_count;
+        match g == 0u64 {
+            true -> {
+                report.first_gap_kind = kind;
+                report.first_gap_target = target;
+            },
+            _ -> {
+            }
+        };
+        match g < 18446744073709551615u64 {
+            true -> {
+                report.gap_count = g + 1u64;
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine record_prohibited(
+        report: @mutable ClosureReport
+    ) {
+        let p: u64 = report.prohibited_count;
+        match p < 18446744073709551615u64 {
+            true -> {
+                report.prohibited_count = p + 1u64;
+            },
+            _ -> {
+            }
+        };
+    }
+
+    machine is_visited(
+        visited: @[u64],
+        n: u64,
+        id: u64,
+        i: u64
+    ) -> bool
+        requires n <= visited.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition visited[i] == id {
+                    true -> true,
+                    _ -> is_visited(visited, n, id, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine enqueue_callee(
+        machines: @[MachineBehaviorNode],
+        callee: u64,
+        queue: @mutable [u64; 64],
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        let idx: u64 = find_machine_index(machines, callee, 0u64);
+        transition idx >= machines.length {
+            true -> record_gap(report, GAP_UNKNOWN_CALLEE, callee),
+            _ -> {
+                transition !machines[idx].has_unoptimized_behavior {
+                    true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, callee),
+                    _ -> {
+                        let tail: u64 = $q_tail;
+                        transition tail < 64u64 {
+                            true -> {
+                                queue[tail] = idx;
+                                $q_tail = tail + 1u64;
+                            },
+                            _ -> {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_realizations(
+        machines: @[MachineBehaviorNode],
+        realization_pool: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        queue: @mutable [u64; 64],
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        requires start <= realization_pool.length
+        requires len <= realization_pool.length - start
+        requires i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                enqueue_callee(machines, realization_pool[start + i], queue, q_tail, report);
+                enqueue_realizations(machines, realization_pool, start, len, i + 1u64, queue, q_tail, report)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine maybe_check_service_span(
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        service_pool: @[u64],
+        start: u64,
+        len: u64,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        transition exclusions.service_count > 0u64 && start <= service_pool.length && len <= service_pool.length - start {
+            true -> {
+                transition any_service_span_excluded(services, parent_edges, exclusions, service_pool, start, len, 0u64) {
+                    true -> record_prohibited(report),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine maybe_record_trait_gap(
+        b: BoundaryNode,
+        boundary_id: u64,
+        report: @mutable ClosureReport
+    ) {
+        transition b.is_trait && !b.has_owning_service {
+            true -> record_gap(report, GAP_UNKNOWN_BOUNDARY_SERVICE, boundary_id),
+            _ -> {
+            }
+        }
+    }
+
+    machine maybe_check_boundary_contract(
+        b: BoundaryNode,
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        transition b.needs_contract {
+            true -> {
+                maybe_check_service_span(services, parent_edges, exclusions, service_pool, b.ceiling_reach_start, b.ceiling_reach_len, report);
+                transition (exclusions.crash_mask & b.crash_mask) != 0u8 {
+                    true -> record_prohibited(report),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine inspect_boundary_node(
+        machines: @[MachineBehaviorNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        boundary_id: u64,
+        exclusions: |ex|::BehaviorExclusions,
+        queue: @mutable [u64; 64],
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        let bidx: u64 = find_boundary_index(boundaries, boundary_id, 0u64);
+        transition bidx >= boundaries.length {
+            true -> record_gap(report, GAP_UNKNOWN_BOUNDARY, boundary_id),
+            _ -> {
+                let b: BoundaryNode = boundaries[bidx];
+                maybe_record_trait_gap(b, boundary_id, report);
+                maybe_check_service_span(services, parent_edges, exclusions, service_pool, b.fixed_reach_start, b.fixed_reach_len, report);
+                transition b.component_verified {
+                    true -> {
+                    },
+                    _ -> {
+                        transition b.provider_error {
+                            true -> record_gap(report, GAP_PROVIDER_REALIZATION, boundary_id),
+                            _ -> {
+                                maybe_check_boundary_contract(b, services, parent_edges, service_pool, exclusions, report);
+                                let rs: u64 = b.realizations_start;
+                                let rl: u64 = b.realizations_len;
+                                transition rs <= realization_pool.length && rl <= realization_pool.length - rs {
+                                    true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, queue, q_tail, report),
+                                    _ -> {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_one_op(
+        machines: @[MachineBehaviorNode],
+        op: BehaviorOpNode,
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        queue: @mutable [u64; 64],
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        transition op.kind == BOP_INVOCATION || op.kind == BOP_NOMINAL_CLEANUP {
+            true -> enqueue_callee(machines, op.target_id, queue, q_tail, report),
+            _ -> {
+                transition op.kind == BOP_BOUNDARY_INVOCATION {
+                    true ->
+                        inspect_boundary_node(
+                            machines,
+                            boundaries,
+                            services,
+                            parent_edges,
+                            service_pool,
+                            realization_pool,
+                            op.target_id,
+                            exclusions,
+                            queue,
+                            q_tail,
+                            report
+                        ),
+                    _ -> {
+                        transition op.kind == BOP_INSTRUCTION_SERVICE {
+                            true -> {
+                                transition exclusions.service_count > 0u64 && service_reaches_excluded(services, parent_edges, exclusions, op.target_id) {
+                                    true -> record_prohibited(report),
+                                    _ -> {
+                                    }
+                                }
+                            },
+                            _ -> {
+                                transition op.kind == BOP_CRASH && op.target_id <= 255u64 {
+                                    true -> {
+                                        transition |ex|::excludes_crash_cause(exclusions, op.target_id as u8) {
+                                            true -> record_prohibited(report),
+                                            _ -> {
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine inspect_ops(
+        machines: @[MachineBehaviorNode],
+        ops: @[BehaviorOpNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        start: u64,
+        len: u64,
+        i: u64,
+        exclusions: |ex|::BehaviorExclusions,
+        queue: @mutable [u64; 64],
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        requires start <= ops.length
+        requires len <= ops.length - start
+        requires i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                handle_one_op(machines, ops[start + i], boundaries, services, parent_edges, service_pool, realization_pool, exclusions, queue, q_tail, report);
+                inspect_ops(
+                    machines,
+                    ops,
+                    boundaries,
+                    services,
+                    parent_edges,
+                    service_pool,
+                    realization_pool,
+                    start,
+                    len,
+                    i + 1u64,
+                    exclusions,
+                    queue,
+                    q_tail,
+                    report
+                )
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_visited(
+        visited: @mutable [u64; 64],
+        v_count: @mutable u64,
+        machine_id: u64
+    ) {
+        let vc: u64 = $v_count;
+        transition vc < 64u64 {
+            true -> {
+                visited[vc] = machine_id;
+                $v_count = vc + 1u64;
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine process_queued_machine(
+        machines: @[MachineBehaviorNode],
+        ops: @[BehaviorOpNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        visited: @mutable [u64; 64],
+        v_count: @mutable u64,
+        queue: @mutable [u64; 64],
+        midx: u64,
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        transition midx < machines.length {
+            true -> {
+                let m: MachineBehaviorNode = machines[midx];
+                let vc: u64 = $v_count;
+                transition vc <= 64u64 && !is_visited(@visited[..], vc, m.machine_id, 0u64) {
+                    true -> {
+                        mark_visited(visited, v_count, m.machine_id);
+                        let os: u64 = m.ops_start;
+                        let ol: u64 = m.ops_len;
+                        transition os <= ops.length && ol <= ops.length - os {
+                            true ->
+                                inspect_ops(
+                                    machines,
+                                    ops,
+                                    boundaries,
+                                    services,
+                                    parent_edges,
+                                    service_pool,
+                                    realization_pool,
+                                    os,
+                                    ol,
+                                    0u64,
+                                    exclusions,
+                                    queue,
+                                    q_tail,
+                                    report
+                                ),
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine drain_queue(
+        machines: @[MachineBehaviorNode],
+        ops: @[BehaviorOpNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        exclusions: |ex|::BehaviorExclusions,
+        visited: @mutable [u64; 64],
+        v_count: @mutable u64,
+        queue: @mutable [u64; 64],
+        q_head: u64,
+        q_tail: @mutable u64,
+        report: @mutable ClosureReport
+    )
+        requires q_head <= 64u64
+        terminates?
+    {
+        let tail: u64 = $q_tail;
+        transition q_head < tail && q_head < 64u64 {
+            true -> {
+                let midx: u64 = queue[q_head];
+                process_queued_machine(
+                    machines,
+                    ops,
+                    boundaries,
+                    services,
+                    parent_edges,
+                    service_pool,
+                    realization_pool,
+                    exclusions,
+                    visited,
+                    v_count,
+                    queue,
+                    midx,
+                    q_tail,
+                    report
+                );
+                drain_queue(
+                    machines,
+                    ops,
+                    boundaries,
+                    services,
+                    parent_edges,
+                    service_pool,
+                    realization_pool,
+                    exclusions,
+                    visited,
+                    v_count,
+                    queue,
+                    q_head + 1u64,
+                    q_tail,
+                    report
+                )
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine inspect_entry_id(
+        machines: @[MachineBehaviorNode],
+        ops: @[BehaviorOpNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        entry_id: u64,
+        exclusions: |ex|::BehaviorExclusions,
+        visited: @mutable [u64; 64],
+        v_count: @mutable u64,
+        queue: @mutable [u64; 64],
+        report: @mutable ClosureReport
+    )
+        terminates?
+    {
+        let vc: u64 = $v_count;
+        transition vc <= 64u64 && is_visited(@visited[..], vc, entry_id, 0u64) {
+            true -> {
+            },
+            _ -> {
+                let idx: u64 = find_machine_index(machines, entry_id, 0u64);
+                transition idx >= machines.length {
+                    true -> record_gap(report, GAP_UNKNOWN_ENTRY, entry_id),
+                    _ -> {
+                        transition !machines[idx].has_unoptimized_behavior {
+                            true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, entry_id),
+                            _ -> {
+                                queue[0] = idx;
+                                mutable q_tail: u64 = 1u64;
+                                drain_queue(
+                                    machines,
+                                    ops,
+                                    boundaries,
+                                    services,
+                                    parent_edges,
+                                    service_pool,
+                                    realization_pool,
+                                    exclusions,
+                                    visited,
+                                    v_count,
+                                    queue,
+                                    0u64,
+                                    @mutable q_tail,
+                                    report
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_entries(
+        machines: @[MachineBehaviorNode],
+        ops: @[BehaviorOpNode],
+        boundaries: @[BoundaryNode],
+        services: @[ServiceParentsNode],
+        parent_edges: @[u64],
+        service_pool: @[u64],
+        realization_pool: @[u64],
+        entries: @[u64],
+        i: u64,
+        exclusions: |ex|::BehaviorExclusions,
+        visited: @mutable [u64; 64],
+        v_count: @mutable u64,
+        queue: @mutable [u64; 64],
+        report: @mutable ClosureReport
+    )
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true -> {
+                inspect_entry_id(
+                    machines,
+                    ops,
+                    boundaries,
+                    services,
+                    parent_edges,
+                    service_pool,
+                    realization_pool,
+                    entries[i],
+                    exclusions,
+                    visited,
+                    v_count,
+                    queue,
+                    report
+                );
+                walk_entries(
+                    machines,
+                    ops,
+                    boundaries,
+                    services,
+                    parent_edges,
+                    service_pool,
+                    realization_pool,
+                    entries,
+                    i + 1u64,
+                    exclusions,
+                    visited,
+                    v_count,
+                    queue,
+                    report
+                )
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine validate_semantic_scope(
+    machines: @[MachineBehaviorNode],
+    ops: @[BehaviorOpNode],
+    boundaries: @[BoundaryNode],
+    services: @[ServiceParentsNode],
+    parent_edges: @[u64],
+    service_pool: @[u64],
+    realization_pool: @[u64],
+    entry: u64,
+    has_selected_scope: bool,
+    selected_machines: @[u64],
+    exclusions: |ex|::BehaviorExclusions
+) -> u8
+    terminates?
+{
+    transition !|ex|::exclusions_has_semantic(exclusions) {
+        true -> SCOPE_OK,
+        _ -> {
+            transition has_selected_scope {
+                true -> {
+                    transition !|ex|::sorted_u64_contains(selected_machines, selected_machines.length, entry) {
+                        true -> SCOPE_ERR_DOES_NOT_COVER_ENTRY,
+                        _ -> {
+                            let rep: ClosureReport = establish_behavior_exclusions(
+                                machines,
+                                ops,
+                                boundaries,
+                                services,
+                                parent_edges,
+                                service_pool,
+                                realization_pool,
+                                selected_machines,
+                                exclusions
+                            );
+                            verdict_to_scope_err(closure_verdict(rep))
+                        }
+                    }
+                },
+                _ -> {
+                    let single: [u64; 1] = [entry];
+                    let entry_rep: ClosureReport = establish_behavior_exclusions(
+                        machines,
+                        ops,
+                        boundaries,
+                        services,
+                        parent_edges,
+                        service_pool,
+                        realization_pool,
+                        @single[..],
+                        exclusions
+                    );
+                    let ev: u8 = closure_verdict(entry_rep);
+                    transition ev != VERDICT_SATISFIED {
+                        true -> verdict_to_scope_err(ev),
+                        _ -> {
+                            mutable remaining: [u64; 64] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            let rem_n: u64 = collect_remaining(machines, entry, 0u64, @mutable remaining, 0u64);
+                            transition rem_n > 64u64 {
+                                true -> SCOPE_ERR_NEEDS_SELECTED_SCOPE,
+                                _ -> {
+                                    let rem_rep: ClosureReport = establish_behavior_exclusions(
+                                        machines,
+                                        ops,
+                                        boundaries,
+                                        services,
+                                        parent_edges,
+                                        service_pool,
+                                        realization_pool,
+                                        @remaining[0..rem_n],
+                                        exclusions
+                                    );
+                                    match closure_verdict(rem_rep) == VERDICT_SATISFIED {
+                                        true -> SCOPE_OK,
+                                        _ -> SCOPE_ERR_NEEDS_SELECTED_SCOPE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verdict_to_scope_err(
+        v: u8
+    ) -> u8 {
+        match v {
+            0u8 -> SCOPE_OK,
+            1u8 -> SCOPE_ERR_PROHIBITED,
+            _ -> SCOPE_ERR_INSUFFICIENT_EVIDENCE
+        }
+    }
+
+    machine collect_remaining(
+        machines: @[MachineBehaviorNode],
+        entry: u64,
+        i: u64,
+        out: @mutable [u64; 64],
+        used: u64
+    ) -> u64
+        requires i <= machines.length
+        requires used <= 64u64
+        terminates?
+    {
+        transition i < machines.length {
+            true -> {
+                let mid: u64 = machines[i].machine_id;
+                transition mid != entry && used < 64u64 {
+                    true -> {
+                        out[used] = mid;
+                        collect_remaining(machines, entry, i + 1u64, out, used + 1u64)
+                    },
+                    _ -> collect_remaining(machines, entry, i + 1u64, out, used)
+                }
+            },
+            _ -> used
+        }
+    }
+}

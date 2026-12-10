@@ -1,0 +1,394 @@
+// Behavior exclusion sets (`BehaviorExclusions`), sorted deduplicated service
+// and crash-cause membership, and exact service declaration lookup.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/behavior-exclusions/exclusions.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+
+public const CRASH_BIT_TRAP: u8 = 1u8;
+public const CRASH_BIT_ABORT: u8 = 2u8;
+
+public const MAX_EXCLUDED_SERVICES: u64 = 16u64;
+
+public const SVC_LOOKUP_OK: u8 = 0u8;
+public const SVC_LOOKUP_MISSING: u8 = 1u8;
+public const SVC_LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data BehaviorExclusions [copy] {
+    crash_mask: u8; // bit 0 = Trap, bit 1 = Abort
+    physical_mask: u16; // TerminalAuthorityDisposition 16-bit mask
+    service_count: u64;
+    services: [u64; 16]; // sorted, deduplicated ServiceId values
+    absent_service_count: u64;
+    absent_services: [u64; 16]; // sorted, deduplicated canonical identity tokens
+}
+
+public data ServiceLookupResult [copy] {
+    status: u8;
+    service_id: u64;
+}
+
+public data ServiceDeclRow [copy] {
+    id: u64;
+    identity_token: u64;
+}
+
+public machine crash_cause_bit(
+    cause: u8
+) -> u8 {
+    match cause == |auth|::CRASH_TRAP {
+        true -> CRASH_BIT_TRAP,
+        _ ->
+            match cause == |auth|::CRASH_ABORT {
+                true -> CRASH_BIT_ABORT,
+                _ -> 0u8
+            }
+    }
+}
+
+public machine exclusions_empty(
+) -> BehaviorExclusions {
+    let z: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    BehaviorExclusions {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 0u64,
+        services: z,
+        absent_service_count: 0u64,
+        absent_services: z
+    }
+}
+
+public machine exclusions_is_empty(
+    ex: BehaviorExclusions
+) -> bool {
+    ex.crash_mask == 0u8 && ex.physical_mask == 0u16 && ex.service_count == 0u64 && ex.absent_service_count == 0u64
+}
+
+public machine exclusions_has_semantic(
+    ex: BehaviorExclusions
+) -> bool {
+    ex.crash_mask != 0u8 || ex.service_count != 0u64 || ex.absent_service_count != 0u64
+}
+
+public machine excludes_crash_cause(
+    ex: BehaviorExclusions,
+    cause: u8
+) -> bool {
+    (ex.crash_mask & crash_cause_bit(cause)) != 0u8
+}
+
+public machine excludes_physical_authority_class(
+    ex: BehaviorExclusions,
+    class_tag: u8
+) -> bool {
+    (ex.physical_mask & |auth|::authority_class_bit(class_tag)) != 0u16
+}
+
+public machine sorted_u64_contains(
+    items: @[u64],
+    count: u64,
+    needle: u64
+) -> bool
+    requires count <= items.length
+    terminates?
+{
+    bsearch(items, 0u64, count, needle)
+
+    machine bsearch(
+        items: @[u64],
+        lo: u64,
+        hi: u64,
+        needle: u64
+    ) -> bool
+        requires hi <= items.length
+        requires lo <= hi
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = items[mid];
+                transition v == needle {
+                    true -> true,
+                    _ -> {
+                        transition v < needle {
+                            true -> bsearch(items, mid + 1u64, hi, needle),
+                            _ -> bsearch(items, lo, mid, needle)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine excludes_service(
+    ex: BehaviorExclusions,
+    service_id: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = ex.service_count;
+    transition n > MAX_EXCLUDED_SERVICES {
+        true -> false,
+        _ -> sorted_u64_contains(@ex.services[0..n], n, service_id)
+    }
+}
+
+public machine exclusions_with_crash(
+    ex: BehaviorExclusions,
+    cause: u8
+) -> BehaviorExclusions {
+    BehaviorExclusions {
+        crash_mask: ex.crash_mask | crash_cause_bit(cause),
+        physical_mask: ex.physical_mask,
+        service_count: ex.service_count,
+        services: ex.services,
+        absent_service_count: ex.absent_service_count,
+        absent_services: ex.absent_services
+    }
+}
+
+public machine exclusions_with_physical_class(
+    ex: BehaviorExclusions,
+    class_tag: u8
+) -> BehaviorExclusions {
+    BehaviorExclusions {
+        crash_mask: ex.crash_mask,
+        physical_mask: ex.physical_mask | |auth|::authority_class_bit(class_tag),
+        service_count: ex.service_count,
+        services: ex.services,
+        absent_service_count: ex.absent_service_count,
+        absent_services: ex.absent_services
+    }
+}
+
+machine insert_sorted_unique_16(
+    arr: @mutable [u64; 16],
+    count: u64,
+    value: u64
+) -> u64
+    requires count <= 16u64
+    terminates?
+{
+    let pos: u64 = find_pos(@arr[..], count, value, 0u64);
+    transition pos < count && arr[pos] == value {
+        true -> count,
+        _ -> {
+            transition pos > count || count >= 16u64 {
+                true -> count,
+                _ -> {
+                    shift_right(arr, pos, count);
+                    arr[pos] = value;
+                    count + 1u64
+                }
+            }
+        }
+    }
+
+    machine find_pos(
+        arr: @[u64],
+        count: u64,
+        value: u64,
+        i: u64
+    ) -> u64
+        requires count <= arr.length
+        requires i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                transition arr[i] >= value {
+                    true -> i,
+                    _ -> find_pos(arr, count, value, i + 1u64)
+                }
+            },
+            _ -> count
+        }
+    }
+
+    machine shift_right(
+        arr: @mutable [u64; 16],
+        pos: u64,
+        k: u64
+    )
+        requires pos <= k
+        requires k < 16u64
+        terminates?
+    {
+        transition k > pos {
+            true -> {
+                let prev: u64 = k - 1u64;
+                arr[k] = arr[prev];
+                shift_right(arr, pos, prev)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine exclusions_with_service(
+    ex: BehaviorExclusions,
+    service_id: u64
+) -> BehaviorExclusions
+    terminates?
+{
+    mutable svcs: [u64; 16] = ex.services;
+    let n: u64 = ex.service_count;
+    transition n > 16u64 {
+        true -> ex,
+        _ -> {
+            let new_n: u64 = insert_sorted_unique_16(@mutable svcs, n, service_id);
+            BehaviorExclusions {
+                crash_mask: ex.crash_mask,
+                physical_mask: ex.physical_mask,
+                service_count: new_n,
+                services: svcs,
+                absent_service_count: ex.absent_service_count,
+                absent_services: ex.absent_services
+            }
+        }
+    }
+}
+
+public machine exclusions_with_absent_service(
+    ex: BehaviorExclusions,
+    identity_token: u64
+) -> BehaviorExclusions
+    terminates?
+{
+    mutable abs: [u64; 16] = ex.absent_services;
+    let n: u64 = ex.absent_service_count;
+    transition n > 16u64 {
+        true -> ex,
+        _ -> {
+            let new_n: u64 = insert_sorted_unique_16(@mutable abs, n, identity_token);
+            BehaviorExclusions {
+                crash_mask: ex.crash_mask,
+                physical_mask: ex.physical_mask,
+                service_count: ex.service_count,
+                services: ex.services,
+                absent_service_count: new_n,
+                absent_services: abs
+            }
+        }
+    }
+}
+
+public machine exclusions_union(
+    left: BehaviorExclusions,
+    right: BehaviorExclusions
+) -> BehaviorExclusions
+    terminates?
+{
+    let base: BehaviorExclusions = BehaviorExclusions {
+        crash_mask: left.crash_mask | right.crash_mask,
+        physical_mask: left.physical_mask | right.physical_mask,
+        service_count: left.service_count,
+        services: left.services,
+        absent_service_count: left.absent_service_count,
+        absent_services: left.absent_services
+    };
+    let rn: u64 = match right.service_count <= 16u64 {
+        true -> right.service_count,
+        _ -> 16u64
+    };
+    let with_svcs: BehaviorExclusions = merge_svcs(base, @right.services[..], rn, 0u64);
+    let an: u64 = match right.absent_service_count <= 16u64 {
+        true -> right.absent_service_count,
+        _ -> 16u64
+    };
+    merge_abs(with_svcs, @right.absent_services[..], an, 0u64)
+
+    machine merge_svcs(
+        acc: BehaviorExclusions,
+        src: @[u64],
+        n: u64,
+        i: u64
+    ) -> BehaviorExclusions
+        requires n <= src.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> merge_svcs(exclusions_with_service(acc, src[i]), src, n, i + 1u64),
+            _ -> acc
+        }
+    }
+
+    machine merge_abs(
+        acc: BehaviorExclusions,
+        src: @[u64],
+        n: u64,
+        i: u64
+    ) -> BehaviorExclusions
+        requires n <= src.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> merge_abs(exclusions_with_absent_service(acc, src[i]), src, n, i + 1u64),
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `service_for_exclusion`: requires exactly one matching service declaration.
+public machine service_for_exclusion(
+    services: @[ServiceDeclRow],
+    identity_token: u64
+) -> ServiceLookupResult
+    terminates?
+{
+    scan(services, identity_token, 0u64, false, 0u64)
+
+    machine scan(
+        services: @[ServiceDeclRow],
+        token: u64,
+        i: u64,
+        found: bool,
+        found_id: u64
+    ) -> ServiceLookupResult
+        requires i <= services.length
+        terminates?
+    {
+        transition i < services.length {
+            true -> {
+                let row: ServiceDeclRow = services[i];
+                transition row.identity_token == token {
+                    true -> {
+                        transition found {
+                            true -> ServiceLookupResult { status: SVC_LOOKUP_AMBIGUOUS, service_id: 0u64 },
+                            _ -> scan(services, token, i + 1u64, true, row.id)
+                        }
+                    },
+                    _ -> scan(services, token, i + 1u64, found, found_id)
+                }
+            },
+            _ ->
+                match found {
+                    true -> ServiceLookupResult { status: SVC_LOOKUP_OK, service_id: found_id },
+                    _ -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 }
+                }
+        }
+    }
+}

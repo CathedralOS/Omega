@@ -1,0 +1,445 @@
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+
+use exclusions.omg as ex;
+use physical.omg as phys;
+use closure.omg as clo;
+use receipt.omg as rcpt;
+
+public data Trap [copy] {}
+
+public data BehaviorExclusionsTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+}
+
+public trait BehaviorExclusionsTests {
+    machine run(
+        bufs: @mutable BehaviorExclusionsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BehaviorExclusionsTestFn = machine(bufs: @mutable BehaviorExclusionsTestBufs) crashes? Trap terminates?;
+
+public machine with_behavior_exclusions_bufs<const Test: BehaviorExclusionsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BehaviorExclusionsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine repeat32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine test_service_lookup_and_exclusion_sets(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|ex|::ServiceDeclRow; 3] = [
+        |ex|::ServiceDeclRow { id: 1u64, identity_token: 10u64 },
+        |ex|::ServiceDeclRow { id: 2u64, identity_token: 20u64 },
+        |ex|::ServiceDeclRow { id: 3u64, identity_token: 30u64 }
+    ];
+    let ok: |ex|::ServiceLookupResult = |ex|::service_for_exclusion(@rows[..], 30u64);
+    require_true(ok.status == |ex|::SVC_LOOKUP_OK && ok.service_id == 3u64);
+    require_true(|ex|::service_for_exclusion(@rows[..], 99u64).status == |ex|::SVC_LOOKUP_MISSING);
+
+    let dup_rows: [|ex|::ServiceDeclRow; 4] = [
+        rows[0],
+        rows[1],
+        rows[2],
+        |ex|::ServiceDeclRow { id: 4u64, identity_token: 30u64 }
+    ];
+    require_true(|ex|::service_for_exclusion(@dup_rows[..], 30u64).status == |ex|::SVC_LOOKUP_AMBIGUOUS);
+
+    // Exclusion set union, deduplication, and binary-search lookup.
+    let e0: |ex|::BehaviorExclusions = |ex|::exclusions_empty();
+    require_true(|ex|::exclusions_is_empty(e0));
+    let e1: |ex|::BehaviorExclusions = |ex|::exclusions_with_service(|ex|::exclusions_with_crash(e0, |auth|::CRASH_TRAP), 7u64);
+    let e2: |ex|::BehaviorExclusions = |ex|::exclusions_with_service(|ex|::exclusions_with_physical_class(e0, |auth|::AUTH_PORT_IO), 3u64);
+    let u: |ex|::BehaviorExclusions = |ex|::exclusions_union(e1, e2);
+    require_true(|ex|::excludes_crash_cause(u, |auth|::CRASH_TRAP));
+    require_true(!|ex|::excludes_crash_cause(u, |auth|::CRASH_ABORT));
+    require_true(|ex|::excludes_service(u, 3u64) && |ex|::excludes_service(u, 7u64) && !|ex|::excludes_service(u, 5u64));
+    require_true(|ex|::excludes_physical_authority_class(u, |auth|::AUTH_PORT_IO));
+    require_true(!|ex|::excludes_physical_authority_class(u, |auth|::AUTH_HOST_NETWORK_STACK));
+}
+
+machine test_physical_authority_closure_validation(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let port_and_tx: u16 = |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) | |auth|::authority_class_bit(|auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    let device_tx: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: port_and_tx } }];
+    let ex_host_net: |ex|::BehaviorExclusions = |ex|::exclusions_with_physical_class(|ex|::exclusions_empty(), |auth|::AUTH_HOST_NETWORK_STACK);
+    let ex_off_tx: |ex|::BehaviorExclusions = |ex|::exclusions_with_physical_class(|ex|::exclusions_empty(), |auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    let ex_port: |ex|::BehaviorExclusions = |ex|::exclusions_with_physical_class(|ex|::exclusions_empty(), |auth|::AUTH_PORT_IO);
+
+    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @device_tx[..]).status == |phys|::PHYS_OK);
+    require_true(|phys|::validate_physical_authority_closure(ex_off_tx, @device_tx[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
+    require_true(|phys|::validate_physical_authority_closure(ex_port, @device_tx[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
+
+    // Serial port (PortIo alone) satisfies both network exclusions.
+    let serial: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) } }];
+    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @serial[..]).status == |phys|::PHYS_OK);
+    require_true(|phys|::validate_physical_authority_closure(ex_off_tx, @serial[..]).status == |phys|::PHYS_OK);
+    require_true(|phys|::validate_physical_authority_closure(ex_port, @serial[..]).status == |phys|::PHYS_ERR_EXCLUDED_CLASS);
+
+    // Unclassified leaf cannot satisfy any physical exclusion.
+    let unclassified: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: false, exercised: |auth|::disposition_empty() }];
+    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @unclassified[..]).status == |phys|::PHYS_ERR_UNCLASSIFIED_LEAF);
+
+    // Empty mechanism closure satisfies all exclusions.
+    let empty_leaves: [|phys|::AuthorityClosureLeaf; 0] = [];
+    require_true(|phys|::validate_physical_authority_closure(ex_host_net, @empty_leaves[..]).status == |phys|::PHYS_OK);
+    require_true(|phys|::validate_physical_authority_closure(ex_off_tx, @empty_leaves[..]).status == |phys|::PHYS_OK);
+    require_true(|phys|::validate_physical_authority_closure(ex_port, @empty_leaves[..]).status == |phys|::PHYS_OK);
+}
+
+machine test_semantic_scope_and_boundary_reach_closure(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `native_admission_checks_selected_preoptimization_bodies_and_missing_evidence`.
+    let ops: [|clo|::BehaviorOpNode; 2] = [
+        |clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: |auth|::CRASH_TRAP as u64 },
+        |clo|::BehaviorOpNode { kind: |clo|::BOP_INVOCATION, target_id: 2u64 }
+    ];
+    mutable machines: [|clo|::MachineBehaviorNode; 2] = [
+        |clo|::MachineBehaviorNode {
+            machine_id: 1u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        |clo|::MachineBehaviorNode {
+            machine_id: 2u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 1u64
+        }
+    ];
+    let empty_b: [|clo|::BoundaryNode; 0] = [];
+    let empty_s: [|clo|::ServiceParentsNode; 0] = [];
+    let empty_u: [u64; 0] = [];
+    let ex_trap: |ex|::BehaviorExclusions = |ex|::exclusions_with_crash(|ex|::exclusions_empty(), |auth|::CRASH_TRAP);
+
+    let scope_entry: [u64; 1] = [1u64];
+    let scope_both: [u64; 2] = [1u64, 2u64];
+    require_true(|clo|::validate_semantic_scope(
+        @machines[..],
+        @ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        1u64,
+        true,
+        @scope_entry[..],
+        ex_trap
+    ) == |clo|::SCOPE_OK);
+    require_true(|clo|::validate_semantic_scope(
+        @machines[..],
+        @ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        1u64,
+        true,
+        @scope_both[..],
+        ex_trap
+    ) == |clo|::SCOPE_ERR_PROHIBITED);
+    require_true(|clo|::validate_semantic_scope(
+        @machines[..],
+        @ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        1u64,
+        false,
+        @empty_u[..],
+        ex_trap
+    ) == |clo|::SCOPE_ERR_NEEDS_SELECTED_SCOPE);
+
+    // Direct call from entry to machine 2 brings Trap into single-entry scope.
+    machines[0].ops_start = 1u64;
+    machines[0].ops_len = 1u64;
+    require_true(|clo|::validate_semantic_scope(
+        @machines[..],
+        @ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        1u64,
+        true,
+        @scope_entry[..],
+        ex_trap
+    ) == |clo|::SCOPE_ERR_PROHIBITED);
+
+    // Missing unoptimized behavior reports insufficient evidence.
+    machines[1].has_unoptimized_behavior = false;
+    require_true(|clo|::validate_semantic_scope(
+        @machines[..],
+        @ops[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        1u64,
+        true,
+        @scope_entry[..],
+        ex_trap
+    ) == |clo|::SCOPE_ERR_INSUFFICIENT_EVIDENCE);
+
+    // Service parent DAG reach + installation-bound ceiling vs fixed reach.
+    let services: [|clo|::ServiceParentsNode; 3] = [
+        |clo|::ServiceParentsNode { service_id: 1u64, parents_start: 0u64, parents_len: 0u64 },
+        |clo|::ServiceParentsNode { service_id: 2u64, parents_start: 0u64, parents_len: 0u64 },
+        |clo|::ServiceParentsNode { service_id: 3u64, parents_start: 0u64, parents_len: 1u64 }
+    ];
+    let parent_edges: [u64; 1] = [2u64]; // Child(3) -> Parent(2)
+    let svc_pool: [u64; 2] = [3u64, 2u64];
+    let real_pool: [u64; 1] = [7u64];
+    let b_ops: [|clo|::BehaviorOpNode; 1] = [|clo|::BehaviorOpNode { kind: |clo|::BOP_BOUNDARY_INVOCATION, target_id: 1u64 }];
+    let b_machines: [|clo|::MachineBehaviorNode; 2] = [
+        |clo|::MachineBehaviorNode {
+            machine_id: 1u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 1u64
+        },
+        |clo|::MachineBehaviorNode {
+            machine_id: 7u64,
+            has_unoptimized_behavior: true,
+            ops_start: 0u64,
+            ops_len: 0u64
+        }
+    ];
+
+    // Case 1: silent checked adapter (needs_contract = false) with ceiling=[2] satisfies exclude_service(2).
+    let b_silent: [|clo|::BoundaryNode; 1] = [|clo|::BoundaryNode { id: 1u64, is_trait: true, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 0u64, ceiling_reach_start: 1u64, ceiling_reach_len: 1u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
+    let ex_parent: |ex|::BehaviorExclusions = |ex|::exclusions_with_service(|ex|::exclusions_empty(), 2u64);
+    let rep_silent: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @b_machines[..],
+        @b_ops[..],
+        @b_silent[..],
+        @services[..],
+        @parent_edges[..],
+        @svc_pool[..],
+        @real_pool[..],
+        @scope_entry[..],
+        ex_parent
+    );
+    require_true(|clo|::closure_verdict(rep_silent) == |clo|::VERDICT_SATISFIED);
+
+    // Case 2: fixed_reach=[3] (Child -> Parent 2) rejects exclude_service(2) even with silent checked adapter.
+    let b_fixed: [|clo|::BoundaryNode; 1] = [|clo|::BoundaryNode { id: 1u64, is_trait: true, has_owning_service: true, fixed_reach_start: 0u64, fixed_reach_len: 1u64, ceiling_reach_start: 0u64, ceiling_reach_len: 0u64, crash_mask: 0u8, component_verified: false, provider_error: false, needs_contract: false, realizations_start: 0u64, realizations_len: 1u64 }];
+    let rep_fixed: |clo|::ClosureReport = |clo|::establish_behavior_exclusions(
+        @b_machines[..],
+        @b_ops[..],
+        @b_fixed[..],
+        @services[..],
+        @parent_edges[..],
+        @svc_pool[..],
+        @real_pool[..],
+        @scope_entry[..],
+        ex_parent
+    );
+    require_true(|clo|::closure_verdict(rep_fixed) == |clo|::VERDICT_PROHIBITED);
+}
+
+machine test_receipt_sealing_integrity_and_saved_publication(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let text_pool: [u8; 20] = "linux_x64linux_arm64";
+    let t_x64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 9u64 };
+    let t_arm64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 9u64, len: 11u64 };
+    let z16: [u64; 16] = [
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let z16_wide: [u64; 16] = [
+        1u64,
+        2u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let trap_set: |rcpt|::CanonicalBehaviorExclusionSet = |rcpt|::CanonicalBehaviorExclusionSet {
+        crash_mask: |ex|::CRASH_BIT_TRAP,
+        physical_mask: 0u16,
+        service_count: 0u64,
+        service_spans: |rcpt|::canonical_set_empty().service_spans
+    };
+    let stricter_set: |rcpt|::CanonicalBehaviorExclusionSet = |rcpt|::CanonicalBehaviorExclusionSet {
+        crash_mask: |ex|::CRASH_BIT_TRAP | |ex|::CRASH_BIT_ABORT,
+        physical_mask: 0u16,
+        service_count: 0u64,
+        service_spans: |rcpt|::canonical_set_empty().service_spans
+    };
+
+    let receipt: |rcpt|::BehaviorExclusionReceipt = |rcpt|::receipt_seal(
+        @mutable bufs.enc,
+        repeat32(1u8),
+        1u32,
+        repeat32(2u8),
+        t_x64,
+        1u64,
+        1u64,
+        z16,
+        repeat32(3u8),
+        repeat32(4u8),
+        true,
+        repeat32(170u8),
+        trap_set,
+        @text_pool[..]
+    );
+    require_true(|rcpt|::receipt_verify_integrity(@mutable bufs.enc, receipt, @text_pool[..]) == |rcpt|::RCPT_OK);
+
+    let inputs: |rcpt|::SavedPublicationCheckInputs = |rcpt|::SavedPublicationCheckInputs {
+        artifact_identity: repeat32(1u8),
+        vocabulary_marker: 1u32,
+        program_fingerprint: repeat32(2u8),
+        target_span: t_x64,
+        entry: 1u64,
+        expected_scope_count: 1u64,
+        expected_scope: z16,
+        selected_provider_closure: repeat32(3u8),
+        terminal_authority_closure_review: repeat32(4u8),
+        has_realization_identity: true,
+        realization_identity: repeat32(170u8)
+    };
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, inputs, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_OK);
+
+    // Tampered digest rejects.
+    mutable tampered: |rcpt|::BehaviorExclusionReceipt = receipt;
+    tampered.evidence_digest[0] = tampered.evidence_digest[0] ^ 1u8;
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, inputs, tampered, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_DIGEST_MISMATCH);
+
+    // Unsupported schema rejects.
+    mutable bad_schema: |rcpt|::BehaviorExclusionReceipt = receipt;
+    bad_schema.schema = 99u32;
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, inputs, bad_schema, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_UNSUPPORTED_SCHEMA);
+
+    // Stale scope, entry, target, realization, artifact, and weaker policy each reject with exact code.
+    mutable stale_scope: |rcpt|::SavedPublicationCheckInputs = inputs;
+    stale_scope.expected_scope_count = 2u64;
+    stale_scope.expected_scope = z16_wide;
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, stale_scope, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_SCOPE_DIFFERS);
+
+    mutable stale_entry: |rcpt|::SavedPublicationCheckInputs = inputs;
+    stale_entry.entry = 2u64;
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, stale_entry, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_ENTRY_DIFFERS);
+
+    mutable stale_target: |rcpt|::SavedPublicationCheckInputs = inputs;
+    stale_target.target_span = t_arm64;
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, stale_target, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_TARGET_DIFFERS);
+
+    mutable stale_real: |rcpt|::SavedPublicationCheckInputs = inputs;
+    stale_real.realization_identity = repeat32(187u8);
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, stale_real, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_REALIZATION_DIFFERS);
+
+    mutable stale_art: |rcpt|::SavedPublicationCheckInputs = inputs;
+    stale_art.artifact_identity = repeat32(9u8);
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, stale_art, receipt, trap_set, @text_pool[..]) == |rcpt|::RCPT_ERR_ARTIFACT_DIFFERS);
+
+    require_true(|rcpt|::verify_saved_publication_claim(@mutable bufs.enc, inputs, receipt, stricter_set, @text_pool[..]) == |rcpt|::RCPT_ERR_WEAKER_POLICY);
+}
