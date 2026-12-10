@@ -1,3 +1,4 @@
+use {compiler_psi_to_native}/driver/driver.omg as native;
 // CLI live runner build-policy and streaming exclusion verification.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
@@ -519,6 +520,7 @@ public machine load_build_policies_leaf(
     pol.unsafe_parent_rejected = false;
     pol.bad_opt_name_len = 0;
     pol.nat_ffi_count = 0;
+    |elf64|::elf_link_spec_init(false, false, @mutable pol.elf_imports.spec);
     pol.err_code = 0;
     pol.err_msg_kind = 0;
     pol.err_pos = 0;
@@ -712,7 +714,8 @@ public machine load_build_policies_leaf(
                         @mutable pol.prov,
                         @mutable pol.nat_ffi_req_did,
                         @mutable pol.nat_ffi_sym,
-                        @mutable pol.nat_ffi_count
+                        @mutable pol.nat_ffi_count,
+                        @mutable pol.elf_imports
                     ),
                 _ -> {
                 }
@@ -1212,7 +1215,8 @@ public machine load_build_policies_leaf(
                                 @mutable pol.prov,
                                 @mutable pol.nat_ffi_req_did,
                                 @mutable pol.nat_ffi_sym,
-                                @mutable pol.nat_ffi_count
+                                @mutable pol.nat_ffi_count,
+                                @mutable pol.elf_imports
                             ),
                         _ -> {
                         }
@@ -1990,7 +1994,7 @@ public machine os_handle_build_loaded(
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let main_id0: u64 = |cli|::cli_build_loaded_prog_emit_mask_prov_excl(
+    let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked(
         src,
         entry_fid,
         entry_name_s,
@@ -2022,13 +2026,72 @@ public machine os_handle_build_loaded(
         true -> main_id0,
         _ -> 0
     };
-    transition main_id > 0 {
-        true -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, main_id, @out),
+    pol.elf_imports.spec.call_patch_count = 0;
+    let imports_ok: bool = main_id > 0 && (eff_target != |cli|::TGT_LINUX_X86_64 || pol.elf_imports.spec.import_count == 0 || |elf64|::collect_elf_import_patches(
+        @mutable out,
+        @mutable pol.elf_imports,
+        0
+    ));
+    let linked: u64 = match imports_ok {
+        true -> |native|::finish_program(eff_target, main_id, @mutable out),
+        _ -> 0
+    };
+    transition {
+        linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
+            blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
+        linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
+        main_id > 0 -> {
+            |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
+            1
+        },
         _ -> {
             |lr_hlp|::report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
             1
         }
     }
+    machine emit_dynamic_elf64(
+        target: u8,
+        validators: u64,
+        path: @[u8],
+        out_path: @[u8],
+        entry: u64,
+        out: @|obuf|::OutputBuffer,
+        imports: @|elf64|::ElfLinkSpec
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition entry < 4096 && out.decl_emitted[entry] == 1 {
+            true -> blocks? write_dynamic_elf64(target, validators, path, out_path, out.decl_offsets[entry], out, imports),
+            _ -> 1
+        }
+    }
+    machine write_dynamic_elf64(
+        target: u8,
+        validators: u64,
+        path: @[u8],
+        out_path: @[u8],
+        entry_offset: u64,
+        out: @|obuf|::OutputBuffer,
+        imports: @|elf64|::ElfLinkSpec
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable bytes: [u8; 131072];
+        mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 131072, 0);
+        let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(imports, @out.bytes[..], out.len, entry_offset, @mutable view, @mutable bytes[..]);
+        transition layout.ok && view.ok && view.len <= 131072 {
+            true -> blocks? validate_and_write(target, validators, path, out_path, @bytes[0..view.len]),
+            _ -> {
+                |lr_hlp|::report_err_simple("build", path, "dynamic ELF emission failed");
+                1
+            }
+        }
+    }
+
     machine dispatch_img(
         eff_target: u8,
         validator_mask: u64,

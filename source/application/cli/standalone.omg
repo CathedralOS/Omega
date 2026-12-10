@@ -3488,7 +3488,7 @@ public machine cli_emit_loaded_prog_psi(
 }
 
 // Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and emit native code for an already-indexed multi-file `ProgramArena` under `prov`.
-public machine cli_build_loaded_prog_emit_mask_prov_excl(
+public machine cli_build_loaded_prog_unlinked(
     src: @[u8],
     entry_fid: u64,
     entry_name_s: u64,
@@ -3622,7 +3622,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     {
         let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
         transition {
-            nd == 0 -> finish_build_check(src, efid, ens, enl, target, prog, prov, ef, main_id, cs, out),
+            nd == 0 -> finish_build_check(src, efid, ens, enl, prog, prov, ef, main_id, cs),
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
                 step_need(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, nd, ir, cs, out, steps),
             _ -> 0
@@ -3686,13 +3686,11 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
         efid: u64,
         ens: u64,
         enl: u64,
-        target: u8,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
         ef: @|sa_cor|::ExclFacts,
         main_id: u64,
-        cs: @mutable |cst|::CheckState,
-        out: @mutable |obuf|::OutputBuffer
+        cs: @mutable |cst|::CheckState
     ) -> u64
         terminates?
     {
@@ -3710,7 +3708,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
             }
         };
         transition term_ok && unb_rc == 0 {
-            true -> |native|::finish_program(target, main_id, out),
+            true -> main_id,
             _ -> 0
         }
     }
@@ -4087,7 +4085,25 @@ public machine cli_build_loaded_prog_emit_mask_prov(
 {
     mutable ef: |sa_cor|::ExclFacts;
     ef.dirty = 0;
-    cli_build_loaded_prog_emit_mask_prov_excl(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, @mutable ef, ir, cs, out)
+    let main_id: u64 = cli_build_loaded_prog_unlinked(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        target,
+        disable_opt_mask,
+        ts,
+        prog,
+        prov,
+        @mutable ef,
+        ir,
+        cs,
+        out
+    );
+    match |sa_cor|::target_is_wasm(target) {
+        true -> main_id,
+        _ -> |native|::finish_program(target, main_id, out)
+    }
 }
 
 public machine cli_build_loaded_prog_emit_mask(

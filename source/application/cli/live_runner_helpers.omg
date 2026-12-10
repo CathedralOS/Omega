@@ -1,3 +1,4 @@
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 // CLI live runner helper routines and policy state.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
@@ -992,6 +993,7 @@ public data BuildPolicyState {
     floor_only: bool;
     bad_opt_name: [u8; 64];
     bad_opt_name_len: u64;
+    elf_imports: |elf64|::ElfImportBindings;
     nat_ffi_count: u64;
     nat_ffi_req_did: [u64; 32];
     nat_ffi_sym: [u8; 32];

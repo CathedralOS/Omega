@@ -331,7 +331,7 @@ public machine static_code_has_no_external_relocs(
         terminates?
     {
         let kind: u8 = out.fixups[i].kind;
-        transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS || kind == |emit|::FIXUP_DLL_IMPORT {
+        transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS || kind == |emit|::FIXUP_DLL_IMPORT || kind == |obuf|::FIXUP_ELF_IMPORT {
             true -> false,
             _ -> scan(out, i + 1)
         }
@@ -1078,6 +1078,149 @@ public machine elf_link_add_import(
         spec.imp_ver_len[idx] = vlen;
         spec.import_count = (idx + 1) as u8;
         idx as u8
+    }
+}
+
+// The compact ELF writer has one version requirement shared by the imports.
+public data ElfImportBindings {
+    spec: ElfLinkSpec;
+    decls: [u64; 32];
+}
+
+public machine bind_versioned_import(
+    bindings: @mutable ElfImportBindings,
+    decl: u64,
+    object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> bool
+    terminates?
+{
+    let count: u64 = bindings.spec.import_count as u64;
+    transition decl > 0 && decl < |arena|::MAX_DECLS && count < ELF_MAX_IMPORTS && object.length > 0 && symbol.length > 0 && version.length > 0
+            && literal_bytes(object, 0) && literal_bytes(symbol, 0) && literal_bytes(version, 0) {
+        true -> bind(bindings, count, decl, object, symbol, version),
+        _ -> false
+    }
+    machine literal_bytes(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            bytes.length > 255 -> false,
+            i >= bytes.length -> true,
+            bytes[i] < 33 || bytes[i] > 126 || bytes[i] == 92 || bytes[i] == 34 -> false,
+            _ -> literal_bytes(bytes, i + 1)
+        }
+    }
+    machine bind(
+        bindings: @mutable ElfImportBindings,
+        count: u64,
+        decl: u64,
+        object: @[u8],
+        symbol: @[u8],
+        version: @[u8]
+    ) -> bool
+        requires count < ELF_MAX_IMPORTS
+        terminates?
+    {
+        let object_ok: bool = match count == 0 {
+            true -> elf_link_add_needed(@mutable bindings.spec, object),
+            _ ->
+                pool_matches(@bindings.spec.pool[..], bindings.spec.needed_off[0] as u64, bindings.spec.needed_len[0] as u64, object, 0) && pool_matches(
+                    @bindings.spec.pool[..],
+                    bindings.spec.imp_ver_off[0] as u64,
+                    bindings.spec.imp_ver_len[0] as u64,
+                    version,
+                    0
+                )
+        };
+        transition object_ok && elf_link_add_import(@mutable bindings.spec, symbol, version) < 32 {
+            true -> {
+                bindings.decls[count] = decl;
+                true
+            },
+            _ -> false
+        }
+    }
+    machine pool_matches(
+        pool: @[u8],
+        begin: u64,
+        len: u64,
+        value: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            len != value.length || begin > pool.length || len > pool.length - begin -> false,
+            i >= len -> true,
+            pool[begin + i] != value[i] -> false,
+            _ -> pool_matches(pool, begin, len, value, i + 1)
+        }
+    }
+}
+
+public machine collect_elf_import_patches(
+    out: @mutable |obuf|::OutputBuffer,
+    bindings: @mutable ElfImportBindings,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> false,
+        i >= out.fixup_count -> true,
+        _ -> collect_one(out, bindings, i)
+    }
+    machine collect_one(
+        out: @mutable |obuf|::OutputBuffer,
+        bindings: @mutable ElfImportBindings,
+        i: u64
+    ) -> bool
+        requires i < |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
+        let fix: |obuf|::Fixup = out.fixups[i];
+        let offset: u64 = fix.patch_pos as u64;
+        let slot: u8 = match fix.kind == |obuf|::FIXUP_CALL {
+            true -> find_import(bindings, fix.target_id as u64, 0),
+            _ -> 255
+        };
+        transition {
+            slot == 255 || is_emitted(out, fix.target_id as u64) -> collect_elf_import_patches(out, bindings, i + 1),
+            offset > 0 && offset <= 65532 && offset + 4 <= out.len && (out.bytes[offset - 1] == 232 || out.bytes[offset - 1] == 233) && elf_link_add_call_patch(@mutable bindings.spec, (offset - 1) as u32, slot) -> {
+                out.fixups[i].kind = |obuf|::FIXUP_ELF_IMPORT;
+                collect_elf_import_patches(out, bindings, i + 1)
+            },
+            _ -> false
+        }
+    }
+    machine is_emitted(
+        out: @|obuf|::OutputBuffer,
+        decl: u64
+    ) -> bool
+        terminates?
+    {
+        decl < |arena|::MAX_DECLS && out.decl_emitted[decl] == 1
+    }
+    machine find_import(
+        bindings: @ElfImportBindings,
+        decl: u64,
+        i: u64
+    ) -> u8
+        terminates?
+    {
+        transition i < (bindings.spec.import_count as u64) && i < ELF_MAX_IMPORTS {
+            true ->
+                match bindings.decls[i] == decl {
+                    true -> i as u8,
+                    _ -> find_import(bindings, decl, i + 1)
+                },
+            _ -> 255
+        }
     }
 }
 
@@ -2496,7 +2639,7 @@ public machine emit_elf64_linked(
             _ -> true
         };
         let c_ok: bool = p_ok && |slab|::img_view_copy_slice(img, b, lay.user_code_off, code, code_len);
-        let cp_ok: bool = c_ok && patch_x64_calls(spec, lay, code_len, img, b, 0);
+        let cp_ok: bool = c_ok && patch_x64_calls(spec, lay, code, code_len, img, b, 0);
         transition cp_ok {
             true -> finish_l(lay, img),
             _ -> fail_l(img)
@@ -2635,6 +2778,7 @@ public machine emit_elf64_linked(
     machine patch_x64_calls(
         spec: @ElfLinkSpec,
         lay: Elf64LinkedLayout,
+        code: @[u8],
         code_len: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8],
@@ -2643,13 +2787,14 @@ public machine emit_elf64_linked(
         terminates?
     {
         transition k < (spec.call_patch_count as u64) && k < ELF_MAX_PATCHES {
-            true -> step_cp(spec, lay, code_len, img, b, k),
+            true -> step_cp(spec, lay, code, code_len, img, b, k),
             _ -> true
         }
     }
     machine step_cp(
         spec: @ElfLinkSpec,
         lay: Elf64LinkedLayout,
+        code: @[u8],
         code_len: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8],
@@ -2681,10 +2826,17 @@ public machine emit_elf64_linked(
             true -> diff_fwd as u32,
             _ -> ((0u32 as + |numeric_policy|::Wrapping) - ((diff_bwd as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
         };
-        let ok: bool = coff <= 65536 && coff + 5 <= code_len && imp_i < (spec.import_count as u64) && |slab|::img_view_put_u8(img, b, site_off, 232)
-            && |slab|::img_view_put_u32_le(img, b, site_off + 1, rel32);
+        let ok: bool = coff <= 65536 && coff + 5 <= code_len && imp_i < (spec.import_count as u64) && |slab|::img_view_put_u8(
+            img,
+            b,
+            site_off,
+            match coff < code.length && code[coff] == 233 {
+                true -> 233,
+                _ -> 232
+            }
+        ) && |slab|::img_view_put_u32_le(img, b, site_off + 1, rel32);
         transition ok {
-            true -> patch_x64_calls(spec, lay, code_len, img, b, k + 1),
+            true -> patch_x64_calls(spec, lay, code, code_len, img, b, k + 1),
             _ -> false
         }
     }

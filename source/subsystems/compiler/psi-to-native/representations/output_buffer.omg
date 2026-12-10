@@ -12,6 +12,7 @@ public const MAX_FIXUPS: u64 = 2048;
 public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
 public const FIXUP_CALL: u8 = 2; // Inter-machine call to DeclId.
 public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
+public const FIXUP_ELF_IMPORT: u8 = 5; // Linux x86-64 branch handed to the ELF linker.
 public const FIXUP_DLL_IMPORT: u8 = 4; // Win64 multi-DLL PeLinkSpec import call rel32 (`E8 <rel32>` -> thunk).
 
 // Win32 DllImport IDs (covering `source/library/system/` kernel32.dll, ucrtbase.dll,

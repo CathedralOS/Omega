@@ -1,3 +1,4 @@
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 // Focused build-time and check-time enforcement helpers for the Omega CLI.
 // Keeps `standalone.omg` and `standalone_build.omg` below the 3,000-line ratchet.
 
@@ -1239,12 +1240,13 @@ public machine pol_resolve_all_nat(
     prov: @mutable |ptab|::ProviderTable,
     ffi_req_dids: @mutable [u64; 32],
     ffi_syms: @mutable [u8; 32],
-    ffi_cnt: @mutable u64
+    ffi_cnt: @mutable u64,
+    elf: @mutable |elf64|::ElfImportBindings
 )
     terminates?
 {
-    walk_active(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, 0);
-    walk_inactive(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, 0);
+    walk_active(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, 0);
+    walk_inactive(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, 0);
 
     machine walk_active(
         bsrc: @[u8],
@@ -1255,12 +1257,13 @@ public machine pol_resolve_all_nat(
         ffi_req_dids: @mutable [u64; 32],
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
+        elf: @mutable |elf64|::ElfImportBindings,
         k: u64
     )
         terminates?
     {
         transition k < cfg.nat_bind_count && k < 32 {
-            true -> step_a(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k),
+            true -> step_a(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k),
             _ -> {
             }
         }
@@ -1275,6 +1278,7 @@ public machine pol_resolve_all_nat(
         ffi_req_dids: @mutable [u64; 32],
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
+        elf: @mutable |elf64|::ElfImportBindings,
         k: u64
     )
         requires k < 32
@@ -1284,12 +1288,12 @@ public machine pol_resolve_all_nat(
         let active: bool = |sa_cor|::is_m_reachable(cfg, cfg.nat_owner_m[k]);
         let tgt_ok: bool = tgt == 0 || prov.active_target == 0 || tgt == prov.active_target;
         match active && tgt_ok && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
-            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k, tgt, false),
+            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k, tgt, false),
             _ -> {
             }
         };
         transition {
-            _ -> walk_active(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k + 1)
+            _ -> walk_active(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k + 1)
         }
     }
 
@@ -1305,12 +1309,13 @@ public machine pol_resolve_all_nat(
         ffi_req_dids: @mutable [u64; 32],
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
+        elf: @mutable |elf64|::ElfImportBindings,
         k: u64
     )
         terminates?
     {
         transition k < cfg.nat_bind_count && k < 32 {
-            true -> step_in(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k),
+            true -> step_in(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k),
             _ -> {
             }
         }
@@ -1325,6 +1330,7 @@ public machine pol_resolve_all_nat(
         ffi_req_dids: @mutable [u64; 32],
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
+        elf: @mutable |elf64|::ElfImportBindings,
         k: u64
     )
         requires k < 32
@@ -1334,12 +1340,12 @@ public machine pol_resolve_all_nat(
         let active: bool = |sa_cor|::is_m_reachable(cfg, cfg.nat_owner_m[k]);
         let other_tgt: bool = tgt != 0 && prov.active_target != 0 && tgt != prov.active_target;
         match active && other_tgt && cfg.nat_slot_name_len[k] > 0 && cfg.nat_op_name_len[k] > 0 {
-            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k, 0, true),
+            true -> bind_one_nat(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k, 0, true),
             _ -> {
             }
         };
         transition {
-            _ -> walk_inactive(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, k + 1)
+            _ -> walk_inactive(bsrc, cfg, psrc, prog, prov, ffi_req_dids, ffi_syms, ffi_cnt, elf, k + 1)
         }
     }
 
@@ -1515,6 +1521,7 @@ public machine pol_resolve_all_nat(
         ffi_req_dids: @mutable [u64; 32],
         ffi_syms: @mutable [u8; 32],
         ffi_cnt: @mutable u64,
+        elf: @mutable |elf64|::ElfImportBindings,
         k: u64,
         tgt: u8,
         check_dead: bool
@@ -1538,6 +1545,11 @@ public machine pol_resolve_all_nat(
         match !skip_dead && slot_did > 0 && req_did > 0 && req_did < |arena|::MAX_DECLS {
             true -> {
                 apply_nat_bind(prog, prov, slot_did, req_did, tgt);
+                match !check_dead && tgt == |sa_cor|::TGT_LINUX_X86_64 {
+                    true -> record_elf_import(bsrc, cfg.nat_elf[k], req_did, elf),
+                    _ -> {
+                    }
+                };
                 let sym: u8 = cfg.nat_sym_kind[k];
                 let supports_host_call: bool = sym != |sa_cor|::NAT_SYM_LLDIV || has_division_parameters(psrc, prog, req_did);
                 match !check_dead && sym > 0 && supports_host_call {
@@ -1581,6 +1593,27 @@ public machine pol_resolve_all_nat(
                 _ -> param.type_id
             };
             ty == |fir|::TY_I64
+        }
+    }
+
+    machine record_elf_import(
+        src: @[u8],
+        locator: |sa_cor|::ElfLiteralImport,
+        req: u64,
+        elf: @mutable |elf64|::ElfImportBindings
+    )
+        terminates?
+    {
+        let o: u64 = locator.object_start;
+        let s: u64 = locator.symbol_start;
+        let v: u64 = locator.version_start;
+        transition locator.complete && !locator.duplicate_field && o <= src.length && locator.object_len <= src.length - o && s <= src.length
+                && locator.symbol_len <= src.length - s && v <= src.length && locator.version_len <= src.length - v {
+            true -> {
+                _ = |elf64|::bind_versioned_import(elf, req, @src[o..o + locator.object_len], @src[s..s + locator.symbol_len], @src[v..v + locator.version_len]);
+            },
+            _ -> {
+            }
         }
     }
 
