@@ -1,0 +1,8 @@
+use accessor_scalar_boundaries_test.omg as abtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_accessor_boundaries" };
+    _ = builder.tests.group::<|abtest|::PsiSemanticsAccessorBoundariesTests::run>();
+}

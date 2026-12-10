@@ -1,0 +1,127 @@
+// Tests for `accessor_scalar_boundaries.omg`.
+
+use accessor_scalar_boundaries.omg as asb;
+
+public trait PsiSemanticsAccessorBoundariesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine region_leaf_projection_bounds_and_codec_test()
+    satisfies PsiSemanticsAccessorBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid 4-byte leaf at relative offset 8 inside 16-byte region starting at offset 64 -> 72.
+    let ok_res: |asb|::RegionProjectionResult = |asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 64u64, 16u64, 8u64);
+    assert_true(ok_res.ok && ok_res.byte_offset == 72u64);
+
+    // Codec change (logical != stored) fails.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 2u32, 4u64, 32u32, 64u64, 16u64, 8u64).ok);
+    // Width/transfer bits mismatch fails.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 64u32, 64u64, 16u64, 8u64).ok);
+    // Out-of-bounds leaf (rel 14 + width 4 > len 16) fails.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 64u64, 16u64, 14u64).ok);
+    // Overflowing displacement (u64::MAX - 2 + 8) fails.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 18446744073709551613u64, 16u64, 8u64).ok);
+}
+
+machine unique_boundary_operation_lookup_test()
+    satisfies PsiSemanticsAccessorBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let ops: [|asb|::BoundaryOpRow; 3] = [
+        |asb|::BoundaryOpRow {
+            boundary: 10u32,
+            plan_idx: 0u32,
+            field_idx: 0u32,
+            op_kind: |asb|::ACCESSOR_READ
+        },
+        |asb|::BoundaryOpRow {
+            boundary: 20u32,
+            plan_idx: 0u32,
+            field_idx: 1u32,
+            op_kind: |asb|::ACCESSOR_WRITE
+        },
+        |asb|::BoundaryOpRow {
+            boundary: 20u32,
+            plan_idx: 1u32,
+            field_idx: 0u32,
+            op_kind: |asb|::ACCESSOR_READ
+        }
+    ];
+    let u1: |asb|::UniqueOpResult = |asb|::find_unique_boundary_operation(@ops[..], 10u32);
+    assert_true(u1.ok && u1.row_idx == 0u64 && u1.op_kind == |asb|::ACCESSOR_READ);
+    // Competing duplicate boundary 20 must fail.
+    assert_true(!|asb|::find_unique_boundary_operation(@ops[..], 20u32).ok);
+    // Missing boundary 99 must fail.
+    assert_true(!|asb|::find_unique_boundary_operation(@ops[..], 99u32).ok);
+}
+
+machine slot_transfer_and_demand_resolution_test()
+    satisfies PsiSemanticsAccessorBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Read copyable structural value via descriptor -> SharedBorrow.
+    let d1: |asb|::AccessorDemandResult = |asb|::resolve_accessor_boundary_demand(
+        |asb|::ACCESSOR_READ,
+        false,
+        true,
+        true,
+        16u64,
+        32u32,
+        1u8,
+        false,
+        0u64,
+        0u32,
+        0u8,
+        true,
+        64u64
+    );
+    assert_true(d1.ok && d1.access == |asb|::ACCESS_SHARED_BORROW && d1.byte_offset == 16u64 && d1.transfer_width_bits == 32u32 && d1.placement_byte_extent == 64u64);
+
+    // Read non-copyable structural value must fail.
+    assert_true(!|asb|::resolve_accessor_boundary_demand(|asb|::ACCESSOR_READ, false, false, true, 16u64, 32u32, 1u8, false, 0u64, 0u32, 0u8, true, 64u64).ok);
+
+    // Write non-copyable structural value via region -> MutableBorrow.
+    let d2: |asb|::AccessorDemandResult = |asb|::resolve_accessor_boundary_demand(
+        |asb|::ACCESSOR_WRITE,
+        false,
+        false,
+        false,
+        0u64,
+        0u32,
+        0u8,
+        true,
+        32u64,
+        64u32,
+        2u8,
+        true,
+        128u64
+    );
+    assert_true(d2.ok && d2.access == |asb|::ACCESS_MUTABLE_BORROW && d2.byte_offset == 32u64 && d2.transfer_width_bits == 64u32 && d2.observation == 2u8);
+
+    // Both descriptor and region present -> ambiguous, must fail.
+    assert_true(!|asb|::resolve_accessor_boundary_demand(|asb|::ACCESSOR_READ, true, true, true, 16u64, 32u32, 1u8, true, 32u64, 64u32, 2u8, true, 128u64).ok);
+
+    // Missing placement extent must fail.
+    assert_true(!|asb|::resolve_accessor_boundary_demand(|asb|::ACCESSOR_READ, true, true, true, 16u64, 32u32, 1u8, false, 0u64, 0u32, 0u8, false, 0u64).ok);
+}
