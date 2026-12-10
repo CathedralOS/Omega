@@ -1,0 +1,93 @@
+// Pure Omega port of syntax-trees Build::bind root-binding validation and
+// dispatch arm proof-selector gating.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/{root_bindings,control_flow}.rs`
+
+public data CallCandidate [copy] {
+    target_is_static: bool;
+    has_receiver: bool;
+    machine_arg_count: u64;
+    evidence_arg_count: u64;
+    arg_count: u64;
+    target_is_bind: bool;
+    receiver_is_plain_build_ident: bool;
+}
+
+public data RootBindingValidation [copy] {
+    // 0 = Ok, 1 = InvalidCallShape, 2 = InvalidSlotOperand, 3 = InvalidImplOperand
+    status: u8;
+    uses_path_impl: bool;
+    uses_described_impl: bool;
+}
+
+// Fast-path cheap static/receiver/machine-arg checks before checking identifier text.
+public machine is_root_binding_candidate(
+    call: CallCandidate
+) -> bool {
+    call.target_is_static && call.has_receiver && call.machine_arg_count == 0u64 && call.target_is_bind && call.receiver_is_plain_build_ident
+}
+
+// OperandKind:
+// 0 = PlainSingleNonSelfName
+// 1 = PlainSingleSelfName
+// 2 = MultiSegmentName
+// 3 = AppliedName
+// 4 = NonNameExpr
+public machine validate_root_binding_declaration(
+    call: CallCandidate,
+    slot_kind: u8,
+    impl_kind: u8
+) -> RootBindingValidation {
+    match call.arg_count == 3u64 && call.machine_arg_count == 0u64 && call.evidence_arg_count == 0u64 {
+        false -> RootBindingValidation {
+                status: 1u8,
+                uses_path_impl: false,
+                uses_described_impl: false
+            },
+        true ->
+            match slot_kind <= 2u8 {
+                false -> RootBindingValidation {
+                        status: 2u8,
+                        uses_path_impl: false,
+                        uses_described_impl: false
+                    },
+                true ->
+                    match impl_kind {
+                        0u8 -> RootBindingValidation { status: 0u8, uses_path_impl: true, uses_described_impl: true },
+                        1u8 -> RootBindingValidation {
+                                status: 0u8,
+                                uses_path_impl: true,
+                                uses_described_impl: false
+                            },
+                        2u8 -> RootBindingValidation {
+                                status: 0u8,
+                                uses_path_impl: true,
+                                uses_described_impl: false
+                            },
+                        3u8 -> RootBindingValidation {
+                                status: 3u8,
+                                uses_path_impl: false,
+                                uses_described_impl: false
+                            },
+                        4u8 -> RootBindingValidation {
+                                status: 0u8,
+                                uses_path_impl: false,
+                                uses_described_impl: true
+                            },
+                        _ -> RootBindingValidation {
+                                status: 3u8,
+                                uses_path_impl: false,
+                                uses_described_impl: false
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors DispatchArm::proof_selectors in control_flow.rs:
+// only a single exact destructure pattern can carry outcome proof selectors.
+public machine dispatch_arm_allows_proof_selectors(
+    pattern_count: u64,
+    single_is_destructure: bool
+) -> bool {
+    pattern_count == 1u64 && single_is_destructure
+}

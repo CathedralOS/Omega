@@ -545,11 +545,7 @@ impl TypeReferenceTable {
     }
 
     pub(crate) fn supplied_operand_owner_frontier(&self) -> usize {
-        self.preparation
-            .arenas
-            .supplied_operand_owners
-            .iter()
-            .count()
+        self.preparation.arenas.supplied_operand_owners.len()
     }
 
     pub(crate) fn remap_supplied_operand_owners(
@@ -557,6 +553,9 @@ impl TypeReferenceTable {
         frontier: usize,
         declarations: &[(ItemHandle, ItemHandle)],
     ) {
+        if self.preparation.arenas.supplied_operand_owners.len() <= frontier {
+            return;
+        }
         let rows = self
             .preparation
             .arenas

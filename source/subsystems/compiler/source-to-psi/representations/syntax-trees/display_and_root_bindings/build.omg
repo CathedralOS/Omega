@@ -1,0 +1,8 @@
+use display_and_root_bindings_test.omg as drbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "syntax_trees_display_and_root_bindings" };
+    _ = builder.tests.group::<|drbtest|::DisplayAndRootBindingsTests::run>();
+}
