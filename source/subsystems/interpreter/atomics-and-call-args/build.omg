@@ -1,0 +1,8 @@
+use atomics_and_call_args_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_atomics_and_call_args" };
+    _ = builder.tests.group::<|tests|::AtomicsAndCallArgsTests::run>();
+}

@@ -96,9 +96,9 @@ impl TerminalExecution<'_> {
                     .position(|p| p.place == parameter.place)
                     .ok_or(malformed())?;
                 let input = child_inputs.get(index).ok_or(malformed())?;
-                let mut operand = arguments.get(index).ok_or(malformed())?.clone();
-                if operand.access == terminal_psi::StructuralAccess::Owned
-                    || !access_covers(operand.access, access)
+                let argument = arguments.get(index).ok_or(malformed())?;
+                if argument.access == terminal_psi::StructuralAccess::Owned
+                    || !access_covers(argument.access, access)
                     || actual.view.opaque_identity != input.opaque_identity
                 {
                     continue;
@@ -112,8 +112,14 @@ impl TerminalExecution<'_> {
                     parameters.get(index).ok_or(malformed())?.structural_type,
                     suffix,
                 )?;
-                operand.path.extend(relative);
-                operand.access = access;
+                let mut path = Vec::with_capacity(argument.path.len() + relative.len());
+                path.extend_from_slice(&argument.path);
+                path.extend(relative);
+                let operand = StructuralArgument {
+                    place: argument.place,
+                    path,
+                    access,
+                };
                 captured = Some(self.capture_reference(
                     &operand,
                     reference_type,

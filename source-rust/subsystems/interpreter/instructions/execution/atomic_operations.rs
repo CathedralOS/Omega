@@ -37,21 +37,21 @@ impl TerminalExecution<'_> {
         let (parent, view) =
             self.resolve_live_view_projection(place, prefix, StructuralAccess::SharedBorrow)?;
         let (storage, scalar_type) = self.atomic_cell_storage(&parent, view, endpoint)?;
-        let operand = |value| {
+        let operand_ref = |value| {
             self.values
                 .get(&value)
-                .cloned()
-                .filter(|operand: &TerminalScalarValue| operand.scalar_type() == scalar_type)
+                .filter(|operand: &&TerminalScalarValue| operand.scalar_type() == scalar_type)
                 .ok_or(TerminalInterpretError::VerifiedValueMissing(value))
         };
+        let mut storage = Some(storage);
         let prior = if event.observes_resident() {
-            let prior = self.read_primitive_storage(
-                place,
-                storage.clone(),
-                scalar_type,
-                scalar_type,
-                false,
-            )?;
+            let read_storage = if matches!(event, AtomicAccessEvent::Load { .. }) {
+                storage.take().expect("storage present")
+            } else {
+                storage.as_ref().expect("storage present").clone()
+            };
+            let prior =
+                self.read_primitive_storage(place, read_storage, scalar_type, scalar_type, false)?;
             Some(prior)
         } else {
             None
@@ -59,7 +59,7 @@ impl TerminalExecution<'_> {
         let replacement = match event {
             AtomicAccessEvent::Load { .. } => None,
             AtomicAccessEvent::Store { value, .. } | AtomicAccessEvent::Swap { value, .. } => {
-                Some(operand(value)?)
+                Some(operand_ref(value)?.clone())
             }
             AtomicAccessEvent::ReadModifyWrite {
                 operation: arithmetic,
@@ -69,7 +69,7 @@ impl TerminalExecution<'_> {
                 terminal_semantics::atomic_read_modify_write(
                     arithmetic,
                     prior.clone().ok_or(malformed())?,
-                    operand(value)?,
+                    operand_ref(value)?.clone(),
                 )
                 .ok_or(malformed())?,
             ),
@@ -77,27 +77,44 @@ impl TerminalExecution<'_> {
                 expected,
                 replacement,
                 ..
+            } => {
+                let matched = prior.as_ref().ok_or(malformed())? == operand_ref(expected)?;
+                matched
+                    .then(|| operand_ref(replacement).cloned())
+                    .transpose()?
             }
-            | AtomicAccessEvent::CompareExchangeOnce {
+            AtomicAccessEvent::CompareExchangeOnce {
                 expected,
                 replacement,
                 ..
             } => {
-                let matched = prior.as_ref().ok_or(malformed())? == &operand(expected)?;
-                matched.then(|| operand(replacement)).transpose()?
+                let matched = prior.as_ref().ok_or(malformed())? == operand_ref(expected)?;
+                let replacement_val = operand_ref(replacement)?;
+                matched.then(|| replacement_val.clone())
             }
         };
-        let proposed = match event {
+        let proposed_id = match event {
             AtomicAccessEvent::CompareExchangeOnce { replacement, .. } => {
-                Some(operand(replacement)?)
+                // Validate replacement operand presence/type even when unmatched.
+                let _ = operand_ref(replacement)?;
+                Some(replacement)
             }
             _ => None,
         };
         let replaced = replacement.is_some();
-        let mut writes = PrimitiveStorageWrites::default();
-        if let Some(value) = replacement {
-            writes.stage(self, place, storage, scalar_type, value)?;
-        }
+        let mut writes = if let Some(value) = replacement {
+            let mut writes = PrimitiveStorageWrites::default();
+            writes.stage(
+                self,
+                place,
+                storage.take().expect("storage present for write"),
+                scalar_type,
+                value,
+            )?;
+            Some(writes)
+        } else {
+            None
+        };
         match (prior, &operation.result) {
             (Some(prior), OperationResult::Structural(result))
                 if matches!(event, AtomicAccessEvent::CompareExchangeOnce { .. }) =>
@@ -123,7 +140,12 @@ impl TerminalExecution<'_> {
                             AtomicCompareExchangeOutcomePayload::Observed
                             | AtomicCompareExchangeOutcomePayload::Displaced => prior,
                             AtomicCompareExchangeOutcomePayload::Proposed => {
-                                proposed.ok_or(malformed())?
+                                let id = proposed_id.ok_or(malformed())?;
+                                self.values
+                                    .get(&id)
+                                    .cloned()
+                                    .filter(|operand| operand.scalar_type() == scalar_type)
+                                    .ok_or(TerminalInterpretError::VerifiedValueMissing(id))?
                             }
                         };
                         vec![(
@@ -154,7 +176,9 @@ impl TerminalExecution<'_> {
             (None, OperationResult::Unit) => {}
             _ => return Err(malformed()),
         }
-        writes.commit(self)?;
+        if let Some(writes) = writes.take() {
+            writes.commit(self)?;
+        }
         Ok(())
     }
 }

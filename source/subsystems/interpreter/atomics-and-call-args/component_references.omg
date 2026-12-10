@@ -1,0 +1,134 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/calls/component_references.rs.
+// Re-anchoring a component's returned reference into a live borrowed caller
+// argument after checking storage-view simplicity, access coverage, identity,
+// and path prefix before constructing the re-anchored argument path.
+
+public const MAX_COMP_ARGS: u64 = 8u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const CREF_OK: u64 = 0u64;
+public const CREF_UNSUPPORTED_VIEW: u64 = 1u64;
+public const CREF_NO_MATCHING_BORROW: u64 = 2u64;
+
+public data CallerBorrowArg [copy] {
+    place_id: u64;
+    access: u64;
+    child_identity: u64;
+    input_path_len: u64;
+    caller_path_len: u64;
+    matches_prefix: bool;
+}
+
+public data ComponentRefMatch [copy] {
+    status: u64;
+    matched_index: u64;
+    reanchored_path_len: u64;
+    clones_performed: u64;
+}
+
+// Mirrors `access_covers(supplied, required)`: Mutable covers Mutable/Shared/WriteOnly;
+// Shared covers Shared; WriteOnly covers WriteOnly.
+public machine access_covers(
+    supplied: u64,
+    required: u64
+) -> bool {
+    transition (supplied == ACCESS_MUTABLE) {
+        true -> {
+            required == ACCESS_MUTABLE || required == ACCESS_SHARED || required == ACCESS_WRITE_ONLY
+        },
+        false -> {
+            supplied == required && supplied != ACCESS_OWNED
+        }
+    }
+}
+
+// Mirrors `receive_component_references`: validates that the child referent has
+// no special view attachment, then scans borrowed caller arguments by reference
+// (zero clones on rejected candidates) and constructs the re-anchored path only
+// for the matching argument.
+public machine resolve_component_reference_origin(
+    has_special_view: bool,
+    actual_identity: u64,
+    actual_path_len: u64,
+    required_access: u64,
+    args: [CallerBorrowArg; 8],
+    arg_count: u64
+) -> ComponentRefMatch {
+    transition (has_special_view) {
+        true -> ComponentRefMatch {
+                status: CREF_UNSUPPORTED_VIEW,
+                matched_index: 0u64,
+                reanchored_path_len: 0u64,
+                clones_performed: 0u64
+            },
+        false -> scan_caller_borrows(args, 0u64, arg_count, actual_identity, actual_path_len, required_access)
+    }
+}
+
+machine checked_reanchored_len(
+    caller_len: u64,
+    suffix_len: u64
+) -> u64
+    requires caller_len <= 1024u64
+    requires suffix_len <= 1024u64
+{
+    caller_len + suffix_len
+}
+
+machine scan_caller_borrows(
+    args: [CallerBorrowArg; 8],
+    idx: u64,
+    count: u64,
+    actual_identity: u64,
+    actual_path_len: u64,
+    required_access: u64
+) -> ComponentRefMatch
+    requires idx <= MAX_COMP_ARGS
+    terminates by MAX_COMP_ARGS - idx
+{
+    transition (idx >= count || idx >= MAX_COMP_ARGS) {
+        true -> ComponentRefMatch {
+                status: CREF_NO_MATCHING_BORROW,
+                matched_index: 0u64,
+                reanchored_path_len: 0u64,
+                clones_performed: 0u64
+            },
+        false -> {
+            let a: CallerBorrowArg = args[idx];
+            let c_len: u64 = a.caller_path_len;
+            let in_len: u64 = a.input_path_len;
+            let matched: bool = a.access != ACCESS_OWNED && access_covers(a.access, required_access) && a.child_identity == actual_identity && a.matches_prefix;
+            transition (matched) {
+                true -> {
+                    transition (in_len <= actual_path_len) {
+                        true -> {
+                            let suffix_len: u64 = actual_path_len - in_len;
+                            transition (c_len <= 1024u64) {
+                                true -> {
+                                    transition (suffix_len <= 1024u64) {
+                                        true ->
+                                            ComponentRefMatch {
+                                                status: CREF_OK,
+                                                matched_index: idx,
+                                                reanchored_path_len: checked_reanchored_len(c_len, suffix_len),
+                                                clones_performed: 1u64
+                                            },
+                                        false -> scan_caller_borrows(args, idx + 1u64, count, actual_identity, actual_path_len, required_access)
+                                    }
+                                },
+                                false -> scan_caller_borrows(args, idx + 1u64, count, actual_identity, actual_path_len, required_access)
+                            }
+                        },
+                        false -> scan_caller_borrows(args, idx + 1u64, count, actual_identity, actual_path_len, required_access)
+                    }
+                },
+                false -> scan_caller_borrows(args, idx + 1u64, count, actual_identity, actual_path_len, required_access)
+            }
+        }
+    }
+}

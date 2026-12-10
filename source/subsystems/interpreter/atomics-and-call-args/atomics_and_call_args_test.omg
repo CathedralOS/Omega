@@ -1,0 +1,172 @@
+// Unit tests for interpreter/atomics-and-call-args: atomic operations,
+// call-argument carrier partitioning, and component reference re-anchoring.
+
+use atomic_operations.omg as atom;
+use call_arguments.omg as args;
+use component_references.omg as cref;
+
+public trait AtomicsAndCallArgsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_atomic_operations()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap
+    terminates?
+{
+    // WriteOnlyBorrow or illegal ordering is malformed.
+    let wo: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_WRITE_ONLY, true, |atom|::ATOMIC_LOAD, 10u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(wo.status == |atom|::ATOMIC_MALFORMED);
+    let bad_ord: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_SHARED, false, |atom|::ATOMIC_LOAD, 10u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(bad_ord.status == |atom|::ATOMIC_MALFORMED);
+
+    // Load does not write cell.
+    let ld: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_SHARED, true, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(ld.status == |atom|::ATOMIC_OK && ld.result_value == 42u64 && !ld.wrote_cell);
+
+    // RMW Add returns prior and updates cell.
+    let add: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_MUTABLE, true, |atom|::ATOMIC_RMW_ADD, 40u64, 0u64, 2u64, 0u64, 0u64);
+    assert_true(add.status == |atom|::ATOMIC_OK && add.result_value == 40u64 && add.cell_value == 42u64 && add.wrote_cell);
+
+    // CompareExchangeOnce matched returns Displaced (prior), unmatched returns Proposed.
+    let cas_hit: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(
+        |atom|::ACCESS_MUTABLE,
+        true,
+        |atom|::ATOMIC_CMPXCHG_ONCE,
+        42u64,
+        42u64,
+        99u64,
+        |atom|::PAYLOAD_DISPLACED,
+        |atom|::PAYLOAD_PROPOSED
+    );
+    assert_true(cas_hit.status == |atom|::ATOMIC_OK && cas_hit.replaced && cas_hit.wrote_cell && cas_hit.cell_value == 99u64 && cas_hit.result_value == 42u64);
+
+    let cas_miss: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(
+        |atom|::ACCESS_MUTABLE,
+        true,
+        |atom|::ATOMIC_CMPXCHG_ONCE,
+        42u64,
+        7u64,
+        99u64,
+        |atom|::PAYLOAD_DISPLACED,
+        |atom|::PAYLOAD_PROPOSED
+    );
+    assert_true(cas_miss.status == |atom|::ATOMIC_OK && !cas_miss.replaced && !cas_miss.wrote_cell && cas_miss.cell_value == 42u64 && cas_miss.result_value == 99u64);
+}
+
+machine test_call_argument_partitioning()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 0u64,
+        structural_type: 0u64,
+        is_owned: false,
+        is_scalar_array: false
+    };
+    let arr0: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 1u64,
+        structural_type: 10u64,
+        is_owned: true,
+        is_scalar_array: true
+    };
+    let opq1: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 2u64,
+        structural_type: 20u64,
+        is_owned: false,
+        is_scalar_array: true
+    };
+    let opq2: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 3u64,
+        structural_type: 30u64,
+        is_owned: true,
+        is_scalar_array: false
+    };
+
+    // Zero arguments skips boundary prep.
+    let empty_out: |args|::PartitionOutcome = |args|::partition_call_arguments([z, z, z, z, z, z, z, z], 0u64, 0u64);
+    assert_true(empty_out.status == |args|::ARG_OK && empty_out.partition.skipped_boundary_prep);
+
+    // Owned scalar-array-only call also skips boundary prep.
+    let arr_only: |args|::PartitionOutcome = |args|::partition_call_arguments([arr0, z, z, z, z, z, z, z], 1u64, 1u64);
+    assert_true(arr_only.status == |args|::ARG_OK && arr_only.partition.skipped_boundary_prep && arr_only.partition.array_len == 1u64);
+    assert_true(|args|::validate_carrier_partition([arr0, z, z, z, z, z, z, z], 1u64, arr_only.partition));
+
+    // Mixed parameters partition owned scalar array vs borrowed array & opaque record.
+    let mixed_params: [|args|::CallParamSpec; 8] = [arr0, opq1, opq2, z, z, z, z, z];
+    let mixed_out: |args|::PartitionOutcome = |args|::partition_call_arguments(mixed_params, 3u64, 3u64);
+    assert_true(mixed_out.status == |args|::ARG_OK && !mixed_out.partition.skipped_boundary_prep);
+    assert_true(mixed_out.partition.array_len == 1u64 && mixed_out.partition.opaque_len == 2u64);
+    assert_true(|args|::validate_carrier_partition(mixed_params, 3u64, mixed_out.partition));
+}
+
+machine test_component_reference_reanchoring()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap
+    terminates?
+{
+    let owned_arg: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
+        place_id: 1u64,
+        access: |cref|::ACCESS_OWNED,
+        child_identity: 100u64,
+        input_path_len: 0u64,
+        caller_path_len: 1u64,
+        matches_prefix: true
+    };
+    let shared_arg: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
+        place_id: 2u64,
+        access: |cref|::ACCESS_SHARED,
+        child_identity: 100u64,
+        input_path_len: 1u64,
+        caller_path_len: 2u64,
+        matches_prefix: true
+    };
+    let mut_arg: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
+        place_id: 3u64,
+        access: |cref|::ACCESS_MUTABLE,
+        child_identity: 100u64,
+        input_path_len: 1u64,
+        caller_path_len: 3u64,
+        matches_prefix: true
+    };
+    let z: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
+        place_id: 0u64,
+        access: |cref|::ACCESS_OWNED,
+        child_identity: 0u64,
+        input_path_len: 0u64,
+        caller_path_len: 0u64,
+        matches_prefix: false
+    };
+    let list: [|cref|::CallerBorrowArg; 8] = [owned_arg, shared_arg, mut_arg, z, z, z, z, z];
+
+    // Special storage view is refused upfront.
+    let view_rej: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(true, 100u64, 3u64, |cref|::ACCESS_MUTABLE, list, 3u64);
+    assert_true(view_rej.status == |cref|::CREF_UNSUPPORTED_VIEW);
+
+    // Requiring Mutable skips Owned (0) and Shared (1) without cloning, matches Mutable (2),
+    // re-anchoring caller_path_len(3) + suffix(3 - 1 = 2) = 5.
+    let mut_hit: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 100u64, 3u64, |cref|::ACCESS_MUTABLE, list, 3u64);
+    assert_true(mut_hit.status == |cref|::CREF_OK && mut_hit.matched_index == 2u64 && mut_hit.reanchored_path_len == 5u64 && mut_hit.clones_performed == 1u64);
+
+    // Non-matching identity fails with zero clones.
+    let miss: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 999u64, 3u64, |cref|::ACCESS_SHARED, list, 3u64);
+    assert_true(miss.status == |cref|::CREF_NO_MATCHING_BORROW && miss.clones_performed == 0u64);
+}
