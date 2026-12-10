@@ -1,0 +1,81 @@
+// Validated physical arrival contract invariants.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/physical_contract.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use entry_signature.omg as es;
+
+public const PHYS_OK: u8 = 0;
+public const PHYS_NO_ARRIVAL_REQUIREMENT: u8 = 1;
+public const PHYS_SLOT_DRIFTED: u8 = 2;
+public const PHYS_CALLING_CONVENTION_MISMATCH: u8 = 3;
+public const PHYS_INCOMPLETE_IDENTITY: u8 = 4;
+public const PHYS_PLAN_MISMATCH: u8 = 5;
+
+public data PhysicalContractSpec [copy] {
+    owner_profile: u8;
+    slot_recognized: bool;
+    slot_physical_requirement_len: u64;
+    slot_physical_package: u8;
+    digest_package: u8;
+    slot_physical_cc: u8;
+    expected_cc: u8;
+    expected_policy: u8;
+    expected_param_count: u64;
+    expects_result: bool;
+    requirement_identity_len: u64;
+    result_type_identity_len: u64;
+    calling_plan_report_fingerprint: u64;
+    plan_policy: u8;
+    plan_param_count: u64;
+    plan_has_result: bool;
+}
+
+public machine validate_physical_contract(
+    spec: PhysicalContractSpec,
+    param_type_identities: @[|es|::TextSpan]
+) -> u8
+    terminates?
+{
+    match spec.slot_physical_requirement_len == 0 {
+        true -> PHYS_NO_ARRIVAL_REQUIREMENT,
+        _ ->
+            match !|tp|::profile_is_valid(spec.owner_profile) || !spec.slot_recognized || spec.slot_physical_package == 0u8 || spec.slot_physical_package != spec.digest_package {
+                true -> PHYS_SLOT_DRIFTED,
+                _ ->
+                    match spec.slot_physical_cc != spec.expected_cc {
+                        true -> PHYS_CALLING_CONVENTION_MISMATCH,
+                        _ -> {
+                            let result_empty: bool = spec.result_type_identity_len == 0;
+                            match spec.requirement_identity_len == 0 || param_type_identities.length != spec.expected_param_count || has_empty_span(
+                                    param_type_identities,
+                                    0
+                                ) || result_empty == spec.expects_result || spec.calling_plan_report_fingerprint == 0 {
+                                true -> PHYS_INCOMPLETE_IDENTITY,
+                                _ ->
+                                    match spec.plan_policy != spec.expected_policy || spec.plan_param_count != spec.expected_param_count || spec.plan_has_result != spec.expects_result {
+                                        true -> PHYS_PLAN_MISMATCH,
+                                        _ -> PHYS_OK
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine has_empty_span(
+        spans: @[|es|::TextSpan],
+        i: u64
+    ) -> bool
+        requires i <= spans.length
+        terminates?
+    {
+        transition i < spans.length {
+            true ->
+                match spans[i].len == 0 {
+                    true -> true,
+                    _ -> has_empty_span(spans, i + 1)
+                },
+            _ -> false
+        }
+    }
+}

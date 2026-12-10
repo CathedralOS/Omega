@@ -257,127 +257,103 @@ impl SelectedProgramEntrySignature {
     }
 
     pub fn identity(&self) -> ProgramEntrySignatureIdentity {
-        let mut canonical = SOURCE_SIGNATURE_SCHEMA.to_vec();
-        push_string(&mut canonical, &self.declaration);
-        push_string(&mut canonical, self.target_slot.owner.target_name());
-        push_string(&mut canonical, self.target_slot.slot_name);
-        canonical.push(match self.target_slot.schema {
+        let mut digest = wire::digest_encoder::DomainDigestEncoder::new(SOURCE_SIGNATURE_SCHEMA);
+        digest.string(&self.declaration);
+        digest.string(self.target_slot.owner.target_name());
+        digest.string(self.target_slot.slot_name);
+        digest.byte(match self.target_slot.schema {
             target::ProgramEntrySchema::HostedApplication => 1,
             target::ProgramEntrySchema::ProgramStorageApplication => 2,
             target::ProgramEntrySchema::UefiPhysicalImage => 3,
             target::ProgramEntrySchema::LinuxCliApplication => 4,
         });
-        push_string(
-            &mut canonical,
-            self.target_slot.semantic_arrival_requirement,
-        );
-        push_optional_string(
-            &mut canonical,
-            self.target_slot.physical_arrival_requirement,
-        );
-        push_optional_string(
-            &mut canonical,
+        digest.string(self.target_slot.semantic_arrival_requirement);
+        hash_optional_string(&mut digest, self.target_slot.physical_arrival_requirement);
+        hash_optional_string(
+            &mut digest,
             self.target_slot
                 .physical_contract_package
                 .map(target::ProgramEntryPhysicalContractPackage::manifest_identity),
         );
-        push_optional_string(&mut canonical, self.target_slot.boundary_schema);
-        push_optional_calling_convention(
-            &mut canonical,
-            self.target_slot.physical_calling_convention,
-        );
-        push_optional_calling_convention(
-            &mut canonical,
-            self.target_slot.semantic_calling_convention,
-        );
+        hash_optional_string(&mut digest, self.target_slot.boundary_schema);
+        hash_optional_calling_convention(&mut digest, self.target_slot.physical_calling_convention);
+        hash_optional_calling_convention(&mut digest, self.target_slot.semantic_calling_convention);
         // Preserve the v4 keys for a hidden or position-for-position arrival.
         // A projection selecting other formals must also identify those formals.
         let arguments = self.target_slot.visible_parameters;
         if arguments.is_empty() {
-            canonical.push(1);
+            digest.byte(1);
         } else if arguments
             .iter()
             .enumerate()
             .all(|(index, argument)| index == argument.requirement_parameter)
         {
-            canonical.push(2);
+            digest.byte(2);
         } else {
-            canonical.push(3);
-            canonical.extend_from_slice(&(arguments.len() as u64).to_le_bytes());
+            digest.byte(3);
+            digest.u64(arguments.len() as u64);
             for argument in arguments {
-                canonical.extend_from_slice(&(argument.requirement_parameter as u64).to_le_bytes());
+                digest.u64(argument.requirement_parameter as u64);
             }
         }
-        push_string(
-            &mut canonical,
+        digest.string(
             self.identities
                 .text(self.normalized_callable_identity)
                 .unwrap_or_default(),
         );
 
-        canonical.extend_from_slice(
-            &u64::try_from(self.visible_parameters.len())
-                .expect("ProgramEntry parameter count fits u64")
-                .to_le_bytes(),
+        digest.u64(
+            u64::try_from(self.visible_parameters.len())
+                .expect("ProgramEntry parameter count fits u64"),
         );
         for parameter in &self.visible_parameters {
-            canonical.push(match parameter.role {
+            digest.byte(match parameter.role {
                 ProgramStorageEntryRootRole::Image => 1,
                 ProgramStorageEntryRootRole::InitialStorage => 2,
                 ProgramStorageEntryRootRole::EfiBootSession => 3,
                 ProgramStorageEntryRootRole::EfiSystemTable => 4,
                 ProgramStorageEntryRootRole::ProcessArguments => 5,
             });
-            canonical.extend_from_slice(
-                &u64::try_from(parameter.visible_parameter_index)
-                    .expect("ProgramEntry parameter index fits u64")
-                    .to_le_bytes(),
+            digest.u64(
+                u64::try_from(parameter.visible_parameter_index)
+                    .expect("ProgramEntry parameter index fits u64"),
             );
-            push_string(
-                &mut canonical,
+            digest.string(
                 self.identities
                     .text(parameter.normalized_type_identity)
                     .unwrap_or_default(),
             );
-            push_shape(&mut canonical, parameter.value_shape);
-            canonical.push(u8::from(parameter.is_const));
-            canonical.push(u8::from(parameter.is_mutable));
+            hash_shape(&mut digest, parameter.value_shape);
+            digest.byte(u8::from(parameter.is_const));
+            digest.byte(u8::from(parameter.is_mutable));
             if let Some(extent) = &parameter.extent_value_layout {
-                push_shape(&mut canonical, extent.shape);
+                hash_shape(&mut digest, extent.shape);
                 for field in &extent.fields {
-                    canonical.push(match field.role {
+                    digest.byte(match field.role {
                         ProgramEntryExtentFieldRole::Base => 1,
                         ProgramEntryExtentFieldRole::Length => 2,
                     });
-                    wire::codec_bytes::push_encoded(
-                        &mut canonical,
-                        field.byte_offset.to_le_bytes(),
-                    );
-                    push_shape(&mut canonical, field.shape);
+                    digest.u16(field.byte_offset);
+                    hash_shape(&mut digest, field.shape);
                 }
             }
         }
         match self.result {
-            ProgramEntryResultSignature::Unit => canonical.push(1),
+            ProgramEntryResultSignature::Unit => digest.byte(1),
             ProgramEntryResultSignature::Value {
                 normalized_type_identity,
                 value_shape,
             } => {
-                canonical.push(2);
-                push_string(
-                    &mut canonical,
+                digest.byte(2);
+                digest.string(
                     self.identities
                         .text(normalized_type_identity)
                         .unwrap_or_default(),
                 );
-                push_shape(&mut canonical, value_shape);
+                hash_shape(&mut digest, value_shape);
             }
         }
-        {
-            let mut digest = wire::digest_encoder::DomainDigestEncoder::new(b"");
-            digest.raw(&canonical);
-            ProgramEntrySignatureIdentity(digest.finish())
-        }
+        ProgramEntrySignatureIdentity(digest.finish())
     }
 
     fn validate_capture(&self) -> Result<(), String> {
@@ -519,30 +495,24 @@ impl SelectedProgramEntrySignature {
     }
 }
 
-fn push_string(canonical: &mut Vec<u8>, value: &str) {
-    canonical.extend_from_slice(
-        &u64::try_from(value.len())
-            .expect("ProgramEntry identity string length fits u64")
-            .to_le_bytes(),
-    );
-    canonical.extend_from_slice(value.as_bytes());
-}
-
-fn push_optional_string(canonical: &mut Vec<u8>, value: Option<&str>) {
+fn hash_optional_string(
+    digest: &mut wire::digest_encoder::DomainDigestEncoder,
+    value: Option<&str>,
+) {
     match value {
-        None => canonical.push(0),
+        None => digest.byte(0),
         Some(value) => {
-            canonical.push(1);
-            push_string(canonical, value);
+            digest.byte(1);
+            digest.string(value);
         }
     }
 }
 
-fn push_optional_calling_convention(
-    canonical: &mut Vec<u8>,
+fn hash_optional_calling_convention(
+    digest: &mut wire::digest_encoder::DomainDigestEncoder,
     value: Option<target::ProgramEntryCallingConvention>,
 ) {
-    canonical.push(match value {
+    digest.byte(match value {
         None => 0,
         Some(target::ProgramEntryCallingConvention::MicrosoftX64) => 1,
         Some(target::ProgramEntryCallingConvention::Aapcs64) => 2,
@@ -552,13 +522,16 @@ fn push_optional_calling_convention(
     });
 }
 
-fn push_shape(canonical: &mut Vec<u8>, shape: calling_conventions::ValueShape) {
+fn hash_shape(
+    digest: &mut wire::digest_encoder::DomainDigestEncoder,
+    shape: calling_conventions::ValueShape,
+) {
     debug_assert!(matches!(
         shape.class,
         calling_conventions::ValueClass::Integer
     ));
-    wire::codec_bytes::push_encoded(canonical, shape.byte_size.to_le_bytes());
-    wire::codec_bytes::push_encoded(canonical, shape.alignment.to_le_bytes());
+    digest.u32(shape.byte_size);
+    digest.u16(shape.alignment);
 }
 
 #[cfg(test)]

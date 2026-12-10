@@ -1,0 +1,208 @@
+// Selected `ProgramStorageEntry::enter` binding validation.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/storage_binding.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use entry_signature.omg as es;
+
+public const BIND_OK: u8 = 0;
+public const BIND_UNQUALIFIED_REQUIREMENT: u8 = 1;
+public const BIND_SLOT_UNRECOGNIZED: u8 = 2;
+public const BIND_MISSING_BOUNDARY_SCHEMA: u8 = 3;
+public const BIND_SCHEMA_MISMATCH: u8 = 4;
+public const BIND_EMPTY_REQUIREMENT_ID: u8 = 5;
+public const BIND_METHOD_NOT_UNIQUE: u8 = 6;
+public const BIND_METHOD_DRIFTED: u8 = 7;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data SchemaMethodRow [copy] {
+    requirement_identity: |es|::TextSpan;
+    requirement_owner: |es|::TextSpan;
+    name: |es|::TextSpan;
+}
+
+public data StorageBindingSpec [copy] {
+    slot_recognized: bool;
+    semantic_arrival_requirement: |es|::TextSpan;
+    has_boundary_schema: bool;
+    boundary_schema: |es|::TextSpan;
+    schema_trait_name: |es|::TextSpan;
+    requirement_identity: |es|::TextSpan;
+}
+
+// Returns the byte index of the last `::` separator, or `s.length` if absent.
+machine rfind_double_colon(
+    s: @[u8]
+) -> u64
+    terminates?
+{
+    scan(s, 0, s.length)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64,
+        last: u64
+    ) -> u64
+        requires i <= bytes.length
+        requires last <= bytes.length
+        terminates?
+    {
+        transition bytes.length >= 2 && i < bytes.length - 1 {
+            true -> {
+                let next_last: u64 = match bytes[i] == 58u8 && bytes[i + 1] == 58u8 {
+                    true -> i,
+                    _ -> last
+                };
+                scan(bytes, i + 1, next_last)
+            },
+            _ -> last
+        }
+    }
+}
+
+public machine validate_storage_entry_binding(
+    spec: StorageBindingSpec,
+    methods: @[SchemaMethodRow],
+    text: @[u8]
+) -> u8
+    terminates?
+{
+    match !(spec.semantic_arrival_requirement.start <= text.length && spec.semantic_arrival_requirement.len <= text.length - spec.semantic_arrival_requirement.start
+            && spec.semantic_arrival_requirement.start <= U64_MAX - spec.semantic_arrival_requirement.len) {
+        true -> BIND_UNQUALIFIED_REQUIREMENT,
+        _ -> {
+            let sem: @[u8] = @text[spec.semantic_arrival_requirement.start..spec.semantic_arrival_requirement.start + spec.semantic_arrival_requirement.len];
+            let sep: u64 = rfind_double_colon(sem);
+            match sem.length < 2 || sep > sem.length - 2 {
+                true -> BIND_UNQUALIFIED_REQUIREMENT,
+                _ ->
+                    match !spec.slot_recognized {
+                        true -> BIND_SLOT_UNRECOGNIZED,
+                        _ ->
+                            match !spec.has_boundary_schema {
+                                true -> BIND_MISSING_BOUNDARY_SCHEMA,
+                                _ ->
+                                    match !(spec.boundary_schema.start <= text.length && spec.boundary_schema.len <= text.length - spec.boundary_schema.start
+                                            && spec.boundary_schema.start <= U64_MAX - spec.boundary_schema.len && spec.schema_trait_name.start <= text.length
+                                            && spec.schema_trait_name.len <= text.length - spec.schema_trait_name.start && spec.schema_trait_name.start <= U64_MAX - spec.schema_trait_name.len) {
+                                        true -> BIND_SCHEMA_MISMATCH,
+                                        _ ->
+                                            match !|tp|::bytes_eq(
+                                                    @text[spec.boundary_schema.start..spec.boundary_schema.start + spec.boundary_schema.len],
+                                                    @text[spec.schema_trait_name.start..spec.schema_trait_name.start + spec.schema_trait_name.len]
+                                                ) {
+                                                true -> BIND_SCHEMA_MISMATCH,
+                                                _ ->
+                                                    match spec.requirement_identity.len == 0 || !(spec.requirement_identity.start <= text.length
+                                                            && spec.requirement_identity.len <= text.length - spec.requirement_identity.start
+                                                            && spec.requirement_identity.start <= U64_MAX - spec.requirement_identity.len) {
+                                                        true -> BIND_EMPTY_REQUIREMENT_ID,
+                                                        _ -> {
+                                                            let owner_start: u64 = spec.semantic_arrival_requirement.start;
+                                                            let owner_len: u64 = sep;
+                                                            let name_len: u64 = sem.length - sep - 2;
+                                                            match owner_start <= text.length && owner_len <= text.length - owner_start && owner_start <= U64_MAX - owner_len
+                                                                    && owner_start + owner_len <= U64_MAX - 2 {
+                                                                true -> {
+                                                                    let name_start: u64 = owner_start + owner_len + 2;
+                                                                    match name_start <= text.length && name_len <= text.length - name_start && name_start <= U64_MAX - name_len {
+                                                                        true ->
+                                                                            find_unique_method(
+                                                                                spec,
+                                                                                methods,
+                                                                                text,
+                                                                                owner_start,
+                                                                                owner_len,
+                                                                                name_start,
+                                                                                name_len,
+                                                                                0,
+                                                                                0,
+                                                                                0
+                                                                            ),
+                                                                        _ -> BIND_UNQUALIFIED_REQUIREMENT
+                                                                    }
+                                                                },
+                                                                _ -> BIND_UNQUALIFIED_REQUIREMENT
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine find_unique_method(
+        sp: StorageBindingSpec,
+        ms: @[SchemaMethodRow],
+        t: @[u8],
+        exp_owner_start: u64,
+        exp_owner_len: u64,
+        exp_name_start: u64,
+        exp_name_len: u64,
+        i: u64,
+        matches: u64,
+        matched_idx: u64
+    ) -> u8
+        requires i <= ms.length
+        requires matched_idx <= ms.length
+        requires sp.requirement_identity.start <= t.length
+        requires sp.requirement_identity.len <= t.length - sp.requirement_identity.start
+        requires sp.requirement_identity.start <= U64_MAX - sp.requirement_identity.len
+        requires exp_owner_start <= t.length
+        requires exp_owner_len <= t.length - exp_owner_start
+        requires exp_owner_start <= U64_MAX - exp_owner_len
+        requires exp_name_start <= t.length
+        requires exp_name_len <= t.length - exp_name_start
+        requires exp_name_start <= U64_MAX - exp_name_len
+        terminates?
+    {
+        transition i < ms.length {
+            true -> {
+                let m: SchemaMethodRow = ms[i];
+                let is_match: bool = match m.requirement_identity.start <= t.length && m.requirement_identity.len <= t.length - m.requirement_identity.start
+                        && m.requirement_identity.start <= U64_MAX - m.requirement_identity.len {
+                    true ->
+                        |tp|::bytes_eq(
+                            @t[m.requirement_identity.start..m.requirement_identity.start + m.requirement_identity.len],
+                            @t[sp.requirement_identity.start..sp.requirement_identity.start + sp.requirement_identity.len]
+                        ),
+                    _ -> false
+                };
+                match is_match {
+                    true ->
+                        match matches == 0 {
+                            true -> find_unique_method(sp, ms, t, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, i + 1, 1, i),
+                            _ -> BIND_METHOD_NOT_UNIQUE
+                        },
+                    _ -> find_unique_method(sp, ms, t, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, i + 1, matches, matched_idx)
+                }
+            },
+            _ ->
+                match matches == 1 && matched_idx < ms.length {
+                    true -> {
+                        let chosen: SchemaMethodRow = ms[matched_idx];
+                        match chosen.requirement_owner.start <= t.length && chosen.requirement_owner.len <= t.length - chosen.requirement_owner.start
+                                && chosen.requirement_owner.start <= U64_MAX - chosen.requirement_owner.len && chosen.name.start <= t.length && chosen.name.len <= t.length - chosen.name.start
+                                && chosen.name.start <= U64_MAX - chosen.name.len {
+                            true ->
+                                match |tp|::bytes_eq(
+                                        @t[chosen.requirement_owner.start..chosen.requirement_owner.start + chosen.requirement_owner.len],
+                                        @t[exp_owner_start..exp_owner_start + exp_owner_len]
+                                    ) && |tp|::bytes_eq(
+                                        @t[chosen.name.start..chosen.name.start + chosen.name.len],
+                                        @t[exp_name_start..exp_name_start + exp_name_len]
+                                    ) {
+                                    true -> BIND_OK,
+                                    _ -> BIND_METHOD_DRIFTED
+                                },
+                            _ -> BIND_METHOD_DRIFTED
+                        }
+                    },
+                    _ -> BIND_METHOD_NOT_UNIQUE
+                }
+        }
+    }
+}

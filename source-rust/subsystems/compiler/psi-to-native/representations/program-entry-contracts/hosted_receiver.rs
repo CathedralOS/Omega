@@ -184,7 +184,7 @@ pub struct ReceiverArgumentInput<'a> {
     pub abi: &'a target_vocabulary::LegalizedFunctionAbi,
 }
 
-pub fn supports_hosted_receiver_profile(profile: target::TargetProfile) -> bool {
+pub const fn supports_hosted_receiver_profile(profile: target::TargetProfile) -> bool {
     matches!(
         profile,
         target::TargetProfile::LinuxX64
@@ -218,8 +218,7 @@ pub fn validate_entry_arguments(
     }
     let identity = admission.terminal();
     let selected = checked_entry.terminal_entry();
-    if source.target_slot().owner.native_realization() != Some(target)
-        || checked_entry.source_signature_identity() != source.identity().bytes()
+    if checked_entry.source_signature_identity() != source.identity().bytes()
         || checked_entry.terminal_psi_identity() != identity
         || checked_entry.terminal_entry() != function.machine
         || admission
@@ -369,11 +368,17 @@ fn receiver_pointer_matches(
         )
 }
 
-fn linux_argument_register(ordinal: usize) -> Option<calling_conventions::MachineRegister> {
+const fn linux_argument_register(ordinal: usize) -> Option<calling_conventions::MachineRegister> {
     use calling_conventions::MachineRegister::*;
-    [X86Rdi, X86Rsi, X86Rdx, X86Rcx, X86R8, X86R9]
-        .get(ordinal)
-        .copied()
+    match ordinal {
+        0 => Some(X86Rdi),
+        1 => Some(X86Rsi),
+        2 => Some(X86Rdx),
+        3 => Some(X86Rcx),
+        4 => Some(X86R8),
+        5 => Some(X86R9),
+        _ => None,
+    }
 }
 
 pub fn invalid(target: target::NativeTarget) -> Diagnostic {
