@@ -263,19 +263,64 @@ pub(crate) fn reaching_event(
     {
         return Ok((block_index, position));
     }
-    let sites = reaching_events(
-        function,
-        entry,
-        successors,
-        cone,
-        block_index,
-        read_position,
-        unit,
-    )?;
-    if sites.len() == 1 {
-        return Ok(sites[0]);
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum LatticeEvent {
+        Unset,
+        One(ReachingEvent),
+        Multiple,
     }
-    Err(ConditionStateError::Use)
+
+    impl LatticeEvent {
+        fn join(&mut self, incoming: Self) -> bool {
+            let next = match (*self, incoming) {
+                (Self::Multiple, _) | (_, Self::Unset) => *self,
+                (Self::Unset, other) => other,
+                (_, Self::Multiple) => Self::Multiple,
+                (Self::One(a), Self::One(b)) if a == b => Self::One(a),
+                (Self::One(_), Self::One(_)) => Self::Multiple,
+            };
+            let changed = next != *self;
+            *self = next;
+            changed
+        }
+    }
+
+    let last_event: Vec<Option<EventSite>> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| {
+            block_instructions(block)
+                .enumerate()
+                .filter(|(_, instruction)| instruction_writes_unit(instruction, unit))
+                .map(|(position, _)| (index, position))
+                .last()
+        })
+        .collect();
+    let mut entry_events = vec![LatticeEvent::Unset; function.blocks.len()];
+    entry_events[entry] = LatticeEvent::One(ReachingEvent::Unknown);
+    let mut pending: VecDeque<usize> = (0..function.blocks.len()).filter(|&b| cone[b]).collect();
+    while let Some(current) = pending.pop_front() {
+        let contribution = match last_event[current] {
+            Some(site) => LatticeEvent::One(ReachingEvent::At(site)),
+            None => entry_events[current],
+        };
+        if contribution == LatticeEvent::Unset {
+            continue;
+        }
+        for &successor in &successors[current] {
+            if cone[successor] && entry_events[successor].join(contribution) {
+                pending.push_back(successor);
+            }
+        }
+    }
+    match entry_events[block_index] {
+        LatticeEvent::One(ReachingEvent::At(site)) => Ok(site),
+        LatticeEvent::Unset
+        | LatticeEvent::One(ReachingEvent::Unknown)
+        | LatticeEvent::Multiple => Err(ConditionStateError::Use),
+    }
 }
 
 pub(crate) fn reaching_events(
