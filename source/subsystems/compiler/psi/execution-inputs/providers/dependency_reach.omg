@@ -1,0 +1,416 @@
+// Dependency reach ceiling and Unsafe admission checks across package call boundaries.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/dependency_reach.rs` 1:1.
+
+use call_paths.omg as cp;
+
+public const DEP_OK: u8 = 0u8;
+public const DEP_ERR_UNSAFE_PRODUCT: u8 = 1u8;
+public const DEP_ERR_UNSAFE_EDGE: u8 = 2u8;
+public const DEP_ERR_REACH_CEILING: u8 = 3u8;
+
+public data CallablePackageOwner [copy] {
+    node: |cp|::CallableId;
+    has_package: bool;
+    package_id: u64;
+    published_services_mask: u64;
+    body_services_mask: u64;
+    intrinsic_unsafe_mask: u64;
+}
+
+public data UnmetServiceCandidate [copy] {
+    valid: bool;
+    callable: |cp|::CallableId;
+    service_bit: u64;
+    is_unsafe: bool;
+    is_intrinsic: bool;
+    edge_withheld: bool;
+}
+
+public data EdgeCheckResult [copy] {
+    status: u8;
+    offending_node: |cp|::CallableId;
+    offending_service_bit: u64;
+}
+
+// Mirrors `dependency_reach.rs::is_generated_accessor_boundary` using O(log A) binary search
+// over sorted accessor boundary IDs.
+public machine is_generated_accessor_boundary_sorted(
+    sorted_accessors: @[u32],
+    boundary_id: u32
+) -> bool
+    terminates?
+{
+    bsearch(sorted_accessors, boundary_id, 0u64, sorted_accessors.length)
+
+    machine bsearch(
+        xs: @[u32],
+        target: u32,
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires hi <= xs.length && lo <= hi
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = xs[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> bsearch(xs, target, mid + 1u64, hi),
+                            _ -> bsearch(xs, target, lo, mid)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_owner_index(
+    owners: @[CallablePackageOwner],
+    node: |cp|::CallableId
+) -> u64
+    terminates?
+{
+    scan(owners, node, 0u64)
+
+    machine scan(
+        os: @[CallablePackageOwner],
+        target: |cp|::CallableId,
+        i: u64
+    ) -> u64
+        requires i <= os.length
+        terminates?
+    {
+        transition i < os.length {
+            true ->
+                match |cp|::callable_eq(os[i].node, target) {
+                    true -> i,
+                    _ -> scan(os, target, i + 1u64)
+                },
+            _ -> os.length
+        }
+    }
+}
+
+// Mirrors `dependency_reach.rs::toolchain_boundary_invoked_by_requester`:
+// returns true iff `boundary` has no recorded callers, OR at least one caller of `boundary`
+// belongs to `edge_requester` (or is unowned / toolchain-owned).
+public machine toolchain_boundary_invoked_by_requester(
+    graph: @|cp|::FlatCallGraph,
+    owners: @[CallablePackageOwner],
+    boundary: |cp|::CallableId,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64
+) -> bool
+    terminates?
+{
+    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
+        true -> graph.edge_count,
+        _ -> |cp|::MAX_EDGES
+    };
+    scan_edges(graph, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg, 0u64, false)
+
+    machine scan_edges(
+        g: @|cp|::FlatCallGraph,
+        n: u64,
+        os: @[CallablePackageOwner],
+        bnd: |cp|::CallableId,
+        has_req: bool,
+        req_pkg: u64,
+        i: u64,
+        has_caller: bool
+    ) -> bool
+        requires n <= |cp|::MAX_EDGES && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let e: |cp|::CallEdge = g.edges[i];
+                match |cp|::callable_eq(e.callee, bnd) {
+                    true -> {
+                        let o_idx: u64 = find_owner_index(os, e.caller);
+                        let caller_unowned: bool = o_idx >= os.length || !os[o_idx].has_package;
+                        let caller_matches_req: bool = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
+                        match caller_unowned || caller_matches_req {
+                            true -> true,
+                            _ -> scan_edges(g, n, os, bnd, has_req, req_pkg, i + 1u64, true)
+                        }
+                    },
+                    _ -> scan_edges(g, n, os, bnd, has_req, req_pkg, i + 1u64, has_caller)
+                }
+            },
+            _ -> {
+                !has_caller
+            }
+        }
+    }
+}
+
+// Mirrors `UnmetService::names_unsafe_operation`.
+public machine names_unsafe_operation(
+    cand: UnmetServiceCandidate
+) -> bool {
+    cand.valid && cand.is_unsafe && (cand.is_intrinsic || cand.callable.is_boundary)
+}
+
+// Mirrors refusal selection priority in `dependency_reach.rs`:
+// prefer an unmet unsafe operation over a non-unsafe reach ceiling violation.
+public machine prefer_refusal(
+    prior: UnmetServiceCandidate,
+    candidate: UnmetServiceCandidate
+) -> UnmetServiceCandidate {
+    match !prior.valid || (!prior.is_unsafe && candidate.is_unsafe) {
+        true -> candidate,
+        _ -> prior
+    }
+}
+
+// Evaluates a dependency edge crossing (or root Product gate when `!has_edge`) over `graph`,
+// using `|cp|::complete_paths` and reverse origin traversal to pinpoint the exact failing node.
+public machine check_dependency_gate(
+    graph: @|cp|::FlatCallGraph,
+    owners: @[CallablePackageOwner],
+    entry: |cp|::CallableId,
+    has_edge: bool,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64,
+    edge_target_pkg: u64,
+    edge_max_reach_mask: u64,
+    product_enabled_unsafe_mask: u64,
+    unsafe_services_mask: u64,
+    paths: @mutable |cp|::PathTable,
+    queue: @mutable |cp|::BfsQueue,
+    reached: @mutable [|cp|::CallableId]
+) -> EdgeCheckResult
+    requires reached.length >= |cp|::MAX_NODES
+    terminates?
+{
+    paths.count = 0u64;
+    queue.head = 0u64;
+    queue.tail = 0u64;
+    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
+        true -> graph.edge_count,
+        _ -> |cp|::MAX_EDGES
+    };
+    match !has_edge {
+        true -> {
+            _ = |cp|::path_table_insert_if_vacant(paths, entry, |cp|::VIA_IMPORT_ROOT, entry);
+            _ = |cp|::queue_push(queue, entry);
+        },
+        _ -> {
+            let e_idx: u64 = find_owner_index(owners, entry);
+            match e_idx < owners.length && owners[e_idx].has_package && owners[e_idx].package_id == edge_target_pkg {
+                true -> {
+                    _ = |cp|::path_table_insert_if_vacant(paths, entry, |cp|::VIA_IMPORT_ROOT, entry);
+                    _ = |cp|::queue_push(queue, entry);
+                },
+                _ -> {
+                }
+            };
+            seed_crossings(graph, edge_count, owners, has_edge_requester, edge_requester_pkg, edge_target_pkg, paths, queue, 0u64);
+        }
+    };
+    let n_reached: u64 = |cp|::complete_paths(graph, paths, queue, reached);
+    let empty_cand: UnmetServiceCandidate = UnmetServiceCandidate {
+        valid: false,
+        callable: entry,
+        service_bit: 0u64,
+        is_unsafe: false,
+        is_intrinsic: false,
+        edge_withheld: false
+    };
+    let refusal: UnmetServiceCandidate = scan_reached_rev(
+        owners,
+        @reached[0u64..n_reached],
+        n_reached,
+        has_edge,
+        edge_max_reach_mask,
+        product_enabled_unsafe_mask,
+        unsafe_services_mask,
+        empty_cand
+    );
+    match !refusal.valid {
+        true -> EdgeCheckResult {
+                status: DEP_OK,
+                offending_node: entry,
+                offending_service_bit: 0u64
+            },
+        _ ->
+            match refusal.is_unsafe {
+                true ->
+                    match refusal.edge_withheld {
+                        true -> EdgeCheckResult {
+                                status: DEP_ERR_UNSAFE_EDGE,
+                                offending_node: refusal.callable,
+                                offending_service_bit: refusal.service_bit
+                            },
+                        _ -> EdgeCheckResult {
+                                status: DEP_ERR_UNSAFE_PRODUCT,
+                                offending_node: refusal.callable,
+                                offending_service_bit: refusal.service_bit
+                            }
+                    },
+                _ -> EdgeCheckResult {
+                        status: DEP_ERR_REACH_CEILING,
+                        offending_node: refusal.callable,
+                        offending_service_bit: refusal.service_bit
+                    }
+            }
+    }
+
+    machine done() {
+    }
+
+    machine seed_crossings(
+        g: @|cp|::FlatCallGraph,
+        n: u64,
+        os: @[CallablePackageOwner],
+        has_req: bool,
+        req_pkg: u64,
+        tgt_pkg: u64,
+        ps: @mutable |cp|::PathTable,
+        q: @mutable |cp|::BfsQueue,
+        i: u64
+    )
+        requires n <= |cp|::MAX_EDGES && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let e: |cp|::CallEdge = g.edges[i];
+                let req_idx: u64 = find_owner_index(os, e.caller);
+                let cal_idx: u64 = find_owner_index(os, e.callee);
+                let caller_in_target: bool = req_idx < os.length && os[req_idx].has_package && os[req_idx].package_id == tgt_pkg;
+                let callee_in_target: bool = cal_idx < os.length && os[cal_idx].has_package && os[cal_idx].package_id == tgt_pkg;
+                let caller_unowned: bool = req_idx >= os.length || !os[req_idx].has_package;
+                let skip_toolchain: bool = caller_unowned && e.caller.is_boundary && has_req && !toolchain_boundary_invoked_by_requester(
+                    g,
+                    os,
+                    e.caller,
+                    true,
+                    req_pkg
+                );
+                match !caller_in_target && callee_in_target && !skip_toolchain {
+                    true ->
+                        match |cp|::path_table_insert_if_vacant(ps, e.callee, |cp|::VIA_IMPORT_REQUESTER, e.caller) {
+                            true -> {
+                                _ = |cp|::queue_push(q, e.callee);
+                                seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                            },
+                            _ -> seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                        },
+                    _ -> seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                }
+            },
+            _ -> done()
+        }
+    }
+
+    machine check_node_services(
+        node: |cp|::CallableId,
+        intrinsic_mask: u64,
+        total_mask: u64,
+        has_e: bool,
+        max_reach: u64,
+        enabled_unsafe: u64,
+        unsafe_mask: u64,
+        prior: UnmetServiceCandidate,
+        bit: u64
+    ) -> UnmetServiceCandidate
+        requires bit <= 64u64
+        terminates?
+    {
+        transition bit < 64u64 {
+            true -> {
+                let m: u64 = 1u64 << (bit as u8);
+                match (total_mask & m) == 0u64 {
+                    true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
+                    _ -> {
+                        let is_u: bool = (unsafe_mask & m) != 0u64;
+                        let is_i: bool = (intrinsic_mask & m) != 0u64;
+                        let prod_withheld: bool = is_u && (enabled_unsafe & m) == 0u64;
+                        let edge_withheld: bool = has_e && (max_reach & m) == 0u64;
+                        match !prod_withheld && !edge_withheld {
+                            true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
+                            _ -> {
+                                let cand: UnmetServiceCandidate = UnmetServiceCandidate {
+                                    valid: true,
+                                    callable: node,
+                                    service_bit: bit,
+                                    is_unsafe: is_u,
+                                    is_intrinsic: is_i,
+                                    edge_withheld: edge_withheld
+                                };
+                                match names_unsafe_operation(cand) {
+                                    true -> cand,
+                                    _ ->
+                                        check_node_services(
+                                            node,
+                                            intrinsic_mask,
+                                            total_mask,
+                                            has_e,
+                                            max_reach,
+                                            enabled_unsafe,
+                                            unsafe_mask,
+                                            prefer_refusal(prior, cand),
+                                            bit + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> prior
+        }
+    }
+
+    machine scan_reached_rev(
+        os: @[CallablePackageOwner],
+        rs: @[|cp|::CallableId],
+        remaining: u64,
+        has_e: bool,
+        max_reach: u64,
+        enabled_unsafe: u64,
+        unsafe_mask: u64,
+        prior: UnmetServiceCandidate
+    ) -> UnmetServiceCandidate
+        requires remaining <= rs.length
+        terminates?
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let node: |cp|::CallableId = rs[idx];
+                let o_idx: u64 = find_owner_index(os, node);
+                match o_idx >= os.length {
+                    true -> scan_reached_rev(os, rs, idx, has_e, max_reach, enabled_unsafe, unsafe_mask, prior),
+                    _ -> {
+                        let o: CallablePackageOwner = os[o_idx];
+                        let total_mask: u64 = o.intrinsic_unsafe_mask | o.published_services_mask | o.body_services_mask;
+                        let next_refusal: UnmetServiceCandidate = check_node_services(
+                            node,
+                            o.intrinsic_unsafe_mask,
+                            total_mask,
+                            has_e,
+                            max_reach,
+                            enabled_unsafe,
+                            unsafe_mask,
+                            prior,
+                            0u64
+                        );
+                        match names_unsafe_operation(next_refusal) {
+                            true -> next_refusal,
+                            _ -> scan_reached_rev(os, rs, idx, has_e, max_reach, enabled_unsafe, unsafe_mask, next_refusal)
+                        }
+                    }
+                }
+            },
+            _ -> prior
+        }
+    }
+}

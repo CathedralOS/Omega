@@ -6,6 +6,8 @@
 use providers.omg as prov;
 use component.omg as comp;
 use call_paths.omg as cp;
+use logical_reach.omg as lr;
+use dependency_reach.omg as dr;
 
 const REQ_WORK_RUN: [u8; 14] = "pkg::Work::run";
 const PROV_IMPL_RUN: [u8; 14] = "pkg::Impl::run";
@@ -323,4 +325,202 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     require_true(|cp|::callable_eq(bufs.path_out[1u64], n_mid));
     require_true(|cp|::callable_eq(bufs.path_out[2u64], n_dep_entry));
     require_true(|cp|::callable_eq(bufs.path_out[3u64], n_leaf));
+}
+
+public machine test_logical_reach_closure_and_interpreter_admission(
+    _bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Sort & dedup bindings, detect competing bodies vs convergence vs monotonicity violation.
+    mutable b1: [|lr|::BindingPair; 3] = [
+        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 }
+    ];
+    let n1: u64 = |lr|::sort_and_dedup_bindings(@mutable b1[..], 3u64);
+    require_true(n1 == 2u64 && b1[0u64].boundary == 1u32 && b1[1u64].boundary == 2u32);
+
+    let prev: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 10u32 }];
+    require_true(|lr|::advance_binding_closure_step(@prev[..], @prev[..]) == |lr|::CLOSURE_CONVERGED);
+    require_true(|lr|::advance_binding_closure_step(@prev[..], @b1[0u64..2u64]) == |lr|::CLOSURE_CONTINUE);
+
+    let changed: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 99u32 }];
+    require_true(|lr|::advance_binding_closure_step(@prev[..], @changed[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
+
+    let competing: [|lr|::BindingPair; 2] = [
+        |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
+        |lr|::BindingPair { boundary: 1u32, machine_id: 11u32 }
+    ];
+    require_true(|lr|::advance_binding_closure_step(@prev[..], @competing[..]) == |lr|::CLOSURE_ERR_COMPETING_BODIES);
+
+    // 2. Callback-free selected provider roots ordered before callback-taking roots.
+    let all_impls: [|lr|::CallableBoundaryImpl; 3] = [
+        |lr|::CallableBoundaryImpl { boundary: 1u32, machine_id: 10u32, has_callable_formal: true },
+        |lr|::CallableBoundaryImpl {
+            boundary: 2u32,
+            machine_id: 20u32,
+            has_callable_formal: false
+        },
+        |lr|::CallableBoundaryImpl {
+            boundary: 3u32,
+            machine_id: 30u32,
+            has_callable_formal: false
+        }
+    ];
+    let sel_reqs: [u32; 2] = [1u32, 3u32];
+    mutable ordered: [|lr|::CallableBoundaryImpl; 3];
+    let ord_res: |lr|::SelectedRootOrderResult = |lr|::order_selected_provider_roots(@all_impls[..], @sel_reqs[..], @mutable ordered[..]);
+    require_true(ord_res.ok && ord_res.count == 2u64);
+    require_true(ordered[0u64].boundary == 3u32 && !ordered[0u64].has_callable_formal);
+    require_true(ordered[1u64].boundary == 1u32 && ordered[1u64].has_callable_formal);
+
+    // 3. Interpreter provider admission gates.
+    require_true(|lr|::check_interpreted_provider_admission(false, false, |lr|::COMP_MODE_INDEPENDENT, |lr|::REALIZE_EXTERNAL) == |lr|::INTERP_OK);
+    require_true(|lr|::check_interpreted_provider_admission(true, false, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_CHECKED) == |lr|::INTERP_ERR_REQUIRES_MACHINE_ENTRY);
+    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_INDEPENDENT, |lr|::REALIZE_CHECKED) == |lr|::INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT);
+    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_EXTERNAL) == |lr|::INTERP_ERR_NO_EXTERNAL_BACKING);
+    require_true(|lr|::check_interpreted_provider_admission(true, true, |lr|::COMP_MODE_CHECKED, |lr|::REALIZE_CHECKED) == |lr|::INTERP_OK);
+}
+
+public machine test_dependency_reach_toolchain_boundary_and_gates(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Mirrors `toolchain_boundary_provider_is_attributed_only_to_calling_package_edge`.
+    let root_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
+    let child_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
+    let proc_exit: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
+    let dep_leaf: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
+
+    let owners: [|dr|::CallablePackageOwner; 4] = [
+        |dr|::CallablePackageOwner {
+            node: root_m,
+            has_package: true,
+            package_id: 1u64,
+            published_services_mask: 0u64,
+            body_services_mask: 0u64,
+            intrinsic_unsafe_mask: 0u64
+        },
+        |dr|::CallablePackageOwner {
+            node: child_m,
+            has_package: true,
+            package_id: 2u64,
+            published_services_mask: 0u64,
+            body_services_mask: 0u64,
+            intrinsic_unsafe_mask: 0u64
+        },
+        |dr|::CallablePackageOwner {
+            node: proc_exit,
+            has_package: false,
+            package_id: 0u64,
+            published_services_mask: 0u64,
+            body_services_mask: 0u64,
+            intrinsic_unsafe_mask: 0u64
+        },
+        |dr|::CallablePackageOwner {
+            node: dep_leaf,
+            has_package: true,
+            package_id: 3u64,
+            published_services_mask: 2u64,
+            body_services_mask: 0u64,
+            intrinsic_unsafe_mask: 4u64
+        }
+    ];
+
+    bufs.graph.edge_count = 1u64;
+    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: root_m, callee: proc_exit };
+    require_true(|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 1u64));
+    require_true(!|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 2u64));
+
+    // Negative twin: once child also invokes proc_exit, child's edge must check it.
+    bufs.graph.edge_count = 2u64;
+    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: child_m, callee: proc_exit };
+    require_true(|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 2u64));
+
+    // 2. Sorted generated accessor boundary lookup.
+    let accessors: [u32; 3] = [4u32, 9u32, 17u32];
+    require_true(|dr|::is_generated_accessor_boundary_sorted(@accessors[..], 9u32));
+    require_true(!|dr|::is_generated_accessor_boundary_sorted(@accessors[..], 10u32));
+
+    // 3. Edge crossing gate: root(pkg 1) -> dep_leaf(pkg 3) with service bit 1 + intrinsic unsafe bit 2.
+    bufs.graph.edge_count = 1u64;
+    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: root_m, callee: dep_leaf };
+
+    // Unsafe bit 2 not enabled in product and withheld by edge -> DEP_ERR_UNSAFE_EDGE at dep_leaf.
+    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
+        @bufs.graph,
+        @owners[..],
+        root_m,
+        true,
+        true,
+        1u64,
+        3u64,
+        2u64,
+        0u64,
+        4u64,
+        @mutable bufs.paths,
+        @mutable bufs.queue,
+        @mutable bufs.reached[..]
+    );
+    require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, dep_leaf) && r_unsafe_edge.offending_service_bit == 2u64);
+
+    // Edge allows bit 1 + bit 2, but product did not enable unsafe bit 2 -> DEP_ERR_UNSAFE_PRODUCT.
+    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
+        @bufs.graph,
+        @owners[..],
+        root_m,
+        true,
+        true,
+        1u64,
+        3u64,
+        6u64,
+        0u64,
+        4u64,
+        @mutable bufs.paths,
+        @mutable bufs.queue,
+        @mutable bufs.reached[..]
+    );
+    require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && r_unsafe_prod.offending_service_bit == 2u64);
+
+    // Product enables unsafe bit 2, edge allows bit 2 but withholds ordinary service bit 1 -> DEP_ERR_REACH_CEILING.
+    let r_ceil: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
+        @bufs.graph,
+        @owners[..],
+        root_m,
+        true,
+        true,
+        1u64,
+        3u64,
+        4u64,
+        4u64,
+        4u64,
+        @mutable bufs.paths,
+        @mutable bufs.queue,
+        @mutable bufs.reached[..]
+    );
+    require_true(r_ceil.status == |dr|::DEP_ERR_REACH_CEILING && r_ceil.offending_service_bit == 1u64);
+
+    // Both edge (bits 1+2 = 6) and product (unsafe bit 2 = 4) admit -> DEP_OK.
+    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
+        @bufs.graph,
+        @owners[..],
+        root_m,
+        true,
+        true,
+        1u64,
+        3u64,
+        6u64,
+        4u64,
+        4u64,
+        @mutable bufs.paths,
+        @mutable bufs.queue,
+        @mutable bufs.reached[..]
+    );
+    require_true(r_ok.status == |dr|::DEP_OK);
 }

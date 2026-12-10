@@ -74,7 +74,6 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             .map_err(defect)?;
         let mut roots = vec![entry];
         let mut boundaries = Vec::new();
-        let mut reached_machines = Vec::new();
         for root in scalar_roots {
             match root {
                 semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
@@ -86,24 +85,46 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
                 }
             }
         }
-        roots.sort_unstable();
-        roots.dedup();
+        if roots.len() > 1 {
+            roots.sort_unstable();
+            roots.dedup();
+        }
+        let values = self
+            .values
+            .get_or_init(|| self.analyses.bound_callable_values(implementations))
+            .as_ref()
+            .map_err(|error| defect(error.clone()))?;
+        if roots.len() == 1 && boundaries.is_empty() {
+            let mut reached = terminal_semantics::callable_values::boundary_call_reach_in(
+                module, values, roots[0],
+            )
+            .map_err(defect)?;
+            if reached.boundaries.len() > 1 {
+                reached.boundaries.sort_unstable();
+                reached.boundaries.dedup();
+            }
+            if reached.reached_machines.len() > 1 {
+                reached.reached_machines.sort_unstable();
+                reached.reached_machines.dedup();
+            }
+            return Ok(reached);
+        }
+        let mut reached_machines = Vec::new();
         for root in roots {
-            let values = self
-                .values
-                .get_or_init(|| self.analyses.bound_callable_values(implementations))
-                .as_ref()
-                .map_err(|error| defect(error.clone()))?;
             let reached =
                 terminal_semantics::callable_values::boundary_call_reach_in(module, values, root)
                     .map_err(defect)?;
             boundaries.extend(reached.boundaries);
             reached_machines.extend(reached.reached_machines);
         }
-        boundaries.sort_unstable();
-        boundaries.dedup();
-        reached_machines.sort_unstable();
-        reached_machines.dedup();
+        if boundaries.len() > 1 {
+            boundaries.sort_unstable();
+            boundaries.dedup();
+        }
+        if reached_machines.len() > 1 {
+            reached_machines.sort_unstable();
+            reached_machines.dedup();
+        }
         Ok(terminal_semantics::callable_values::ReachedBoundaryCalls {
             boundaries,
             reached_machines,
@@ -310,6 +331,8 @@ fn close_roots_with_analyses(
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
 ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
     let mut bindings = Vec::new();
+    let mut reached = Vec::new();
+    let mut invoked_machines = Vec::new();
     loop {
         let reach = analyses
             .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
@@ -321,16 +344,18 @@ fn close_roots_with_analyses(
                 .reach(entry, Some(target))
                 .map_err(|error| vec![error])
         };
-        let mut reached = Vec::new();
-        let mut invoked_machines = Vec::new();
+        reached.clear();
+        invoked_machines.clear();
         for &root in entry_roots {
             if invoked_machines.binary_search(&root).is_err() {
                 let sub = reach_from(root)?;
                 reached.extend(sub.boundaries);
                 if !sub.reached_machines.is_empty() {
                     invoked_machines.extend(sub.reached_machines);
-                    invoked_machines.sort_unstable();
-                    invoked_machines.dedup();
+                    if invoked_machines.len() > 1 {
+                        invoked_machines.sort_unstable();
+                        invoked_machines.dedup();
+                    }
                 }
             }
         }
@@ -340,39 +365,48 @@ fn close_roots_with_analyses(
         // entry adapter calling a scoped callback helper) receives its
         // concrete caller actuals instead of being analyzed as an uncalled
         // root with unresolved callback arrivals.
-        let mut selected_bindings: Vec<_> = bindings
-            .iter()
-            .filter(|binding| {
-                selected_requirements
-                    .binary_search(&binding.boundary)
-                    .is_ok()
-            })
-            .collect();
-        selected_bindings.sort_unstable_by_key(|binding| {
-            let has_callable_formal = module.machine(binding.machine).is_some_and(|machine| {
-                machine.parameters.iter().any(|parameter| {
-                    matches!(
-                        parameter.scalar_type,
-                        semantic_vocabulary::ScalarType::Callable(_)
-                    )
+        if !selected_requirements.is_empty() && !bindings.is_empty() {
+            let mut selected_bindings: Vec<_> = bindings
+                .iter()
+                .filter(|binding| {
+                    selected_requirements
+                        .binary_search(&binding.boundary)
+                        .is_ok()
                 })
-            });
-            (has_callable_formal, binding.boundary, binding.machine)
-        });
-        for binding in selected_bindings {
-            if invoked_machines.binary_search(&binding.machine).is_err() {
-                let sub = reach_from(binding.machine)?;
-                reached.extend(sub.boundaries);
-                if !sub.reached_machines.is_empty() {
-                    invoked_machines.extend(sub.reached_machines);
-                    invoked_machines.sort_unstable();
-                    invoked_machines.dedup();
+                .collect();
+            if selected_bindings.len() > 1 {
+                selected_bindings.sort_unstable_by_key(|binding| {
+                    let has_callable_formal =
+                        module.machine(binding.machine).is_some_and(|machine| {
+                            machine.parameters.iter().any(|parameter| {
+                                matches!(
+                                    parameter.scalar_type,
+                                    semantic_vocabulary::ScalarType::Callable(_)
+                                )
+                            })
+                        });
+                    (has_callable_formal, binding.boundary, binding.machine)
+                });
+            }
+            for binding in selected_bindings {
+                if invoked_machines.binary_search(&binding.machine).is_err() {
+                    let sub = reach_from(binding.machine)?;
+                    reached.extend(sub.boundaries);
+                    if !sub.reached_machines.is_empty() {
+                        invoked_machines.extend(sub.reached_machines);
+                        if invoked_machines.len() > 1 {
+                            invoked_machines.sort_unstable();
+                            invoked_machines.dedup();
+                        }
+                    }
                 }
             }
         }
         reached.extend(selected_requirements.iter().copied());
-        reached.sort_unstable();
-        reached.dedup();
+        if reached.len() > 1 {
+            reached.sort_unstable();
+            reached.dedup();
+        }
         let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
             module, program, target, &reached,
         )

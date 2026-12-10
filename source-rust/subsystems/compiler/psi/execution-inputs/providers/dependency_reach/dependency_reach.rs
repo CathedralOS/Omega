@@ -32,18 +32,25 @@ fn name<'a>(
 type CallGraph<'source> =
     BTreeMap<Callable, BTreeMap<Callable, BTreeSet<Option<&'source DependencyCallOrigin>>>>;
 
-fn is_generated_accessor_boundary(
+fn collect_generated_accessor_boundaries(
     module: &TerminalModule,
-    boundary: semantic_vocabulary::BoundaryMachineId,
-) -> bool {
-    module.access.access_view_plans.iter().any(|plan| {
-        plan.fields.iter().any(|field| {
-            field
-                .operations
-                .iter()
-                .any(|operation| operation.boundary == boundary)
-        })
-    })
+) -> Vec<semantic_vocabulary::BoundaryMachineId> {
+    if module.access.access_view_plans.is_empty() {
+        return Vec::new();
+    }
+    let mut boundaries = Vec::new();
+    for plan in &module.access.access_view_plans {
+        for field in &plan.fields {
+            for operation in &field.operations {
+                boundaries.push(operation.boundary);
+            }
+        }
+    }
+    if boundaries.len() > 1 {
+        boundaries.sort_unstable();
+        boundaries.dedup();
+    }
+    boundaries
 }
 
 fn record_call<'source>(
@@ -221,6 +228,7 @@ pub fn check_provider_reach(
             break reached;
         }
     };
+    let accessor_boundaries = collect_generated_accessor_boundaries(module);
     for row in reached.invocations {
         let caller = Callable::Machine(row.caller);
         // An indirect call selects a value delivered to this machine. Its namespace
@@ -234,7 +242,7 @@ pub fn check_provider_reach(
             .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
             .flatten();
         let source = if let Some(id) = row.invocation.boundary {
-            if is_generated_accessor_boundary(module, id) {
+            if accessor_boundaries.binary_search(&id).is_ok() {
                 continue;
             }
             let boundary = Callable::Boundary(id);
@@ -359,8 +367,9 @@ pub fn check_provider_reach(
         }
         let reached = complete_paths(&calls, &mut paths, pending);
         let mut refusal: Option<UnmetService<'_>> = None;
+        let mut intrinsic = Vec::new();
         'find_origin: for current in reached.into_iter().rev() {
-            let (published, body): (&[_], &[_]) = match current {
+            let (published, body, current_machine): (&[_], &[_], Option<_>) = match current {
                 Callable::Machine(id) => {
                     let machine = module
                         .machine(id)
@@ -368,6 +377,7 @@ pub fn check_provider_reach(
                     (
                         &machine.published_service_ceiling,
                         derived.get(id).map_err(error)?,
+                        Some(machine),
                     )
                 }
                 Callable::Boundary(id) => {
@@ -379,17 +389,14 @@ pub fn check_provider_reach(
                             .iter()
                             .any(|provider| provider.boundary == id)
                     {
-                        (&[], &[])
+                        (&[], &[], None)
                     } else {
-                        (&boundary.published_service_ceiling, &[])
+                        (&boundary.published_service_ceiling, &[], None)
                     }
                 }
             };
-            let mut intrinsic = Vec::new();
-            if let Callable::Machine(id) = current {
-                let machine = module
-                    .machine(id)
-                    .ok_or_else(|| error("missing reached machine"))?;
+            intrinsic.clear();
+            if let Some(machine) = current_machine {
                 for operation in machine.operations() {
                     if let Some((name, atoms)) =
                         terminal_semantics::storage::native_borrows::required_authority(
