@@ -1,0 +1,8 @@
+use preservation_compute_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "preservation_compute" };
+    _ = builder.tests.group::<|test|::PreservationComputeTests::run>();
+}

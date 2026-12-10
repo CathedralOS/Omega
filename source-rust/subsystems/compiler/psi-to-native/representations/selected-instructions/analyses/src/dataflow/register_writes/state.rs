@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use register_model::{RegisterOperandAccess, RegisterUnitId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{SelectedBlockId, SelectedInstruction, terminator_instruction};
 
@@ -53,9 +51,8 @@ impl<'homes> HomeIndex<'homes> {
 
 pub struct DirectTraversal<'model> {
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
-    pub(crate) callee_saved: &'model BTreeSet<RegisterUnitId>,
     callee_saved_mask: u128,
-    has_high_callee_saved: bool,
+    callee_saved_high: Vec<RegisterUnitId>,
     pub(crate) functions: Vec<FunctionAllocatedCalleeSavedRequirements>,
     pub(crate) function_count: u64,
     pub(crate) block_count: u64,
@@ -68,22 +65,25 @@ pub struct DirectTraversal<'model> {
 impl<'model> DirectTraversal<'model> {
     pub fn new(
         physical: &'model ValidatedPhysicalRegisterModel,
-        callee_saved: &'model BTreeSet<RegisterUnitId>,
+        callee_saved: &[RegisterUnitId],
     ) -> Self {
         let mut callee_saved_mask = 0u128;
-        let mut has_high_callee_saved = false;
+        let mut callee_saved_high = Vec::new();
         for &unit in callee_saved {
             if (unit.0 as usize) < 128 {
                 callee_saved_mask |= 1u128 << unit.0;
             } else {
-                has_high_callee_saved = true;
+                callee_saved_high.push(unit);
             }
+        }
+        if callee_saved_high.len() > 1 {
+            callee_saved_high.sort_unstable();
+            callee_saved_high.dedup();
         }
         Self {
             physical,
-            callee_saved,
             callee_saved_mask,
-            has_high_callee_saved,
+            callee_saved_high,
             functions: Vec::new(),
             function_count: 0,
             block_count: 0,
@@ -99,7 +99,8 @@ impl<'model> DirectTraversal<'model> {
         if (unit.0 as usize) < 128 {
             (self.callee_saved_mask & (1u128 << unit.0)) != 0
         } else {
-            self.has_high_callee_saved && self.callee_saved.contains(&unit)
+            !self.callee_saved_high.is_empty()
+                && self.callee_saved_high.binary_search(&unit).is_ok()
         }
     }
 
@@ -110,8 +111,11 @@ impl<'model> DirectTraversal<'model> {
     fn finish(
         &mut self,
         machine: semantic_vocabulary::MachineId,
-        units: BTreeMap<RegisterUnitId, Vec<CalleeSavedModificationWitness>>,
+        mut units: Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
     ) {
+        if units.len() > 1 {
+            units.sort_unstable_by_key(|(unit, _)| *unit);
+        }
         self.functions
             .push(FunctionAllocatedCalleeSavedRequirements {
                 machine,
@@ -138,7 +142,7 @@ impl<'model> DirectTraversal<'model> {
         }
         let _ = HomeIndex::new(homes)?;
         self.function_count = add(self.function_count, 1)?;
-        self.finish(function.machine, BTreeMap::new());
+        self.finish(function.machine, Vec::new());
         Ok(())
     }
 
@@ -152,7 +156,7 @@ impl<'model> DirectTraversal<'model> {
         }
         let homes = HomeIndex::new(homes)?;
         self.function_count = add(self.function_count, 1)?;
-        let mut units = BTreeMap::new();
+        let mut units = Vec::new();
         for block in &function.blocks {
             self.block_count = add(self.block_count, 1)?;
             for instruction in block
@@ -173,7 +177,7 @@ impl<'model> DirectTraversal<'model> {
         block: SelectedBlockId,
         instruction: &SelectedInstruction,
         homes: &HomeIndex<'_>,
-        units: &mut BTreeMap<RegisterUnitId, Vec<CalleeSavedModificationWitness>>,
+        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         self.instruction_count = add(self.instruction_count, 1)?;
         for operand in &instruction.operands {
@@ -227,7 +231,7 @@ impl<'model> DirectTraversal<'model> {
         instruction: selected_instructions::SelectedInstructionId,
         definitions: &[RegisterUnitId],
         clobbers: &[RegisterUnitId],
-        units: &mut BTreeMap<RegisterUnitId, Vec<CalleeSavedModificationWitness>>,
+        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         self.scan_units(
             definitions,
@@ -245,13 +249,17 @@ impl<'model> DirectTraversal<'model> {
         &mut self,
         writes: &[RegisterUnitId],
         witness: CalleeSavedModificationWitness,
-        units: &mut BTreeMap<RegisterUnitId, Vec<CalleeSavedModificationWitness>>,
+        units: &mut Vec<(RegisterUnitId, Vec<CalleeSavedModificationWitness>)>,
     ) -> Result<(), AllocatedCalleeSavedRequirementError> {
         for &unit in writes {
             self.write_count = add(self.write_count, 1)?;
             if self.is_callee_saved(unit) {
                 self.witness_count = add(self.witness_count, 1)?;
-                units.entry(unit).or_default().push(witness);
+                if let Some((_, witnesses)) = units.iter_mut().find(|(u, _)| *u == unit) {
+                    witnesses.push(witness);
+                } else {
+                    units.push((unit, vec![witness]));
+                }
             }
         }
         Ok(())
