@@ -99,6 +99,7 @@ struct QueueState {
 
 pub(crate) struct PoolState {
     workers: usize,
+    queued: AtomicUsize,
     state: Mutex<QueueState>,
     cv: Condvar,
 }
@@ -107,6 +108,7 @@ impl PoolState {
     fn new(workers: usize) -> Self {
         Self {
             workers,
+            queued: AtomicUsize::new(0),
             state: Mutex::new(QueueState {
                 queue: VecDeque::with_capacity(workers * 4),
                 shutdown: false,
@@ -118,6 +120,7 @@ impl PoolState {
     fn push_one(&self, task: Task) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.queue.push_back(task);
+        self.queued.store(guard.queue.len(), Ordering::Release);
         drop(guard);
         self.cv.notify_one();
     }
@@ -127,9 +130,11 @@ impl PoolState {
             return;
         }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.queue.reserve(count);
         for _ in 0..count {
             guard.queue.push_back(make_task());
         }
+        self.queued.store(guard.queue.len(), Ordering::Release);
         drop(guard);
         if count == 1 {
             self.cv.notify_one();
@@ -139,15 +144,21 @@ impl PoolState {
     }
 
     pub(crate) fn try_pop(&self) -> Option<Task> {
+        if self.queued.load(Ordering::Acquire) == 0 {
+            return None;
+        }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         // LIFO for cooperative helping keeps hot nested work cache-local.
-        guard.queue.pop_back()
+        let task = guard.queue.pop_back();
+        self.queued.store(guard.queue.len(), Ordering::Release);
+        task
     }
 
     fn pop_or_wait(&self) -> Option<Task> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(task) = guard.queue.pop_front() {
+                self.queued.store(guard.queue.len(), Ordering::Release);
                 return Some(task);
             }
             if guard.shutdown {
@@ -859,6 +870,54 @@ mod tests {
                 });
                 assert_eq!(acc.load(Ordering::Relaxed), 10);
             }
+        });
+    }
+
+    #[test]
+    fn chunks_mut_filter_flat_map_and_min_len_step_propagation() {
+        let budget = ExecutionBudget::with_workers(4).unwrap();
+        budget.run(|| {
+            let mut buf: Vec<usize> = (0..17).collect();
+            buf.par_chunks_mut(5).for_each(|chunk| {
+                for item in chunk {
+                    *item *= 3;
+                }
+            });
+            assert_eq!(buf, (0..17).map(|x| x * 3).collect::<Vec<_>>());
+
+            let evens: Vec<usize> = (0..64usize)
+                .into_par_iter()
+                .with_min_len(16)
+                .filter(|x| x % 2 == 0)
+                .collect();
+            assert_eq!(evens, (0..64).filter(|x| x % 2 == 0).collect::<Vec<_>>());
+
+            let mapped: Vec<usize> = (0..32usize)
+                .into_par_iter()
+                .filter_map(|x| (x % 3 == 0).then_some(x + 1))
+                .collect();
+            assert_eq!(
+                mapped,
+                (0..32)
+                    .filter_map(|x| (x % 3 == 0).then_some(x + 1))
+                    .collect::<Vec<_>>()
+            );
+
+            let flattened: Vec<usize> = (0..8usize)
+                .into_par_iter()
+                .flat_map(|x| vec![x, x * 10])
+                .collect();
+            assert_eq!(
+                flattened,
+                (0..8).flat_map(|x| [x, x * 10]).collect::<Vec<_>>()
+            );
+
+            let mut target = Vec::new();
+            (0..10usize)
+                .into_par_iter()
+                .map(|x| x * x)
+                .collect_into_vec(&mut target);
+            assert_eq!(target, (0..10).map(|x| x * x).collect::<Vec<_>>());
         });
     }
 }

@@ -1,0 +1,169 @@
+use worker_budget.omg as wb;
+use parallel.omg as par;
+
+public data BudgetTestBufs {
+    pool: |wb|::BudgetPoolState;
+    scope: |wb|::ScopeTracker;
+    earliest: |par|::EarliestMatchTracker;
+    try_col: |par|::TryCollectTracker;
+}
+
+public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap terminates?;
+
+public machine with_budget_bufs<const Test: BudgetTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BudgetTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WorkerBudgetTests {
+    machine run(
+        bufs: @mutable BudgetTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_host_workers_and_pool_deque_order(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(|wb|::default_host_workers(0u64) == 1u64);
+    require_ok(|wb|::default_host_workers(1u64) == 1u64);
+    require_ok(|wb|::default_host_workers(8u64) == 8u64);
+    require_ok(|wb|::default_host_workers(16u64) == 16u64);
+    require_ok(|wb|::default_host_workers(32u64) == |wb|::DEFAULT_MAX_WORKERS);
+    require_ok(|wb|::default_host_workers(128u64) == |wb|::DEFAULT_MAX_WORKERS);
+
+    // Override takes precedence when positive; zero falls back to default_host_workers.
+    require_ok(|wb|::configured_host_workers(true, 24u64, 8u64) == 24u64);
+    require_ok(|wb|::configured_host_workers(true, 0u64, 8u64) == 8u64);
+    require_ok(|wb|::configured_host_workers(false, 24u64, 32u64) == 16u64);
+
+    // Pool caps active workers at requested budget.
+    |wb|::pool_init(@mutable bufs.pool, 3u64);
+    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
+    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
+    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
+    require_ok(!|wb|::pool_worker_enter(@mutable bufs.pool));
+    require_ok(bufs.pool.peak_workers == 3u64);
+    require_ok(|wb|::pool_worker_leave(@mutable bufs.pool));
+    require_ok(bufs.pool.active_workers == 2u64);
+
+    // FIFO pop_front for idle workers vs LIFO pop_back for cooperative helping.
+    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 10u64));
+    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 20u64));
+    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 30u64));
+
+    let help: |wb|::PopTaskResult = |wb|::pool_try_pop_help(@mutable bufs.pool);
+    require_ok(help.found && help.task_id == 30u64);
+
+    let idle1: |wb|::PopTaskResult = |wb|::pool_pop_or_stop(@mutable bufs.pool);
+    require_ok(idle1.found && idle1.task_id == 10u64);
+
+    let idle2: |wb|::PopTaskResult = |wb|::pool_pop_or_stop(@mutable bufs.pool);
+    require_ok(idle2.found && idle2.task_id == 20u64);
+
+    let empty: |wb|::PopTaskResult = |wb|::pool_try_pop_help(@mutable bufs.pool);
+    require_ok(!empty.found);
+    |wb|::pool_shutdown(@mutable bufs.pool);
+    require_ok(bufs.pool.shutdown);
+}
+
+public machine test_indexed_batch_and_chunk_planning(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    let _w: u64 = bufs.pool.workers;
+    let p_empty: |wb|::BatchPlan = |wb|::plan_indexed_batch(0u64, 4u64, 4u64);
+    require_ok(p_empty.runs_inline && p_empty.helpers == 0u64);
+
+    let p_one: |wb|::BatchPlan = |wb|::plan_indexed_batch(10u64, 16u64, 4u64);
+    require_ok(p_one.runs_inline && p_one.total_chunks == 1u64 && p_one.helpers == 0u64);
+
+    // 64 items with min_len=16 -> 4 chunks across 4 workers -> 3 helpers.
+    let chunk_plan: |par|::WithChunkPlan = |par|::with_min_len_plan(64u64, 16u64);
+    let p_multi: |wb|::BatchPlan = |wb|::plan_indexed_batch(chunk_plan.len, chunk_plan.step, 4u64);
+    require_ok(!p_multi.runs_inline && p_multi.step == 16u64 && p_multi.total_chunks == 4u64 && p_multi.helpers == 3u64);
+
+    // 17 elements chunked by 5 -> 4 chunks: [0..5], [5..10], [10..15], [15..17].
+    require_ok(|par|::par_chunk_count(17u64, 5u64) == 4u64);
+    let c0: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 0u64);
+    let c3: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 3u64);
+    let c4: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 4u64);
+    require_ok(c0.valid && c0.lo == 0u64 && c0.hi == 5u64);
+    require_ok(c3.valid && c3.lo == 15u64 && c3.hi == 17u64);
+    require_ok(!c4.valid);
+
+    // Claiming chunks covers [0..17) completely.
+    mutable cursor: |wb|::ChunkCursor = |wb|::ChunkCursor { next_idx: 0u64 };
+    let k0: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let k1: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let k2: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let k3: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    require_ok(k0.has_work && k0.start == 0u64 && k0.end == 6u64);
+    require_ok(k1.has_work && k1.start == 6u64 && k1.end == 12u64);
+    require_ok(k2.has_work && k2.start == 12u64 && k2.end == 17u64);
+    require_ok(!k3.has_work);
+}
+
+public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    |wb|::scope_init(@mutable bufs.scope);
+    require_ok(bufs.scope.pending == 1u64 && !bufs.scope.done);
+    require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
+    require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
+    // Root finishes spawning; 2 children remain.
+    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
+    require_ok(!bufs.scope.done && bufs.scope.pending == 2u64);
+    // First panic wins; later panics do not overwrite it.
+    |wb|::scope_record_panic(@mutable bufs.scope, 17u32);
+    |wb|::scope_record_panic(@mutable bufs.scope, 99u32);
+    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
+    require_ok(!bufs.scope.done);
+    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
+    require_ok(bufs.scope.done && bufs.scope.has_panic && bufs.scope.first_panic_code == 17u32);
+
+    // Earliest match wins regardless of completion order.
+    |par|::earliest_init(@mutable bufs.earliest);
+    require_ok(!|par|::earliest_should_skip(@bufs.earliest, 40u64));
+    |par|::earliest_record(@mutable bufs.earliest, 33u64, 330u64);
+    require_ok(|par|::earliest_should_skip(@bufs.earliest, 40u64));
+    require_ok(!|par|::earliest_should_skip(@bufs.earliest, 17u64));
+    |par|::earliest_record(@mutable bufs.earliest, 17u64, 170u64);
+    |par|::earliest_record(@mutable bufs.earliest, 25u64, 250u64);
+    require_ok(bufs.earliest.found && bufs.earliest.earliest_idx == 17u64 && bufs.earliest.value == 170u64);
+
+    // TryCollect preserves earliest error index (17 before 33).
+    |par|::try_collect_init(@mutable bufs.try_col);
+    |par|::try_collect_record_error(@mutable bufs.try_col, 33u64, 33u32);
+    |par|::try_collect_record_error(@mutable bufs.try_col, 17u64, 17u32);
+    require_ok(bufs.try_col.cancelled && bufs.try_col.has_error && bufs.try_col.first_err_code == 17u32);
+}

@@ -1,0 +1,143 @@
+// Indexed parallel iterator chunking, earliest-match cancellation, and
+// order-preserving error collection semantics.
+// Mirrors `source-rust/subsystems/compiler/foundation/worker-budget/parallel.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+use worker_budget.omg as wb;
+
+public const NO_MATCH_INDEX: u64 = 18446744073709551615u64;
+
+public data ChunkBounds [copy] {
+    valid: bool;
+    lo: u64;
+    hi: u64;
+}
+
+public data WithChunkPlan [copy] {
+    len: u64;
+    step: u64;
+}
+
+public data EarliestMatchTracker [copy] {
+    earliest_idx: u64;
+    found: bool;
+    value: u64;
+}
+
+public data TryCollectTracker [copy] {
+    cancelled: bool;
+    has_error: bool;
+    first_err_idx: u64;
+    first_err_code: u32;
+}
+
+public machine par_chunk_count(
+    slice_len: u64,
+    chunk_size: u64
+) -> u64 {
+    |wb|::div_ceil_u64(slice_len, chunk_size)
+}
+
+public machine par_chunk_bounds(
+    slice_len: u64,
+    chunk_size: u64,
+    chunk_idx: u64
+) -> ChunkBounds {
+    match chunk_size == 0u64 || slice_len == 0u64 {
+        true -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 },
+        _ -> {
+            let count: u64 = par_chunk_count(slice_len, chunk_size);
+            match chunk_idx < count && chunk_idx <= 4294967295u64 && chunk_size <= 4294967295u64 {
+                true -> {
+                    let lo: u64 = chunk_idx * chunk_size;
+                    match lo < slice_len {
+                        true -> {
+                            let rem: u64 = slice_len - lo;
+                            let hi: u64 = match chunk_size < rem {
+                                true -> lo + chunk_size,
+                                _ -> slice_len
+                            };
+                            ChunkBounds { valid: true, lo: lo, hi: hi }
+                        },
+                        _ -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 }
+                    }
+                },
+                _ -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 }
+            }
+        }
+    }
+}
+
+public machine with_min_len_plan(
+    len: u64,
+    min_len: u64
+) -> WithChunkPlan {
+    let step: u64 = match min_len == 0u64 {
+        true -> 1u64,
+        _ -> min_len
+    };
+    WithChunkPlan { len: len, step: step }
+}
+
+public machine with_max_len_plan(
+    len: u64
+) -> WithChunkPlan {
+    WithChunkPlan { len: len, step: 1u64 }
+}
+
+public machine earliest_init(
+    t: @mutable EarliestMatchTracker
+) {
+    t.earliest_idx = NO_MATCH_INDEX;
+    t.found = false;
+    t.value = 0u64;
+}
+
+public machine earliest_should_skip(
+    t: @EarliestMatchTracker,
+    idx: u64
+) -> bool {
+    idx >= t.earliest_idx
+}
+
+public machine earliest_record(
+    t: @mutable EarliestMatchTracker,
+    idx: u64,
+    value: u64
+) {
+    match idx < t.earliest_idx {
+        true -> {
+            t.earliest_idx = idx;
+            t.found = true;
+            t.value = value;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine try_collect_init(
+    t: @mutable TryCollectTracker
+) {
+    t.cancelled = false;
+    t.has_error = false;
+    t.first_err_idx = NO_MATCH_INDEX;
+    t.first_err_code = 0u32;
+}
+
+public machine try_collect_record_error(
+    t: @mutable TryCollectTracker,
+    idx: u64,
+    code: u32
+) {
+    t.cancelled = true;
+    match idx < t.first_err_idx {
+        true -> {
+            t.has_error = true;
+            t.first_err_idx = idx;
+            t.first_err_code = code;
+        },
+        _ -> {
+        }
+    }
+}

@@ -1,0 +1,351 @@
+// Fixed per-invocation compiler worker budget, cooperative deque scheduling,
+// scope completion tracking, and indexed batch planning.
+// Mirrors `source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs`
+// in the self-host Omega subset with zero heap allocations.
+
+public const WORKER_STACK_BYTES: u64 = 8388608u64;
+public const DEFAULT_MAX_WORKERS: u64 = 16u64;
+public const WORK_DEQUE_CAP: u64 = 64u64;
+
+public data PopTaskResult [copy] {
+    found: bool;
+    task_id: u64;
+}
+
+public data WorkDeque [copy] {
+    head: u64;
+    len: u64;
+    tasks: [u64; 64];
+}
+
+public data BudgetPoolState [copy] {
+    workers: u64;
+    shutdown: bool;
+    active_workers: u64;
+    peak_workers: u64;
+    deque: WorkDeque;
+}
+
+public data BatchPlan [copy] {
+    len: u64;
+    step: u64;
+    total_chunks: u64;
+    helpers: u64;
+    runs_inline: bool;
+}
+
+public data ChunkClaim [copy] {
+    has_work: bool;
+    start: u64;
+    end: u64;
+}
+
+public data ScopeTracker [copy] {
+    pending: u64;
+    has_panic: bool;
+    first_panic_code: u32;
+    done: bool;
+}
+
+public machine default_host_workers(
+    available: u64
+) -> u64 {
+    match available == 0u64 {
+        true -> 1u64,
+        _ ->
+            match available > DEFAULT_MAX_WORKERS {
+                true -> DEFAULT_MAX_WORKERS,
+                _ -> available
+            }
+    }
+}
+
+public machine configured_host_workers(
+    has_override: bool,
+    parsed_override: u64,
+    available: u64
+) -> u64 {
+    match has_override && parsed_override > 0u64 {
+        true -> parsed_override,
+        _ -> default_host_workers(available)
+    }
+}
+
+public machine clamp_budget_workers(
+    requested: u64
+) -> u64 {
+    match requested == 0u64 {
+        true -> 1u64,
+        _ -> requested
+    }
+}
+
+public machine deque_init(
+    d: @mutable WorkDeque
+) {
+    d.head = 0u64;
+    d.len = 0u64;
+}
+
+public machine deque_push_back(
+    d: @mutable WorkDeque,
+    task_id: u64
+) -> bool {
+    match d.len < WORK_DEQUE_CAP && d.head < WORK_DEQUE_CAP {
+        true -> {
+            let raw: u64 = d.head + d.len;
+            let tail: u64 = match raw >= WORK_DEQUE_CAP {
+                true -> raw - WORK_DEQUE_CAP,
+                _ -> raw
+            };
+            d.tasks[tail] = task_id;
+            d.len = d.len + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+// FIFO pop used by idle workers waking on the pool queue.
+public machine deque_pop_front(
+    d: @mutable WorkDeque
+) -> PopTaskResult {
+    match d.len > 0u64 && d.head < WORK_DEQUE_CAP {
+        true -> {
+            let id: u64 = d.tasks[d.head];
+            let next_head: u64 = match d.head + 1u64 >= WORK_DEQUE_CAP {
+                true -> 0u64,
+                _ -> d.head + 1u64
+            };
+            d.head = next_head;
+            d.len = d.len - 1u64;
+            PopTaskResult { found: true, task_id: id }
+        },
+        _ -> PopTaskResult { found: false, task_id: 0u64 }
+    }
+}
+
+// LIFO pop used for cooperative helping to keep nested work cache-local.
+public machine deque_pop_back(
+    d: @mutable WorkDeque
+) -> PopTaskResult {
+    match d.len > 0u64 && d.len <= WORK_DEQUE_CAP && d.head < WORK_DEQUE_CAP {
+        true -> {
+            let raw: u64 = d.head + (d.len - 1u64);
+            let last: u64 = match raw >= WORK_DEQUE_CAP {
+                true -> raw - WORK_DEQUE_CAP,
+                _ -> raw
+            };
+            let id: u64 = d.tasks[last];
+            d.len = d.len - 1u64;
+            PopTaskResult { found: true, task_id: id }
+        },
+        _ -> PopTaskResult { found: false, task_id: 0u64 }
+    }
+}
+
+public machine pool_init(
+    pool: @mutable BudgetPoolState,
+    requested_workers: u64
+) {
+    pool.workers = clamp_budget_workers(requested_workers);
+    pool.shutdown = false;
+    pool.active_workers = 0u64;
+    pool.peak_workers = 0u64;
+    deque_init(@mutable pool.deque);
+}
+
+public machine pool_shutdown(
+    pool: @mutable BudgetPoolState
+) {
+    pool.shutdown = true;
+}
+
+public machine pool_worker_enter(
+    pool: @mutable BudgetPoolState
+) -> bool {
+    match pool.active_workers < pool.workers {
+        true -> {
+            let next_active: u64 = pool.active_workers + 1u64;
+            pool.active_workers = next_active;
+            match next_active > pool.peak_workers {
+                true -> {
+                    pool.peak_workers = next_active;
+                },
+                _ -> {
+                }
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine pool_worker_leave(
+    pool: @mutable BudgetPoolState
+) -> bool {
+    match pool.active_workers > 0u64 {
+        true -> {
+            pool.active_workers = pool.active_workers - 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+// Idle worker steals FIFO unless empty and shut down.
+public machine pool_pop_or_stop(
+    pool: @mutable BudgetPoolState
+) -> PopTaskResult {
+    deque_pop_front(@mutable pool.deque)
+}
+
+// Cooperative helper checks queued count first (lock-free fast path) and pops LIFO.
+public machine pool_try_pop_help(
+    pool: @mutable BudgetPoolState
+) -> PopTaskResult {
+    match pool.deque.len == 0u64 {
+        true -> PopTaskResult { found: false, task_id: 0u64 },
+        _ -> deque_pop_back(@mutable pool.deque)
+    }
+}
+
+public machine div_ceil_u64(
+    n: u64,
+    d: u64
+) -> u64 {
+    match n == 0u64 || d == 0u64 {
+        true -> 0u64,
+        _ -> ((n - 1u64) / d) + 1u64
+    }
+}
+
+public machine plan_indexed_batch(
+    len: u64,
+    step: u64,
+    pool_workers: u64
+) -> BatchPlan {
+    let eff_step: u64 = match step == 0u64 {
+        true -> 1u64,
+        _ -> step
+    };
+    match len == 0u64 {
+        true -> BatchPlan {
+                len: 0u64,
+                step: eff_step,
+                total_chunks: 0u64,
+                helpers: 0u64,
+                runs_inline: true
+            },
+        _ -> {
+            let chunks: u64 = div_ceil_u64(len, eff_step);
+            match pool_workers <= 1u64 || chunks <= 1u64 {
+                true -> BatchPlan {
+                        len: len,
+                        step: eff_step,
+                        total_chunks: chunks,
+                        helpers: 0u64,
+                        runs_inline: true
+                    },
+                _ -> {
+                    let participants: u64 = match chunks < pool_workers {
+                        true -> chunks,
+                        _ -> pool_workers
+                    };
+                    BatchPlan {
+                        len: len,
+                        step: eff_step,
+                        total_chunks: chunks,
+                        helpers: participants - 1u64,
+                        runs_inline: false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ChunkCursor [copy] {
+    next_idx: u64;
+}
+
+public machine claim_next_chunk(
+    cursor: @mutable ChunkCursor,
+    total: u64,
+    step: u64
+) -> ChunkClaim {
+    let eff_step: u64 = match step == 0u64 {
+        true -> 1u64,
+        _ -> step
+    };
+    let start: u64 = cursor.next_idx;
+    match start >= total {
+        true -> ChunkClaim { has_work: false, start: total, end: total },
+        _ -> {
+            let rem: u64 = total - start;
+            let take: u64 = match eff_step < rem {
+                true -> eff_step,
+                _ -> rem
+            };
+            let end: u64 = start + take;
+            cursor.next_idx = end;
+            ChunkClaim { has_work: true, start: start, end: end }
+        }
+    }
+}
+
+public machine scope_init(
+    scope: @mutable ScopeTracker
+) {
+    // Root body counts as 1 pending unit until it finishes spawning.
+    scope.pending = 1u64;
+    scope.has_panic = false;
+    scope.first_panic_code = 0u32;
+    scope.done = false;
+}
+
+public machine scope_spawn_one(
+    scope: @mutable ScopeTracker
+) -> bool {
+    match !scope.done && scope.pending < 18446744073709551615u64 {
+        true -> {
+            scope.pending = scope.pending + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine scope_record_panic(
+    scope: @mutable ScopeTracker,
+    code: u32
+) {
+    match !scope.has_panic {
+        true -> {
+            scope.has_panic = true;
+            scope.first_panic_code = code;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine scope_finish_one(
+    scope: @mutable ScopeTracker
+) -> bool {
+    match scope.pending > 0u64 {
+        true -> {
+            let next_p: u64 = scope.pending - 1u64;
+            scope.pending = next_p;
+            match next_p == 0u64 {
+                true -> {
+                    scope.done = true;
+                },
+                _ -> {
+                }
+            };
+            true
+        },
+        _ -> false
+    }
+}
