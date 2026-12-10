@@ -5567,13 +5567,160 @@ public machine resolve_m16_decls(
         let k_ao: [u8; 10] = "address_of";
         let has_cl: bool = d.alias_type_len > 0 && |ityp|::span_contains_lit(src, d.alias_type_start, d.alias_type_len, @k_cl[..]);
         let has_ao: bool = d.alias_type_len > 0 && |ityp|::span_contains_lit(src, d.alias_type_start, d.alias_type_len, @k_ao[..]);
+        let layout_error: u8 = check_layout_const(src, prog, d);
         transition {
             non_copy -> |arena|::fail_program_kind(prog, |arena|::CHK_CONST_NON_COPY, d.name_start),
             has_cl -> |arena|::fail_program_kind(prog, |arena|::CHK_CODE_LAYOUT_CONST, d.alias_type_start),
             has_ao -> |arena|::fail_program_kind(prog, |arena|::CHK_CONST_NON_HERMETIC, d.alias_type_start),
+            layout_error != 0 -> |arena|::fail_program_kind(prog, layout_error, d.alias_type_start),
+            !check_const_dependencies(src, prog, did, did, |arena|::MAX_DECLS) ->
+                |arena|::fail_program_kind(prog, |arena|::CHK_CONST_NON_HERMETIC, d.alias_type_start),
             _ -> true
         }
     }
+    // Follow unconditional leading constant operands. Every declaration is
+    // checked, so returning to its own identity is sufficient to detect a cycle.
+    machine check_const_dependencies(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        root: u64,
+        current: u64,
+        left: u64
+    ) -> bool
+        terminates?
+    {
+        transition current > 0 && current < |arena|::MAX_DECLS && left > 0 {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[current];
+                let s: u64 = d.alias_type_start;
+                let n: u64 = d.alias_type_len;
+                transition n > 0 && s <= src.length && n <= src.length - s {
+                    true -> {
+                        mutable tokens: |lex|::TokenStream;
+                        let ok: bool = |lex|::lex_slice(@src[s..s + n], @mutable tokens);
+                        let next_kind: u16 = |icor|::tok_kind(@tokens, 2);
+                        let atom: |lex|::Token = tokens.tokens[1];
+                        let edge: u64 = match ok && atom.kind == |lex|::TOK_IDENT && atom.start < n && (next_kind == |lex|::TOK_EOF || next_kind == |lex|::TOK_PLUS
+                                || next_kind == |lex|::TOK_MINUS || next_kind == |lex|::TOK_STAR || next_kind == |lex|::TOK_SLASH) {
+                            true -> |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_CONST, false, s + atom.start, atom.len),
+                            _ -> 0
+                        };
+                        transition {
+                            !ok || edge == root -> false,
+                            edge > 0 -> check_const_dependencies(src, prog, root, edge, left - 1),
+                            _ -> true
+                        }
+                    },
+                    _ -> (n == 0)
+                }
+            },
+            _ -> (current == 0)
+        }
+    }
+
+    machine layout_query_at(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < 4093 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_LT {
+            true -> {
+                let t: |lex|::Token = ts.tokens[i];
+                let s: u64 = d.alias_type_start;
+                let size: [u8; 7] = "size_of";
+                let align: [u8; 8] = "align_of";
+                transition s <= src.length && t.start <= src.length - s {
+                    true ->
+                        (|icor|::span_eq_lit(src, s + t.start, t.len, @size[..]) || |icor|::span_eq_lit(src, s + t.start, t.len, @align[..]))
+                            && |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_MACHINE, false, s + t.start, t.len) == 0,
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine has_query_argument(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= 4093 || i > ts.count -> false,
+            layout_query_at(src, prog, d, ts, i) -> true,
+            _ -> has_query_argument(src, prog, d, ts, i + 1)
+        }
+    }
+
+    machine has_explicit_cast(
+        ts: @|lex|::TokenStream,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= |lex|::MAX_TOKENS || i > ts.count -> false,
+            |icor|::tok_kind(ts, i) == |lex|::TOK_AS -> true,
+            _ -> has_explicit_cast(ts, i + 1)
+        }
+    }
+
+    machine check_layout_const(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl
+    ) -> u8
+        terminates?
+    {
+        let s: u64 = d.alias_type_start;
+        let n: u64 = d.alias_type_len;
+        transition n > 0 && s <= src.length && n <= src.length - s {
+            true -> {
+                mutable ts: |lex|::TokenStream;
+                let ok: bool = |lex|::lex_slice(@src[s..s + n], @mutable ts);
+                let ty: u16 = |icor|::resolve_scalar_tid(src, d.ret_type_start, d.ret_type_len);
+                let first: |lex|::Token = ts.tokens[1];
+                let callee: u64 = match ok && first.kind == |lex|::TOK_IDENT && first.start < n && |icor|::tok_kind(@ts, 2) == |lex|::TOK_LPAREN {
+                    true -> |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_MACHINE, false, s + first.start, first.len),
+                    _ -> 0
+                };
+                transition {
+                    !ok -> |arena|::CHK_CONST_NON_HERMETIC,
+                    ty != |fir|::TY_U64 && |fir|::int_bit_width(ty) > 0 && layout_query_at(src, prog, d, @ts, 1) && !has_explicit_cast(@ts, 1) ->
+                        |arena|::CHK_CONST_NOT_MATERIALIZABLE,
+                    callee > 0 && callee < |arena|::MAX_DECLS -> check_layout_call(src, prog, d, prog.decls[callee], @ts),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine check_layout_call(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        d: |ptab|::Decl,
+        callee: |ptab|::Decl,
+        ts: @|lex|::TokenStream
+    ) -> u8
+        terminates?
+    {
+        // A precondition on a deferred argument needs selected target geometry.
+        // The declaration scanner has no authority to assume it.
+        match |arena|::count_decl_contracts(prog, callee, |arena|::CONTRACT_REQUIRES) > 0 && has_query_argument(src, prog, d, ts, 3) {
+            true -> |arena|::CHK_CONST_NON_HERMETIC,
+            _ -> 0
+        }
+    }
+
     machine is_noncopy_data(
         prog: @|pops|::ProgramArena,
         ty_did: u64
