@@ -471,3 +471,181 @@ public machine work_meter_charge_terminator(
         _ -> work_meter_charge(meter, table, work_site_edge(edge_id), work_schedule_terminator_units(), payment_allowed)
     }
 }
+
+// O(1) dense direct-indexed attribution mirroring Rust `WorkAttributionMap`.
+// Uses caller-supplied ZII flat tables indexed by 1-based `id - 1`; `executions == 0`
+// denotes an uncharged slot without binary search or shifting.
+public machine work_dense_usage_at(
+    ops: @[WorkAttribution],
+    edges: @[WorkAttribution],
+    site: WorkChargeSite
+) -> WorkAttributionResult
+    reaches none
+{
+    match site.id == 0u64 {
+        true -> WorkAttributionResult {
+                found: false,
+                attribution: WorkAttribution { executions: 0u64, units: 0u64 }
+            },
+        _ -> {
+            let idx: u64 = site.id - 1u64;
+            match site.kind == SITE_KIND_OPERATION {
+                true ->
+                    match idx < ops.length {
+                        true -> {
+                            let row: WorkAttribution = ops[idx];
+                            WorkAttributionResult { found: row.executions > 0u64, attribution: row }
+                        },
+                        _ -> WorkAttributionResult {
+                                found: false,
+                                attribution: WorkAttribution { executions: 0u64, units: 0u64 }
+                            }
+                    },
+                _ ->
+                    match idx < edges.length {
+                        true -> {
+                            let row: WorkAttribution = edges[idx];
+                            WorkAttributionResult { found: row.executions > 0u64, attribution: row }
+                        },
+                        _ -> WorkAttributionResult {
+                                found: false,
+                                attribution: WorkAttribution { executions: 0u64, units: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine work_dense_charge_slot(
+    meter: @mutable WorkMeter,
+    slots: @mutable [WorkAttribution],
+    site: WorkChargeSite,
+    units: u64,
+    payment_allowed: bool
+) -> WorkChargeOutcome
+    reaches none
+{
+    match meter.has_budget && meter.work_remaining < units {
+        true ->
+            WorkChargeOutcome {
+                error: WORK_ERR_EXHAUSTED,
+                exhausted: WorkBudgetExhausted {
+                    schedule_marker: meter.schedule_marker,
+                    site: site,
+                    required_units: units,
+                    remaining_units: meter.work_remaining,
+                    work_used: meter.total_units
+                }
+            },
+        _ -> {
+            let total_headroom: u64 = U64_MAX - meter.total_units;
+            match units > total_headroom {
+                true -> err_outcome(WORK_ERR_ACCOUNTING_OVERFLOW),
+                _ ->
+                    match site.id == 0u64 {
+                        true -> err_outcome(WORK_ERR_TABLE_FULL),
+                        _ -> {
+                            let idx: u64 = site.id - 1u64;
+                            match idx >= slots.length {
+                                true -> err_outcome(WORK_ERR_TABLE_FULL),
+                                _ -> {
+                                    let prev: WorkAttribution = slots[idx];
+                                    match prev.executions > 0u64 {
+                                        true -> {
+                                            let exec_ok: bool = prev.executions < U64_MAX;
+                                            let unit_headroom: u64 = U64_MAX - prev.units;
+                                            match !exec_ok || units > unit_headroom {
+                                                true -> err_outcome(WORK_ERR_ACCOUNTING_OVERFLOW),
+                                                _ ->
+                                                    match !payment_allowed {
+                                                        true -> err_outcome(WORK_ERR_PAYMENT_REFUSED),
+                                                        _ -> {
+                                                            slots[idx] = WorkAttribution {
+                                                                executions: prev.executions + 1u64,
+                                                                units: prev.units + units
+                                                            };
+                                                            meter.total_units = meter.total_units + units;
+                                                            match meter.has_budget {
+                                                                true -> {
+                                                                    meter.work_remaining = meter.work_remaining - units;
+                                                                },
+                                                                _ -> {
+                                                                }
+                                                            };
+                                                            ok_outcome()
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ ->
+                                            match !payment_allowed {
+                                                true -> err_outcome(WORK_ERR_PAYMENT_REFUSED),
+                                                _ ->
+                                                    match meter.entry_count == U64_MAX {
+                                                        true -> err_outcome(WORK_ERR_ACCOUNTING_OVERFLOW),
+                                                        _ -> {
+                                                            slots[idx] = WorkAttribution { executions: 1u64, units: units };
+                                                            meter.entry_count = meter.entry_count + 1u64;
+                                                            meter.total_units = meter.total_units + units;
+                                                            match meter.has_budget {
+                                                                true -> {
+                                                                    meter.work_remaining = meter.work_remaining - units;
+                                                                },
+                                                                _ -> {
+                                                                }
+                                                            };
+                                                            ok_outcome()
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine work_dense_meter_charge_operation(
+    meter: @mutable WorkMeter,
+    ops: @mutable [WorkAttribution],
+    op_id: u64,
+    payment_allowed: bool
+) -> WorkChargeOutcome
+    reaches none
+{
+    work_dense_charge_slot(meter, ops, work_site_operation(op_id), work_schedule_operation_units(), payment_allowed)
+}
+
+public machine work_dense_meter_charge_edge(
+    meter: @mutable WorkMeter,
+    edges: @mutable [WorkAttribution],
+    edge_id: u64,
+    allowed_edges: @[u64],
+    payment_allowed: bool
+) -> WorkChargeOutcome
+    reaches none
+{
+    transition !edge_in_slice(allowed_edges, edge_id) {
+        true -> err_outcome(WORK_ERR_EDGE_NOT_OWNED),
+        _ -> work_dense_charge_slot(meter, edges, work_site_edge(edge_id), work_schedule_terminator_units(), payment_allowed)
+    }
+}
+
+public machine work_dense_meter_charge_terminator(
+    meter: @mutable WorkMeter,
+    edges: @mutable [WorkAttribution],
+    is_branching: bool,
+    edge_id: u64,
+    payment_allowed: bool
+) -> WorkChargeOutcome
+    reaches none
+{
+    transition is_branching {
+        true -> err_outcome(WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED),
+        _ -> work_dense_charge_slot(meter, edges, work_site_edge(edge_id), work_schedule_terminator_units(), payment_allowed)
+    }
+}

@@ -5,12 +5,16 @@
 //! charges its payment source and records the event. A refused charge leaves the
 //! local quantum and usage available for the next attempt.
 
-use std::collections::BTreeMap;
-
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::{EdgeId, OperationId};
 use terminal_psi::{Operation, OperationKind, Terminator};
 
 pub use semantic_vocabulary::WorkScheduleIdentity;
+
+/// Maximum 1-based dense `OperationId` / `EdgeId` stored in direct-indexed flat
+/// attribution tables. Sites above this bound fall back to sorted sparse slices
+/// so adversarial or synthetic sparse IDs never trigger oversized allocations.
+const DENSE_SITE_LIMIT: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WorkSchedule {
@@ -174,11 +178,222 @@ impl WorkAttribution {
     }
 }
 
+/// Dense direct-indexed per-site work attribution table with sorted sparse overflow.
+///
+/// Every charged site has `executions >= 1`, so ZII `WorkAttribution::default()`
+/// (`executions == 0`) marks an uncharged dense slot without wrapping in `Option`.
+/// Iteration yields entries in the exact canonical `WorkChargeSite` `Ord` order
+/// (`Operation(1..)` followed by `Edge(1..)`), matching `BTreeMap`'s wire format.
+#[derive(Debug, Clone, Default)]
+pub struct WorkAttributionMap {
+    operations: Vec<WorkAttribution>,
+    edges: Vec<WorkAttribution>,
+    sparse_ops: Vec<(OperationId, WorkAttribution)>,
+    sparse_edges: Vec<(EdgeId, WorkAttribution)>,
+    populated: usize,
+}
+
+impl WorkAttributionMap {
+    pub const fn len(&self) -> usize {
+        self.populated
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.populated == 0
+    }
+
+    pub fn get(&self, site: &WorkChargeSite) -> Option<&WorkAttribution> {
+        match *site {
+            WorkChargeSite::Operation(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    self.operations
+                        .get(raw as usize)
+                        .filter(|row| row.executions > 0)
+                } else {
+                    self.sparse_ops
+                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
+                        .ok()
+                        .map(|index| &self.sparse_ops[index].1)
+                }
+            }
+            WorkChargeSite::Edge(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    self.edges
+                        .get(raw as usize)
+                        .filter(|row| row.executions > 0)
+                } else {
+                    self.sparse_edges
+                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
+                        .ok()
+                        .map(|index| &self.sparse_edges[index].1)
+                }
+            }
+        }
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &WorkAttribution> {
+        self.operations
+            .iter()
+            .filter(|row| row.executions > 0)
+            .chain(self.sparse_ops.iter().map(|(_, row)| row))
+            .chain(self.edges.iter().filter(|row| row.executions > 0))
+            .chain(self.sparse_edges.iter().map(|(_, row)| row))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = WorkChargeSite> + '_ {
+        self.iter().map(|(site, _)| site)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (WorkChargeSite, WorkAttribution)> + '_ {
+        self.operations
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.executions > 0)
+            .map(|(index, row)| {
+                (
+                    WorkChargeSite::Operation(
+                        OperationId::new((index as u64) + 1)
+                            .expect("dense operation index is nonzero"),
+                    ),
+                    *row,
+                )
+            })
+            .chain(
+                self.sparse_ops
+                    .iter()
+                    .map(|(id, row)| (WorkChargeSite::Operation(*id), *row)),
+            )
+            .chain(
+                self.edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.executions > 0)
+                    .map(|(index, row)| {
+                        (
+                            WorkChargeSite::Edge(
+                                EdgeId::new((index as u64) + 1)
+                                    .expect("dense edge index is nonzero"),
+                            ),
+                            *row,
+                        )
+                    }),
+            )
+            .chain(
+                self.sparse_edges
+                    .iter()
+                    .map(|(id, row)| (WorkChargeSite::Edge(*id), *row)),
+            )
+    }
+
+    fn insert_unique(&mut self, site: WorkChargeSite, row: WorkAttribution) -> bool {
+        debug_assert!(row.executions > 0);
+        match site {
+            WorkChargeSite::Operation(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    let index = raw as usize;
+                    if index < self.operations.len() && self.operations[index].executions > 0 {
+                        return false;
+                    }
+                    if index >= self.operations.len() {
+                        self.operations
+                            .resize(index + 1, WorkAttribution::default());
+                    }
+                    self.operations[index] = row;
+                    self.populated += 1;
+                    true
+                } else {
+                    match self
+                        .sparse_ops
+                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
+                    {
+                        Ok(_) => false,
+                        Err(slot) => {
+                            self.sparse_ops.insert(slot, (id, row));
+                            self.populated += 1;
+                            true
+                        }
+                    }
+                }
+            }
+            WorkChargeSite::Edge(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    let index = raw as usize;
+                    if index < self.edges.len() && self.edges[index].executions > 0 {
+                        return false;
+                    }
+                    if index >= self.edges.len() {
+                        self.edges.resize(index + 1, WorkAttribution::default());
+                    }
+                    self.edges[index] = row;
+                    self.populated += 1;
+                    true
+                } else {
+                    match self
+                        .sparse_edges
+                        .binary_search_by_key(&id, |(candidate, _)| *candidate)
+                    {
+                        Ok(_) => false,
+                        Err(slot) => {
+                            self.sparse_edges.insert(slot, (id, row));
+                            self.populated += 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl PartialEq for WorkAttributionMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.populated == other.populated && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for WorkAttributionMap {}
+
+impl Record for WorkAttributionMap {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        if output.is_renumbering() {
+            let map: std::collections::BTreeMap<WorkChargeSite, WorkAttribution> =
+                self.iter().collect();
+            return map.write(output);
+        }
+        output.sequence(self.len())?;
+        for (site, row) in self.iter() {
+            site.write(output)?;
+            row.write(output)?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        let length = input.sequence::<(WorkChargeSite, WorkAttribution)>()?;
+        let mut map = Self::default();
+        for _ in 0..length {
+            let site = WorkChargeSite::read(input)?;
+            let row = WorkAttribution::read(input)?;
+            if row.executions == 0 {
+                return Err(input.error("zero work attribution"));
+            }
+            if !map.insert_unique(site, row) {
+                return Err(input.error("duplicate map key"));
+            }
+        }
+        Ok(map)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct WorkUsage {
     schedule: WorkScheduleIdentity,
     total_units: u64,
-    attribution: BTreeMap<WorkChargeSite, WorkAttribution>,
+    attribution: WorkAttributionMap,
 }
 
 impl WorkUsage {
@@ -186,7 +401,7 @@ impl WorkUsage {
         Self {
             schedule,
             total_units: 0,
-            attribution: BTreeMap::new(),
+            attribution: WorkAttributionMap::default(),
         }
     }
 
@@ -198,7 +413,7 @@ impl WorkUsage {
         self.total_units
     }
 
-    pub fn attribution(&self) -> &BTreeMap<WorkChargeSite, WorkAttribution> {
+    pub fn attribution(&self) -> &WorkAttributionMap {
         &self.attribution
     }
 
@@ -345,11 +560,114 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             .checked_add(units)
             .ok_or(WorkMeterError::AccountingOverflow(site))?;
 
-        // Single BTreeMap traversal for both existing and first-time charge sites.
-        // If `payment.pay` refuses, a `Vacant` entry is dropped without inserting.
-        match self.usage.attribution.entry(site) {
-            std::collections::btree_map::Entry::Occupied(mut occupied) => {
-                let slot = occupied.get_mut();
+        // Dense O(1) direct-indexed fast path for 1-based IDs within `DENSE_SITE_LIMIT`.
+        // Payment is authorized before any resize/insert so refusals leave usage untouched.
+        match site {
+            WorkChargeSite::Operation(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    Self::charge_dense(
+                        &mut self.usage.attribution.operations,
+                        &mut self.usage.attribution.populated,
+                        &self.payment,
+                        site,
+                        raw as usize,
+                        units,
+                    )?;
+                } else {
+                    Self::charge_sparse(
+                        &mut self.usage.attribution.sparse_ops,
+                        &mut self.usage.attribution.populated,
+                        &self.payment,
+                        site,
+                        id,
+                        units,
+                    )?;
+                }
+            }
+            WorkChargeSite::Edge(id) => {
+                let raw = id.get() - 1;
+                if raw < DENSE_SITE_LIMIT as u64 {
+                    Self::charge_dense(
+                        &mut self.usage.attribution.edges,
+                        &mut self.usage.attribution.populated,
+                        &self.payment,
+                        site,
+                        raw as usize,
+                        units,
+                    )?;
+                } else {
+                    Self::charge_sparse(
+                        &mut self.usage.attribution.sparse_edges,
+                        &mut self.usage.attribution.populated,
+                        &self.payment,
+                        site,
+                        id,
+                        units,
+                    )?;
+                }
+            }
+        }
+        self.usage.total_units = total_units;
+        if let Some(remaining) = &mut self.work_remaining {
+            *remaining -= units;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn charge_dense(
+        slots: &mut Vec<WorkAttribution>,
+        populated: &mut usize,
+        payment: &Payment,
+        site: WorkChargeSite,
+        index: usize,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        if let Some(slot) = slots.get(index).copied().filter(|s| s.executions > 0) {
+            let executions = slot
+                .executions
+                .checked_add(1)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
+            let attributed_units = slot
+                .units
+                .checked_add(units)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
+            payment
+                .pay(units)
+                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+            slots[index] = WorkAttribution {
+                executions,
+                units: attributed_units,
+            };
+        } else {
+            payment
+                .pay(units)
+                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+            if index >= slots.len() {
+                slots.resize(index + 1, WorkAttribution::default());
+            }
+            slots[index] = WorkAttribution {
+                executions: 1,
+                units,
+            };
+            *populated += 1;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn charge_sparse<Id: Copy + Ord>(
+        entries: &mut Vec<(Id, WorkAttribution)>,
+        populated: &mut usize,
+        payment: &Payment,
+        site: WorkChargeSite,
+        id: Id,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        match entries.binary_search_by_key(&id, |(candidate, _)| *candidate) {
+            Ok(index) => {
+                let slot = entries[index].1;
                 let executions = slot
                     .executions
                     .checked_add(1)
@@ -358,25 +676,30 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                     .units
                     .checked_add(units)
                     .ok_or(WorkMeterError::AccountingOverflow(site))?;
-                self.payment
+                payment
                     .pay(units)
                     .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-                slot.executions = executions;
-                slot.units = attributed_units;
+                entries[index].1 = WorkAttribution {
+                    executions,
+                    units: attributed_units,
+                };
             }
-            std::collections::btree_map::Entry::Vacant(vacant) => {
-                self.payment
+            Err(slot) => {
+                payment
                     .pay(units)
                     .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-                vacant.insert(WorkAttribution {
-                    executions: 1,
-                    units,
-                });
+                entries.insert(
+                    slot,
+                    (
+                        id,
+                        WorkAttribution {
+                            executions: 1,
+                            units,
+                        },
+                    ),
+                );
+                *populated += 1;
             }
-        }
-        self.usage.total_units = total_units;
-        if let Some(remaining) = &mut self.work_remaining {
-            *remaining -= units;
         }
         Ok(())
     }

@@ -391,6 +391,61 @@ fn payment_refusal_leaves_new_and_existing_attribution_untouched() {
     );
 }
 
+#[test]
+fn dense_and_sparse_sites_preserve_canonical_order_and_record_round_trip() {
+    let mut op_dense = operation();
+    op_dense.id = operation_id(5);
+    let mut op_sparse_hi = operation();
+    op_sparse_hi.id = operation_id(100_000);
+    let mut op_sparse_lo = operation();
+    op_sparse_lo.id = operation_id(70_000);
+    let edge_dense = Terminator::ReturnUnit {
+        edge: edge_id(3),
+        cleanup_actions: Vec::new(),
+    };
+    let edge_sparse = Terminator::ReturnUnit {
+        edge: edge_id(90_000),
+        cleanup_actions: Vec::new(),
+    };
+
+    let mut meter = WorkMeter::unbounded();
+    meter.charge_terminator(&edge_sparse).unwrap();
+    meter.charge_operation(&op_sparse_hi).unwrap();
+    meter.charge_terminator(&edge_dense).unwrap();
+    meter.charge_operation(&op_sparse_lo).unwrap();
+    meter.charge_operation(&op_dense).unwrap();
+    meter.charge_operation(&op_sparse_lo).unwrap();
+
+    let keys: Vec<WorkChargeSite> = meter.usage().attribution().keys().collect();
+    assert_eq!(
+        keys,
+        vec![
+            WorkChargeSite::Operation(operation_id(5)),
+            WorkChargeSite::Operation(operation_id(70_000)),
+            WorkChargeSite::Operation(operation_id(100_000)),
+            WorkChargeSite::Edge(edge_id(3)),
+            WorkChargeSite::Edge(edge_id(90_000)),
+        ]
+    );
+    assert_eq!(meter.usage().attribution().len(), 5);
+    assert_eq!(meter.usage().total_units(), 6);
+    assert_eq!(
+        meter
+            .usage()
+            .at(WorkChargeSite::Operation(operation_id(70_000)))
+            .unwrap()
+            .executions(),
+        2
+    );
+
+    let encoded = record_storage::encode(meter.usage(), record_storage::RecordLimits::default())
+        .expect("encode WorkUsage");
+    let decoded: terminal_work::WorkUsage =
+        record_storage::decode(&encoded, record_storage::RecordLimits::default())
+            .expect("decode WorkUsage");
+    assert_eq!(&decoded, meter.usage());
+}
+
 fn operation() -> Operation {
     let scalar_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Signed, 32).expect("valid test integer type"),
