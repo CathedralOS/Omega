@@ -1,0 +1,965 @@
+/*
+Natural-loop depth analysis and conditional cold-call discounting for stage 02_allocate/03.
+1:1 Omega port of `compute_loop_block_depths` + `discount_conditional_cold_call_blocks`
+from Rust `candidates.rs` (#10761): discounts the effective loop depth by 1 for
+call-containing blocks inside loops that do not dominate any back-edge latch, and
+accumulates loop-depth weighted use scores for every Val.
+*/
+
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/ir_introspect.omg as intr;
+use representations/regalloc_peephole.omg as peep;
+
+// Weight multiplier `10^min(depth, 6)` matching `loop_depth_weight` in Rust spill recovery.
+public machine loop_depth_weight(
+    depth: u8
+) -> u32
+    terminates?
+{
+    transition depth {
+        0 -> 1u32,
+        1 -> 10u32,
+        2 -> 100u32,
+        3 -> 1000u32,
+        4 -> 10000u32,
+        5 -> 100000u32,
+        _ -> 1000000u32
+    }
+}
+
+machine blk_succ0(
+    ir: @|fir|::FlatIR,
+    bc: u64,
+    bi: u64
+) -> u64
+    requires bi < 512
+    terminates?
+{
+    let ti: u64 = ir.blocks[bi].term_inst;
+    transition ti > 0 && ti < 1024 {
+        true -> rd_s0(ir.insts[ti], bc),
+        _ -> 0
+    }
+    machine rd_s0(
+        ins: |fir|::Inst,
+        bc: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bc -> ins.arg0,
+            ins.op == |fir|::OP_BRANCH && ins.arg1 > 0 && ins.arg1 <= bc -> ins.arg1,
+            _ -> 0
+        }
+    }
+}
+
+machine blk_succ1(
+    ir: @|fir|::FlatIR,
+    bc: u64,
+    bi: u64
+) -> u64
+    requires bi < 512
+    terminates?
+{
+    let ti: u64 = ir.blocks[bi].term_inst;
+    transition ti > 0 && ti < 1024 {
+        true -> rd_s1(ir.insts[ti], bc),
+        _ -> 0
+    }
+    machine rd_s1(
+        ins: |fir|::Inst,
+        bc: u64
+    ) -> u64
+        terminates?
+    {
+        transition ins.op == |fir|::OP_BRANCH && ins.imm > 0 && ins.imm <= bc {
+            true -> ins.imm,
+            _ -> 0
+        }
+    }
+}
+
+machine intersect_idom(
+    idom: @[u16; 512],
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    transition a == 0 {
+        true -> b,
+        _ -> walk_int(idom, a, b, 0)
+    }
+    machine walk_int(
+        idom: @[u16; 512],
+        f1: u64,
+        f2: u64,
+        steps: u64
+    ) -> u64
+        terminates?
+    {
+        transition f1 != f2 && f1 > 0 && f1 < 512 && f2 > 0 && f2 < 512 && steps < 512 {
+            true -> step_int(idom, f1, f2, steps),
+            _ -> f1
+        }
+    }
+    machine step_int(
+        idom: @[u16; 512],
+        f1: u64,
+        f2: u64,
+        steps: u64
+    ) -> u64
+        requires f1 < 512, f2 < 512, steps < 512
+        terminates?
+    {
+        let nf1: u64 = match f1 > f2 {
+            true -> (idom[f1] as u64),
+            _ -> f1
+        };
+        let nf2: u64 = match f2 > f1 {
+            true -> (idom[f2] as u64),
+            _ -> f2
+        };
+        transition {
+            _ -> walk_int(idom, nf1, nf2, steps + 1)
+        }
+    }
+}
+
+machine idom_dominates(
+    idom: @[u16; 512],
+    a: u64,
+    b: u64
+) -> bool
+    terminates?
+{
+    walk_dom(idom, a, b, 0)
+    machine walk_dom(
+        idom: @[u16; 512],
+        a: u64,
+        cur: u64,
+        steps: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cur == a && a > 0 -> true,
+            cur <= 1 || cur >= 512 || steps >= 512 -> false,
+            _ -> step_dom(idom, a, cur, steps)
+        }
+    }
+    machine step_dom(
+        idom: @[u16; 512],
+        a: u64,
+        cur: u64,
+        steps: u64
+    ) -> bool
+        requires cur < 512, steps < 512
+        terminates?
+    {
+        let p: u64 = idom[cur] as u64;
+        transition p == 0 || p == cur {
+            true -> false,
+            _ -> walk_dom(idom, a, p, steps + 1)
+        }
+    }
+}
+
+machine block_has_self_tail(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    self_sret: bool,
+    bi: u64
+) -> bool
+    requires bi < 512
+    terminates?
+{
+    let b: |fir|::Block = ir.blocks[bi];
+    let s: u64 = match b.first_inst < 1024 {
+        true -> b.first_inst,
+        _ -> 0
+    };
+    let c: u64 = match b.inst_count <= 1024 {
+        true -> b.inst_count,
+        _ -> 0
+    };
+    let end_i: u64 = match s + c <= 1024 {
+        true -> (s + c),
+        _ -> 1024
+    };
+    walk_bst(prog, ir, arch, self_sret, s, end_i)
+    machine walk_bst(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        idx: u64,
+        end_i: u64
+    ) -> bool
+        terminates?
+    {
+        transition idx < end_i && idx < 1024 {
+            true -> step_bst(prog, ir, arch, self_sret, idx, end_i),
+            _ -> false
+        }
+    }
+    machine step_bst(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        idx: u64,
+        end_i: u64
+    ) -> bool
+        requires idx < 1024
+        terminates?
+    {
+        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let hit: bool = !er && ir.insts[idx].op == |fir|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        transition hit {
+            true -> true,
+            _ -> walk_bst(prog, ir, arch, self_sret, idx + 1, end_i)
+        }
+    }
+}
+
+machine block_has_real_call(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    self_sret: bool,
+    bi: u64
+) -> bool
+    requires bi < 512
+    terminates?
+{
+    let b: |fir|::Block = ir.blocks[bi];
+    let s: u64 = match b.first_inst < 1024 {
+        true -> b.first_inst,
+        _ -> 0
+    };
+    let c: u64 = match b.inst_count <= 1024 {
+        true -> b.inst_count,
+        _ -> 0
+    };
+    let end_i: u64 = match s + c <= 1024 {
+        true -> (s + c),
+        _ -> 1024
+    };
+    walk_brc(prog, ir, arch, self_sret, s, end_i)
+    machine walk_brc(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        idx: u64,
+        end_i: u64
+    ) -> bool
+        terminates?
+    {
+        transition idx < end_i && idx < 1024 {
+            true -> step_brc(prog, ir, arch, self_sret, idx, end_i),
+            _ -> false
+        }
+    }
+    machine step_brc(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        idx: u64,
+        end_i: u64
+    ) -> bool
+        requires idx < 1024
+        terminates?
+    {
+        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let op: u8 = ir.insts[idx].op;
+        let is_st: bool = !er && op == |fir|::OP_CALL && |peep|::is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        let is_rc: bool = !er && ((op == |fir|::OP_CALL && !is_st) || op == |fir|::OP_CALL_INDIRECT || op == |fir|::OP_IO_CALL || op == |fir|::OP_FOREIGN_CALL
+            || op == |fir|::OP_PROCESS_EXIT);
+        transition is_rc {
+            true -> true,
+            _ -> walk_brc(prog, ir, arch, self_sret, idx + 1, end_i)
+        }
+    }
+}
+
+machine dominates_any_latch(
+    idom: @[u16; 512],
+    is_latch: @[u8; 512],
+    bc: u64,
+    bi: u64
+) -> bool
+    requires bc < 512
+    terminates?
+{
+    walk_dl(idom, is_latch, bc, bi, 1)
+    machine walk_dl(
+        idom: @[u16; 512],
+        is_latch: @[u8; 512],
+        bc: u64,
+        bi: u64,
+        l: u64
+    ) -> bool
+        requires bc < 512
+        terminates?
+    {
+        transition l <= bc && l < 512 {
+            true -> step_dl(idom, is_latch, bc, bi, l),
+            _ -> false
+        }
+    }
+    machine step_dl(
+        idom: @[u16; 512],
+        is_latch: @[u8; 512],
+        bc: u64,
+        bi: u64,
+        l: u64
+    ) -> bool
+        requires bc < 512, l < 512
+        terminates?
+    {
+        transition is_latch[l] != 0 && idom_dominates(idom, bi, l) {
+            true -> true,
+            _ -> walk_dl(idom, is_latch, bc, bi, l + 1)
+        }
+    }
+}
+
+public machine compute_loop_depths_and_weights(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    self_sret: bool,
+    backedge_count: u8,
+    has_self_tail: u8,
+    block_loop_depth: @mutable [u8; 512],
+    cold_call_blocks_discounted: @mutable u8,
+    val_loop_weight: @mutable [u32; 1024]
+)
+    terminates?
+{
+    let bc: u64 = ir.block_count;
+    match bc > 0 && bc < 512 && backedge_count > 0 {
+        true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, cold_call_blocks_discounted),
+        _ -> {
+        }
+    };
+    walk_vlw_b(ir, 1, block_loop_depth, val_loop_weight);
+
+    machine run_ld(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        has_self_tail: u8,
+        bc: u64,
+        block_loop_depth: @mutable [u8; 512],
+        cold_call_blocks_discounted: @mutable u8
+    )
+        requires bc > 0, bc < 512
+        terminates?
+    {
+        mutable idom: [u16; 512];
+        mutable is_latch: [u8; 512];
+        clear_ld_arrs(@mutable idom, @mutable is_latch, 0, bc);
+        idom[1] = 1;
+        solve_idom(ir, bc, 0, @mutable idom);
+        walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, 1, @idom, @mutable is_latch, block_loop_depth);
+        walk_dcc(prog, ir, arch, self_sret, bc, 1, @idom, @is_latch, block_loop_depth, cold_call_blocks_discounted);
+    }
+    machine clear_ld_arrs(
+        idom: @mutable [u16; 512],
+        is_latch: @mutable [u8; 512],
+        i: u64,
+        bc: u64
+    )
+        terminates?
+    {
+        transition i <= bc && i < 512 {
+            true -> step_clda(idom, is_latch, i, bc),
+            _ -> {
+            }
+        }
+    }
+    machine step_clda(
+        idom: @mutable [u16; 512],
+        is_latch: @mutable [u8; 512],
+        i: u64,
+        bc: u64
+    )
+        requires i < 512
+        terminates?
+    {
+        idom[i] = 0;
+        is_latch[i] = 0;
+        transition {
+            _ -> clear_ld_arrs(idom, is_latch, i + 1, bc)
+        }
+    }
+    machine solve_idom(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        pass: u64,
+        idom: @mutable [u16; 512]
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition pass < 16 {
+            true -> step_idom_pass(ir, bc, pass, idom),
+            _ -> {
+            }
+        }
+    }
+    machine step_idom_pass(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        pass: u64,
+        idom: @mutable [u16; 512]
+    )
+        requires bc < 512, pass < 16
+        terminates?
+    {
+        let changed: bool = relax_idom_blocks(ir, bc, 1, false, idom);
+        transition changed {
+            true -> solve_idom(ir, bc, pass + 1, idom),
+            _ -> {
+            }
+        }
+    }
+    machine relax_idom_blocks(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        u: u64,
+        ch: bool,
+        idom: @mutable [u16; 512]
+    ) -> bool
+        requires bc < 512
+        terminates?
+    {
+        transition u <= bc && u < 512 {
+            true -> step_rib(ir, bc, u, ch, idom),
+            _ -> ch
+        }
+    }
+    machine step_rib(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        u: u64,
+        ch: bool,
+        idom: @mutable [u16; 512]
+    ) -> bool
+        requires bc < 512, u < 512
+        terminates?
+    {
+        let c0: bool = match idom[u] != 0 {
+            true -> relax_edge(u, blk_succ0(ir, bc, u), idom),
+            _ -> false
+        };
+        let c1: bool = match idom[u] != 0 {
+            true -> relax_edge(u, blk_succ1(ir, bc, u), idom),
+            _ -> false
+        };
+        transition {
+            _ -> relax_idom_blocks(ir, bc, u + 1, ch || c0 || c1, idom)
+        }
+    }
+    machine relax_edge(
+        u: u64,
+        v: u64,
+        idom: @mutable [u16; 512]
+    ) -> bool
+        terminates?
+    {
+        transition v > 1 && v < 512 {
+            true -> do_re(u, v, idom),
+            _ -> false
+        }
+    }
+    machine do_re(
+        u: u64,
+        v: u64,
+        idom: @mutable [u16; 512]
+    ) -> bool
+        requires v < 512
+        terminates?
+    {
+        let old_d: u64 = idom[v] as u64;
+        let new_d: u64 = intersect_idom(idom, old_d, u);
+        let diff: bool = new_d != old_d && new_d < 512;
+        idom[v] = match diff {
+            true -> (new_d as u16),
+            _ -> idom[v]
+        };
+        diff
+    }
+    machine walk_nl(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        has_self_tail: u8,
+        bc: u64,
+        u: u64,
+        idom: @[u16; 512],
+        is_latch: @mutable [u8; 512],
+        block_loop_depth: @mutable [u8; 512]
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition u <= bc && u < 512 {
+            true -> step_nl(prog, ir, arch, self_sret, has_self_tail, bc, u, idom, is_latch, block_loop_depth),
+            _ -> {
+            }
+        }
+    }
+    machine step_nl(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        has_self_tail: u8,
+        bc: u64,
+        u: u64,
+        idom: @[u16; 512],
+        is_latch: @mutable [u8; 512],
+        block_loop_depth: @mutable [u8; 512]
+    )
+        requires bc < 512, u < 512
+        terminates?
+    {
+        let s0: u64 = blk_succ0(ir, bc, u);
+        let s1: u64 = blk_succ1(ir, bc, u);
+        let _m0: bool = match s0 > 0 && s0 < 512 && idom_dominates(idom, s0, u) {
+            true -> add_nat_loop(ir, bc, s0, u, is_latch, block_loop_depth),
+            _ -> true
+        };
+        let _m1: bool = match s1 > 0 && s1 < 512 && s1 != s0 && idom_dominates(idom, s1, u) {
+            true -> add_nat_loop(ir, bc, s1, u, is_latch, block_loop_depth),
+            _ -> true
+        };
+        let _ms: bool = match has_self_tail != 0 && block_has_self_tail(prog, ir, arch, self_sret, u) && idom_dominates(idom, 1, u) {
+            true -> add_nat_loop(ir, bc, 1, u, is_latch, block_loop_depth),
+            _ -> true
+        };
+        transition {
+            _ -> walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, u + 1, idom, is_latch, block_loop_depth)
+        }
+    }
+    machine add_nat_loop(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        header: u64,
+        latch: u64,
+        is_latch: @mutable [u8; 512],
+        block_loop_depth: @mutable [u8; 512]
+    ) -> bool
+        requires bc < 512, header < 512, latch < 512
+        terminates?
+    {
+        is_latch[latch] = 1;
+        mutable in_loop: [u8; 512];
+        mutable work: [u16; 512];
+        mutable wlen: u64 = 0;
+        clr_u8_512(@mutable in_loop, 0, bc);
+        in_loop[header] = 1;
+        match in_loop[latch] == 0 {
+            true -> {
+                in_loop[latch] = 1;
+                work[0] = latch as u16;
+                wlen = 1;
+            },
+            _ -> {
+            }
+        };
+        expand_nat_loop(ir, bc, @mutable in_loop, @mutable work, @mutable wlen);
+        bump_loop_depths(bc, 1, @in_loop, block_loop_depth);
+        true
+    }
+    machine clr_u8_512(
+        arr: @mutable [u8; 512],
+        i: u64,
+        bc: u64
+    )
+        terminates?
+    {
+        transition i <= bc && i < 512 {
+            true -> do_cu8(arr, i, bc),
+            _ -> {
+            }
+        }
+    }
+    machine do_cu8(
+        arr: @mutable [u8; 512],
+        i: u64,
+        bc: u64
+    )
+        requires i < 512
+        terminates?
+    {
+        arr[i] = 0;
+        transition {
+            _ -> clr_u8_512(arr, i + 1, bc)
+        }
+    }
+    machine expand_nat_loop(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition $wlen > 0 && $wlen <= 512 {
+            true -> pop_nl(ir, bc, in_loop, work, wlen),
+            _ -> {
+            }
+        }
+    }
+    machine pop_nl(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    )
+        requires bc < 512, $wlen > 0, $wlen <= 512
+        terminates?
+    {
+        let top: u64 = $wlen - 1;
+        $wlen = top;
+        let cur: u64 = work[top] as u64;
+        push_preds(ir, bc, 1, cur, in_loop, work, wlen);
+        transition {
+            _ -> expand_nat_loop(ir, bc, in_loop, work, wlen)
+        }
+    }
+    machine push_preds(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        p: u64,
+        cur: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition p <= bc && p < 512 {
+            true -> step_pp(ir, bc, p, cur, in_loop, work, wlen),
+            _ -> {
+            }
+        }
+    }
+    machine step_pp(
+        ir: @|fir|::FlatIR,
+        bc: u64,
+        p: u64,
+        cur: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    )
+        requires bc < 512, p < 512
+        terminates?
+    {
+        let is_pred: bool = blk_succ0(ir, bc, p) == cur || blk_succ1(ir, bc, p) == cur;
+        let can_push: bool = is_pred && in_loop[p] == 0 && $wlen < 512;
+        let _ok: bool = match can_push {
+            true -> do_push_nl(p, in_loop, work, wlen),
+            _ -> true
+        };
+        transition {
+            _ -> push_preds(ir, bc, p + 1, cur, in_loop, work, wlen)
+        }
+    }
+    machine do_push_nl(
+        p: u64,
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    ) -> bool
+        requires p < 512, $wlen < 512
+        terminates?
+    {
+        in_loop[p] = 1;
+        work[$wlen] = p as u16;
+        $wlen = $wlen + 1;
+        true
+    }
+    machine bump_loop_depths(
+        bc: u64,
+        b: u64,
+        in_loop: @[u8; 512],
+        block_loop_depth: @mutable [u8; 512]
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition b <= bc && b < 512 {
+            true -> step_bld(bc, b, in_loop, block_loop_depth),
+            _ -> {
+            }
+        }
+    }
+    machine step_bld(
+        bc: u64,
+        b: u64,
+        in_loop: @[u8; 512],
+        block_loop_depth: @mutable [u8; 512]
+    )
+        requires bc < 512, b < 512
+        terminates?
+    {
+        let d: u8 = block_loop_depth[b];
+        block_loop_depth[b] = match in_loop[b] != 0 && d < 15 {
+            true -> (d + 1),
+            _ -> d
+        };
+        transition {
+            _ -> bump_loop_depths(bc, b + 1, in_loop, block_loop_depth)
+        }
+    }
+    machine walk_dcc(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        bc: u64,
+        bi: u64,
+        idom: @[u16; 512],
+        is_latch: @[u8; 512],
+        block_loop_depth: @mutable [u8; 512],
+        cold_call_blocks_discounted: @mutable u8
+    )
+        requires bc < 512
+        terminates?
+    {
+        transition bi <= bc && bi < 512 {
+            true -> step_dcc(prog, ir, arch, self_sret, bc, bi, idom, is_latch, block_loop_depth, cold_call_blocks_discounted),
+            _ -> {
+            }
+        }
+    }
+    machine step_dcc(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        bc: u64,
+        bi: u64,
+        idom: @[u16; 512],
+        is_latch: @[u8; 512],
+        block_loop_depth: @mutable [u8; 512],
+        cold_call_blocks_discounted: @mutable u8
+    )
+        requires bc < 512, bi < 512
+        terminates?
+    {
+        let d: u8 = block_loop_depth[bi];
+        let disc: bool = d > 0 && block_has_real_call(prog, ir, arch, self_sret, bi) && !dominates_any_latch(idom, is_latch, bc, bi);
+        block_loop_depth[bi] = match disc {
+            true -> (d - 1),
+            _ -> d
+        };
+        $cold_call_blocks_discounted = match disc && $cold_call_blocks_discounted < 255 {
+            true -> ($cold_call_blocks_discounted + 1),
+            _ -> $cold_call_blocks_discounted
+        };
+        transition {
+            _ -> walk_dcc(prog, ir, arch, self_sret, bc, bi + 1, idom, is_latch, block_loop_depth, cold_call_blocks_discounted)
+        }
+    }
+    machine walk_vlw_b(
+        ir: @|fir|::FlatIR,
+        bi: u64,
+        block_loop_depth: @[u8; 512],
+        val_loop_weight: @mutable [u32; 1024]
+    )
+        terminates?
+    {
+        transition bi <= ir.block_count && bi < 512 {
+            true -> step_vlw_b(ir, bi, block_loop_depth, val_loop_weight),
+            _ -> {
+            }
+        }
+    }
+    machine step_vlw_b(
+        ir: @|fir|::FlatIR,
+        bi: u64,
+        block_loop_depth: @[u8; 512],
+        val_loop_weight: @mutable [u32; 1024]
+    )
+        requires bi < 512
+        terminates?
+    {
+        let b: |fir|::Block = ir.blocks[bi];
+        let s: u64 = match b.first_inst < 1024 {
+            true -> b.first_inst,
+            _ -> 0
+        };
+        let c: u64 = match b.inst_count <= 1024 {
+            true -> b.inst_count,
+            _ -> 0
+        };
+        let end_i: u64 = match s + c <= 1024 {
+            true -> (s + c),
+            _ -> 1024
+        };
+        let w: u32 = loop_depth_weight(block_loop_depth[bi]);
+        walk_vlw_i(ir, s, end_i, w, val_loop_weight);
+        transition {
+            _ -> walk_vlw_b(ir, bi + 1, block_loop_depth, val_loop_weight)
+        }
+    }
+    machine walk_vlw_i(
+        ir: @|fir|::FlatIR,
+        idx: u64,
+        end_i: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    )
+        terminates?
+    {
+        transition idx < end_i && idx < 1024 {
+            true -> step_vlw_i(ir, idx, end_i, w, val_loop_weight),
+            _ -> {
+            }
+        }
+    }
+    machine step_vlw_i(
+        ir: @|fir|::FlatIR,
+        idx: u64,
+        end_i: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    )
+        requires idx < 1024
+        terminates?
+    {
+        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let _ok: bool = match !er {
+            true -> add_inst_weight(ir, ir.insts[idx], w, val_loop_weight),
+            _ -> true
+        };
+        transition {
+            _ -> walk_vlw_i(ir, idx + 1, end_i, w, val_loop_weight)
+        }
+    }
+    machine add_val_w(
+        vid: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition vid > 0 && vid < 1024 {
+            true -> do_avw(vid, w, val_loop_weight),
+            _ -> true
+        }
+    }
+    machine do_avw(
+        vid: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        requires vid < 1024
+        terminates?
+    {
+        let cur: u32 = val_loop_weight[vid];
+        let lim: u32 = 4000000000u32;
+        val_loop_weight[vid] = match w <= lim && cur <= lim - w {
+            true -> (cur + w),
+            _ -> lim
+        };
+        true
+    }
+    machine add_inst_weight(
+        ir: @|fir|::FlatIR,
+        ins: |fir|::Inst,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        terminates?
+    {
+        let _d: bool = match |intr|::op_defines_val(ins.op) {
+            true -> add_val_w(ins.dst, w, val_loop_weight),
+            _ -> true
+        };
+        let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+        let _v: bool = add_ops_w(ops, 0, w, val_loop_weight);
+        let _c: bool = match ops.call_args_count > 0 {
+            true -> add_ca_w(ir, ops.call_args_first as u64, ops.call_args_count as u64, 0, w, val_loop_weight),
+            _ -> true
+        };
+        true
+    }
+    machine add_ops_w(
+        ops: |intr|::InstOperands,
+        k: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition k < (ops.val_count as u64) && k < 4 {
+            true -> step_aow(ops, k, w, val_loop_weight),
+            _ -> true
+        }
+    }
+    machine step_aow(
+        ops: |intr|::InstOperands,
+        k: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        requires k < 4
+        terminates?
+    {
+        let _ok: bool = add_val_w(ops.vals[k] as u64, w, val_loop_weight);
+        transition {
+            _ -> add_ops_w(ops, k + 1, w, val_loop_weight)
+        }
+    }
+    machine add_ca_w(
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        terminates?
+    {
+        transition first_a < 512 && k < argc && k < 512 && first_a + k < 512 {
+            true -> step_acw(ir, first_a, argc, k, first_a + k, w, val_loop_weight),
+            _ -> true
+        }
+    }
+    machine step_acw(
+        ir: @|fir|::FlatIR,
+        first_a: u64,
+        argc: u64,
+        k: u64,
+        slot: u64,
+        w: u32,
+        val_loop_weight: @mutable [u32; 1024]
+    ) -> bool
+        requires first_a < 512, k < 512, slot < 512
+        terminates?
+    {
+        let _ok: bool = add_val_w(ir.call_args[slot], w, val_loop_weight);
+        transition {
+            _ -> add_ca_w(ir, first_a, argc, k + 1, w, val_loop_weight)
+        }
+    }
+}
