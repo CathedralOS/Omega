@@ -2240,52 +2240,64 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn measure_inline_width(&self, start: usize, end: usize) -> usize {
-        if start >= end {
+    fn measure_inline_width(&self, start_index: usize, end_index: usize) -> usize {
+        if start_index >= end_index {
             return 0;
         }
-        let mut width = 0usize;
-        for i in start..end {
-            if i > start && self.needs_space(i - 1, i) {
-                width += 1;
+        let mut inline_width = 0usize;
+        for token_index in start_index..end_index {
+            if token_index > start_index && self.needs_space(token_index - 1, token_index) {
+                inline_width += 1;
             }
-            for c in self.model.inline_comments_before(i) {
-                width += c.text.len() + 2;
+            for comment in self.model.inline_comments_before(token_index) {
+                inline_width += comment.text.len() + 2;
             }
-            width += self.tokens[i].text.len();
+            inline_width += self.tokens[token_index].text.len();
         }
-        width
+        inline_width
     }
 
-    fn range_has_internal_comments(&self, start: usize, end: usize) -> bool {
-        for (i, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
-            if i > start && tok.has_leading_comments() {
+    fn range_has_internal_comments(&self, start_index: usize, end_index: usize) -> bool {
+        for (token_index, token) in self
+            .tokens
+            .iter()
+            .enumerate()
+            .take(end_index)
+            .skip(start_index)
+        {
+            if token_index > start_index && token.has_leading_comments() {
                 return true;
             }
-            if i > start && tok.has_inline_comments() {
+            if token_index > start_index && token.has_inline_comments() {
                 return true;
             }
-            if i + 1 < end && tok.has_trailing_comment() {
+            if token_index + 1 < end_index && token.has_trailing_comment() {
                 return true;
             }
         }
         false
     }
 
-    fn expr_wants_multiline(&self, start: usize, end: usize) -> bool {
-        for (i, tok) in self.tokens.iter().enumerate().take(end).skip(start) {
+    fn expr_wants_multiline(&self, start_index: usize, end_index: usize) -> bool {
+        for (token_index, token) in self
+            .tokens
+            .iter()
+            .enumerate()
+            .take(end_index)
+            .skip(start_index)
+        {
             if matches!(
-                tok.kind,
+                token.kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
             ) {
                 return true;
             }
-            if i > start && tok.has_leading_comments() {
+            if token_index > start_index && token.has_leading_comments() {
                 return true;
             }
-            if let Some(c) = self.model.trailing_comment(i)
-                && c.kind == CommentKind::Line
-                && i + 1 < end
+            if let Some(comment) = self.model.trailing_comment(token_index)
+                && comment.kind == CommentKind::Line
+                && token_index + 1 < end_index
             {
                 return true;
             }
