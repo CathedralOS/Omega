@@ -1,0 +1,277 @@
+use lock_order_checks.omg as loc;
+
+public trait LockOrderChecksTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_exclusive_acquisition_and_lock_initialization()
+    satisfies LockOrderChecksTests::run
+    crashes? Trap
+{
+    // Wait while != 0 (i.e. 0 is unlocked, 1 is locked): CAS(expected=0, replacement=1) -> valid lock!
+    let wait_nonzero: |loc|::SpinCond = |loc|::SpinCond { positive: false, target: 0u64 };
+    require_true(|loc|::check_exclusive_acquisition(|loc|::UPDATE_COMPARE_EXCHANGE, 0u64, 1u64, wait_nonzero));
+    // Wrong expected value (expected=1) -> not exclusive acquisition.
+    require_true(!|loc|::check_exclusive_acquisition(|loc|::UPDATE_COMPARE_EXCHANGE, 1u64, 1u64, wait_nonzero));
+    // Replacement 0 does not enter blocking state -> not exclusive acquisition.
+    require_true(!|loc|::check_exclusive_acquisition(|loc|::UPDATE_COMPARE_EXCHANGE, 0u64, 0u64, wait_nonzero));
+    // Replace(1) with wait_while(== 1) -> valid exclusive acquisition.
+    let wait_eq_one: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 1u64 };
+    require_true(|loc|::check_exclusive_acquisition(|loc|::UPDATE_REPLACE, 0u64, 1u64, wait_eq_one));
+    require_true(!|loc|::check_exclusive_acquisition(|loc|::UPDATE_OBSERVE, 0u64, 1u64, wait_eq_one));
+
+    // Lock initialized to blocking value 1 -> FAIL_DEADLOCK.
+    let init_blocked_stores: [|loc|::InitialStoreRow; 1] = [|loc|::InitialStoreRow { resource: 1u64, value: 1u64 }];
+    let acq_only: [|loc|::ProtocolEventRow; 1] = [|loc|::ProtocolEventRow { worker: 0u64, kind: |loc|::EV_ACQUIRE_LOCK, resource: 1u64, is_local: true, cond: wait_eq_one, value: 0u64, guaranteed: true }];
+    require_true(|loc|::check_worker_protocols(1u64, @acq_only[..], @init_blocked_stores[..]) == |loc|::FAIL_DEADLOCK);
+
+    // Zero-initialized local lock waiting while == 0 without prior init -> FAIL_DEADLOCK.
+    let wait_eq_zero: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 0u64 };
+    let empty_stores: [|loc|::InitialStoreRow; 0] = [];
+    let uninit_local: [|loc|::ProtocolEventRow; 1] = [|loc|::ProtocolEventRow { worker: 0u64, kind: |loc|::EV_ACQUIRE_LOCK, resource: 2u64, is_local: true, cond: wait_eq_zero, value: 0u64, guaranteed: true }];
+    require_true(|loc|::check_worker_protocols(1u64, @uninit_local[..], @empty_stores[..]) == |loc|::FAIL_DEADLOCK);
+
+    // Zero-initialized local lock initialized to 1 before acquire -> PROTO_OK.
+    let init_then_acq: [|loc|::ProtocolEventRow; 2] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 2u64,
+            is_local: true,
+            cond: wait_eq_zero,
+            value: 1u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_ACQUIRE_LOCK,
+            resource: 2u64,
+            is_local: true,
+            cond: wait_eq_zero,
+            value: 0u64,
+            guaranteed: true
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(1u64, @init_then_acq[..], @empty_stores[..]) == |loc|::PROTO_OK);
+
+    // MayResetSignal on a lock -> FAIL_UNPROVED.
+    let reset_lock: [|loc|::ProtocolEventRow; 2] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_ACQUIRE_LOCK,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_eq_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_MAY_RESET_SIGNAL,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_eq_one,
+            value: 0u64,
+            guaranteed: false
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(2u64, @reset_lock[..], @empty_stores[..]) == |loc|::FAIL_UNPROVED);
+}
+
+public machine test_worker_protocol_composition_and_held_lock_deadlocks()
+    satisfies LockOrderChecksTests::run
+    crashes? Trap
+{
+    let wait_zero: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 0u64 };
+    let wait_one: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 1u64 };
+    let empty_stores: [|loc|::InitialStoreRow; 0] = [];
+
+    // 1. Producer (worker 1) writes 1 to signal 10; consumer (worker 0) waits while == 0 -> PROTO_OK.
+    let handoff: [|loc|::ProtocolEventRow; 2] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WAIT_SIGNAL,
+            resource: 10u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 10u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 1u64,
+            guaranteed: true
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(2u64, @handoff[..], @empty_stores[..]) == |loc|::PROTO_OK);
+
+    // 2. Mutual circular signal wait (worker 0 waits S1 then sets S2; worker 1 waits S2 then sets S1) -> FAIL_DEADLOCK.
+    let cycle: [|loc|::ProtocolEventRow; 4] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WAIT_SIGNAL,
+            resource: 10u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 11u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 1u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WAIT_SIGNAL,
+            resource: 11u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 10u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 1u64,
+            guaranteed: true
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(2u64, @cycle[..], @empty_stores[..]) == |loc|::FAIL_DEADLOCK);
+
+    // 3. Scheduler-adversarial wait-while-holding-lock deadlock:
+    //    Worker 0 acquires Lock(1), waits Signal(20), then releases Lock(1).
+    //    Worker 1 acquires Lock(1), enables Signal(20), then releases Lock(1).
+    //    If Worker 0 wins Lock(1) first, both deadlock -> FAIL_DEADLOCK!
+    let held_deadlock: [|loc|::ProtocolEventRow; 6] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_ACQUIRE_LOCK,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WAIT_SIGNAL,
+            resource: 20u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_ACQUIRE_LOCK,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 20u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 1u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(2u64, @held_deadlock[..], @empty_stores[..]) == |loc|::FAIL_DEADLOCK);
+
+    // 4. Safe version: Worker 1 enables Signal(20) WITHOUT needing Lock(1) -> PROTO_OK!
+    let held_safe: [|loc|::ProtocolEventRow; 4] = [
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_ACQUIRE_LOCK,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WAIT_SIGNAL,
+            resource: 20u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 0u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 1u64,
+            is_local: true,
+            cond: wait_one,
+            value: 0u64,
+            guaranteed: true
+        },
+        |loc|::ProtocolEventRow {
+            worker: 1u64,
+            kind: |loc|::EV_WRITE_SIGNAL,
+            resource: 20u64,
+            is_local: true,
+            cond: wait_zero,
+            value: 1u64,
+            guaranteed: true
+        }
+    ];
+    require_true(|loc|::check_worker_protocols(2u64, @held_safe[..], @empty_stores[..]) == |loc|::PROTO_OK);
+}

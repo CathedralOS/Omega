@@ -183,6 +183,7 @@ pub(super) fn check_worker_protocols(
     }
 
     let mut initial_signals = Vec::new();
+    let mut signal_initially_enabled = vec![false; signals.len()];
     for (idx, (resource, cond)) in signals.iter().enumerate() {
         if signal_resettable[idx] {
             continue;
@@ -197,6 +198,7 @@ pub(super) fn check_worker_protocols(
                 false
             };
         if enabled_initially {
+            signal_initially_enabled[idx] = true;
             initial_signals.push(SignalId(idx as u32));
         }
     }
@@ -215,7 +217,7 @@ pub(super) fn check_worker_protocols(
     let mut held_lock_waits: Vec<(usize, Vec<usize>, SignalId, MachineId, OperationId)> =
         Vec::new();
     for (w_idx, events) in worker_protocols.iter().enumerate() {
-        let mut steps = Vec::new();
+        let mut steps = Vec::with_capacity(events.len());
         let mut held_pools: Vec<usize> = Vec::new();
         for event in events {
             match event {
@@ -259,7 +261,7 @@ pub(super) fn check_worker_protocols(
                                 }
                             }
                         }
-                        if !wait_held_pools.is_empty() && !initial_signals.contains(&signal) {
+                        if !wait_held_pools.is_empty() && !signal_initially_enabled[idx] {
                             held_lock_waits.push((
                                 w_idx,
                                 wait_held_pools,
@@ -309,6 +311,15 @@ pub(super) fn check_worker_protocols(
         participants.push(ParticipantProtocol { steps });
     }
 
+    if held_lock_waits.is_empty() {
+        return (ProtocolComposition {
+            initial_signals,
+            pools,
+            participants,
+        })
+        .check();
+    }
+
     if let Some(failure) = (ProtocolComposition {
         initial_signals: initial_signals.clone(),
         pools: pools.clone(),
@@ -324,12 +335,20 @@ pub(super) fn check_worker_protocols(
     // being held (capacity 0) while all other participants try to enable `signal`.
     // If `signal` cannot become enabled while `held_pools` are held, that
     // scheduling order deadlocks.
-    for (w_idx, held_pools, signal, machine, operation) in held_lock_waits {
-        let mut restricted_pools = pools.clone();
+    let Some(last_wait) = held_lock_waits.pop() else {
+        unreachable!("held_lock_waits is non-empty");
+    };
+    let check_wait = |w_idx: usize,
+                      held_pools: Vec<usize>,
+                      signal: SignalId,
+                      machine: MachineId,
+                      operation: OperationId,
+                      mut restricted_pools: Vec<CapacityPool>,
+                      mut restricted_participants: Vec<ParticipantProtocol>,
+                      wait_initial_signals: Vec<SignalId>| {
         for &p in &held_pools {
             restricted_pools[p].capacity = 0;
         }
-        let mut restricted_participants = participants.clone();
         // Park `w_idx` at `WaitSignal(signal)` (cannot release `held_pools` until `signal` fires).
         restricted_participants[w_idx] = ParticipantProtocol {
             steps: vec![ProtocolStep::WaitSignal {
@@ -338,18 +357,38 @@ pub(super) fn check_worker_protocols(
                 operation,
             }],
         };
-        if let Some(failure) = (ProtocolComposition {
-            initial_signals: initial_signals.clone(),
+        (ProtocolComposition {
+            initial_signals: wait_initial_signals,
             pools: restricted_pools,
             participants: restricted_participants,
         })
         .check()
-        {
+    };
+    for (w_idx, held_pools, signal, machine, operation) in held_lock_waits {
+        if let Some(failure) = check_wait(
+            w_idx,
+            held_pools,
+            signal,
+            machine,
+            operation,
+            pools.clone(),
+            participants.clone(),
+            initial_signals.clone(),
+        ) {
             return Some(failure);
         }
     }
-
-    None
+    let (w_idx, held_pools, signal, machine, operation) = last_wait;
+    check_wait(
+        w_idx,
+        held_pools,
+        signal,
+        machine,
+        operation,
+        pools,
+        participants,
+        initial_signals,
+    )
 }
 
 pub(super) fn find_machine_by_reach_arg(
@@ -369,7 +408,8 @@ pub(super) fn find_machine_by_callable(
     let target = module.identities.text(callable)?;
     module.machines.iter().find_map(|m| {
         let decl = m.declaration.as_ref()?;
-        (module.identities.text(decl.callable) == Some(target)).then_some(m.id)
+        (decl.callable == callable || module.identities.text(decl.callable) == Some(target))
+            .then_some(m.id)
     })
 }
 
