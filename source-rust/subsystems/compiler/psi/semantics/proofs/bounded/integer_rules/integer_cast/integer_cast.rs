@@ -60,10 +60,12 @@ pub fn check_integer_cast_chain_witness(
         return Err(IntegerCastChainWitnessError::NonCanonicalDefinitionOrder);
     }
 
-    let mut current = witness.root.clone();
+    let mut current: &ScalarTerm = &witness.root;
     let mut current_type = root_type;
-    let mut carriers = vec![root_type];
-    let mut values = vec![current.clone()];
+    let mut carriers = Vec::with_capacity(witness.definition_axioms.len() + 1);
+    carriers.push(root_type);
+    let mut values: Vec<&ScalarTerm> = Vec::with_capacity(witness.definition_axioms.len() + 1);
+    values.push(current);
     for &index in &witness.definition_axioms {
         let proposition = checked_axiom(context, semantic_axioms, index)?;
         let Proposition::Equal(next, definition) = proposition else {
@@ -89,7 +91,7 @@ pub fn check_integer_cast_chain_witness(
                 return Err(IntegerCastChainWitnessError::DefinitionNotExactCast(index));
             }
         };
-        if operand.as_ref() != &current
+        if operand.as_ref() != current
             || *source_type != current_type
             || next.scalar_type() != ScalarType::Integer(*target_type)
         {
@@ -109,7 +111,7 @@ pub fn check_integer_cast_chain_witness(
                 target: *target_type,
             });
         }
-        if values.contains(next) || witness.root.any_value_id(|root_id| root_id == *next_id) {
+        if values.contains(&next) || witness.root.any_value_id(|root_id| root_id == *next_id) {
             return Err(IntegerCastChainWitnessError::CyclicValue(index));
         }
         // A parameter width has no interval to narrow by: its values
@@ -136,12 +138,12 @@ pub fn check_integer_cast_chain_witness(
                 (current_max, next_max) => current_max.or(next_max),
             };
         }
-        current = next.clone();
+        current = next;
         current_type = *target_type;
         carriers.push(*target_type);
-        values.push(current.clone());
+        values.push(current);
     }
-    if current != witness.target {
+    if current != &witness.target {
         return Err(IntegerCastChainWitnessError::TargetMismatch);
     }
 
