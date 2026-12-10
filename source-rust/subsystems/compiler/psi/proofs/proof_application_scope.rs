@@ -91,13 +91,16 @@ impl ProofApplicationScope {
         &self,
         callable: crate::TargetMachineCallable,
     ) -> Option<ProofDeclarationId> {
-        self.callables.iter().find_map(|(_, row)| match row {
-            ProofCallableAssociation::Callable {
-                declaration,
-                callable: emitted,
-            } if *emitted == callable => Some(*declaration),
-            _ => None,
-        })
+        self.callables
+            .storage_slice()
+            .iter()
+            .find_map(|row| match row {
+                ProofCallableAssociation::Callable {
+                    declaration,
+                    callable: emitted,
+                } if *emitted == callable => Some(*declaration),
+                _ => None,
+            })
     }
 
     pub fn applications(

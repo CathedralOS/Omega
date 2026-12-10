@@ -1,0 +1,181 @@
+// Port of `source-rust/subsystems/compiler/psi/proofs/theorems.rs`,
+// `theorem_parameters.rs`, `declarations.rs`, and remaining `evidence/{recursion,scalar_block_invariants,operation_crash_contracts}.rs`.
+
+public const THEOREM_SOURCE_NAMED: u8 = 1u8;
+public const THEOREM_SOURCE_FORMAL: u8 = 2u8;
+
+public const RANK_STRUCTURAL_SUBTERM: u8 = 1u8;
+public const RANK_STRUCTURAL_SUBTERM_CYCLES: u8 = 2u8;
+
+public const RECURSIVE_SITE_STATEMENT: u8 = 1u8;
+public const RECURSIVE_SITE_EXPRESSION: u8 = 2u8;
+public const RECURSIVE_SITE_TRANSITION_TARGET: u8 = 3u8;
+public const RECURSIVE_SITE_TRANSITION_CONT: u8 = 4u8;
+
+public data TerminalIdentityFormation [copy] {
+    source_owner: u64;
+    source_carrier: u64;
+    subject_carriers_start: u64;
+    subject_carriers_len: u64;
+    subject_origins_len: u64;
+    declaration: u32;
+}
+
+public data TerminalIndexedTheorem [copy] {
+    source_machine: u64;
+    ensure_ordinal: u32;
+    evidence_source_position: u32;
+    type_identity: u64;
+    assumption_start: u64;
+    assumption_len: u64;
+}
+
+public data TheoremDataSubject [copy] {
+    place: u64;
+    structural_type: u64;
+}
+
+public data TheoremContractSummary [copy] {
+    param_count: u64;
+    data_subjects_start: u64;
+    data_subjects_len: u64;
+    requires_len: u64;
+    ensures_len: u64;
+    proof_parameters_len: u64;
+}
+
+public data TheoremParameter [copy] {
+    machine_id: u64;
+    proof_position: u32;
+    contract: TheoremContractSummary;
+}
+
+public data TheoremSource [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data TheoremApplication [copy] {
+    machine_id: u64;
+    edge: u64;
+    successor: u64;
+    source: TheoremSource;
+    arguments_len: u64;
+    data_arguments_len: u64;
+    requirements_len: u64;
+    instantiation_len: u64;
+}
+
+public data TheoremCitation [copy] {
+    machine_id: u64;
+    site_kind: u8;
+    site_id: u64;
+    proof_position: u32;
+    source: TheoremSource;
+    derivations_len: u64;
+    instantiation_len: u64;
+}
+
+public data AssemblyLinearDisposal [copy] {
+    machine_id: u64;
+    parameter_place: u64;
+}
+
+public data ScalarBlockInvariant [copy] {
+    machine_id: u64;
+    header_block: u64;
+    arrivals_len: u64;
+}
+
+public data OperationCrashContract [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    published_routes_mask: u32;
+    crash_continuations_mask: u32;
+}
+
+public data ProofRecursiveEdge [copy] {
+    caller_contract: u64;
+    callee_contract: u64;
+    site_kind: u8;
+    statement_index: u64;
+    strict_path_len: u64;
+}
+
+public machine theorem_source_is_named(
+    src: TheoremSource
+) -> bool {
+    src.kind == THEOREM_SOURCE_NAMED
+}
+
+public machine theorem_source_is_formal(
+    src: TheoremSource
+) -> bool {
+    src.kind == THEOREM_SOURCE_FORMAL
+}
+
+machine check_data_subjects_numbered_step(
+    subjects: @[TheoremDataSubject],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires start <= subjects.length
+    requires len <= subjects.length - start
+    requires idx <= len
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let subj: TheoremDataSubject = subjects[start + idx];
+            let expected_place: u64 = idx + 1u64;
+            transition subj.place == expected_place {
+                false -> false,
+                true -> check_data_subjects_numbered_step(subjects, start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+// Verifies that a logical contract's sum subjects are numbered from 1 in order (`TheoremDataSubject` invariant).
+public machine theorem_data_subjects_well_numbered(
+    contract: TheoremContractSummary,
+    subjects: @[TheoremDataSubject]
+) -> bool
+    requires contract.data_subjects_start <= subjects.length
+    requires contract.data_subjects_len <= subjects.length - contract.data_subjects_start
+    terminates?
+{
+    check_data_subjects_numbered_step(subjects, contract.data_subjects_start, 0u64, contract.data_subjects_len)
+}
+
+// Verifies a theorem application supplies matching counts for parameters, sum subjects, and proof parameters.
+public machine theorem_application_matches_arity(
+    app: TheoremApplication,
+    contract: TheoremContractSummary
+) -> bool {
+    app.arguments_len == contract.param_count && app.data_arguments_len == contract.data_subjects_len && app.requirements_len == contract.requires_len
+        && app.instantiation_len == contract.proof_parameters_len
+}
+
+// Verifies an identity formation carries balanced carrier and origin lists.
+public machine identity_formation_is_balanced(
+    formation: TerminalIdentityFormation
+) -> bool {
+    formation.subject_carriers_len == formation.subject_origins_len
+}
+
+// Verifies that every crash continuation bucket is covered by the published routes mask.
+public machine crash_contract_continuations_within_published(
+    contract: OperationCrashContract
+) -> bool {
+    (contract.crash_continuations_mask & contract.published_routes_mask) == contract.crash_continuations_mask
+}
+
+// Verifies a recursive proof edge carries a non-empty strict subterm descent path.
+public machine recursive_edge_has_strict_descent(
+    edge: ProofRecursiveEdge
+) -> bool {
+    edge.strict_path_len > 0u64
+}
