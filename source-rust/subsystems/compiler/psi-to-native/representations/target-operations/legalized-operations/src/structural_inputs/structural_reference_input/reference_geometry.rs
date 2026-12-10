@@ -24,17 +24,13 @@ pub fn element_view_length_geometry(
     declarations: &NativeGeometry<'_>,
 ) -> Option<ReferenceSourceGeometry> {
     let mut geometry = descriptor_source_geometry_at(root, formal, path, declarations)?;
-    if !geometry.readable
-        || !matches!(
-            find_structural_type(declarations, geometry.selected)?.shape,
-            StructuralTypeShape::ElementView { .. }
-        )
-    {
+    let selected_shape = &find_structural_type(declarations, geometry.selected)?.shape;
+    if !geometry.readable || !matches!(selected_shape, StructuralTypeShape::ElementView { .. }) {
         return None;
     }
     geometry.byte_offset = geometry.byte_offset.checked_add(
         calling_conventions::terminal_layout::element_view_length_at(
-            &find_structural_type(declarations, geometry.selected)?.shape,
+            selected_shape,
             formal
                 .filter(|_| path.is_empty())
                 .map(|formal| formal.access),
@@ -257,7 +253,7 @@ pub fn leaf_copy_geometry(
     }) {
         return None;
     }
-    let expected = declarations.iter().find(|row| row.id == expected)?;
+    let expected = find_structural_type(declarations, expected)?;
     projection_at(root, formal, path, declarations, Some, |root, path| {
         reference_source_geometry_with_leaf_type(root, path, declarations, |field| {
             field.leaf_copy_type(Some(expected))
@@ -356,13 +352,15 @@ pub(super) fn storage_projection_regions(
                         *referent,
                         position + 1,
                         scalar_descriptor,
-                        if scalar_descriptor
-                            || declarations.storage_inputs().is_package_witness(*referent)
-                        {
-                            runtime_abi::ScalarReferenceLayout::NATIVE.byte_size
-                        } else {
-                            8
-                        },
+                        Some(
+                            if scalar_descriptor
+                                || declarations.storage_inputs().is_package_witness(*referent)
+                            {
+                                runtime_abi::ScalarReferenceLayout::NATIVE.byte_size
+                            } else {
+                                8
+                            },
+                        ),
                     )
                 }
                 (
@@ -371,21 +369,18 @@ pub(super) fn storage_projection_regions(
                     StructuralTypeShape::ElementView {
                         access: Some(_), ..
                     },
-                ) => (carrier, position, false, 16),
+                ) => (carrier, position, false, Some(16)),
                 (
                     StructuralPathSegment::FixedIndex(_)
                     | StructuralPathSegment::RuntimeIndex { .. },
                     borrowed,
-                ) if borrowed.is_borrowed_byte_carrier() => (
-                    carrier,
-                    position,
-                    false,
-                    shape(carrier, declarations)?.byte_size,
-                ),
+                ) if borrowed.is_borrowed_byte_carrier() => (carrier, position, false, None),
                 (StructuralPathSegment::Referent, _) => return None,
                 _ => continue,
             };
-        if shape(carrier, declarations)? != ValueShape::integer(descriptor_size, 8)
+        let carrier_layout = shape(carrier, declarations)?;
+        let descriptor_size = descriptor_size.unwrap_or(carrier_layout.byte_size);
+        if carrier_layout != ValueShape::integer(descriptor_size, 8)
             || !scalar_access_within_storage(
                 root,
                 byte_offset,

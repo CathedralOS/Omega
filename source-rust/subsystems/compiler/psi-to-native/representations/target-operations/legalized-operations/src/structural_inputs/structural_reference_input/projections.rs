@@ -128,7 +128,7 @@ pub fn leaf_copy_projection(
     expected: StructuralTypeId,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(StructuralTypeId, u32)> {
-    let expected = declarations.iter().find(|row| row.id == expected)?;
+    let expected = find_structural_type(declarations, expected)?;
     project_with_leaf_type(root, path, declarations, |field| {
         field.leaf_copy_type(Some(expected))
     })
@@ -149,6 +149,7 @@ fn project_with_leaf_type(
     .and_then(|(selected, offset, elements)| elements.is_empty().then_some((selected, offset)))
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Projection {
     Case(semantic_vocabulary::StructuralCaseId),
     FieldName(terminal_psi::TerminalIdentityIndex),
