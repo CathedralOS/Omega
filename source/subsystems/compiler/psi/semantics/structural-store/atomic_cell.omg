@@ -1,0 +1,204 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/atomic_cell.rs`.
+
+public const CELL_SHAPE_ATOMIC: u8 = 0u8;
+public const CELL_SHAPE_RECORD: u8 = 1u8;
+public const CELL_SHAPE_OTHER: u8 = 2u8;
+
+public const CELL_FIELD_ATOMIC: u8 = 0u8;
+public const CELL_FIELD_STRUCTURAL: u8 = 1u8;
+public const CELL_FIELD_OTHER: u8 = 2u8;
+
+public data AtomicCellTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    cell_bit_width: u8;
+    cell_is_signed: bool;
+    cell_is_address: bool;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data AtomicCellFieldRow [copy] {
+    field_id: u32;
+    is_erased: bool;
+    kind: u8;
+    cell_bit_width: u8;
+    cell_is_signed: bool;
+    cell_is_address: bool;
+    structural_type_id: u32;
+}
+
+public data AtomicCellResolution [copy] {
+    found: bool;
+    bit_width: u8;
+    is_signed: bool;
+}
+
+data CellTypeLookup [copy] {
+    unique: bool;
+    index: u64;
+}
+
+machine cell_is_supported(
+    bit_width: u8,
+    is_address: bool
+) -> bool
+    terminates?
+{
+    !is_address && (bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8 || bit_width == 64u8)
+}
+
+machine find_unique_cell_type_step(
+    types: @[AtomicCellTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32,
+    found_count: u64,
+    first_idx: u64
+) -> CellTypeLookup
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> CellTypeLookup { unique: found_count == 1u64, index: first_idx },
+        false -> {
+            transition types[idx].type_id != target {
+                true -> find_unique_cell_type_step(types, idx + 1u64, len, target, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_unique_cell_type_step(types, idx + 1u64, len, target, 1u64, idx),
+                        false -> CellTypeLookup { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_step(
+    fields: @[AtomicCellFieldRow],
+    idx: u64,
+    end: u64,
+    field_id: u32
+) -> u64
+    requires idx <= end
+    requires end <= fields.length
+    terminates?
+{
+    transition idx == end {
+        true -> fields.length,
+        false -> {
+            let f: AtomicCellFieldRow = fields[idx];
+            transition !f.is_erased && f.field_id == field_id {
+                true -> idx,
+                false -> find_field_step(fields, idx + 1u64, end, field_id)
+            }
+        }
+    }
+}
+
+machine walk_atomic_cell_step(
+    types: @[AtomicCellTypeRow],
+    types_len: u64,
+    fields: @[AtomicCellFieldRow],
+    cur_type_id: u32,
+    path: @[u32],
+    idx: u64,
+    path_len: u64
+) -> AtomicCellResolution
+    requires types_len <= types.length
+    requires idx <= path_len
+    requires path_len <= path.length
+    terminates?
+{
+    let lu: CellTypeLookup = find_unique_cell_type_step(types, 0u64, types_len, cur_type_id, 0u64, 0u64);
+    transition lu.unique && lu.index < types_len {
+        false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
+        true -> {
+            let decl: AtomicCellTypeRow = types[lu.index];
+            transition idx == path_len {
+                true -> {
+                    transition decl.shape == CELL_SHAPE_ATOMIC && cell_is_supported(decl.cell_bit_width, decl.cell_is_address) {
+                        true -> AtomicCellResolution {
+                                found: true,
+                                bit_width: decl.cell_bit_width,
+                                is_signed: decl.cell_is_signed
+                            },
+                        false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false }
+                    }
+                },
+                false -> {
+                    transition decl.shape != CELL_SHAPE_RECORD {
+                        true -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
+                        false -> {
+                            transition decl.fields_start <= fields.length {
+                                false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
+                                true -> {
+                                    transition decl.fields_len <= fields.length - decl.fields_start {
+                                        false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
+                                        true -> {
+                                            let end: u64 = decl.fields_start + decl.fields_len;
+                                            let fpos: u64 = find_field_step(fields, decl.fields_start, end, path[idx]);
+                                            transition fpos < fields.length {
+                                                false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
+                                                true -> {
+                                                    let f: AtomicCellFieldRow = fields[fpos];
+                                                    let is_last: bool = idx + 1u64 == path_len;
+                                                    transition is_last && f.kind == CELL_FIELD_ATOMIC {
+                                                        true -> {
+                                                            transition cell_is_supported(f.cell_bit_width, f.cell_is_address) {
+                                                                true ->
+                                                                    AtomicCellResolution {
+                                                                        found: true,
+                                                                        bit_width: f.cell_bit_width,
+                                                                        is_signed: f.cell_is_signed
+                                                                    },
+                                                                false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition f.kind == CELL_FIELD_STRUCTURAL {
+                                                                true ->
+                                                                    walk_atomic_cell_step(
+                                                                        types,
+                                                                        types_len,
+                                                                        fields,
+                                                                        f.structural_type_id,
+                                                                        path,
+                                                                        idx + 1u64,
+                                                                        path_len
+                                                                    ),
+                                                                false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `atomic_cell_type(declarations, root, path)`.
+public machine atomic_cell_type(
+    types: @[AtomicCellTypeRow],
+    types_len: u64,
+    fields: @[AtomicCellFieldRow],
+    root_type_id: u32,
+    path: @[u32],
+    path_len: u64
+) -> AtomicCellResolution
+    requires types_len <= types.length
+    requires path_len <= path.length
+    terminates?
+{
+    walk_atomic_cell_step(types, types_len, fields, root_type_id, path, 0u64, path_len)
+}

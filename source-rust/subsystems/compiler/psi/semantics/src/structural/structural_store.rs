@@ -57,6 +57,12 @@ pub fn validate_structural_store_values(
     types: &[StructuralTypeDeclaration],
     stores: &[(OperationId, StructuralStoreDisposition)],
 ) -> Result<(), StructuralStoreValueError> {
+    if !stores
+        .iter()
+        .any(|(_, disposition)| *disposition == StructuralStoreDisposition::ReplaceDiscardable)
+    {
+        return Ok(());
+    }
     let replacements = machine
         .operations()
         .filter_map(|operation| {
@@ -78,8 +84,10 @@ pub fn validate_structural_store_values(
         .iter()
         .map(|(_, place)| (*place, None, false))
         .collect::<Vec<_>>();
-    values.sort_unstable_by_key(|(place, _, _)| *place);
-    values.dedup_by_key(|(place, _, _)| *place);
+    if values.len() > 1 {
+        values.sort_unstable_by_key(|(place, _, _)| *place);
+        values.dedup_by_key(|(place, _, _)| *place);
+    }
     // This subset is bounded by the actual store roster, not the largest
     // supplied place identity. Source declarations are traversed once.
     let mut declare = |place, declaration| {
@@ -166,6 +174,9 @@ pub fn discardable_store_value<'types>(
     multiplicity: StructuralMultiplicity,
     has_claims: bool,
 ) -> bool {
+    if has_claims {
+        return false;
+    }
     let Some(declaration) = types.unique(identity) else {
         return false;
     };
@@ -173,8 +184,37 @@ pub fn discardable_store_value<'types>(
     (multiplicity == StructuralMultiplicity::Unrestricted
         || multiplicity == StructuralMultiplicity::Affine
             && (declaration.no_code_affine_cleanup || descriptor_cleanup))
-        && !has_claims
-        && disposable_storage(types, identity, descriptor_cleanup, &mut Vec::new())
+        && disposable_root_declaration(types, declaration, descriptor_cleanup)
+}
+
+fn disposable_root_declaration<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    declaration: &'types StructuralTypeDeclaration,
+    descriptor_cleanup: bool,
+) -> bool {
+    match &declaration.shape {
+        StructuralTypeShape::Opaque => declaration.no_code_affine_cleanup,
+        // A [copy] binder permits discarding a copy during replacement.
+        // The concrete application still checks the type and its loan paths.
+        StructuralTypeShape::TypeParameter => declaration.is_copyable(),
+        StructuralTypeShape::BorrowingOpaque { .. } => false,
+        StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
+        StructuralTypeShape::ByteSequence(carrier) => {
+            descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+        }
+        StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
+            ..
+        } => false,
+        StructuralTypeShape::Reference { access, .. } => {
+            descriptor_cleanup && *access != terminal_psi::StructuralAccess::Owned
+        }
+        StructuralTypeShape::ElementView { .. } => descriptor_cleanup,
+        _ => {
+            let mut visiting = vec![declaration.id];
+            disposable_composite_shape(types, &declaration.shape, descriptor_cleanup, &mut visiting)
+        }
+    }
 }
 
 fn disposable_storage<'types>(
@@ -196,8 +236,7 @@ fn disposable_storage<'types>(
         // The concrete application still checks the type and its loan paths.
         StructuralTypeShape::TypeParameter => declaration.is_copyable(),
         StructuralTypeShape::BorrowingOpaque { .. } => false,
-        StructuralTypeShape::PrimitiveScalar(_) => true,
-        StructuralTypeShape::AtomicCell(_) => true,
+        StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
         StructuralTypeShape::ByteSequence(carrier) => {
             descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
         }
@@ -205,11 +244,28 @@ fn disposable_storage<'types>(
             storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
             ..
         } => false,
+        StructuralTypeShape::Reference { access, .. } => {
+            descriptor_cleanup && *access != terminal_psi::StructuralAccess::Owned
+        }
+        StructuralTypeShape::ElementView { .. } => descriptor_cleanup,
+        shape => disposable_composite_shape(types, shape, descriptor_cleanup, visiting),
+    };
+    visiting.pop();
+    valid
+}
+
+fn disposable_composite_shape<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    shape: &StructuralTypeShape,
+    descriptor_cleanup: bool,
+    visiting: &mut Vec<StructuralTypeId>,
+) -> bool {
+    match shape {
         StructuralTypeShape::Record { fields, .. } => {
-            fields_are_disposable(types.clone(), fields, descriptor_cleanup, visiting)
+            fields_are_disposable(types, fields, descriptor_cleanup, visiting)
         }
         StructuralTypeShape::FixedArray { element, .. } => {
-            disposable_storage(types.clone(), *element, descriptor_cleanup, visiting)
+            disposable_storage(types, *element, descriptor_cleanup, visiting)
         }
         StructuralTypeShape::Sum { cases } => cases.iter().all(|case| {
             fields_are_disposable(types.clone(), &case.fields, descriptor_cleanup, visiting)
@@ -221,13 +277,8 @@ fn disposable_storage<'types>(
                     fields_are_disposable(types.clone(), &case.fields, descriptor_cleanup, visiting)
                 })
         }
-        StructuralTypeShape::Reference { access, .. } => {
-            descriptor_cleanup && *access != terminal_psi::StructuralAccess::Owned
-        }
-        StructuralTypeShape::ElementView { .. } => descriptor_cleanup,
-    };
-    visiting.pop();
-    valid
+        _ => unreachable!("only composite shapes reach disposable_composite_shape"),
+    }
 }
 
 fn fields_are_disposable<'types>(

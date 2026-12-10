@@ -1,0 +1,8 @@
+use structural_store_test.omg as sstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_structural_store" };
+    _ = builder.tests.group::<|sstest|::PsiSemanticsStructuralStoreTests::run>();
+}

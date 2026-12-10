@@ -1,0 +1,639 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_store.rs`.
+
+public const DISP_VACANT: u8 = 0u8;
+public const DISP_REPLACE_DISCARDABLE: u8 = 1u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const SHAPE_OPAQUE: u8 = 0u8;
+public const SHAPE_TYPE_PARAM: u8 = 1u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 2u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 3u8;
+public const SHAPE_ATOMIC_CELL: u8 = 4u8;
+public const SHAPE_BYTE_SEQ_BOUNDED_OWNED: u8 = 5u8;
+public const SHAPE_BYTE_SEQ_OTHER: u8 = 6u8;
+public const SHAPE_RECORD_ACCESS: u8 = 7u8;
+public const SHAPE_RECORD: u8 = 8u8;
+public const SHAPE_FIXED_ARRAY: u8 = 9u8;
+public const SHAPE_SUM: u8 = 10u8;
+public const SHAPE_MIXED: u8 = 11u8;
+public const SHAPE_REF_OWNED: u8 = 12u8;
+public const SHAPE_REF_BORROWED: u8 = 13u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 14u8;
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL: u8 = 1u8;
+public const FIELD_BYTE_SEQ_BOUNDED_OWNED: u8 = 2u8;
+public const FIELD_BYTE_SEQ_OTHER: u8 = 3u8;
+public const FIELD_ERASED_TYPE: u8 = 4u8;
+
+public const STORE_OK: u8 = 0u8;
+public const STORE_ERR_SOURCE_DECLARATION: u8 = 1u8;
+public const STORE_ERR_CANNOT_DISCARD: u8 = 2u8;
+
+public data StructuralTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    is_copyable: bool;
+    element_type_id: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data StructuralFieldRow [copy] {
+    field_kind: u8;
+    is_erased: bool;
+    structural_type_id: u32;
+}
+
+public data PlaceDeclRow [copy] {
+    place_id: u32;
+    type_id: u32;
+    multiplicity: u8;
+    has_result_claims: bool;
+}
+
+public data StoreOpRow [copy] {
+    op_id: u32;
+    disposition: u8;
+    value_place_id: u32;
+}
+
+data TypeLookup [copy] {
+    unique: bool;
+    index: u64;
+}
+
+data WalkFrame [copy] {
+    type_id: u32;
+    next_field: u64;
+    end_field: u64;
+    is_array_pending: bool;
+    array_elem_type_id: u32;
+}
+
+machine find_unique_type_step(
+    types: @[StructuralTypeRow],
+    idx: u64,
+    len: u64,
+    target_id: u32,
+    found_count: u64,
+    first_idx: u64
+) -> TypeLookup
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len {
+        true -> TypeLookup { unique: found_count == 1u64, index: first_idx },
+        false -> {
+            transition types[idx].type_id != target_id {
+                true -> find_unique_type_step(types, idx + 1u64, len, target_id, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_unique_type_step(types, idx + 1u64, len, target_id, 1u64, idx),
+                        false -> TypeLookup { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visiting_contains_step(
+    frames: @[WalkFrame],
+    idx: u64,
+    sp: u64,
+    type_id: u32
+) -> bool
+    requires idx <= sp
+    requires sp <= frames.length
+    terminates?
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].type_id == type_id {
+                true -> true,
+                false -> visiting_contains_step(frames, idx + 1u64, sp, type_id)
+            }
+        }
+    }
+}
+
+// Evaluates leaf shapes directly; returns 0=false, 1=true, 2=composite.
+machine classify_leaf_disposable(
+    row: StructuralTypeRow,
+    descriptor_cleanup: bool
+) -> u8
+    terminates?
+{
+    transition row.shape == SHAPE_OPAQUE {
+        true -> {
+            match row.no_code_affine_cleanup {
+                true -> 1u8,
+                false -> 0u8
+            }
+        },
+        false -> {
+            transition row.shape == SHAPE_TYPE_PARAM {
+                true -> {
+                    match row.is_copyable {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+                },
+                false -> {
+                    transition row.shape == SHAPE_PRIMITIVE_SCALAR || row.shape == SHAPE_ATOMIC_CELL {
+                        true -> 1u8,
+                        false -> {
+                            transition row.shape == SHAPE_BYTE_SEQ_BOUNDED_OWNED {
+                                true -> 1u8,
+                                false -> {
+                                    transition row.shape == SHAPE_BYTE_SEQ_OTHER || row.shape == SHAPE_REF_BORROWED || row.shape == SHAPE_ELEMENT_VIEW {
+                                        true -> {
+                                            match descriptor_cleanup {
+                                                true -> 1u8,
+                                                false -> 0u8
+                                            }
+                                        },
+                                        false -> {
+                                            transition row.shape == SHAPE_BORROWING_OPAQUE || row.shape == SHAPE_RECORD_ACCESS || row.shape == SHAPE_REF_OWNED {
+                                                true -> 0u8,
+                                                false -> 2u8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine disposable_dfs_step(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    descriptor_cleanup: bool,
+    frames: @mutable [WalkFrame],
+    sp: u64,
+    fuel: u64
+) -> bool
+    requires types_len <= types.length
+    requires sp <= frames.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> false,
+        false -> {
+            transition sp == 0u64 {
+                true -> true,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let top: WalkFrame = frames[top_idx];
+                    transition top.is_array_pending {
+                        true -> {
+                            frames[top_idx] = WalkFrame {
+                                type_id: top.type_id,
+                                next_field: top.next_field,
+                                end_field: top.end_field,
+                                is_array_pending: false,
+                                array_elem_type_id: top.array_elem_type_id
+                            };
+                            let elem_id: u32 = top.array_elem_type_id;
+                            transition visiting_contains_step(frames, 0u64, sp, elem_id) {
+                                true -> false,
+                                false -> {
+                                    let lu: TypeLookup = find_unique_type_step(types, 0u64, types_len, elem_id, 0u64, 0u64);
+                                    transition lu.unique && lu.index < types_len {
+                                        false -> false,
+                                        true -> {
+                                            let child: StructuralTypeRow = types[lu.index];
+                                            let leaf: u8 = classify_leaf_disposable(child, descriptor_cleanup);
+                                            transition leaf == 0u8 {
+                                                true -> false,
+                                                false -> {
+                                                    transition leaf == 1u8 {
+                                                        true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
+                                                        false -> {
+                                                            transition sp < frames.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    transition child.shape == SHAPE_FIXED_ARRAY {
+                                                                        true -> {
+                                                                            frames[sp] = WalkFrame {
+                                                                                type_id: child.type_id,
+                                                                                next_field: 0u64,
+                                                                                end_field: 0u64,
+                                                                                is_array_pending: true,
+                                                                                array_elem_type_id: child.element_type_id
+                                                                            };
+                                                                            disposable_dfs_step(
+                                                                                types,
+                                                                                types_len,
+                                                                                fields,
+                                                                                descriptor_cleanup,
+                                                                                frames,
+                                                                                sp + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> {
+                                                                            transition child.fields_start <= fields.length {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    transition child.fields_len <= fields.length - child.fields_start {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            frames[sp] = WalkFrame {
+                                                                                                type_id: child.type_id,
+                                                                                                next_field: child.fields_start,
+                                                                                                end_field: child.fields_start + child.fields_len,
+                                                                                                is_array_pending: false,
+                                                                                                array_elem_type_id: 0u32
+                                                                                            };
+                                                                                            disposable_dfs_step(
+                                                                                                types,
+                                                                                                types_len,
+                                                                                                fields,
+                                                                                                descriptor_cleanup,
+                                                                                                frames,
+                                                                                                sp + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition top.next_field >= top.end_field {
+                                true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_idx, fuel - 1u64),
+                                false -> {
+                                    transition top.next_field < fields.length {
+                                        false -> false,
+                                        true -> {
+                                            let f: StructuralFieldRow = fields[top.next_field];
+                                            frames[top_idx] = WalkFrame {
+                                                type_id: top.type_id,
+                                                next_field: top.next_field + 1u64,
+                                                end_field: top.end_field,
+                                                is_array_pending: false,
+                                                array_elem_type_id: 0u32
+                                            };
+                                            transition f.is_erased || f.field_kind == FIELD_SCALAR || f.field_kind == FIELD_BYTE_SEQ_BOUNDED_OWNED {
+                                                true -> disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
+                                                false -> {
+                                                    transition f.field_kind == FIELD_BYTE_SEQ_OTHER {
+                                                        true -> {
+                                                            transition descriptor_cleanup {
+                                                                true ->
+                                                                    disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, sp, fuel - 1u64),
+                                                                false -> false
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition f.field_kind != FIELD_STRUCTURAL {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let cid: u32 = f.structural_type_id;
+                                                                    transition visiting_contains_step(frames, 0u64, sp, cid) {
+                                                                        true -> false,
+                                                                        false -> {
+                                                                            let lu: TypeLookup = find_unique_type_step(types, 0u64, types_len, cid, 0u64, 0u64);
+                                                                            transition lu.unique && lu.index < types_len {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let child: StructuralTypeRow = types[lu.index];
+                                                                                    let leaf: u8 = classify_leaf_disposable(child, descriptor_cleanup);
+                                                                                    transition leaf == 0u8 {
+                                                                                        true -> false,
+                                                                                        false -> {
+                                                                                            transition leaf == 1u8 {
+                                                                                                true ->
+                                                                                                    disposable_dfs_step(
+                                                                                                        types,
+                                                                                                        types_len,
+                                                                                                        fields,
+                                                                                                        descriptor_cleanup,
+                                                                                                        frames,
+                                                                                                        sp,
+                                                                                                        fuel - 1u64
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    transition sp < frames.length {
+                                                                                                        false -> false,
+                                                                                                        true -> {
+                                                                                                            transition child.shape == SHAPE_FIXED_ARRAY {
+                                                                                                                true -> {
+                                                                                                                    frames[sp] = WalkFrame {
+                                                                                                                        type_id: child.type_id,
+                                                                                                                        next_field: 0u64,
+                                                                                                                        end_field: 0u64,
+                                                                                                                        is_array_pending: true,
+                                                                                                                        array_elem_type_id: child.element_type_id
+                                                                                                                    };
+                                                                                                                    disposable_dfs_step(
+                                                                                                                        types,
+                                                                                                                        types_len,
+                                                                                                                        fields,
+                                                                                                                        descriptor_cleanup,
+                                                                                                                        frames,
+                                                                                                                        sp + 1u64,
+                                                                                                                        fuel - 1u64
+                                                                                                                    )
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                    transition child.fields_start <= fields.length {
+                                                                                                                        false -> false,
+                                                                                                                        true -> {
+                                                                                                                            transition child.fields_len <= fields.length - child.fields_start {
+                                                                                                                                false -> false,
+                                                                                                                                true -> {
+                                                                                                                                    frames[sp] = WalkFrame {
+                                                                                                                                        type_id: child.type_id,
+                                                                                                                                        next_field: child.fields_start,
+                                                                                                                                        end_field: child.fields_start + child.fields_len,
+                                                                                                                                        is_array_pending: false,
+                                                                                                                                        array_elem_type_id: 0u32
+                                                                                                                                    };
+                                                                                                                                    disposable_dfs_step(
+                                                                                                                                        types,
+                                                                                                                                        types_len,
+                                                                                                                                        fields,
+                                                                                                                                        descriptor_cleanup,
+                                                                                                                                        frames,
+                                                                                                                                        sp + 1u64,
+                                                                                                                                        fuel - 1u64
+                                                                                                                                    )
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `discardable_store_value(types, identity, multiplicity, has_claims)`.
+public machine discardable_store_value(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    root_type_id: u32,
+    multiplicity: u8,
+    has_claims: bool
+) -> bool
+    requires types_len <= types.length
+    terminates?
+{
+    transition has_claims {
+        true -> false,
+        false -> {
+            let lu: TypeLookup = find_unique_type_step(types, 0u64, types_len, root_type_id, 0u64, 0u64);
+            transition lu.unique && lu.index < types_len {
+                false -> false,
+                true -> {
+                    let decl: StructuralTypeRow = types[lu.index];
+                    let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
+                    transition !mult_ok {
+                        true -> false,
+                        false -> {
+                            let leaf: u8 = classify_leaf_disposable(decl, decl.descriptor_cleanup);
+                            transition leaf == 0u8 {
+                                true -> false,
+                                false -> {
+                                    transition leaf == 1u8 {
+                                        true -> true,
+                                        false -> {
+                                            mutable frames: [WalkFrame; 32];
+                                            transition decl.shape == SHAPE_FIXED_ARRAY {
+                                                true -> {
+                                                    frames[0u64] = WalkFrame {
+                                                        type_id: decl.type_id,
+                                                        next_field: 0u64,
+                                                        end_field: 0u64,
+                                                        is_array_pending: true,
+                                                        array_elem_type_id: decl.element_type_id
+                                                    };
+                                                    disposable_dfs_step(types, types_len, fields, decl.descriptor_cleanup, @mutable frames[..], 1u64, 1024u64)
+                                                },
+                                                false -> {
+                                                    transition decl.fields_start <= fields.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            transition decl.fields_len <= fields.length - decl.fields_start {
+                                                                false -> false,
+                                                                true -> {
+                                                                    frames[0u64] = WalkFrame {
+                                                                        type_id: decl.type_id,
+                                                                        next_field: decl.fields_start,
+                                                                        end_field: decl.fields_start + decl.fields_len,
+                                                                        is_array_pending: false,
+                                                                        array_elem_type_id: 0u32
+                                                                    };
+                                                                    disposable_dfs_step(
+                                                                        types,
+                                                                        types_len,
+                                                                        fields,
+                                                                        decl.descriptor_cleanup,
+                                                                        @mutable frames[..],
+                                                                        1u64,
+                                                                        1024u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_place_step(
+    decls: @[PlaceDeclRow],
+    idx: u64,
+    len: u64,
+    place_id: u32,
+    found_count: u64,
+    first_idx: u64
+) -> TypeLookup
+    requires idx <= len
+    requires len <= decls.length
+    terminates?
+{
+    transition idx == len {
+        true -> TypeLookup { unique: found_count == 1u64, index: first_idx },
+        false -> {
+            transition decls[idx].place_id != place_id {
+                true -> find_unique_place_step(decls, idx + 1u64, len, place_id, found_count, first_idx),
+                false -> {
+                    transition found_count == 0u64 {
+                        true -> find_unique_place_step(decls, idx + 1u64, len, place_id, 1u64, idx),
+                        false -> TypeLookup { unique: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_contains_u32_step(
+    items: @[u32],
+    idx: u64,
+    len: u64,
+    target: u32
+) -> bool
+    requires idx <= len
+    requires len <= items.length
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition items[idx] == target {
+                true -> true,
+                false -> slice_contains_u32_step(items, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+machine validate_stores_step(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    decls: @[PlaceDeclRow],
+    decls_len: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    stores: @[StoreOpRow],
+    idx: u64,
+    stores_len: u64
+) -> u8
+    requires types_len <= types.length
+    requires decls_len <= decls.length
+    requires entry_claims_len <= entry_claimed_places.length
+    requires idx <= stores_len
+    requires stores_len <= stores.length
+    terminates?
+{
+    transition idx == stores_len {
+        true -> STORE_OK,
+        false -> {
+            let st: StoreOpRow = stores[idx];
+            transition st.disposition != DISP_REPLACE_DISCARDABLE {
+                true -> validate_stores_step(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, idx + 1u64, stores_len),
+                false -> {
+                    let plu: TypeLookup = find_unique_place_step(decls, 0u64, decls_len, st.value_place_id, 0u64, 0u64);
+                    transition plu.unique && plu.index < decls_len {
+                        false -> STORE_ERR_SOURCE_DECLARATION,
+                        true -> {
+                            let pd: PlaceDeclRow = decls[plu.index];
+                            let has_entry_claim: bool = slice_contains_u32_step(entry_claimed_places, 0u64, entry_claims_len, st.value_place_id);
+                            let ok: bool = discardable_store_value(
+                                types,
+                                types_len,
+                                fields,
+                                pd.type_id,
+                                pd.multiplicity,
+                                pd.has_result_claims || has_entry_claim
+                            );
+                            transition !ok {
+                                true -> STORE_ERR_CANNOT_DISCARD,
+                                false ->
+                                    validate_stores_step(
+                                        types,
+                                        types_len,
+                                        fields,
+                                        decls,
+                                        decls_len,
+                                        entry_claimed_places,
+                                        entry_claims_len,
+                                        stores,
+                                        idx + 1u64,
+                                        stores_len
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_structural_store_values`.
+public machine validate_structural_store_values(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    decls: @[PlaceDeclRow],
+    decls_len: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    stores: @[StoreOpRow],
+    stores_len: u64
+) -> u8
+    requires types_len <= types.length
+    requires decls_len <= decls.length
+    requires entry_claims_len <= entry_claimed_places.length
+    requires stores_len <= stores.length
+    terminates?
+{
+    validate_stores_step(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, 0u64, stores_len)
+}
