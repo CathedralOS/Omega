@@ -1,4 +1,6 @@
+use boundary.omg as bnd;
 use branch_encoding.omg as be;
+use calls.omg as cl;
 use encoding_records.omg as enc;
 use exit_requirements.omg as er;
 use fragments.omg as frg;
@@ -26,6 +28,14 @@ public data MachineCodeTestBufs {
     frag_blocks: [|frg|::FunctionFragmentBlockSpan; 4];
     frag_spans: [|frg|::FunctionFragmentInstructionSpan; 6];
     orig_blocks: [|frg|::FragmentBlockOrigin; 4];
+    int_call_funcs: [|cl|::PhysicalFunctionInternalCalls; 4];
+    call_orig_funcs: [|cl|::PhysicalFunctionCallOrigins; 4];
+    claim_sources: [|bnd|::CompletionClaimSourceView; 4];
+    claim_receipts: [|bnd|::CompletionReceiptView; 4];
+    custody_out: [|bnd|::CompletionProviderCustodyBinding; 4];
+    cpu_orig_funcs: [|bnd|::PhysicalFunctionCpuOrigins; 4];
+    settle_funcs: [|bnd|::PhysicalBoundarySettlementFunction; 4];
+    img_origins: [|bnd|::ImageAddressOrigin; 4];
 }
 
 public trait MachineCodeCoreTests {
@@ -666,4 +676,172 @@ public machine test_fragments_lookup_and_origin_elision(
     );
     require_true(!plain.has_metadata && !plain.has_provenance);
     require_true(call_orig.has_metadata && call_orig.has_provenance && call_orig.has_callee && call_orig.callee == 2u64);
+}
+
+public machine test_calls_and_boundary_contracts(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|cl|::structural_arg_has_direct_placement(|cl|::STRUCT_ARG_PLACEMENT));
+    require_true(!|cl|::structural_arg_has_direct_placement(|cl|::STRUCT_ARG_BLOCK_PARAMETER));
+
+    let bool_arg: |cl|::InternalUnitScalarArgumentSource = |cl|::InternalUnitScalarArgumentSource {
+        kind: |cl|::SCALAR_ARG_BOOLEAN_IMMEDIATE,
+        source_value: 77u64,
+        scalar_type: 99u8,
+        instruction: 0u32,
+        parameter_index: 0u32,
+        scratch_byte_offset: 0u64
+    };
+    require_true(|cl|::scalar_arg_source_value(bool_arg) == 77u64 && |cl|::scalar_arg_scalar_type(bool_arg) == |cl|::SCALAR_TYPE_BOOLEAN);
+
+    // Fail-closed unique function lookups for internal call plans and call origins.
+    bufs.int_call_funcs[0u64] = |cl|::PhysicalFunctionInternalCalls {
+        machine: 1u64,
+        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
+        publication_ok: true
+    };
+    bufs.int_call_funcs[1u64] = |cl|::PhysicalFunctionInternalCalls {
+        machine: 2u64,
+        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
+        publication_ok: true
+    };
+    bufs.int_call_funcs[2u64] = |cl|::PhysicalFunctionInternalCalls {
+        machine: 2u64,
+        unpublished_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
+        publication_ok: true
+    };
+    let ic1: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 1u64);
+    let ic_dup: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 2u64);
+    let ic_miss: |cl|::UniqueFunctionResult = |cl|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 9u64);
+    require_true(ic1.status == |cl|::UNIQUE_FN_OK && ic1.index == 0u64);
+    require_true(ic_dup.status == |cl|::UNIQUE_FN_DUPLICATE);
+    require_true(ic_miss.status == |cl|::UNIQUE_FN_MISSING);
+
+    bufs.call_orig_funcs[0u64] = |cl|::PhysicalFunctionCallOrigins {
+        machine: 3u64,
+        calls: |lay|::SliceRange { start: 0u64, end: 1u64 },
+        has_structural_types: false
+    };
+    bufs.call_orig_funcs[1u64] = |cl|::PhysicalFunctionCallOrigins {
+        machine: 3u64,
+        calls: |lay|::SliceRange { start: 1u64, end: 2u64 },
+        has_structural_types: false
+    };
+    require_true(|cl|::call_origins_find_unique_function(@bufs.call_orig_funcs[0u64..1u64], 3u64).found);
+    require_true(!|cl|::call_origins_find_unique_function(@bufs.call_orig_funcs[0u64..2u64], 3u64).found);
+
+    // ProviderExecutionRecord rejects any zero identity.
+    let pe_ok: |bnd|::OptProviderExecutionRecord = |bnd|::provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    let pe_bad: |bnd|::OptProviderExecutionRecord = |bnd|::provider_execution_record_new(1u64, 0u64, 3u64, 4u64, 5u64);
+    require_true(pe_ok.found && !pe_bad.found);
+
+    // Completion provider custody derivation: admitted provider resolves claims, non-provider rejects non-empty.
+    bufs.claim_sources[0u64] = |bnd|::CompletionClaimSourceView { claim_id: 10u64, source_tag: 100u64 };
+    bufs.claim_sources[1u64] = |bnd|::CompletionClaimSourceView { claim_id: 20u64, source_tag: 200u64 };
+    bufs.claim_receipts[0u64] = |bnd|::CompletionReceiptView { claim_id: 20u64, receipt_tag: 2000u64 };
+    bufs.claim_receipts[1u64] = |bnd|::CompletionReceiptView { claim_id: 10u64, receipt_tag: 1000u64 };
+    let cust_ok: |bnd|::CustodyDeriveResult = |bnd|::derive_completion_provider_custody(
+        |bnd|::BOUNDARY_EXEC_ADMITTED_PROVIDER,
+        pe_ok.value,
+        @bufs.claim_sources[0u64..2u64],
+        @bufs.claim_receipts[0u64..2u64],
+        @mutable bufs.custody_out[..]
+    );
+    require_true(cust_ok.ok && cust_ok.count == 2u64 && bufs.custody_out[0u64].source.source_tag == 200u64 && bufs.custody_out[1u64].source.source_tag == 100u64);
+    let cust_nonprov_bad: |bnd|::CustodyDeriveResult = |bnd|::derive_completion_provider_custody(
+        |bnd|::BOUNDARY_EXEC_NATIVE_BINDING,
+        pe_ok.value,
+        @bufs.claim_sources[0u64..1u64],
+        @bufs.claim_receipts[0u64..0u64],
+        @mutable bufs.custody_out[..]
+    );
+    require_true(!cust_nonprov_bad.ok);
+    let cust_nonprov_ok: |bnd|::CustodyDeriveResult = |bnd|::derive_completion_provider_custody(
+        |bnd|::BOUNDARY_EXEC_NATIVE_BINDING,
+        pe_ok.value,
+        @bufs.claim_sources[0u64..0u64],
+        @bufs.claim_receipts[0u64..0u64],
+        @mutable bufs.custody_out[..]
+    );
+    require_true(cust_nonprov_ok.ok && cust_nonprov_ok.count == 0u64);
+
+    // ImageAddressOrigins binary search and selection/result-type validation.
+    require_true(!|bnd|::image_address_origins_indexes(|bnd|::IMG_REF_BYTE_LITERAL));
+    require_true(|bnd|::image_address_origins_indexes(|bnd|::IMG_REF_MACHINE_DESCRIPTOR));
+    require_true(|bnd|::image_address_origins_indexes(|bnd|::IMG_REF_NATIVE_CODE_LAYOUT));
+    bufs.img_origins[0u64] = |bnd|::ImageAddressOrigin {
+        machine: 1u64,
+        block: 0u32,
+        instruction: 2u32,
+        operation: 10u64,
+        ref_kind: |bnd|::IMG_REF_MACHINE_DESCRIPTOR,
+        ref_id: 5u64,
+        result_scalar_type: 2u8
+    };
+    bufs.img_origins[1u64] = |bnd|::ImageAddressOrigin {
+        machine: 1u64,
+        block: 1u32,
+        instruction: 0u32,
+        operation: 11u64,
+        ref_kind: |bnd|::IMG_REF_NATIVE_CODE_LAYOUT,
+        ref_id: 6u64,
+        result_scalar_type: 3u8
+    };
+    bufs.img_origins[2u64] = |bnd|::ImageAddressOrigin {
+        machine: 2u64,
+        block: 0u32,
+        instruction: 1u32,
+        operation: 12u64,
+        ref_kind: |bnd|::IMG_REF_MACHINE_DESCRIPTOR,
+        ref_id: 7u64,
+        result_scalar_type: 2u8
+    };
+    let lk_ok: |bnd|::PlacedImageAddressLookup = |bnd|::PlacedImageAddressLookup {
+        machine: 1u64,
+        block: 1u32,
+        instruction: 0u32,
+        operation: 11u64,
+        ref_kind: |bnd|::IMG_REF_NATIVE_CODE_LAYOUT,
+        ref_id: 6u64
+    };
+    let lk_miss: |bnd|::PlacedImageAddressLookup = |bnd|::PlacedImageAddressLookup {
+        machine: 1u64,
+        block: 1u32,
+        instruction: 9u32,
+        operation: 11u64,
+        ref_kind: |bnd|::IMG_REF_NATIVE_CODE_LAYOUT,
+        ref_id: 6u64
+    };
+    let lk_sel: |bnd|::PlacedImageAddressLookup = |bnd|::PlacedImageAddressLookup {
+        machine: 1u64,
+        block: 1u32,
+        instruction: 0u32,
+        operation: 99u64,
+        ref_kind: |bnd|::IMG_REF_NATIVE_CODE_LAYOUT,
+        ref_id: 6u64
+    };
+    require_true(|bnd|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_ok, true, 3u8) == |bnd|::IMG_ORIGIN_OK);
+    require_true(|bnd|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_ok, true, 9u8) == |bnd|::IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH);
+    require_true(|bnd|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_miss, false, 0u8) == |bnd|::IMG_ORIGIN_ERR_MISSING);
+    require_true(|bnd|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_sel, false, 0u8) == |bnd|::IMG_ORIGIN_ERR_SELECTION_MISMATCH);
+
+    // CPU origins & boundary settlements unique lookup.
+    bufs.cpu_orig_funcs[0u64] = |bnd|::PhysicalFunctionCpuOrigins {
+        machine: 4u64,
+        unmasks_interrupts: |lay|::SliceRange { start: 0u64, end: 0u64 },
+        indirect_calls: |lay|::SliceRange { start: 0u64, end: 0u64 },
+        model_specific_registers: |lay|::SliceRange { start: 0u64, end: 0u64 }
+    };
+    require_true(|bnd|::cpu_origins_find_unique_function(@bufs.cpu_orig_funcs[0u64..1u64], 4u64).found);
+    bufs.settle_funcs[0u64] = |bnd|::PhysicalBoundarySettlementFunction {
+        machine: 5u64,
+        rows_ok: true,
+        rows: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    require_true(|bnd|::boundary_settlements_find_unique_function(@bufs.settle_funcs[0u64..1u64], 5u64).status == |cl|::UNIQUE_FN_OK);
+    require_true(|bnd|::boundary_result_is_unit(|bnd|::BOUNDARY_RES_UNIT));
 }

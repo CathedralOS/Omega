@@ -1,0 +1,207 @@
+// Call arguments, callback materializations, call fixups, and physical internal/foreign call plans.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/calls/*.rs` 1:1.
+
+use layout.omg as lay;
+
+// InternalUnitStructuralArgumentSourceRecord tags.
+public const STRUCT_ARG_PLACEMENT: u8 = 0u8;
+public const STRUCT_ARG_ESTABLISHED_PRIMITIVE_LOCAL: u8 = 1u8;
+public const STRUCT_ARG_ESTABLISHED_BYTE_VIEW: u8 = 2u8;
+public const STRUCT_ARG_ESTABLISHED_ELEMENT_VIEW: u8 = 3u8;
+public const STRUCT_ARG_BLOCK_PARAMETER: u8 = 4u8;
+
+// InternalUnitScalarArgumentSourceRecord tags.
+public const SCALAR_ARG_PROCESS_EXIT: u8 = 0u8;
+public const SCALAR_ARG_SELECTED_CALL: u8 = 1u8;
+public const SCALAR_ARG_SELECTED_BOUNDARY: u8 = 2u8;
+public const SCALAR_ARG_PARAMETER: u8 = 3u8;
+public const SCALAR_ARG_INTEGER_IMMEDIATE: u8 = 4u8;
+public const SCALAR_ARG_BOOLEAN_IMMEDIATE: u8 = 5u8;
+public const SCALAR_ARG_HOME: u8 = 6u8;
+
+// ScalarType summary tags (Boolean is fixed for BooleanImmediate).
+public const SCALAR_TYPE_BOOLEAN: u8 = 1u8;
+
+// CallbackAddressDestination / CallbackAddressEncoding tags.
+public const CB_DEST_REGISTER: u8 = 0u8;
+public const CB_DEST_OUTGOING_STACK: u8 = 1u8;
+public const CB_DEST_RECORD_FIELD: u8 = 2u8;
+
+public const CB_ENC_X86_64_REL32: u8 = 0u8;
+public const CB_ENC_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+// SelectedFormInternalMachineFixupKind tags.
+public const FIXUP_INT_X86_CALL_REL32: u8 = 0u8;
+public const FIXUP_INT_X86_JMP_REL32: u8 = 1u8;
+public const FIXUP_INT_AARCH64_BL26: u8 = 2u8;
+public const FIXUP_INT_AARCH64_B26: u8 = 3u8;
+
+// SelectedFormNormalizedForeignCallFixupKind / State tags.
+public const FIXUP_FOR_X86_REL32: u8 = 0u8;
+public const FIXUP_FOR_AARCH64_BL26: u8 = 1u8;
+public const FIXUP_FOR_STATE_FIXED_ACTIVATION: u8 = 0u8;
+public const FIXUP_FOR_STATE_IMPORT: u8 = 1u8;
+
+// InstructionSpanObligation tags.
+public const SPAN_OBL_NON_EMPTY: u8 = 0u8;
+public const SPAN_OBL_BEFORE: u8 = 1u8;
+public const SPAN_OBL_CONTIGUOUS: u8 = 2u8;
+
+// InternalUnitCallSource tags.
+public const CALL_SRC_PROGRAM_ENTRY: u8 = 0u8;
+public const CALL_SRC_AUTHORED: u8 = 1u8;
+public const CALL_SRC_INSTALLED_PROVIDER: u8 = 2u8;
+
+// Unique-function lookup status codes matching `InternalCallPlanError` / `PhysicalBoundarySettlements`.
+public const UNIQUE_FN_OK: u8 = 0u8;
+public const UNIQUE_FN_MISSING: u8 = 1u8;
+public const UNIQUE_FN_DUPLICATE: u8 = 2u8;
+
+public data InternalUnitScalarArgumentSource [copy] {
+    kind: u8;
+    source_value: u64;
+    scalar_type: u8;
+    instruction: u32;
+    parameter_index: u32;
+    scratch_byte_offset: u64;
+}
+
+public data SelectedFormInternalMachineFixup [copy] {
+    kind: u8;
+    callee: u64;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+    addend: i64;
+}
+
+public data SelectedFormNormalizedForeignCallFixup [copy] {
+    kind: u8;
+    state: u8;
+    boundary: u64;
+    ordinal: u32;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+    addend: i64;
+    callbacks: |lay|::SliceRange;
+}
+
+public data InstructionSpanObligation [copy] {
+    kind: u8;
+    first_instruction: u32;
+    second_instruction: u32;
+    sequence: |lay|::SliceRange;
+}
+
+public data PhysicalFunctionInternalCalls [copy] {
+    machine: u64;
+    unpublished_calls: |lay|::SliceRange;
+    publication_ok: bool;
+}
+
+public data PhysicalFunctionCallOrigins [copy] {
+    machine: u64;
+    calls: |lay|::SliceRange;
+    has_structural_types: bool;
+}
+
+public data UniqueFunctionResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+public machine structural_arg_has_direct_placement(
+    kind: u8
+) -> bool {
+    kind == STRUCT_ARG_PLACEMENT
+}
+
+public machine scalar_arg_source_value(
+    src: InternalUnitScalarArgumentSource
+) -> u64 {
+    src.source_value
+}
+
+public machine scalar_arg_scalar_type(
+    src: InternalUnitScalarArgumentSource
+) -> u8 {
+    match src.kind == SCALAR_ARG_BOOLEAN_IMMEDIATE {
+        true -> SCALAR_TYPE_BOOLEAN,
+        _ -> src.scalar_type
+    }
+}
+
+// Mirrors `PhysicalInternalCallPlans::function`, failing closed on missing or duplicate rows.
+public machine internal_call_plans_find_unique_function(
+    functions: @[PhysicalFunctionInternalCalls],
+    machine: u64
+) -> UniqueFunctionResult
+    terminates?
+{
+    scan(functions, machine, 0u64, false, 0u64)
+
+    machine scan(
+        functions: @[PhysicalFunctionInternalCalls],
+        machine: u64,
+        i: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> UniqueFunctionResult
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true ->
+                        match found_one {
+                            true -> UniqueFunctionResult { status: UNIQUE_FN_DUPLICATE, index: 0u64 },
+                            _ -> scan(functions, machine, i + 1u64, true, i)
+                        },
+                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                },
+            _ ->
+                match found_one {
+                    true -> UniqueFunctionResult { status: UNIQUE_FN_OK, index: found_idx },
+                    _ -> UniqueFunctionResult { status: UNIQUE_FN_MISSING, index: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors `PhysicalCallOrigins::function`, failing closed on missing or duplicate rows.
+public machine call_origins_find_unique_function(
+    functions: @[PhysicalFunctionCallOrigins],
+    machine: u64
+) -> |lay|::OptIndex
+    terminates?
+{
+    scan(functions, machine, 0u64, false, 0u64)
+
+    machine scan(
+        functions: @[PhysicalFunctionCallOrigins],
+        machine: u64,
+        i: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> |lay|::OptIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true ->
+                match functions[i].machine == machine {
+                    true ->
+                        match found_one {
+                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            _ -> scan(functions, machine, i + 1u64, true, i)
+                        },
+                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                },
+            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+        }
+    }
+}
