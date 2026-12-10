@@ -889,7 +889,7 @@ impl<'a> Printer<'a> {
                 indent + self.rules.indent_width,
                 false,
             );
-            self.format_expr_range(
+            self.format_expression_token_range(
                 transition_start_index + 1,
                 open_brace_index,
                 indent + self.rules.indent_width,
@@ -982,8 +982,8 @@ impl<'a> Printer<'a> {
                         self.measure_inline_width(arm_body_start_index, arm_end_index);
                     let arm_body_is_block = self.tokens[arm_body_start_index].kind
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
-                    let arm_body_is_multiline =
-                        self.expr_wants_multiline(arm_body_start_index, arm_end_index);
+                    let arm_body_is_multiline = self
+                        .expression_requires_multiline_layout(arm_body_start_index, arm_end_index);
                     let arrow_has_trailing_comment =
                         self.tokens[arrow_index].has_trailing_comment();
                     let arm_body_has_leading_comments =
@@ -1002,7 +1002,7 @@ impl<'a> Printer<'a> {
                             <= self.rules.max_width
                     {
                         self.output.push(' ');
-                        self.format_expr_range(
+                        self.format_expression_token_range(
                             arm_body_start_index,
                             arm_end_index,
                             indent + self.rules.indent_width,
@@ -1022,7 +1022,7 @@ impl<'a> Printer<'a> {
                                 indent + self.rules.indent_width,
                             );
                         } else {
-                            self.format_expr_range(
+                            self.format_expression_token_range(
                                 arm_body_start_index,
                                 arm_end_index,
                                 indent + self.rules.indent_width,
@@ -1033,7 +1033,7 @@ impl<'a> Printer<'a> {
                     self.emit_trailing_comment(arrow_index);
                 }
             } else {
-                self.format_expr_range(arm_start_index, arm_end_index, indent);
+                self.format_expression_token_range(arm_start_index, arm_end_index, indent);
             }
 
             self.emit_list_item_comma_and_trailing(
@@ -1398,7 +1398,7 @@ impl<'a> Printer<'a> {
         self.start_line(indent);
         let (statement_end_index, semicolon) =
             self.find_statement_end(start_token_index, end_token_index);
-        self.format_expr_range(start_token_index, statement_end_index, indent);
+        self.format_expression_token_range(start_token_index, statement_end_index, indent);
         if let Some(semicolon_index) = semicolon {
             let mut needs_line_break = false;
             if statement_end_index > start_token_index
@@ -1489,7 +1489,7 @@ impl<'a> Printer<'a> {
         (end_token_index, None)
     }
 
-    fn format_expr_range(
+    fn format_expression_token_range(
         &mut self,
         start_token_index: usize,
         end_token_index: usize,
@@ -1584,16 +1584,16 @@ impl<'a> Printer<'a> {
             {
                 // Only break `.method(...)` call chains, not simple field reads `a.b`.
                 let after_identifier_index = token_index + 2;
-                let is_method = after_identifier_index < end_token_index
+                let is_method_call = after_identifier_index < end_token_index
                     && matches!(
                         self.tokens[after_identifier_index].kind,
                         TokenKind::Punctuation(
                             PunctuationKind::LeftParen | PunctuationKind::ColonColon
                         )
                     );
-                if is_method {
-                    if let Some(previous_index) = previous_token_index {
-                        self.emit_trailing_comment(previous_index);
+                if is_method_call {
+                    if let Some(previous_emitted_token_index) = previous_token_index {
+                        self.emit_trailing_comment(previous_emitted_token_index);
                     }
                     if token_index > start_token_index {
                         self.emit_leading_comments_and_blank_lines(
@@ -1618,8 +1618,8 @@ impl<'a> Printer<'a> {
                 )
                 && self.output_byte_column() > self.rules.max_width.saturating_sub(20)
             {
-                if let Some(previous_index) = previous_token_index {
-                    self.emit_trailing_comment(previous_index);
+                if let Some(previous_emitted_token_index) = previous_token_index {
+                    self.emit_trailing_comment(previous_emitted_token_index);
                 }
                 self.emit_leading_comments_and_blank_lines(
                     token_index,
@@ -1666,7 +1666,7 @@ impl<'a> Printer<'a> {
         let has_internal_comments =
             self.range_has_internal_comments(open_bracket_index, close_bracket_index + 1);
         let has_multiline_items =
-            self.expr_wants_multiline(open_bracket_index + 1, close_bracket_index);
+            self.expression_requires_multiline_layout(open_bracket_index + 1, close_bracket_index);
         if !has_internal_comments
             && !has_multiline_items
             && inline_width_bytes <= self.rules.array_width
@@ -1707,7 +1707,7 @@ impl<'a> Printer<'a> {
                 item_index > first_item_index,
             );
             self.start_line(item_indent);
-            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
             self.emit_list_item_comma_and_trailing(
                 item_start_index,
                 item_end_index,
@@ -1758,7 +1758,7 @@ impl<'a> Printer<'a> {
         let has_internal_comments =
             self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
         let has_multiline_items =
-            self.expr_wants_multiline(open_brace_index + 1, close_brace_index);
+            self.expression_requires_multiline_layout(open_brace_index + 1, close_brace_index);
         if !has_internal_comments
             && !has_multiline_items
             && inline_width_bytes <= self.rules.array_width
@@ -1801,7 +1801,7 @@ impl<'a> Printer<'a> {
                 item_index > first_item_index,
             );
             self.start_line(item_indent);
-            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
             self.emit_list_item_comma_and_trailing(
                 item_start_index,
                 item_end_index,
@@ -1830,7 +1830,7 @@ impl<'a> Printer<'a> {
         let has_internal_comments =
             self.range_has_internal_comments(open_paren_index, close_paren_index + 1);
         let has_multiline_items =
-            self.expr_wants_multiline(open_paren_index + 1, close_paren_index);
+            self.expression_requires_multiline_layout(open_paren_index + 1, close_paren_index);
         if !has_internal_comments
             && !has_multiline_items
             && self.output_byte_column() + inline_width_bytes <= self.rules.max_width
@@ -1860,7 +1860,7 @@ impl<'a> Printer<'a> {
             self.scratch_items.truncate(first_item_index);
             // Single parenthesized expression (like `((a + b))`) — keep compact.
             self.emit_token_text(open_paren_index);
-            self.format_expr_range(open_paren_index + 1, close_paren_index, indent);
+            self.format_expression_token_range(open_paren_index + 1, close_paren_index, indent);
             self.emit_token_text(close_paren_index);
             return;
         }
@@ -1880,7 +1880,7 @@ impl<'a> Printer<'a> {
                 item_index > first_item_index,
             );
             self.start_line(item_indent);
-            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.format_expression_token_range(item_start_index, item_end_index, item_indent);
             self.emit_list_item_comma_and_trailing(
                 item_start_index,
                 item_end_index,
@@ -2752,13 +2752,17 @@ impl<'a> Printer<'a> {
         false
     }
 
-    fn expr_wants_multiline(&self, start_index: usize, end_index: usize) -> bool {
+    fn expression_requires_multiline_layout(
+        &self,
+        expression_start_token_index: usize,
+        expression_limit_token_index: usize,
+    ) -> bool {
         for (token_index, token) in self
             .tokens
             .iter()
             .enumerate()
-            .take(end_index)
-            .skip(start_index)
+            .take(expression_limit_token_index)
+            .skip(expression_start_token_index)
         {
             if matches!(
                 token.kind,
@@ -2766,12 +2770,12 @@ impl<'a> Printer<'a> {
             ) {
                 return true;
             }
-            if token_index > start_index && token.has_leading_comments() {
+            if token_index > expression_start_token_index && token.has_leading_comments() {
                 return true;
             }
             if let Some(comment) = self.model.trailing_comment(token_index)
                 && comment.kind == CommentKind::Line
-                && token_index + 1 < end_index
+                && token_index + 1 < expression_limit_token_index
             {
                 return true;
             }
