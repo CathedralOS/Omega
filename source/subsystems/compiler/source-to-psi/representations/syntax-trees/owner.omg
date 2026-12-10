@@ -1,0 +1,338 @@
+// Retained syntax source ownership ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/text/owner.rs`.
+//
+// Maintains retained source handles in strictly increasing generation order,
+// merges independent owners in O(n + m) with an append fast path, and resolves
+// handles with an O(1) last-source fast path plus O(log n) binary search.
+
+public const MAX_RETAINED_SOURCES: u64 = 32u64;
+public const RETAINED_SOURCE_ARENA_INDEX: u32 = 1u32;
+
+public data RetainedSourceHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data RetainedSourceEntry [copy] {
+    generation: u32;
+    text_offset: u32;
+    text_len: u32;
+}
+
+public data SyntaxTextOwner {
+    count: u64;
+    sources: [RetainedSourceEntry; 32];
+}
+
+public data OwnerLookupResult [copy] {
+    found: bool;
+    entry: RetainedSourceEntry;
+}
+
+public machine owner_init(
+    owner: @mutable SyntaxTextOwner
+)
+    ensures owner.count == 0u64
+{
+    owner.count = 0u64;
+}
+
+// Appends a newly retained source with a strictly increasing nonzero generation.
+// Returns `RetainedSourceHandle { arena_index: 0, generation: 0 }` on capacity
+// overflow or non-monotonic generation.
+public machine owner_retain(
+    owner: @mutable SyntaxTextOwner,
+    generation: u32,
+    text_offset: u32,
+    text_len: u32
+) -> RetainedSourceHandle {
+    let n: u64 = owner.count;
+    match generation == 0u32 || n >= MAX_RETAINED_SOURCES {
+        true -> RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+        _ -> {
+            let monotonic: bool = match n > 0u64 {
+                true -> owner.sources[n - 1u64].generation < generation,
+                _ -> true
+            };
+            match monotonic {
+                false -> RetainedSourceHandle { arena_index: 0u32, generation: 0u32 },
+                _ -> {
+                    owner.sources[n] = RetainedSourceEntry {
+                        generation: generation,
+                        text_offset: text_offset,
+                        text_len: text_len
+                    };
+                    owner.count = n + 1u64;
+                    RetainedSourceHandle {
+                        arena_index: RETAINED_SOURCE_ARENA_INDEX,
+                        generation: generation
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_generation(
+    sources: @[RetainedSourceEntry; 32],
+    lo: u64,
+    hi: u64,
+    generation: u32
+) -> u64
+    requires lo <= hi && hi <= MAX_RETAINED_SOURCES
+    ensures result <= MAX_RETAINED_SOURCES
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let g: u32 = sources[mid].generation;
+            transition g == generation {
+                true -> mid,
+                _ -> {
+                    transition g < generation {
+                        true -> bsearch_generation(sources, mid + 1u64, hi, generation),
+                        _ -> bsearch_generation(sources, lo, mid, generation)
+                    }
+                }
+            }
+        },
+        _ -> MAX_RETAINED_SOURCES
+    }
+}
+
+// Resolves `handle` against `owner`: checks `arena_index == 1`, probes the
+// most recently retained source in O(1), then falls back to O(log n) binary search.
+public machine owner_lookup(
+    owner: @SyntaxTextOwner,
+    handle: RetainedSourceHandle
+) -> OwnerLookupResult
+    terminates?
+{
+    let empty: RetainedSourceEntry = RetainedSourceEntry { generation: 0u32, text_offset: 0u32, text_len: 0u32 };
+    let n: u64 = owner.count;
+    transition handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || n == 0u64 || n > MAX_RETAINED_SOURCES {
+        true -> OwnerLookupResult { found: false, entry: empty },
+        _ -> {
+            let last: RetainedSourceEntry = owner.sources[n - 1u64];
+            transition last.generation == handle.generation {
+                true -> OwnerLookupResult { found: true, entry: last },
+                _ -> {
+                    let idx: u64 = bsearch_generation(@owner.sources, 0u64, n, handle.generation);
+                    transition idx < n {
+                        true -> OwnerLookupResult { found: true, entry: owner.sources[idx] },
+                        _ -> OwnerLookupResult { found: false, entry: empty }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_entries(
+    src: @[RetainedSourceEntry; 32],
+    dst: @mutable [RetainedSourceEntry; 32],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= MAX_RETAINED_SOURCES
+    terminates?
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_entries(src, dst, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine append_entries(
+    src: @[RetainedSourceEntry; 32],
+    dst: @mutable [RetainedSourceEntry; 32],
+    src_i: u64,
+    src_n: u64,
+    dst_i: u64
+)
+    requires src_i <= src_n && src_n <= MAX_RETAINED_SOURCES
+    requires dst_i <= MAX_RETAINED_SOURCES
+    terminates?
+{
+    transition src_i < src_n && dst_i < MAX_RETAINED_SOURCES {
+        true -> {
+            dst[dst_i] = src[src_i];
+            append_entries(src, dst, src_i + 1u64, src_n, dst_i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Linear O(n + m) merge of two strictly sorted source rosters into `out`,
+// preserving `left`'s entry on duplicate generations. Returns `false` if the
+// deduplicated union would exceed `MAX_RETAINED_SOURCES`.
+public machine owner_merge_into(
+    left: @SyntaxTextOwner,
+    right: @SyntaxTextOwner,
+    out: @mutable SyntaxTextOwner
+) -> bool
+    terminates?
+{
+    let ln: u64 = left.count;
+    let rn: u64 = right.count;
+    transition ln > MAX_RETAINED_SOURCES || rn > MAX_RETAINED_SOURCES {
+        true -> false,
+        _ -> {
+            transition rn == 0u64 {
+                true -> {
+                    copy_entries(@left.sources, @mutable out.sources, 0u64, ln);
+                    out.count = ln;
+                    true
+                },
+                _ -> {
+                    transition ln == 0u64 {
+                        true -> {
+                            copy_entries(@right.sources, @mutable out.sources, 0u64, rn);
+                            out.count = rn;
+                            true
+                        },
+                        _ -> {
+                            // Fast path: disjoint strictly-greater tail append
+                            let can_append: bool = left.sources[ln - 1u64].generation < right.sources[0u64].generation;
+                            transition can_append {
+                                true -> {
+                                    transition rn <= MAX_RETAINED_SOURCES - ln {
+                                        false -> false,
+                                        _ -> {
+                                            copy_entries(@left.sources, @mutable out.sources, 0u64, ln);
+                                            append_entries(@right.sources, @mutable out.sources, 0u64, rn, ln);
+                                            out.count = ln + rn;
+                                            true
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    out.count = 0u64;
+                                    merge_step(left, right, 0u64, ln, 0u64, rn, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_step(
+        left: @SyntaxTextOwner,
+        right: @SyntaxTextOwner,
+        li: u64,
+        ln: u64,
+        ri: u64,
+        rn: u64,
+        out: @mutable SyntaxTextOwner
+    ) -> bool
+        requires li <= ln && ln <= MAX_RETAINED_SOURCES
+        requires ri <= rn && rn <= MAX_RETAINED_SOURCES
+        requires out.count <= MAX_RETAINED_SOURCES
+        terminates?
+    {
+        transition li < ln && ri < rn {
+            true -> {
+                let le: RetainedSourceEntry = left.sources[li];
+                let re: RetainedSourceEntry = right.sources[ri];
+                let k: u64 = out.count;
+                transition k >= MAX_RETAINED_SOURCES {
+                    true -> false,
+                    _ -> {
+                        transition le.generation < re.generation {
+                            true -> {
+                                out.sources[k] = le;
+                                out.count = k + 1u64;
+                                merge_step(left, right, li + 1u64, ln, ri, rn, out)
+                            },
+                            _ -> {
+                                transition le.generation == re.generation {
+                                    true -> {
+                                        out.sources[k] = le;
+                                        out.count = k + 1u64;
+                                        merge_step(left, right, li + 1u64, ln, ri + 1u64, rn, out)
+                                    },
+                                    _ -> {
+                                        out.sources[k] = re;
+                                        out.count = k + 1u64;
+                                        merge_step(left, right, li, ln, ri + 1u64, rn, out)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition li < ln {
+                    true -> {
+                        let k: u64 = out.count;
+                        transition k >= MAX_RETAINED_SOURCES {
+                            true -> false,
+                            _ -> {
+                                out.sources[k] = left.sources[li];
+                                out.count = k + 1u64;
+                                merge_step(left, right, li + 1u64, ln, ri, rn, out)
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition ri < rn {
+                            true -> {
+                                let k: u64 = out.count;
+                                transition k >= MAX_RETAINED_SOURCES {
+                                    true -> false,
+                                    _ -> {
+                                        out.sources[k] = right.sources[ri];
+                                        out.count = k + 1u64;
+                                        merge_step(left, right, li, ln, ri + 1u64, rn, out)
+                                    }
+                                }
+                            },
+                            _ -> true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates deserialized original generations are strictly increasing and nonzero.
+public machine validate_strict_generations(
+    gens: @[u32],
+    count: u64
+) -> bool
+    requires count <= gens.length
+    terminates?
+{
+    check(gens, 0u64, count, 0u32)
+
+    machine check(
+        gens: @[u32],
+        i: u64,
+        count: u64,
+        prev: u32
+    ) -> bool
+        requires i <= count && count <= gens.length
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let g: u32 = gens[i];
+                transition g <= prev {
+                    true -> false,
+                    _ -> check(gens, i + 1u64, count, g)
+                }
+            },
+            _ -> true
+        }
+    }
+}
