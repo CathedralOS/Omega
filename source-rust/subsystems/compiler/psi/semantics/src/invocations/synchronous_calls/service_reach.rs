@@ -1,7 +1,7 @@
 //! Collect the reached service and installation requirements, then check an explicitly supplied provider closure.
-use super::SynchronousCallGraph;
-use semantic_vocabulary::{BoundaryMachineId, MachineId};
-use std::collections::BTreeSet;
+use super::{SynchronousCallGraph, VisitedCallables};
+use arena::IdSet;
+use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
 use terminal_psi::{OperationKind, TargetMachineCallable};
 
 impl SynchronousCallGraph<'_> {
@@ -14,19 +14,28 @@ impl SynchronousCallGraph<'_> {
     ) -> Result<terminal_psi::TerminalRootServiceReach, String> {
         let closure = self.visit_callables_stopping_at(
             [TargetMachineCallable::Machine(root)],
-            &mut BTreeSet::new(),
+            &mut VisitedCallables::default(),
             installation_requirements,
             None,
         )?;
-        let mut concrete = BTreeSet::new();
+        let mut concrete_seen = IdSet::<ServiceId>::new();
+        let mut concrete = Vec::new();
+        let mut push_service = |service: ServiceId| {
+            if concrete_seen.insert(service) {
+                concrete.push(service);
+            }
+        };
         let mut installation_dependencies = Vec::new();
         for body in closure.machines {
-            concrete.extend(body.declared_service_reach.iter().flatten().copied());
+            for &service in body.declared_service_reach.iter().flatten() {
+                push_service(service);
+            }
             for operation in body.operations() {
-                concrete.extend(crate::storage::native_borrows::required_services(
-                    self.module,
-                    operation,
-                )?);
+                for service in
+                    crate::storage::native_borrows::required_services(self.module, operation)?
+                {
+                    push_service(service);
+                }
                 let service = match operation.kind {
                     OperationKind::PortWrite { service, .. } => Some(service),
                     OperationKind::RegisterAccess { service, .. } => service,
@@ -36,8 +45,10 @@ impl SynchronousCallGraph<'_> {
                     let row = self.module.service(service).ok_or_else(|| {
                         format!("service reach lost instruction service {service:?}")
                     })?;
-                    concrete.insert(service);
-                    concrete.extend(row.parents.iter().copied());
+                    push_service(service);
+                    for &parent in &row.parents {
+                        push_service(parent);
+                    }
                 }
             }
         }
@@ -59,10 +70,13 @@ impl SynchronousCallGraph<'_> {
                     return Err("installation reach has no checked selected provider".into());
                 }
             } else {
-                concrete.extend(required.published_service_ceiling.iter().copied());
+                for &service in &required.published_service_ceiling {
+                    push_service(service);
+                }
             }
         }
-        installation_dependencies.sort_by_key(|row| row.requirement_identity);
+        concrete.sort_unstable();
+        installation_dependencies.sort_unstable_by_key(|row| row.requirement_identity);
         if installation_dependencies
             .windows(2)
             .any(|pair| pair[0].requirement_identity == pair[1].requirement_identity)
@@ -70,7 +84,7 @@ impl SynchronousCallGraph<'_> {
             return Err("installation reach repeats an exact requirement identity".into());
         }
         Ok(terminal_psi::TerminalRootServiceReach {
-            concrete: concrete.into_iter().collect(),
+            concrete,
             installation_dependencies,
         })
     }

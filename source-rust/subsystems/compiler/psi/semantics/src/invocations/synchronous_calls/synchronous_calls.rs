@@ -6,11 +6,26 @@ mod scalar_conditions;
 mod scalar_roots;
 mod service_reach;
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use arena::IdSet;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
 use terminal_psi::{OperationKind, TargetMachineCallable, TerminalModule};
+
+#[derive(Default)]
+pub(super) struct VisitedCallables {
+    machines: IdSet<MachineId>,
+    boundaries: IdSet<BoundaryMachineId>,
+}
+
+impl VisitedCallables {
+    pub(super) fn insert(&mut self, callable: TargetMachineCallable) -> bool {
+        match callable {
+            TargetMachineCallable::Machine(machine) => self.machines.insert(machine),
+            TargetMachineCallable::Boundary(boundary) => self.boundaries.insert(boundary),
+        }
+    }
+}
 
 use crate::callable_values::{
     BoundCallableValues, CallableBoundaryImplementation, CallableValueProgram, CallableValueRows,
@@ -185,7 +200,7 @@ impl<'module> SynchronousCallGraph<'module> {
         let mut callback_invocations = Vec::new();
         let closure = self.visit_callables_stopping_at(
             [TargetMachineCallable::Machine(root)],
-            &mut BTreeSet::new(),
+            &mut VisitedCallables::default(),
             &[],
             Some(&mut callback_invocations),
         )?;
@@ -198,21 +213,21 @@ impl<'module> SynchronousCallGraph<'module> {
         &self,
         roots: impl IntoIterator<Item = TargetMachineCallable>,
     ) -> Result<SynchronousCallClosure<'module>, String> {
-        self.visit_callables(roots, &mut BTreeSet::new())
+        self.visit_callables(roots, &mut VisitedCallables::default())
     }
 
-    fn visit_callables(
+    pub(super) fn visit_callables(
         &self,
         roots: impl IntoIterator<Item = TargetMachineCallable>,
-        visited: &mut BTreeSet<TargetMachineCallable>,
+        visited: &mut VisitedCallables,
     ) -> Result<SynchronousCallClosure<'module>, String> {
         self.visit_callables_stopping_at(roots, visited, &[], None)
     }
 
-    fn visit_callables_stopping_at(
+    pub(super) fn visit_callables_stopping_at(
         &self,
         roots: impl IntoIterator<Item = TargetMachineCallable>,
-        visited: &mut BTreeSet<TargetMachineCallable>,
+        visited: &mut VisitedCallables,
         installation_requirements: &[BoundaryMachineId],
         mut callback_invocations: Option<&mut Vec<ServiceId>>,
     ) -> Result<SynchronousCallClosure<'module>, String> {

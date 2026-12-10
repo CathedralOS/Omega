@@ -1,6 +1,7 @@
-use super::{SynchronousCallGraph, scalar_conditions::ScalarConditionDemand};
+use super::{SynchronousCallGraph, VisitedCallables, scalar_conditions::ScalarConditionDemand};
 use crate::scalar_conditions::{invocation_declarations, proof_provider_edges};
-use semantic_vocabulary::MachineId;
+use arena::IdSet;
+use semantic_vocabulary::{MachineId, ScalarApplicationId};
 use terminal_psi::{ScalarApplication, TargetMachineCallable};
 
 impl SynchronousCallGraph<'_> {
@@ -14,7 +15,7 @@ impl SynchronousCallGraph<'_> {
     ) -> Result<Vec<TargetMachineCallable>, String> {
         let module = self.module;
         let selected = &self.boundary_calls;
-        use std::collections::{BTreeSet, VecDeque};
+        use std::collections::VecDeque;
         use terminal_psi::{ArrayExtent, OperationKind, StructuralTypeShape};
 
         if module.scalars.scalar_applications.declarations().is_empty() {
@@ -36,8 +37,10 @@ impl SynchronousCallGraph<'_> {
             }
         }
         let mut pending = VecDeque::new();
-        let mut discovered = BTreeSet::new();
-        let enqueue = |pending: &mut VecDeque<_>, discovered: &mut BTreeSet<_>, application| {
+        let mut discovered = IdSet::<ScalarApplicationId>::new();
+        let enqueue = |pending: &mut VecDeque<_>,
+                       discovered: &mut IdSet<ScalarApplicationId>,
+                       application| {
             if discovered.insert(application) {
                 pending.push_back(application);
             }
@@ -45,7 +48,7 @@ impl SynchronousCallGraph<'_> {
         condition_demand.include_module(|application| {
             enqueue(&mut pending, &mut discovered, application);
         })?;
-        let mut selected_proof_machines = BTreeSet::new();
+        let mut selected_proof_machines = Vec::<bool>::new();
         let applications = scope.applications();
         let _ = target;
         let mut proof_walk = applications.invocation_machines_walk(&proof_providers);
@@ -54,12 +57,14 @@ impl SynchronousCallGraph<'_> {
             .copied()
             .map(TargetMachineCallable::Machine)
             .collect::<Vec<_>>();
-        let mut evaluated = BTreeSet::new();
-        let mut visited_callables = BTreeSet::new();
+        let mut evaluated_seen = VisitedCallables::default();
+        let mut evaluated = Vec::new();
+        let mut visited_callables = VisitedCallables::default();
         let storage =
             crate::storage::type_graph::StorageTypeGraph::new(module.types.structural_types.iter())
                 .map_err(|error| format!("scalar demand storage declarations: {error:?}"))?;
         let mut storage = storage.reachability();
+        let mut storage_roots = Vec::new();
         loop {
             if !proof_entries.is_empty() {
                 let machines = proof_walk(&proof_entries);
@@ -68,10 +73,16 @@ impl SynchronousCallGraph<'_> {
                 condition_demand.include_invocation(&machines, &declarations, |application| {
                     enqueue(&mut pending, &mut discovered, application);
                 })?;
-                selected_proof_machines.extend(machines);
+                for &declaration in &machines {
+                    let slot = declaration.0 as usize;
+                    if slot >= selected_proof_machines.len() {
+                        selected_proof_machines.resize(slot + 1, false);
+                    }
+                    selected_proof_machines[slot] = true;
+                }
             }
             if !callable_roots.is_empty() {
-                let mut storage_roots = Vec::new();
+                storage_roots.clear();
                 for machine in self
                     .visit_callables(std::mem::take(&mut callable_roots), &mut visited_callables)?
                     .machines
@@ -113,7 +124,7 @@ impl SynchronousCallGraph<'_> {
                     }
                 }
                 storage
-                    .visit(storage_roots, |declaration| {
+                    .visit(storage_roots.iter().copied(), |declaration| {
                         if let StructuralTypeShape::FixedArray {
                             length: ArrayExtent::Application(application),
                             ..
@@ -150,7 +161,8 @@ impl SynchronousCallGraph<'_> {
                         })
                         .map_err(|error| format!("scalar demand storage closure: {error:?}"))?,
                     Some(ScalarApplication::Evaluate { entry, .. }) => {
-                        if evaluated.insert(entry) {
+                        if evaluated_seen.insert(entry) {
+                            evaluated.push(entry);
                             callable_roots.push(entry);
                             let machine = match entry {
                                 TargetMachineCallable::Machine(machine) => Some(machine),
@@ -167,7 +179,11 @@ impl SynchronousCallGraph<'_> {
                                     .ok_or(
                                         "scalar evaluation entry has no checked proof declaration",
                                     )?;
-                                if !selected_proof_machines.contains(&declaration) {
+                                if !selected_proof_machines
+                                    .get(declaration.0 as usize)
+                                    .copied()
+                                    .unwrap_or(false)
+                                {
                                     proof_entries.push(declaration);
                                 }
                             }
@@ -177,6 +193,7 @@ impl SynchronousCallGraph<'_> {
                 }
             }
         }
-        Ok(evaluated.into_iter().collect())
+        evaluated.sort_unstable();
+        Ok(evaluated)
     }
 }

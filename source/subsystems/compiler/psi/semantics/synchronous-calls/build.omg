@@ -1,0 +1,8 @@
+use synchronous_calls_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "synchronous_calls" };
+    _ = builder.tests.group::<|test|::SynchronousCallsTests::run>();
+}
