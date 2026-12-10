@@ -61,6 +61,46 @@ pub fn write_full_diagnostic(
     write_diagnostic(formatter, diagnostic, diagnostic.message.len())
 }
 
+fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut run_start = 0usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        let is_plain = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
+        if is_plain {
+            continue;
+        }
+        if run_start < index {
+            let run = std::str::from_utf8(&bytes[run_start..index])
+                .expect("plain ASCII byte run is valid UTF-8");
+            formatter.write_str(run)?;
+        }
+        match byte {
+            b'\\' => formatter.write_str("\\\\")?,
+            b'"' => formatter.write_str("\\\"")?,
+            b'\n' => formatter.write_str("\\n")?,
+            b'\r' => formatter.write_str("\\r")?,
+            b'\t' => formatter.write_str("\\t")?,
+            _ => {
+                let hex = [
+                    b'\\',
+                    b'x',
+                    HEX[(byte >> 4) as usize],
+                    HEX[(byte & 0x0f) as usize],
+                ];
+                let escaped = std::str::from_utf8(&hex).expect("hex escape is valid ASCII");
+                formatter.write_str(escaped)?;
+            }
+        }
+        run_start = index + 1;
+    }
+    if run_start < bytes.len() {
+        let run =
+            std::str::from_utf8(&bytes[run_start..]).expect("plain ASCII byte run is valid UTF-8");
+        formatter.write_str(run)?;
+    }
+    Ok(())
+}
+
 fn write_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
@@ -74,10 +114,7 @@ fn write_diagnostic(
     write!(formatter, "\n  {severity}: ")?;
     let bytes = diagnostic.message.as_bytes();
     let shown = bytes.len().min(limit);
-    for chunk in bytes[..shown].chunks(MAXIMUM_MESSAGE_BYTES) {
-        let escaped = source_text::display_literal_bytes(chunk);
-        formatter.write_str(&escaped[1..escaped.len() - 1])?;
-    }
+    write_escaped_literal_bytes(formatter, &bytes[..shown])?;
     if shown != bytes.len() {
         write!(
             formatter,

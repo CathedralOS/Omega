@@ -1,0 +1,206 @@
+// Unit & parity tests for `source/foundation/diagnostics/`.
+// Ports unit tests from `provision.rs`, `refusal_kind.rs`, `text.rs`, and `message.rs`.
+
+use {omega_source_text}/source_text.omg as st;
+use provision.omg as prov;
+use refusal_kind.omg as rk;
+use refusal_identities.omg as rids;
+use diagnostic.omg as diag;
+use text.omg as txt;
+
+public data DiagTestBufs {
+    out: [u8; 1024];
+}
+
+public trait DiagnosticsTests {
+    machine run(
+        bufs: @mutable DiagTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data DiagTestFn = machine(bufs: @mutable DiagTestBufs) crashes? Trap terminates?;
+
+public machine with_diag_test_bufs<const Test: DiagTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: DiagTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a_len <= a.length && a_len == b.length {
+        true -> cmp(a, b, a_len, 0),
+        _ -> false
+    }
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && i <= len
+        terminates?
+    {
+        transition i < len {
+            true ->
+                match a[i] == b[i] {
+                    true -> cmp(a, b, len, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_provision_limits_codes_and_retained_validation(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+    terminates?
+{
+    let full: |prov|::ExceededProvision = |prov|::provision_exceeded(|prov|::COV_PROOF_GOAL_STEPS, 9);
+    require_true(full.limit == 100000u64 && full.requested == 100001u64 && full.coordinate == 9);
+    require_true(|prov|::coverage_form_code(|prov|::COV_PROOF_GOAL_STEPS) == 37u16);
+    require_true(|prov|::provision_validate_retained(full));
+
+    let wr: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(|prov|::COV_PROOF_GOAL_STEPS, @mutable bufs.out[..], 0);
+    let exp_res: [u8; 23] = "proof_search_goal_steps";
+    require_true(wr.ok && bytes_eq(@bufs.out[..], wr.next_pos, @exp_res[..]));
+    require_true(|prov|::coverage_form_from_resource(@exp_res[..]) == |prov|::COV_PROOF_GOAL_STEPS);
+
+    let reduced: |prov|::ExceededProvision = |prov|::provision_exceeded_at(|prov|::COV_PROOF_GOAL_STEPS, 9, 8192);
+    require_true(reduced.limit == 8192 && reduced.requested == 8193 && |prov|::provision_validate_retained(reduced));
+
+    let goal_form: |prov|::ExceededProvision = |prov|::provision_exceeded(|prov|::COV_PROOF_GOAL_FORM, 9);
+    require_true(goal_form.limit == 0 && goal_form.requested == 1 && |prov|::coverage_form_code(|prov|::COV_PROOF_GOAL_FORM) == 36u16);
+
+    // ProofIndexExpansionTerms retained-record validation: valid and invalid pairs.
+    require_true(|prov|::coverage_form_code(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS) == 38u16);
+    require_true(|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 1, 4)));
+    require_true(|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 64, 18446744073709551615u64)));
+    require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 0, 4)));
+    require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 4, 4)));
+    require_true(!|prov|::provision_validate_retained(|prov|::provision_requested_at(|prov|::COV_PROOF_INDEX_EXPANSION_TERMS, 11, 5, 4)));
+}
+
+machine test_refusal_kind_identities_across_families(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+    terminates?
+{
+    let k_none: |rk|::RefusalKind = |rk|::refusal_kind_none();
+    require_true(!|rk|::refusal_kind_is_some(k_none));
+
+    let k_res: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_RESOLUTION, |rk|::REFUSAL_RESOLUTION_PRIVATE_DECLARATION_IN_PUBLIC_INTERFACE);
+    require_true(|rk|::refusal_kind_is_some(k_res));
+    let r1: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_res, @mutable bufs.out[..], 0);
+    let exp1: [u8; 50] = "resolution:private_declaration_in_public_interface";
+    require_true(r1.ok && bytes_eq(@bufs.out[..], r1.next_pos, @exp1[..]));
+
+    // Out-of-range refusal code fails closed.
+    let k_bad: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, 99u16);
+    require_true(!|rk|::refusal_kind_write_identity(k_bad, @mutable bufs.out[..], 0).ok);
+}
+
+machine test_diagnostic_rendering_locations_and_join_messages(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool holds: "resolved problem" (0..16), "packaged problem" (16..32),
+    // "unresolved problem" (32..50), "unlocated problem" (50..67),
+    // "main.omg" (67..75), "app" (75..78)
+    let pool: [u8; 78] = "resolved problempackaged problemunresolved problemunlocated problemmain.omgapp";
+    let span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(3), |st|::span_new(7, 12));
+
+    let loc_plain: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: false,
+        package_span: |st|::span_new(0, 0),
+        path_span: |st|::span_new(67, 75),
+        line: 2u32,
+        column: 18u32
+    };
+    let loc_pkg: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: true,
+        package_span: |st|::span_new(75, 78),
+        path_span: |st|::span_new(67, 75),
+        line: 2u32,
+        column: 18u32
+    };
+
+    let d0: |diag|::Diagnostic = |diag|::diagnostic_with_resolved_location(
+        |diag|::diagnostic_with_source_span(|diag|::diagnostic_error(|st|::span_new(0, 16)), span),
+        loc_plain
+    );
+    let d1: |diag|::Diagnostic = |diag|::diagnostic_with_resolved_location(
+        |diag|::diagnostic_with_source_span(|diag|::diagnostic_error(|st|::span_new(16, 32)), span),
+        loc_pkg
+    );
+    let d2: |diag|::Diagnostic = |diag|::diagnostic_with_source_span(|diag|::diagnostic_error(|st|::span_new(32, 50)), span);
+    let d3: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(50, 67));
+    let list: [|diag|::Diagnostic; 4] = [d0, d1, d2, d3];
+
+    let rendered: |txt|::FormatOut = |txt|::write_diagnostics(@pool[..], @list[..], @mutable bufs.out[..], 0);
+    let expected: [u8; 186] = "error: resolved problem\n    at main.omg:2:18\nerror: packaged problem\n    in package `app`, main.omg:2:18\nerror: unresolved problem\n    source-unit 3, bytes 7..12\nerror: unlocated problem";
+    require_true(rendered.ok && bytes_eq(@bufs.out[..], rendered.next_pos, @expected[..]));
+
+    // `join_messages` joins with `"; "`
+    let two: [|diag|::Diagnostic; 2] = [d0, d1];
+    let joined: |txt|::FormatOut = |txt|::join_messages(@pool[..], @two[..], @mutable bufs.out[..], 0);
+    let exp_join: [u8; 34] = "resolved problem; packaged problem";
+    require_true(joined.ok && bytes_eq(@bufs.out[..], joined.next_pos, @exp_join[..]));
+}
+
+machine test_windows_verbatim_path_prefix_stripping(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_win: [u8; 33] = "\\\\?\\C:\\Development\\Omega\\main.omg";
+    let exp_win: [u8; 29] = "C:\\Development\\Omega\\main.omg";
+    let r1: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_win[..], |st|::span_new(0, 33), @mutable bufs.out[..], 0);
+    require_true(r1.ok && bytes_eq(@bufs.out[..], r1.next_pos, @exp_win[..]));
+
+    let p_unc: [u8; 29] = "\\\\?\\UNC\\server\\share\\main.omg";
+    let exp_unc: [u8; 23] = "\\\\server\\share\\main.omg";
+    let r2: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unc[..], |st|::span_new(0, 29), @mutable bufs.out[..], 0);
+    require_true(r2.ok && bytes_eq(@bufs.out[..], r2.next_pos, @exp_unc[..]));
+
+    let p_unix: [u8; 19] = "/home/user/main.omg";
+    let r3: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unix[..], |st|::span_new(0, 19), @mutable bufs.out[..], 0);
+    require_true(r3.ok && bytes_eq(@bufs.out[..], r3.next_pos, @p_unix[..]));
+}

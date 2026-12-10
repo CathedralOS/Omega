@@ -54,18 +54,21 @@ pub fn error_in_context(context: &str, message: impl std::fmt::Display) -> Vec<D
 fn join_display<'item, I, T, R>(
     values: I,
     separator: &str,
-    render: impl FnMut(&'item T) -> R,
+    mut render: impl FnMut(&'item T) -> R,
 ) -> String
 where
     I: IntoIterator<Item = &'item T>,
     T: 'item,
     R: Borrow<str>,
 {
-    values
-        .into_iter()
-        .map(render)
-        .collect::<Vec<R>>()
-        .join(separator)
+    let mut out = String::new();
+    for (index, value) in values.into_iter().enumerate() {
+        if index > 0 {
+            out.push_str(separator);
+        }
+        out.push_str(render(value).borrow());
+    }
+    out
 }
 
 pub fn comma_join_display<'item, I, T>(
@@ -81,13 +84,21 @@ where
 
 pub fn bracketed_display_names<'item, I, T>(
     values: I,
-    display_name: impl FnMut(&'item T) -> String,
+    mut display_name: impl FnMut(&'item T) -> String,
 ) -> String
 where
     I: IntoIterator<Item = &'item T>,
     T: 'item,
 {
-    format!("[{}]", comma_join_display(values, display_name))
+    let mut out = String::from("[");
+    for (index, value) in values.into_iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&display_name(value));
+    }
+    out.push(']');
+    out
 }
 
 pub fn join_messages(diagnostics: &[Diagnostic]) -> String {
