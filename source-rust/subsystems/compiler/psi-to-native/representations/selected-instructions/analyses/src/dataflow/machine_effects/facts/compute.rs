@@ -1008,7 +1008,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ScalarFloatCompareFlags { .. } => {
             MachineSemanticKind::ScalarFloatCompareFlags
         }
-        SelectedInstructionKind::SelectI64 { .. } => MachineSemanticKind::SelectI64,
+        SelectedInstructionKind::SelectTransformedI64 { .. } | SelectedInstructionKind::SelectI64 { .. } => MachineSemanticKind::SelectI64,
         SelectedInstructionKind::CopyFloat64 => MachineSemanticKind::CopyFloat64,
         SelectedInstructionKind::PackedSubF32x4Reg => MachineSemanticKind::PackedSubF32x4Reg,
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,

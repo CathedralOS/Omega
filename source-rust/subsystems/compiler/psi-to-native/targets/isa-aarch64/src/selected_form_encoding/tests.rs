@@ -2979,6 +2979,30 @@ fn select_i64_encodes_single_csel_word_reading_nzcv_for_all_conditions() {
         (C::I64GreaterThan, 0x9a82_c020u32),    // gt = 0xc
     ];
     for (condition, expected_word) in cases {
+        use selected_instructions::SelectArmTransform as T;
+        for (transform, bits) in [
+            (T::Increment, 0x400),
+            (T::Invert, 0x4000_0000),
+            (T::Negate, 0x4000_0400),
+        ] {
+            let kind = Kind::SelectTransformedI64 {
+                condition,
+                transform,
+            };
+            let form = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
+            assert_eq!(form.bytes(), le(&[expected_word | bits]));
+            assert_eq!(form.footprint().register_reads, vs(p, &["x1", "x2"]));
+            assert_eq!(form.footprint().register_writes, vs(p, &["x0"]));
+            assert_eq!(
+                form.footprint().encoded.implicit_unit_uses,
+                p.model().view_named("nzcv").unwrap().units
+            );
+            assert!(!form.footprint().writes_nzcv);
+            assert!(
+                validate_aarch64_selected_form_encoding(p, kind, k, &ops, &le(&[expected_word]))
+                    .is_err()
+            );
+        }
         let kind = Kind::SelectI64 { condition };
         let encoded = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
         assert_eq!(encoded.bytes(), le(&[expected_word]));

@@ -96,7 +96,7 @@ fn validate_request(
 enum SimpleForm {
     Fixed(u32),
     Cset(u8),
-    Csel(u8),
+    Csel(u8, u32),
     Rr(u32),
     Ror(u8),
     Ror32(u8),
@@ -128,7 +128,7 @@ impl SimpleForm {
             | Self::CmpReg
             | Self::CcmpReg(_, _)
             | Self::Rri12(_, _) => 2,
-            Self::Rrr(_) | Self::Rem(_) | Self::Csel(_) => 3,
+            Self::Rrr(_) | Self::Rem(_) | Self::Csel(..) => 3,
             Self::Rrrr(_) => 4,
         }
     }
@@ -137,7 +137,7 @@ impl SimpleForm {
         match self {
             Self::Fixed(_) => (vec![], vec![], false, false),
             Self::Cset(_) => (vec![], vec![0], false, true),
-            Self::Csel(_) => (vec![0, 1], vec![2], false, true),
+            Self::Csel(..) => (vec![0, 1], vec![2], false, true),
             Self::Rr(_)
             | Self::Ror(_)
             | Self::Ror32(_)
@@ -160,7 +160,7 @@ impl SimpleForm {
             Self::Cset(cond) => {
                 w.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(r[0]));
             }
-            Self::Csel(cond) => w.push(enc::csel(r[2], r[0], r[1], cond)),
+            Self::Csel(cond, bits) => w.push(enc::csel(r[2], r[0], r[1], cond) | bits),
             Self::Rr(op) => w.push(enc::rr(op, r[1], r[0])),
             Self::Ror(shift) => w.push(
                 0x93c0_0000
@@ -262,7 +262,16 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::MaterializeBooleanI64LessThan => (Fam::MaterializeBooleanI64LessThan, S::Cset(enc::LT)),
         Kind::MaterializeBooleanU64LessOrEqual => (Fam::MaterializeBooleanU64LessOrEqual, S::Cset(enc::LS)),
         Kind::MaterializeBooleanI64LessOrEqual => (Fam::MaterializeBooleanI64LessOrEqual, S::Cset(enc::LE)),
-        Kind::SelectI64 { condition } => (Fam::SelectI64, S::Csel(aarch64_select_cond(condition))),
+        Kind::SelectI64 { condition } => (Fam::SelectI64, S::Csel(aarch64_select_cond(condition), 0)),
+        Kind::SelectTransformedI64 { condition, transform } => {
+            use selected_instructions::SelectArmTransform as T;
+            let bits = match transform {
+                T::Increment => 1 << 10,
+                T::Invert => 1 << 30,
+                T::Negate => (1 << 30) | (1 << 10),
+            };
+            (Fam::SelectI64, S::Csel(aarch64_select_cond(condition), bits))
+        },
         Kind::ConditionalCompareI64 { condition, nzcv } => (
             Fam::ConditionalCompareI64,
             S::CcmpReg(aarch64_select_cond(condition), nzcv),

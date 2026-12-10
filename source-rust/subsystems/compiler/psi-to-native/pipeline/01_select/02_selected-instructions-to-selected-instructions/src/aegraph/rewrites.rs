@@ -72,6 +72,7 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_madd: bool,
     /// Whether `ShiftedAluI64` is available (AArch64).
     pub(crate) has_shifted_alu: bool,
+    pub(crate) has_select_transform: bool,
     /// Whether `WrappingAddI64Immediate { offset: i32 }` is available (x86-64).
     pub(crate) has_add_imm: bool,
     /// Whether `WrappingSubtractI64Immediate { immediate: u12 }` is available (both ISAs).
@@ -859,6 +860,10 @@ fn collect_node_rewrites(
         }
 
         ENode::Select {
+            transform: Some(_), ..
+        } => {}
+        ENode::Select {
+            transform: None,
             cond,
             true_val,
             false_val,
@@ -874,6 +879,40 @@ fn collect_node_rewrites(
                     unions.push((class, true_val));
                 } else {
                     unions.push((class, false_val));
+                }
+            } else if caps.has_select_transform {
+                use selected_instructions::SelectArmTransform;
+                for (cond, plain, arm) in [
+                    (cond, true_val, false_val),
+                    (cond.invert(), false_val, true_val),
+                ] {
+                    for &id in eg.class_nodes(arm) {
+                        // Only these scalar producers fit the transformed arm.
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        let (transform, input) = match eg.node(id) {
+                            ENode::AddImm(x, 1) => (SelectArmTransform::Increment, x),
+                            ENode::Add(x, one) if eg.const_val(one) == Some(1) => {
+                                (SelectArmTransform::Increment, x)
+                            }
+                            ENode::Add(one, x) if eg.const_val(one) == Some(1) => {
+                                (SelectArmTransform::Increment, x)
+                            }
+                            ENode::Not(x) => (SelectArmTransform::Invert, x),
+                            ENode::Sub(zero, x) if eg.const_val(zero) == Some(0) => {
+                                (SelectArmTransform::Negate, x)
+                            }
+                            _ => continue,
+                        };
+                        equivs.push((
+                            class,
+                            ENode::Select {
+                                transform: Some(transform),
+                                cond,
+                                true_val: plain,
+                                false_val: input,
+                            },
+                        ));
+                    }
                 }
             }
         }

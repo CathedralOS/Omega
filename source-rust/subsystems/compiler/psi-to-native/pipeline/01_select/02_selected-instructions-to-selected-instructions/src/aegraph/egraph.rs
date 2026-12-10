@@ -100,6 +100,7 @@ pub(crate) enum ENode {
     /// Conditional select (`csel` on AArch64, `cmovcc` on x86-64) reading the
     /// region's architectural condition flags: `if cond { true_val } else { false_val }`.
     Select {
+        transform: Option<selected_instructions::SelectArmTransform>,
         cond: SelectI64Condition,
         true_val: EClassId,
         false_val: EClassId,
@@ -392,10 +393,12 @@ impl ENode {
             Self::Zext(a, b) => Self::Zext(find(a), b),
             Self::Sext(a, b) => Self::Sext(find(a), b),
             Self::Select {
+                transform,
                 cond,
                 true_val,
                 false_val,
             } => Self::Select {
+                transform,
                 cond,
                 true_val: find(true_val),
                 false_val: find(false_val),
@@ -634,11 +637,13 @@ impl ENode {
                 mix(u64::from(b));
             }
             Self::Select {
+                transform,
                 cond,
                 true_val,
                 false_val,
             } => {
                 mix(21);
+                mix(transform.map_or(0, |t| t as u64 + 1));
                 mix(cond as u64);
                 mix(u64::from(true_val.0));
                 mix(u64::from(false_val.0));
@@ -1386,6 +1391,9 @@ impl AeGraph {
                     None
                 }
             }
+            ENode::Select {
+                transform: Some(_), ..
+            } => None,
             ENode::Select {
                 true_val,
                 false_val,

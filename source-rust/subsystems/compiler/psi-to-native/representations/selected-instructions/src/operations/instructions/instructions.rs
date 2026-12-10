@@ -142,6 +142,13 @@ impl SelectedInstruction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SelectArmTransform {
+    Increment,
+    Invert,
+    Negate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SelectI64Condition {
     Equal,
     NotEqual,
@@ -1193,6 +1200,10 @@ pub enum SelectedInstructionKind {
     MaterializeBooleanI64LessThan,
     MaterializeBooleanU64LessOrEqual,
     MaterializeBooleanI64LessOrEqual,
+    SelectTransformedI64 {
+        condition: SelectI64Condition,
+        transform: SelectArmTransform,
+    },
     SelectI64 {
         condition: SelectI64Condition,
     },
@@ -1470,6 +1481,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
             | $crate::SelectedInstructionKind::CopyFloat64
             | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+            | $crate::SelectedInstructionKind::SelectTransformedI64 { .. }
             | $crate::SelectedInstructionKind::SelectI64 { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg

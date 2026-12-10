@@ -881,6 +881,7 @@ impl SelectedInstructionKind {
             | Self::MaterializeBooleanI64LessThan
             | Self::MaterializeBooleanU64LessOrEqual
             | Self::MaterializeBooleanI64LessOrEqual
+            | Self::SelectTransformedI64 { .. }
             | Self::SelectI64 { .. }
             | Self::ConditionalCompareI64 { .. }
             | Self::ConditionalCompareI64Immediate { .. } => InstructionEffect {
@@ -1560,6 +1561,7 @@ impl SelectedInstructionKind {
             | Self::MaterializeBooleanI64LessThan
             | Self::MaterializeBooleanU64LessOrEqual
             | Self::MaterializeBooleanI64LessOrEqual
+            | Self::SelectTransformedI64 { .. }
             | Self::SelectI64 { .. }
             | Self::SaveFloatingControl { .. }
             | Self::RestoreFloatingControl { .. } => None,
