@@ -78,14 +78,21 @@ pub fn run_project_cases(
         .map_err(RunError::TemporaryStorage)?;
     let build_dir = scratch.path().to_path_buf();
     let directory = &request.output_directory;
-    let mut names = std::collections::BTreeSet::new();
-    let mut inputs = Vec::with_capacity(request.inputs.len());
+    let mut seen_names: Vec<usize> = Vec::with_capacity(request.inputs.len());
+    let mut inputs: Vec<InputCase> = Vec::with_capacity(request.inputs.len());
     for path in request.inputs {
         let name = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if name.is_empty() || name.contains(['\t', '\r', '\n']) || !names.insert(name.clone()) {
+        let insert_at = if name.is_empty() || name.contains(['\t', '\r', '\n']) {
+            None
+        } else {
+            seen_names
+                .binary_search_by(|&existing| inputs[existing].name.as_str().cmp(name.as_str()))
+                .err()
+        };
+        let Some(insert_at) = insert_at else {
             return Err(RunError::StandardInput(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!(
@@ -93,7 +100,8 @@ pub fn run_project_cases(
                     path.display()
                 ),
             )));
-        }
+        };
+        seen_names.insert(insert_at, inputs.len());
         inputs.push(InputCase { path, name });
     }
     let report = super::prepare_program(

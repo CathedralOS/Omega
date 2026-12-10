@@ -208,7 +208,8 @@ impl BuildProviderScope {
             },
             psi_provider_selections::dependency_reach::Findings::Admission,
         )?;
-        let authority = self.selection_scope(package_compilation::build_declarations::DependencyPurpose::Build);
+        let authority =
+            self.selection_scope(package_compilation::build_declarations::DependencyPurpose::Build);
         let pending = build_model::admission::admit_declaration_selections(
             artifact,
             None,
@@ -256,19 +257,27 @@ impl BuildProviderScope {
                 .any(|provider| provider.boundary == boundary)
                 || awaited.binary_search(&boundary).is_ok()
         };
-        let mut candidate_bindings = std::collections::BTreeMap::new();
+        let mut candidate_bindings: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            BuildHostBinding,
+        )> = Vec::new();
         let mut record_host_binding =
             |boundary: semantic_vocabulary::BoundaryMachineId, kind: BuildHostBinding| {
-                if let Some(existing) = candidate_bindings.insert(boundary, kind)
-                    && existing != kind
-                {
-                    let name = module
-                        .boundary_machine(boundary)
-                        .and_then(|declaration| module.identities.text(declaration.identity))
-                        .unwrap_or("<unknown boundary>");
-                    return Err(failure(format!(
-                        "Build import `{name}` matched conflicting host bindings before entry"
-                    )));
+                match candidate_bindings.binary_search_by_key(&boundary, |(entry, _)| *entry) {
+                    Ok(index) => {
+                        if candidate_bindings[index].1 != kind {
+                            let name = module
+                                .boundary_machine(boundary)
+                                .and_then(|declaration| {
+                                    module.identities.text(declaration.identity)
+                                })
+                                .unwrap_or("<unknown boundary>");
+                            return Err(failure(format!(
+                                "Build import `{name}` matched conflicting host bindings before entry"
+                            )));
+                        }
+                    }
+                    Err(index) => candidate_bindings.insert(index, (boundary, kind)),
                 }
                 Ok(())
             };
@@ -290,12 +299,16 @@ impl BuildProviderScope {
         }
         for call in filesystem.iter() {
             let boundary = call.site.boundary;
-            let optional = crate::build_execution::host::filesystem::installed_operation(call.action);
+            let optional =
+                crate::build_execution::host::filesystem::installed_operation(call.action);
             if !optional || !uses_selected_provider(boundary) {
                 record_host_binding(boundary, BuildHostBinding::Filesystem)?;
             }
         }
-        let host_imports: Vec<_> = candidate_bindings.keys().copied().collect();
+        let host_imports: Vec<_> = candidate_bindings
+            .iter()
+            .map(|(boundary, _)| *boundary)
+            .collect();
 
         let (target_machines, target_layouts) =
             if module.layouts.target_layout_applications.is_empty()
@@ -443,9 +456,12 @@ impl BuildProviderScope {
             .iter()
             .filter(|slot| awaited.binary_search(slot).is_err())
             .map(|slot| {
-                let kind = candidate_bindings.get(slot).copied().ok_or_else(|| {
-                    failure("admitted Build import lost its exact host binding before entry")
-                })?;
+                let kind = candidate_bindings
+                    .binary_search_by_key(slot, |(boundary, _)| *boundary)
+                    .map(|index| candidate_bindings[index].1)
+                    .map_err(|_| {
+                        failure("admitted Build import lost its exact host binding before entry")
+                    })?;
                 Ok((*slot, kind))
             })
             .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
