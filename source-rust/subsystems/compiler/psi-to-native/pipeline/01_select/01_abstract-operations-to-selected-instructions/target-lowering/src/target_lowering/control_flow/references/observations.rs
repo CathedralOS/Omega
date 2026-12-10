@@ -189,7 +189,7 @@ pub(crate) fn observe(
         if origins.is_empty() {
             return None;
         }
-        origins.sort();
+        origins.sort_unstable();
         origins.dedup();
         candidates.push(ReferenceStorage {
             root: ReferenceRoot::Alternatives(origins),

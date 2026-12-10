@@ -1,0 +1,369 @@
+// 1:1 port of target-lowering boundary settlement exactness
+// (`boundaries/boundary_settlements.rs`) and native callback argument binding
+// (`coordination/native_callbacks.rs`).
+
+public data BoundaryArgSpec [copy] {
+    place_id: u32;
+    path_empty: bool;
+    is_owned: bool;
+    is_linear: bool;
+    structural_type: u32;
+    position: u32;
+    qual_hash: u64;
+}
+
+public data EntryClaimSpec [copy] {
+    claim_id: u32;
+    place_id: u32;
+}
+
+public data ReceiptSpec [copy] {
+    argument_index: u32;
+    claim_id: u32;
+}
+
+machine entry_claim_lt(
+    a: EntryClaimSpec,
+    b: EntryClaimSpec
+) -> bool {
+    match a.claim_id != b.claim_id {
+        true -> a.claim_id < b.claim_id,
+        _ -> a.place_id < b.place_id
+    }
+}
+
+machine receipt_lt(
+    a: ReceiptSpec,
+    b: ReceiptSpec
+) -> bool {
+    match a.claim_id != b.claim_id {
+        true -> a.claim_id < b.claim_id,
+        _ -> a.argument_index < b.argument_index
+    }
+}
+
+machine claims_strictly_sorted(
+    claims: @[EntryClaimSpec],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition idx < claims.length {
+        true -> {
+            let ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> entry_claim_lt(claims[idx - 1u64], claims[idx])
+            };
+            match ok {
+                true -> claims_strictly_sorted(claims, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine receipts_strictly_sorted(
+    receipts: @[ReceiptSpec],
+    idx: u64
+) -> bool
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
+{
+    transition idx < receipts.length {
+        true -> {
+            let ok: bool = match idx == 0u64 {
+                true -> true,
+                _ -> receipt_lt(receipts[idx - 1u64], receipts[idx])
+            };
+            match ok {
+                true -> receipts_strictly_sorted(receipts, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine claims_equal_entry_claims(
+    sources: @[EntryClaimSpec],
+    entry_claims: @[EntryClaimSpec],
+    idx: u64
+) -> bool
+    requires sources.length == entry_claims.length && idx <= sources.length
+    terminates by sources.length - idx
+{
+    transition idx < sources.length {
+        true -> {
+            let s: EntryClaimSpec = sources[idx];
+            let e: EntryClaimSpec = entry_claims[idx];
+            match s.claim_id == e.claim_id && s.place_id == e.place_id {
+                true -> claims_equal_entry_claims(sources, entry_claims, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_boundary_args_loop(
+    caller_args: @[BoundaryArgSpec],
+    boundary_params: @[BoundaryArgSpec],
+    idx: u64
+) -> bool
+    requires caller_args.length == boundary_params.length && idx <= caller_args.length
+    terminates by caller_args.length - idx
+{
+    transition idx < caller_args.length {
+        true -> {
+            let a: BoundaryArgSpec = caller_args[idx];
+            let p: BoundaryArgSpec = boundary_params[idx];
+            let pos_ok: bool = idx <= 4294967295u64 && p.position == (idx as u32);
+            let ok: bool = a.path_empty && a.is_owned && p.is_owned && a.is_linear && p.is_linear && pos_ok && a.structural_type == p.structural_type
+                && a.qual_hash == p.qual_hash;
+            match ok {
+                true -> check_boundary_args_loop(caller_args, boundary_params, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine receipts_contain(
+    receipts: @[ReceiptSpec],
+    arg_idx: u32,
+    claim_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
+{
+    transition idx < receipts.length {
+        true -> {
+            let r: ReceiptSpec = receipts[idx];
+            match r.argument_index == arg_idx && r.claim_id == claim_id {
+                true -> true,
+                _ -> receipts_contain(receipts, arg_idx, claim_id, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+data ExpectedMatch [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine match_sources_for_arg(
+    place_id: u32,
+    arg_idx: u32,
+    sources: @[EntryClaimSpec],
+    receipts: @[ReceiptSpec],
+    s_idx: u64,
+    matched: u64
+) -> ExpectedMatch
+    requires s_idx <= sources.length
+    terminates by sources.length - s_idx
+{
+    transition s_idx < sources.length {
+        true -> {
+            let s: EntryClaimSpec = sources[s_idx];
+            match s.place_id == place_id {
+                true -> {
+                    match receipts_contain(receipts, arg_idx, s.claim_id, 0u64) && matched < 18446744073709551615u64 {
+                        true -> match_sources_for_arg(place_id, arg_idx, sources, receipts, s_idx + 1u64, matched + 1u64),
+                        _ -> ExpectedMatch { ok: false, count: matched }
+                    }
+                },
+                _ -> match_sources_for_arg(place_id, arg_idx, sources, receipts, s_idx + 1u64, matched)
+            }
+        },
+        _ -> ExpectedMatch { ok: true, count: matched }
+    }
+}
+
+machine match_all_boundary_args(
+    caller_args: @[BoundaryArgSpec],
+    sources: @[EntryClaimSpec],
+    receipts: @[ReceiptSpec],
+    a_idx: u64,
+    total: u64
+) -> ExpectedMatch
+    requires a_idx <= caller_args.length
+    terminates by caller_args.length - a_idx
+{
+    transition a_idx < caller_args.length {
+        true -> {
+            match a_idx <= 4294967295u64 {
+                true -> {
+                    let step: ExpectedMatch = match_sources_for_arg(caller_args[a_idx].place_id, a_idx as u32, sources, receipts, 0u64, total);
+                    match step.ok {
+                        true -> match_all_boundary_args(caller_args, sources, receipts, a_idx + 1u64, step.count),
+                        _ -> step
+                    }
+                },
+                _ -> ExpectedMatch { ok: false, count: total }
+            }
+        },
+        _ -> ExpectedMatch { ok: true, count: total }
+    }
+}
+
+// Mirrors boundary_settlements.rs::claim_completion_only_boundary_is_exact
+// with zero BTreeSet or canonical-source Vec allocations.
+public machine claim_completion_only_boundary_is_exact(
+    has_scalar_args: bool,
+    result_is_unit: bool,
+    has_ceilings: bool,
+    caller_args: @[BoundaryArgSpec],
+    boundary_params: @[BoundaryArgSpec],
+    entry_claims: @[EntryClaimSpec],
+    sources: @[EntryClaimSpec],
+    receipts: @[ReceiptSpec]
+) -> bool {
+    let header_ok: bool = !has_scalar_args && result_is_unit && !has_ceilings && caller_args.length > 0u64 && caller_args.length == boundary_params.length
+        && receipts.length > 0u64 && sources.length == entry_claims.length && claims_strictly_sorted(sources, 0u64) && receipts_strictly_sorted(receipts, 0u64);
+    match header_ok {
+        true -> {
+            let args_ok: bool = check_boundary_args_loop(caller_args, boundary_params, 0u64);
+            let claims_ok: bool = claims_equal_entry_claims(sources, entry_claims, 0u64);
+            match args_ok && claims_ok {
+                true -> {
+                    let matched: ExpectedMatch = match_all_boundary_args(caller_args, sources, receipts, 0u64, 0u64);
+                    matched.ok && matched.count == receipts.length
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// =========================================================================
+// Native callback argument binding validation (`coordination/native_callbacks.rs`)
+// =========================================================================
+
+public const CB_OK: u32 = 0u32;
+public const CB_DUPLICATE: u32 = 1u32;
+public const CB_UNKNOWN: u32 = 2u32;
+public const CB_INVALID: u32 = 3u32;
+
+public data AdmittedCallbackRow [copy] {
+    registrar_machine: u32;
+    terminal_operation: u32;
+    placement_index: u32;
+    thunk_placement_index: u32;
+    callback_valid: bool;
+    commitment_nonzero: bool;
+    is_field_destination: bool;
+    has_field_placements: bool;
+    destination_param: u32;
+    application_param: u32;
+    materialization_count: u32;
+    binder_count: u32;
+    demand_count: u32;
+}
+
+public data RegistrarCallSite [copy] {
+    machine_id: u32;
+    operation_id: u32;
+}
+
+machine count_matching_admitted(
+    rows: @[AdmittedCallbackRow],
+    op: u32,
+    placement_index: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= rows.length && acc <= idx
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let r: AdmittedCallbackRow = rows[idx];
+            let next_acc: u64 = match r.terminal_operation == op && r.placement_index == placement_index {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_matching_admitted(rows, op, placement_index, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine count_matching_calls(
+    calls: @[RegistrarCallSite],
+    machine_id: u32,
+    op: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= calls.length && acc <= idx
+    terminates by calls.length - idx
+{
+    transition idx < calls.length {
+        true -> {
+            let c: RegistrarCallSite = calls[idx];
+            let next_acc: u64 = match c.machine_id == machine_id && c.operation_id == op {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_matching_calls(calls, machine_id, op, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine callback_row_application_is_exact(
+    row: AdmittedCallbackRow
+) -> bool {
+    let dest_ok: bool = match row.is_field_destination {
+        true -> row.has_field_placements && row.destination_param == row.application_param,
+        _ -> !row.has_field_placements && row.destination_param == row.application_param
+    };
+    row.thunk_placement_index == row.placement_index && row.callback_valid && row.commitment_nonzero && row.materialization_count == 1u32 && row.binder_count == 1u32
+        && row.demand_count == 1u32 && dest_ok
+}
+
+machine validate_callbacks_loop(
+    rows: @[AdmittedCallbackRow],
+    calls: @[RegistrarCallSite],
+    idx: u64
+) -> u32
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let r: AdmittedCallbackRow = rows[idx];
+            match count_matching_admitted(rows, r.terminal_operation, r.placement_index, 0u64, 0u64) != 1u64 {
+                true -> CB_DUPLICATE,
+                _ -> {
+                    match count_matching_calls(calls, r.registrar_machine, r.terminal_operation, 0u64, 0u64) != 1u64 {
+                        true -> CB_UNKNOWN,
+                        _ -> {
+                            match callback_row_application_is_exact(r) {
+                                true -> validate_callbacks_loop(rows, calls, idx + 1u64),
+                                _ -> CB_INVALID
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> CB_OK
+    }
+}
+
+// Mirrors native_callbacks.rs::bind_native_callback_arguments validation
+// precedence: Duplicate -> Unknown -> Invalid -> Ok.
+public machine validate_native_callback_arguments(
+    rows: @[AdmittedCallbackRow],
+    calls: @[RegistrarCallSite]
+) -> u32 {
+    validate_callbacks_loop(rows, calls, 0u64)
+}

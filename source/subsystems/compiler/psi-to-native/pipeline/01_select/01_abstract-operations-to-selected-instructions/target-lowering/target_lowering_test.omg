@@ -1,0 +1,211 @@
+use descriptor_coverage.omg as dc;
+use boundaries_and_callbacks.omg as bc;
+
+public data TlTestBufs {
+    rep_rows: [|dc|::PrefixRepetitionRow; 4];
+    scratch: [|dc|::ByteInterval; 8];
+    out: [|dc|::ByteInterval; 8];
+}
+
+public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap terminates?;
+
+public machine with_tl_bufs<const Test: TlTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TlTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait TargetLoweringTests {
+    machine run(
+        bufs: @mutable TlTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_descriptor_repetition_coverage_and_merging(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // Group 1 (stride=8, rep=4): two adjacent 4-byte fields [0..4] and [4..8]
+    // merge to [0..8] (span == stride == 8) -> expands across 4 elements to [0..32].
+    // Group 2 (stride=16, rep=3): single 4-byte field [40..44] (span < stride)
+    // stays [40..44] (does not bridge the stride gap).
+    // Group 3 (rep=0): empty repetition ignored.
+    bufs.rep_rows[0u64] = |dc|::PrefixRepetitionRow {
+        offset: 40u32,
+        bytes: 4u32,
+        group_key: 2u64,
+        byte_stride: 16u32,
+        rep_length: 3u64
+    };
+    bufs.rep_rows[1u64] = |dc|::PrefixRepetitionRow {
+        offset: 4u32,
+        bytes: 4u32,
+        group_key: 1u64,
+        byte_stride: 8u32,
+        rep_length: 4u64
+    };
+    bufs.rep_rows[2u64] = |dc|::PrefixRepetitionRow {
+        offset: 0u32,
+        bytes: 4u32,
+        group_key: 1u64,
+        byte_stride: 8u32,
+        rep_length: 4u64
+    };
+    bufs.rep_rows[3u64] = |dc|::PrefixRepetitionRow {
+        offset: 100u32,
+        bytes: 8u32,
+        group_key: 3u64,
+        byte_stride: 8u32,
+        rep_length: 0u64
+    };
+
+    let cov: |dc|::CoverageResult = |dc|::compute_repetition_coverage(@mutable bufs.rep_rows[..], 4u64, @mutable bufs.scratch[..], @mutable bufs.out[..]);
+    require_ok(cov.ok);
+    require_ok(cov.count == 2u64);
+    require_ok(bufs.out[0u64].start == 0u32);
+    require_ok(bufs.out[0u64].end == 32u32);
+    require_ok(bufs.out[1u64].start == 40u32);
+    require_ok(bufs.out[1u64].end == 44u32);
+
+    // Overflowing repetition displacement is rejected cleanly.
+    let overflow_exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(|dc|::ByteInterval { start: 4000000000u32, end: 4000000008u32 }, 8u32, 100000000u64);
+    require_ok(overflow_exp.start > overflow_exp.end);
+}
+
+public machine test_claim_completion_only_boundary_validation(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.out[0u64].start <= 4294967295u32);
+    let caller_args: [|bc|::BoundaryArgSpec; 2] = [
+        |bc|::BoundaryArgSpec {
+            place_id: 10u32,
+            path_empty: true,
+            is_owned: true,
+            is_linear: true,
+            structural_type: 1u32,
+            position: 0u32,
+            qual_hash: 77u64
+        },
+        |bc|::BoundaryArgSpec {
+            place_id: 20u32,
+            path_empty: true,
+            is_owned: true,
+            is_linear: true,
+            structural_type: 2u32,
+            position: 1u32,
+            qual_hash: 88u64
+        }
+    ];
+    let boundary_params: [|bc|::BoundaryArgSpec; 2] = [
+        |bc|::BoundaryArgSpec {
+            place_id: 1u32,
+            path_empty: true,
+            is_owned: true,
+            is_linear: true,
+            structural_type: 1u32,
+            position: 0u32,
+            qual_hash: 77u64
+        },
+        |bc|::BoundaryArgSpec {
+            place_id: 2u32,
+            path_empty: true,
+            is_owned: true,
+            is_linear: true,
+            structural_type: 2u32,
+            position: 1u32,
+            qual_hash: 88u64
+        }
+    ];
+    let claims: [|bc|::EntryClaimSpec; 2] = [
+        |bc|::EntryClaimSpec { claim_id: 1u32, place_id: 20u32 },
+        |bc|::EntryClaimSpec { claim_id: 2u32, place_id: 10u32 }
+    ];
+    // Receipts sorted by (claim_id, argument_index): (1, 1) then (2, 0).
+    let receipts_ok: [|bc|::ReceiptSpec; 2] = [
+        |bc|::ReceiptSpec { argument_index: 1u32, claim_id: 1u32 },
+        |bc|::ReceiptSpec { argument_index: 0u32, claim_id: 2u32 }
+    ];
+    require_ok(|bc|::claim_completion_only_boundary_is_exact(
+        false,
+        true,
+        false,
+        @caller_args[..],
+        @boundary_params[..],
+        @claims[..],
+        @claims[..],
+        @receipts_ok[..]
+    ));
+
+    // Scalar args or wrong receipt count fail closed.
+    require_ok(!|bc|::claim_completion_only_boundary_is_exact(
+        true,
+        true,
+        false,
+        @caller_args[..],
+        @boundary_params[..],
+        @claims[..],
+        @claims[..],
+        @receipts_ok[..]
+    ));
+    let receipts_short: [|bc|::ReceiptSpec; 1] = [|bc|::ReceiptSpec { argument_index: 1u32, claim_id: 1u32 }];
+    require_ok(!|bc|::claim_completion_only_boundary_is_exact(
+        false,
+        true,
+        false,
+        @caller_args[..],
+        @boundary_params[..],
+        @claims[..],
+        @claims[..],
+        @receipts_short[..]
+    ));
+}
+
+public machine test_native_callback_argument_binding_precedence(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    require_ok(bufs.scratch[0u64].start <= 4294967295u32);
+    let calls: [|bc|::RegistrarCallSite; 1] = [|bc|::RegistrarCallSite { machine_id: 5u32, operation_id: 42u32 }];
+    let ok_rows: [|bc|::AdmittedCallbackRow; 1] = [|bc|::AdmittedCallbackRow { registrar_machine: 5u32, terminal_operation: 42u32, placement_index: 0u32, thunk_placement_index: 0u32, callback_valid: true, commitment_nonzero: true, is_field_destination: false, has_field_placements: false, destination_param: 1u32, application_param: 1u32, materialization_count: 1u32, binder_count: 1u32, demand_count: 1u32 }];
+    require_ok(|bc|::validate_native_callback_arguments(@ok_rows[..], @calls[..]) == |bc|::CB_OK);
+
+    // Duplicate (operation, placement_index) fails with CB_DUPLICATE.
+    let dup_rows: [|bc|::AdmittedCallbackRow; 2] = [ok_rows[0u64], ok_rows[0u64]];
+    require_ok(|bc|::validate_native_callback_arguments(@dup_rows[..], @calls[..]) == |bc|::CB_DUPLICATE);
+
+    // Unknown registrar call site fails with CB_UNKNOWN.
+    let no_calls: [|bc|::RegistrarCallSite; 0] = [];
+    require_ok(|bc|::validate_native_callback_arguments(@ok_rows[..], @no_calls[..]) == |bc|::CB_UNKNOWN);
+
+    // Invalid demand count fails with CB_INVALID.
+    let bad_demand: [|bc|::AdmittedCallbackRow; 1] = [|bc|::AdmittedCallbackRow { registrar_machine: 5u32, terminal_operation: 42u32, placement_index: 0u32, thunk_placement_index: 0u32, callback_valid: true, commitment_nonzero: true, is_field_destination: false, has_field_placements: false, destination_param: 1u32, application_param: 1u32, materialization_count: 1u32, binder_count: 1u32, demand_count: 2u32 }];
+    require_ok(|bc|::validate_native_callback_arguments(@bad_demand[..], @calls[..]) == |bc|::CB_INVALID);
+}
