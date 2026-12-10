@@ -28,10 +28,6 @@ impl VregSet {
             false
         }
     }
-
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, VirtualRegisterId> {
-        self.ids.iter()
-    }
 }
 
 impl IntoIterator for VregSet {

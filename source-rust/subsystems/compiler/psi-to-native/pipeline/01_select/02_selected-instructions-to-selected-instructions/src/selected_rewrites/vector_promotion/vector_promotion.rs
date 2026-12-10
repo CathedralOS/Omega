@@ -2113,20 +2113,17 @@ fn promote_function(
         &mut folded_ext_load_groups,
     );
 
-    let multi_def_for_vec256 = multi_def_vregs.iter().copied().collect();
-    let mut vec256_mem_delete = Default::default();
     let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_vec256(
         function,
         environment,
         keys,
         &slot_sizes,
-        &multi_def_for_vec256,
+        &multi_def_vregs,
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
-        &mut vec256_mem_delete,
+        &mut mem_delete,
     )?;
-    mem_delete.extend(vec256_mem_delete);
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
     all_non_escaping.extend(vec256_non_escaping);
@@ -2146,8 +2143,10 @@ fn promote_function(
     );
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
-    for (b_idx, slots) in vec256_edge_reads {
-        all_edge_reads.entry(b_idx).or_default().extend(slots);
+    for (b_idx, slots) in vec256_edge_reads.into_iter().enumerate() {
+        if !slots.is_empty() {
+            all_edge_reads.entry(b_idx).or_default().extend(slots);
+        }
     }
 
     let mut folded_ext_load_ids = InstSet::new();

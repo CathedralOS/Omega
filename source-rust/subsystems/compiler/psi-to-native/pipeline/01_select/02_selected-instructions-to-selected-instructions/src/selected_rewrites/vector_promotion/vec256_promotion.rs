@@ -119,11 +119,80 @@ impl<'a> Vec256Keys<'a> {
     }
 }
 
+use selected_instructions::scratch::StampMap;
+
+#[inline]
+fn sorted_set_contains<K: Copy + Ord>(set: &[K], key: K) -> bool {
+    set.binary_search(&key).is_ok()
+}
+
+#[inline]
+fn sorted_set_insert<K: Copy + Ord>(set: &mut Vec<K>, key: K) -> bool {
+    match set.binary_search(&key) {
+        Ok(_) => false,
+        Err(pos) => {
+            set.insert(pos, key);
+            true
+        }
+    }
+}
+
+#[inline]
+fn sorted_set_remove<K: Copy + Ord>(set: &mut Vec<K>, key: K) -> bool {
+    match set.binary_search(&key) {
+        Ok(pos) => {
+            set.remove(pos);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[inline]
+fn sorted_map_get<K: Copy + Ord, V>(map: &[(K, V)], key: K) -> Option<&V> {
+    map.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|pos| &map[pos].1)
+}
+
+#[inline]
+fn sorted_map_insert<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    match map.binary_search_by_key(&key, |&(k, _)| k) {
+        Ok(pos) => map[pos].1 = value,
+        Err(pos) => map.insert(pos, (key, value)),
+    }
+}
+
+#[inline]
+fn sorted_map_insert_if_vacant<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
+    if let Err(pos) = map.binary_search_by_key(&key, |&(k, _)| k) {
+        map.insert(pos, (key, value));
+    }
+}
+
+#[inline]
+fn sorted_map_get_or_insert<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K, default: V) -> &mut V {
+    match map.binary_search_by_key(&key, |&(k, _)| k) {
+        Ok(pos) => &mut map[pos].1,
+        Err(pos) => {
+            map.insert(pos, (key, default));
+            &mut map[pos].1
+        }
+    }
+}
+
+#[inline]
+fn sorted_map_remove<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K) -> Option<V> {
+    map.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|pos| map.remove(pos).1)
+}
+
 struct Vec256SlotAnalysis {
-    non_escaping_slots: HashSet<LocalStorageSlotId>,
-    ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)>,
-    structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
-    structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>>,
+    non_escaping_slots: Vec<LocalStorageSlotId>,
+    ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
+    structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>>,
+    structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>>,
 }
 
 /// Analyze local slots that can safely be promoted to `VECTOR256` registers.
@@ -133,20 +202,18 @@ struct Vec256SlotAnalysis {
 fn analyze_vec256_slots(
     function: &SelectedFunction,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    multi_def_vregs: &VregSet,
 ) -> Vec256SlotAnalysis {
-    let mut touched_slots: HashSet<LocalStorageSlotId> = HashSet::new();
-    let mut escaped: HashSet<LocalStorageSlotId> = HashSet::new();
-    let mut structural_edge_read_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
-        HashMap::new();
-    let mut structural_edge_written_slots: HashMap<usize, HashSet<LocalStorageSlotId>> =
-        HashMap::new();
-    let block_id_to_idx: HashMap<SelectedBlockId, usize> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
+    let n = function.blocks.len();
+    let mut touched_slots: Vec<LocalStorageSlotId> = Vec::new();
+    let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
+    let mut structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
+    let mut structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
+    let mut block_id_to_idx: StampMap<usize> = StampMap::new();
+    block_id_to_idx.prepare_len(n);
+    for (i, b) in function.blocks.iter().enumerate() {
+        block_id_to_idx.insert(b.id.0, i);
+    }
 
     for (slot, &size) in slot_sizes {
         let candidate = matches!(
@@ -157,7 +224,7 @@ fn analyze_vec256_slots(
                 | LocalStorageSlotId::EdgeSnapshot { .. }
         );
         if !candidate || !(32..=MAX_TRACKED_SLOT_BYTES).contains(&size) {
-            escaped.insert(*slot);
+            sorted_set_insert(&mut escaped, *slot);
         }
     }
 
@@ -168,10 +235,13 @@ fn analyze_vec256_slots(
             .structural_home()
             .and_then(|home| home.operation_result())
         {
-            escaped.insert(LocalStorageSlotId::Structural {
-                operation,
-                place: result.place,
-            });
+            sorted_set_insert(
+                &mut escaped,
+                LocalStorageSlotId::Structural {
+                    operation,
+                    place: result.place,
+                },
+            );
         }
     }
 
@@ -185,13 +255,13 @@ fn analyze_vec256_slots(
                         access: selected_instructions::FrameSlotAccessKind::Address,
                     },
                 )) => {
-                    touched_slots.insert(s);
+                    sorted_set_insert(&mut touched_slots, s);
                     let size = slot_sizes.get(&s).copied().unwrap_or(0);
                     if (byte_offset as usize) > size
                         || inst.operands.len() != 1
                         || multi_def_vregs.contains(&inst.operands[0].virtual_register)
                     {
-                        escaped.insert(s);
+                        sorted_set_insert(&mut escaped, s);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(
@@ -203,23 +273,23 @@ fn analyze_vec256_slots(
                             | selected_instructions::FrameSlotAccessKind::Store { byte_width },
                     },
                 )) => {
-                    touched_slots.insert(s);
+                    sorted_set_insert(&mut touched_slots, s);
                     let size = slot_sizes.get(&s).copied().unwrap_or(0);
                     if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
-                        escaped.insert(s);
+                        sorted_set_insert(&mut escaped, s);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
                     slot, ..
                 }) => {
-                    escaped.insert(slot);
+                    sorted_set_insert(&mut escaped, slot);
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
             }
         }
         let term = terminator_instruction(&block.terminator);
         if let Some(s) = term.kind.local_slot() {
-            escaped.insert(s);
+            sorted_set_insert(&mut escaped, s);
         }
         for succ in terminator_successors(&block.terminator) {
             if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
@@ -227,7 +297,7 @@ fn analyze_vec256_slots(
                 // as explicit Load/Store instructions in the block body.
                 continue;
             }
-            let target_idx = block_id_to_idx.get(&succ.block).copied();
+            let target_idx = block_id_to_idx.get(succ.block.0).copied();
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
@@ -240,17 +310,11 @@ fn analyze_vec256_slots(
                         destination,
                         ..
                     } => {
-                        structural_edge_read_slots
-                            .entry(block_idx)
-                            .or_default()
-                            .insert(s);
+                        sorted_set_insert(&mut structural_edge_read_slots[block_idx], s);
                         if let Some(t) = target_idx {
-                            structural_edge_written_slots
-                                .entry(t)
-                                .or_default()
-                                .insert(destination);
+                            sorted_set_insert(&mut structural_edge_written_slots[t], destination);
                         } else {
-                            escaped.insert(destination);
+                            sorted_set_insert(&mut escaped, destination);
                         }
                     }
                     selected_instructions::SelectedStructuralTransport::WholeValue {
@@ -266,12 +330,9 @@ fn analyze_vec256_slots(
                         ..
                     } => {
                         if let Some(t) = target_idx {
-                            structural_edge_written_slots
-                                .entry(t)
-                                .or_default()
-                                .insert(destination);
+                            sorted_set_insert(&mut structural_edge_written_slots[t], destination);
                         } else {
-                            escaped.insert(destination);
+                            sorted_set_insert(&mut escaped, destination);
                         }
                     }
                     selected_instructions::SelectedStructuralTransport::Unused => {}
@@ -280,15 +341,14 @@ fn analyze_vec256_slots(
         }
     }
 
-    let mut ptr_to_slot_global: HashMap<VirtualRegisterId, (usize, LocalStorageSlotId, u32)> =
-        HashMap::new();
+    let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(s),
                 byte_offset,
             } = &inst.kind
-                && !escaped.contains(s)
+                && !sorted_set_contains(&escaped, *s)
                 && inst.operands.len() == 1
                 && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
             {
@@ -311,9 +371,9 @@ fn analyze_vec256_slots(
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
                             if !multi_def_vregs.contains(&dst) {
-                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, off));
+                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
                             } else {
-                                escaped.insert(s);
+                                sorted_set_insert(&mut escaped, s);
                             }
                         }
                     }
@@ -328,9 +388,9 @@ fn analyze_vec256_slots(
                                 && let Some(sum) = off.checked_add(*byte_offset)
                                 && (sum as usize) <= size
                             {
-                                ptr_to_slot_global.entry(dst).or_insert((block_idx, s, sum));
+                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
                             } else {
-                                escaped.insert(s);
+                                sorted_set_insert(&mut escaped, s);
                             }
                         }
                     }
@@ -375,14 +435,14 @@ fn analyze_vec256_slots(
                     }
                 };
                 if !ok {
-                    escaped.insert(s);
+                    sorted_set_insert(&mut escaped, s);
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
         for op in &term.operands {
             if let Some(&(_, s, _)) = ptr_to_slot_global.get(&op.virtual_register) {
-                escaped.insert(s);
+                sorted_set_insert(&mut escaped, s);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -396,17 +456,17 @@ fn analyze_vec256_slots(
                     }
                 };
                 if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
-                    escaped.insert(s);
+                    sorted_set_insert(&mut escaped, s);
                 }
             });
         }
     }
 
-    let non_escaping_slots: HashSet<LocalStorageSlotId> = touched_slots
+    let non_escaping_slots: Vec<LocalStorageSlotId> = touched_slots
         .into_iter()
-        .filter(|slot| !escaped.contains(slot))
+        .filter(|slot| !sorted_set_contains(&escaped, *slot))
         .collect();
-    ptr_to_slot_global.retain(|_, (_, s, _)| non_escaping_slots.contains(s));
+    ptr_to_slot_global.retain(|_, (_, s, _)| sorted_set_contains(&non_escaping_slots, *s));
 
     Vec256SlotAnalysis {
         non_escaping_slots,
@@ -416,6 +476,7 @@ fn analyze_vec256_slots(
     }
 }
 
+#[inline]
 fn overlap_mask_32(c_off: u32, off: u32, len: u32) -> u32 {
     let c_end = c_off.saturating_add(32);
     let end = off.saturating_add(len);
@@ -424,11 +485,13 @@ fn overlap_mask_32(c_off: u32, off: u32, len: u32) -> u32 {
     if lo >= hi {
         return 0;
     }
-    let mut mask = 0u32;
-    for b in lo..hi {
-        mask |= 1u32 << (b - c_off);
-    }
-    mask
+    let width = hi - lo;
+    let bits = if width >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << width) - 1
+    };
+    bits << (lo - c_off)
 }
 
 fn compute_vec256_chunk_liveness(
@@ -436,8 +499,8 @@ fn compute_vec256_chunk_liveness(
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     analysis: &Vec256SlotAnalysis,
     cfg: &CfgInfo,
-) -> (Vec<(LocalStorageSlotId, u32)>, Vec<Vec<bool>>) {
-    let mut touched: BTreeSet<(LocalStorageSlotId, u32)> = BTreeSet::new();
+) -> (Vec<(LocalStorageSlotId, u32)>, Vec<bool>) {
+    let mut chunks: Vec<(LocalStorageSlotId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -459,41 +522,57 @@ fn compute_vec256_chunk_liveness(
             };
             let size = slot_sizes.get(&slot).copied().unwrap_or(0);
             if (total_off as usize) + 32 <= size {
-                touched.insert((slot, total_off));
+                chunks.push((slot, total_off));
             }
         }
     }
-    let chunks: Vec<(LocalStorageSlotId, u32)> = touched.into_iter().collect();
+    chunks.sort_unstable();
+    chunks.dedup();
     let m = chunks.len();
     let n = function.blocks.len();
     if m == 0 || n == 0 {
-        return (chunks, vec![Vec::new(); n]);
+        return (chunks, Vec::new());
     }
-    let mut slot_chunk_indices: HashMap<LocalStorageSlotId, Vec<usize>> = HashMap::new();
-    for (ci, &(slot, _)) in chunks.iter().enumerate() {
-        slot_chunk_indices.entry(slot).or_default().push(ci);
+    // `chunks` is sorted by `(slot, offset)`, so each slot's chunk indices form one contiguous range.
+    let mut slot_chunk_ranges: Vec<(LocalStorageSlotId, usize, usize)> = Vec::new();
+    let mut ci = 0usize;
+    while ci < m {
+        let slot = chunks[ci].0;
+        let start = ci;
+        while ci < m && chunks[ci].0 == slot {
+            ci += 1;
+        }
+        slot_chunk_ranges.push((slot, start, ci));
     }
+    let chunk_range_for = |slot: LocalStorageSlotId| -> Option<std::ops::Range<usize>> {
+        slot_chunk_ranges
+            .binary_search_by_key(&slot, |&(s, _, _)| s)
+            .ok()
+            .map(|pos| slot_chunk_ranges[pos].1..slot_chunk_ranges[pos].2)
+    };
 
-    let mut chunk_use = vec![vec![false; m]; n];
-    let mut chunk_kill = vec![vec![false; m]; n];
+    let mut chunk_use = vec![false; n * m];
+    let mut chunk_kill = vec![false; n * m];
+    let mut written_mask = vec![0u32; m];
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
-        let mut written_mask = vec![0u32; m];
+        written_mask.fill(0);
+        let row_base = b_idx * m;
         for inst in &block.instructions {
             if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
                 direct_frame_access(&inst.kind)
             {
-                if let Some(indices) = slot_chunk_indices.get(&s) {
-                    for &ci in indices {
+                if let Some(range) = chunk_range_for(s) {
+                    for ci in range {
                         let mask = overlap_mask_32(chunks[ci].1, byte_offset, width as u32);
                         if mask != 0 {
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == u32::MAX {
-                                    chunk_kill[b_idx][ci] = true;
+                                    chunk_kill[row_base + ci] = true;
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[b_idx][ci] = true;
+                                chunk_use[row_base + ci] = true;
                             }
                         }
                     }
@@ -504,19 +583,19 @@ fn compute_vec256_chunk_liveness(
                 if let Some(op0) = inst.operands.first()
                     && let Some(&(_, s, off)) =
                         analysis.ptr_to_slot_global.get(&op0.virtual_register)
-                    && let Some(indices) = slot_chunk_indices.get(&s)
+                    && let Some(range) = chunk_range_for(s)
                 {
                     let total_off = off.saturating_add(byte_offset);
-                    for &ci in indices {
+                    for ci in range {
                         let mask = overlap_mask_32(chunks[ci].1, total_off, width as u32);
                         if mask != 0 {
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == u32::MAX {
-                                    chunk_kill[b_idx][ci] = true;
+                                    chunk_kill[row_base + ci] = true;
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[b_idx][ci] = true;
+                                chunk_use[row_base + ci] = true;
                             }
                         }
                     }
@@ -533,11 +612,11 @@ fn compute_vec256_chunk_liveness(
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&(_, s, _)) =
                             analysis.ptr_to_slot_global.get(&op.virtual_register)
-                        && let Some(indices) = slot_chunk_indices.get(&s)
+                        && let Some(range) = chunk_range_for(s)
                     {
-                        for &ci in indices {
+                        for ci in range {
                             if written_mask[ci] != u32::MAX {
-                                chunk_use[b_idx][ci] = true;
+                                chunk_use[row_base + ci] = true;
                             }
                         }
                     }
@@ -546,29 +625,30 @@ fn compute_vec256_chunk_liveness(
         }
     }
 
-    let mut live_in = vec![vec![false; m]; n];
+    let mut live_in = vec![false; n * m];
+    let mut out = vec![false; m];
     loop {
         let mut changed = false;
         for &b_idx in cfg.rpo.iter().rev() {
-            let mut out = vec![false; m];
+            out.fill(false);
             for &(_, succ) in &cfg.succs[b_idx] {
+                let succ_base = succ * m;
                 for ci in 0..m {
-                    out[ci] |= live_in[succ][ci];
+                    out[ci] |= live_in[succ_base + ci];
                 }
             }
-            if let Some(read_slots) = analysis.structural_edge_read_slots.get(&b_idx) {
-                for s in read_slots {
-                    if let Some(indices) = slot_chunk_indices.get(s) {
-                        for &ci in indices {
-                            out[ci] = true;
-                        }
+            for &s in &analysis.structural_edge_read_slots[b_idx] {
+                if let Some(range) = chunk_range_for(s) {
+                    for ci in range {
+                        out[ci] = true;
                     }
                 }
             }
+            let row_base = b_idx * m;
             for ci in 0..m {
-                let next_in = chunk_use[b_idx][ci] || (out[ci] && !chunk_kill[b_idx][ci]);
-                if next_in != live_in[b_idx][ci] {
-                    live_in[b_idx][ci] = next_in;
+                let next_in = chunk_use[row_base + ci] || (out[ci] && !chunk_kill[row_base + ci]);
+                if next_in != live_in[row_base + ci] {
+                    live_in[row_base + ci] = next_in;
                     changed = true;
                 }
             }
@@ -592,11 +672,11 @@ struct Vec256BlockParam {
 
 #[derive(Clone)]
 struct SavedVec256State {
-    slot_vec256: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-    slot_qwords: HashMap<(LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4]>,
-    gpr_qword: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
-    pending_flush: HashSet<(LocalStorageSlotId, u32)>,
-    ptr_origin: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)>,
+    slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+    slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+    gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))>,
+    pending_flush: Vec<(LocalStorageSlotId, u32)>,
+    ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))>,
 }
 
 fn has_fixed_or_tied(inst: &SelectedInstruction) -> bool {
@@ -666,20 +746,14 @@ pub(super) fn promote_vec256(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
-    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    multi_def_vregs: &VregSet,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     next_value_id: &mut u64,
-    mem_delete: &mut HashSet<SelectedInstructionId>,
-) -> Result<
-    (
-        HashSet<LocalStorageSlotId>,
-        HashMap<usize, HashSet<LocalStorageSlotId>>,
-    ),
-    StructuralRewriteError,
-> {
+    mem_delete: &mut InstSet,
+) -> Result<(Vec<LocalStorageSlotId>, Vec<Vec<LocalStorageSlotId>>), StructuralRewriteError> {
     let Some(vk) = Vec256Keys::resolve(environment, keys) else {
-        return Ok((HashSet::new(), HashMap::new()));
+        return Ok((Vec::new(), Vec::new()));
     };
     let has_vec256 = function.blocks.iter().any(|b| {
         b.instructions
@@ -687,7 +761,7 @@ pub(super) fn promote_vec256(
             .any(|i| is_vec256_instruction(&i.kind))
     });
     if !has_vec256 || function.blocks.is_empty() {
-        return Ok((HashSet::new(), HashMap::new()));
+        return Ok((Vec::new(), Vec::new()));
     }
 
     let analysis = analyze_vec256_slots(function, slot_sizes, multi_def_vregs);
@@ -729,6 +803,7 @@ pub(super) fn promote_vec256(
 
     let (chunks, chunk_live_in) =
         compute_vec256_chunk_liveness(function, slot_sizes, &analysis, &cfg);
+    let m = chunks.len();
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
     let mut block_vec256_params: Vec<Vec<Vec256BlockParam>> = vec![Vec::new(); n];
@@ -797,14 +872,14 @@ pub(super) fn promote_vec256(
                 continue;
             }
 
-            let written_on_entry = analysis.structural_edge_written_slots.get(&b);
+            let written_on_entry = &analysis.structural_edge_written_slots[b];
             let mut param_idx = base_len;
+            let row_base = b * m;
             for (ci, &(slot, offset)) in chunks.iter().enumerate() {
                 if block_vec256_params[b].len() >= MAX_VEC256_PARAMS_PER_BLOCK {
                     break;
                 }
-                if !chunk_live_in[b][ci] || written_on_entry.is_some_and(|set| set.contains(&slot))
-                {
+                if !chunk_live_in[row_base + ci] || sorted_set_contains(written_on_entry, slot) {
                     continue;
                 }
                 let param_vreg = VirtualRegisterId(*next_vreg_id);
@@ -839,38 +914,36 @@ pub(super) fn promote_vec256(
         }
     }
 
-    let mut slot_chunk_lookup: HashMap<(LocalStorageSlotId, u32), usize> = HashMap::new();
-    for (ci, &chunk) in chunks.iter().enumerate() {
-        slot_chunk_lookup.insert(chunk, ci);
-    }
-
-    let mut forwarded_state: HashMap<usize, SavedVec256State> = HashMap::new();
+    let mut forwarded_state: Vec<Option<SavedVec256State>> = vec![None; n];
+    let mut def_info: StampMap<(usize, bool)> = StampMap::new();
+    let mut last_use: StampMap<usize> = StampMap::new();
 
     for &block_idx in &cfg.rpo {
-        let mut slot_vec256: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> = HashMap::new();
-        let mut slot_qwords: HashMap<(LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4]> =
-            HashMap::new();
-        let mut gpr_qword: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> = HashMap::new();
-        let mut pending_flush: HashSet<(LocalStorageSlotId, u32)> = HashSet::new();
-        let mut ext_vec256: HashMap<(VirtualRegisterId, u32), VirtualRegisterId> = HashMap::new();
-        let mut ptr_origin: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> = HashMap::new();
-        let mut local_addr: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> = HashMap::new();
+        let mut slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
+        let mut slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])> =
+            Vec::new();
+        let mut gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
+        let mut pending_flush: Vec<(LocalStorageSlotId, u32)> = Vec::new();
+        let mut ext_vec256: Vec<((VirtualRegisterId, u32), VirtualRegisterId)> = Vec::new();
+        let mut ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
+        let mut local_addr: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
 
-        if let Some(saved) = forwarded_state.remove(&block_idx) {
+        if let Some(saved) = forwarded_state[block_idx].take() {
             slot_vec256 = saved.slot_vec256;
             slot_qwords = saved.slot_qwords;
             gpr_qword = saved.gpr_qword;
             pending_flush = saved.pending_flush;
             ptr_origin = saved.ptr_origin;
         } else {
-            for (&vreg, &(def_b, slot, offset)) in &analysis.ptr_to_slot_global {
+            for (vreg, &(def_b, slot, offset)) in analysis.ptr_to_slot_global.iter() {
                 if def_b != block_idx && cfg.dom[block_idx][def_b] {
-                    ptr_origin.insert(vreg, (slot, offset));
+                    // `VregMap::iter()` yields keys in strictly ascending `VirtualRegisterId` order.
+                    ptr_origin.push((vreg, (slot, offset)));
                 }
             }
             for vp in &block_vec256_params[block_idx] {
-                slot_vec256.insert((vp.slot, vp.offset), vp.param_vreg);
-                pending_flush.insert((vp.slot, vp.offset));
+                sorted_map_insert(&mut slot_vec256, (vp.slot, vp.offset), vp.param_vreg);
+                sorted_set_insert(&mut pending_flush, (vp.slot, vp.offset));
             }
         }
 
@@ -881,12 +954,12 @@ pub(super) fn promote_vec256(
             |slot: LocalStorageSlotId,
              offset: u32,
              out: &mut Vec<SelectedInstruction>,
-             local_addr: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
+             local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              next_inst_id: &mut u32,
              next_vreg_id: &mut u32,
              added_vregs: &mut Vec<VirtualRegister>|
              -> VirtualRegisterId {
-                if let Some(&addr) = local_addr.get(&(slot, offset)) {
+                if let Some(&addr) = sorted_map_get(local_addr, (slot, offset)) {
                     return addr;
                 }
                 let id = SelectedInstructionId(*next_inst_id);
@@ -910,66 +983,68 @@ pub(super) fn promote_vec256(
                     &[vreg],
                     SelectedInstructionProvenance::default(),
                 ));
-                local_addr.insert((slot, offset), vreg);
+                sorted_map_insert(local_addr, (slot, offset), vreg);
                 vreg
             };
 
-        let flush_chunk =
-            |slot: LocalStorageSlotId,
-             off: u32,
-             out: &mut Vec<SelectedInstruction>,
-             slot_vec256: &HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-             pending_flush: &mut HashSet<(LocalStorageSlotId, u32)>,
-             local_addr: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-             next_inst_id: &mut u32,
-             next_vreg_id: &mut u32,
-             added_vregs: &mut Vec<VirtualRegister>| {
-                if !pending_flush.remove(&(slot, off)) {
-                    return;
-                }
-                let Some(&ymm) = slot_vec256.get(&(slot, off)) else {
-                    return;
-                };
-                let addr = emit_local_addr(
-                    slot,
-                    off,
-                    out,
-                    local_addr,
-                    next_inst_id,
-                    next_vreg_id,
-                    added_vregs,
-                );
-                let store_id = SelectedInstructionId(*next_inst_id);
-                *next_inst_id = next_inst_id.saturating_add(1);
-                out.push(build_inst(
-                    store_id,
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                    vk.store_256_key,
-                    vk.store_256_row,
-                    &[addr, ymm],
-                    SelectedInstructionProvenance::default(),
-                ));
+        let flush_chunk = |slot: LocalStorageSlotId,
+                           off: u32,
+                           out: &mut Vec<SelectedInstruction>,
+                           slot_vec256: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
+                           pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
+                           local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+                           next_inst_id: &mut u32,
+                           next_vreg_id: &mut u32,
+                           added_vregs: &mut Vec<VirtualRegister>| {
+            if !sorted_set_remove(pending_flush, (slot, off)) {
+                return;
+            }
+            let Some(&ymm) = sorted_map_get(slot_vec256, (slot, off)) else {
+                return;
             };
+            let addr = emit_local_addr(
+                slot,
+                off,
+                out,
+                local_addr,
+                next_inst_id,
+                next_vreg_id,
+                added_vregs,
+            );
+            let store_id = SelectedInstructionId(*next_inst_id);
+            *next_inst_id = next_inst_id.saturating_add(1);
+            out.push(build_inst(
+                store_id,
+                SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                vk.store_256_key,
+                vk.store_256_row,
+                &[addr, ymm],
+                SelectedInstructionProvenance::default(),
+            ));
+        };
 
         let flush_overlapping =
             |slot: LocalStorageSlotId,
              start: u32,
              len: u32,
              out: &mut Vec<SelectedInstruction>,
-             slot_vec256: &HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-             pending_flush: &mut HashSet<(LocalStorageSlotId, u32)>,
-             local_addr: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
+             slot_vec256: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
+             pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
+             local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              next_inst_id: &mut u32,
              next_vreg_id: &mut u32,
              added_vregs: &mut Vec<VirtualRegister>| {
+                if pending_flush.is_empty() {
+                    return;
+                }
                 let end = start.saturating_add(len);
-                let mut to_flush: Vec<u32> = pending_flush
+                // `pending_flush` is already sorted by `(slot, offset)`.
+                let to_flush: Vec<u32> = pending_flush
                     .iter()
                     .filter_map(|&(s, off)| {
                         (s == slot && off < end && start < off.saturating_add(32)).then_some(off)
                     })
                     .collect();
-                to_flush.sort_unstable();
                 for off in to_flush {
                     flush_chunk(
                         slot,
@@ -989,17 +1064,14 @@ pub(super) fn promote_vec256(
             |slot: LocalStorageSlotId,
              start: u32,
              len: u32,
-             slot_vec256: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
-             slot_qwords: &mut HashMap<
-                (LocalStorageSlotId, u32),
-                [Option<VirtualRegisterId>; 4],
-            >,
-             pending_flush: &mut HashSet<(LocalStorageSlotId, u32)>| {
+             slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+             slot_qwords: &mut Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+             pending_flush: &mut Vec<(LocalStorageSlotId, u32)>| {
                 let end = start.saturating_add(len);
-                slot_vec256.retain(|&(s, off), _| {
+                slot_vec256.retain(|&((s, off), _)| {
                     !(s == slot && off < end && start < off.saturating_add(32))
                 });
-                slot_qwords.retain(|&(s, off), _| {
+                slot_qwords.retain(|&((s, off), _)| {
                     !(s == slot && off < end && start < off.saturating_add(32))
                 });
                 pending_flush.retain(|&(s, off)| {
@@ -1017,12 +1089,12 @@ pub(super) fn promote_vec256(
                         byte_offset,
                     } if inst.operands.len() == 1 => {
                         let dst = inst.operands[0].virtual_register;
-                        gpr_qword.remove(&dst);
-                        if analysis.non_escaping_slots.contains(&slot)
+                        sorted_map_remove(&mut gpr_qword, dst);
+                        if sorted_set_contains(&analysis.non_escaping_slots, slot)
                             && !multi_def_vregs.contains(&dst)
                         {
-                            ptr_origin.insert(dst, (slot, byte_offset));
-                            local_addr.entry((slot, byte_offset)).or_insert(dst);
+                            sorted_map_insert(&mut ptr_origin, dst, (slot, byte_offset));
+                            sorted_map_insert_if_vacant(&mut local_addr, (slot, byte_offset), dst);
                         }
                         out.push(inst);
                         continue;
@@ -1030,13 +1102,13 @@ pub(super) fn promote_vec256(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        gpr_qword.remove(&dst);
+                        sorted_map_remove(&mut gpr_qword, dst);
                         if !multi_def_vregs.contains(&dst) {
-                            if let Some(&orig) = ptr_origin.get(&src) {
-                                ptr_origin.insert(dst, orig);
+                            if let Some(&orig) = sorted_map_get(&ptr_origin, src) {
+                                sorted_map_insert(&mut ptr_origin, dst, orig);
                             }
-                            if let Some(&qw) = gpr_qword.get(&src) {
-                                gpr_qword.insert(dst, qw);
+                            if let Some(&qw) = sorted_map_get(&gpr_qword, src) {
+                                sorted_map_insert(&mut gpr_qword, dst, qw);
                             }
                         }
                         out.push(inst);
@@ -1047,12 +1119,12 @@ pub(super) fn promote_vec256(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        gpr_qword.remove(&dst);
+                        sorted_map_remove(&mut gpr_qword, dst);
                         if !multi_def_vregs.contains(&dst)
-                            && let Some(&(slot, base_off)) = ptr_origin.get(&src)
+                            && let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, src)
                             && let Some(sum) = base_off.checked_add(byte_offset)
                         {
-                            ptr_origin.insert(dst, (slot, sum));
+                            sorted_map_insert(&mut ptr_origin, dst, (slot, sum));
                         }
                         out.push(inst);
                         continue;
@@ -1062,10 +1134,10 @@ pub(super) fn promote_vec256(
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) = ptr_origin.get(&ptr)
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
-                            if let Some(&cached) = slot_vec256.get(&(slot, total_off)) {
+                            if let Some(&cached) = sorted_map_get(&slot_vec256, (slot, total_off)) {
                                 inst.kind = SelectedInstructionKind::PackedCopy256Reg;
                                 inst.constraint = vk.copy_256_key;
                                 inst.operands = make_operands(vk.copy_256_row, &[cached, dst]);
@@ -1089,13 +1161,13 @@ pub(super) fn promote_vec256(
                                 &mut added_vregs,
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                slot_vec256.insert((slot, total_off), dst);
+                                sorted_map_insert(&mut slot_vec256, (slot, total_off), dst);
                             }
                             out.push(inst);
                             continue;
                         }
                         if !multi_def_vregs.contains(&ptr) {
-                            if let Some(&cached) = ext_vec256.get(&(ptr, byte_offset)) {
+                            if let Some(&cached) = sorted_map_get(&ext_vec256, (ptr, byte_offset)) {
                                 inst.kind = SelectedInstructionKind::PackedCopy256Reg;
                                 inst.constraint = vk.copy_256_key;
                                 inst.operands = make_operands(vk.copy_256_row, &[cached, dst]);
@@ -1107,7 +1179,7 @@ pub(super) fn promote_vec256(
                                 continue;
                             }
                             if !multi_def_vregs.contains(&dst) {
-                                ext_vec256.insert((ptr, byte_offset), dst);
+                                sorted_map_insert(&mut ext_vec256, (ptr, byte_offset), dst);
                             }
                         }
                         out.push(inst);
@@ -1118,34 +1190,35 @@ pub(super) fn promote_vec256(
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) = ptr_origin.get(&ptr)
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             // Flush any partially overlapping pending chunks (not exact match).
-                            let end = total_off.saturating_add(32);
-                            let mut partial: Vec<u32> = pending_flush
-                                .iter()
-                                .filter_map(|&(s, off)| {
-                                    (s == slot
-                                        && off != total_off
-                                        && off < end
-                                        && total_off < off.saturating_add(32))
-                                    .then_some(off)
-                                })
-                                .collect();
-                            partial.sort_unstable();
-                            for off in partial {
-                                flush_chunk(
-                                    slot,
-                                    off,
-                                    &mut out,
-                                    &slot_vec256,
-                                    &mut pending_flush,
-                                    &mut local_addr,
-                                    next_inst_id,
-                                    next_vreg_id,
-                                    &mut added_vregs,
-                                );
+                            if !pending_flush.is_empty() {
+                                let end = total_off.saturating_add(32);
+                                let partial: Vec<u32> = pending_flush
+                                    .iter()
+                                    .filter_map(|&(s, off)| {
+                                        (s == slot
+                                            && off != total_off
+                                            && off < end
+                                            && total_off < off.saturating_add(32))
+                                        .then_some(off)
+                                    })
+                                    .collect();
+                                for off in partial {
+                                    flush_chunk(
+                                        slot,
+                                        off,
+                                        &mut out,
+                                        &slot_vec256,
+                                        &mut pending_flush,
+                                        &mut local_addr,
+                                        next_inst_id,
+                                        next_vreg_id,
+                                        &mut added_vregs,
+                                    );
+                                }
                             }
                             invalidate_overlapping(
                                 slot,
@@ -1156,7 +1229,7 @@ pub(super) fn promote_vec256(
                                 &mut pending_flush,
                             );
                             if !multi_def_vregs.contains(&val) {
-                                slot_vec256.insert((slot, total_off), val);
+                                sorted_map_insert(&mut slot_vec256, (slot, total_off), val);
                             }
                         } else {
                             ext_vec256.clear();
@@ -1167,12 +1240,12 @@ pub(super) fn promote_vec256(
                     SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        gpr_qword.remove(&dst);
-                        if let Some(&(slot, base_off)) = ptr_origin.get(&ptr)
+                        sorted_map_remove(&mut gpr_qword, dst);
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             if !multi_def_vregs.contains(&dst) {
-                                let matched = slot_vec256.iter().find_map(|(&(s, c_off), &ymm)| {
+                                let matched = slot_vec256.iter().find_map(|&((s, c_off), ymm)| {
                                     if s == slot
                                         && total_off >= c_off
                                         && total_off < c_off.saturating_add(32)
@@ -1184,7 +1257,7 @@ pub(super) fn promote_vec256(
                                     }
                                 });
                                 if let Some(qw) = matched {
-                                    gpr_qword.insert(dst, qw);
+                                    sorted_map_insert(&mut gpr_qword, dst, qw);
                                 }
                             }
                             flush_overlapping(
@@ -1209,7 +1282,7 @@ pub(super) fn promote_vec256(
                     } if inst.operands.len() == 2 => {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) = ptr_origin.get(&ptr)
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             flush_overlapping(
@@ -1224,26 +1297,29 @@ pub(super) fn promote_vec256(
                                 next_vreg_id,
                                 &mut added_vregs,
                             );
-                            if let Some(&(ymm, q)) = gpr_qword.get(&val)
+                            if let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + 32
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = total_off.saturating_add(8);
-                                slot_vec256.retain(|&(s, off), _| {
+                                slot_vec256.retain(|&((s, off), _)| {
                                     !(s == slot && off < end && total_off < off.saturating_add(32))
                                 });
-                                slot_qwords.retain(|&(s, off), _| {
+                                slot_qwords.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off != chunk_off
                                         && off < end
                                         && total_off < off.saturating_add(32))
                                 });
-                                let entry =
-                                    slot_qwords.entry((slot, chunk_off)).or_insert([None; 4]);
+                                let entry = sorted_map_get_or_insert(
+                                    &mut slot_qwords,
+                                    (slot, chunk_off),
+                                    [None; 4],
+                                );
                                 entry[q as usize] = Some(ymm);
                                 if *entry == [Some(ymm); 4] {
-                                    slot_vec256.insert((slot, chunk_off), ymm);
+                                    sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
                                 invalidate_overlapping(
@@ -1266,7 +1342,7 @@ pub(super) fn promote_vec256(
                         byte_offset,
                     } if !inst.operands.is_empty() => {
                         let val = inst.operands[0].virtual_register;
-                        if analysis.non_escaping_slots.contains(&slot) {
+                        if sorted_set_contains(&analysis.non_escaping_slots, slot) {
                             flush_overlapping(
                                 slot,
                                 byte_offset,
@@ -1279,28 +1355,31 @@ pub(super) fn promote_vec256(
                                 next_vreg_id,
                                 &mut added_vregs,
                             );
-                            if let Some(&(ymm, q)) = gpr_qword.get(&val)
+                            if let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = byte_offset.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + 32
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = byte_offset.saturating_add(8);
-                                slot_vec256.retain(|&(s, off), _| {
+                                slot_vec256.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
                                         && byte_offset < off.saturating_add(32))
                                 });
-                                slot_qwords.retain(|&(s, off), _| {
+                                slot_qwords.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off != chunk_off
                                         && off < end
                                         && byte_offset < off.saturating_add(32))
                                 });
-                                let entry =
-                                    slot_qwords.entry((slot, chunk_off)).or_insert([None; 4]);
+                                let entry = sorted_map_get_or_insert(
+                                    &mut slot_qwords,
+                                    (slot, chunk_off),
+                                    [None; 4],
+                                );
                                 entry[q as usize] = Some(ymm);
                                 if *entry == [Some(ymm); 4] {
-                                    slot_vec256.insert((slot, chunk_off), ymm);
+                                    sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
                                 invalidate_overlapping(
@@ -1325,7 +1404,7 @@ pub(super) fn promote_vec256(
             if let Some((FrameStorageSlotId::Local(slot), writes, byte_offset, width)) =
                 direct_frame_access(&inst.kind)
             {
-                if analysis.non_escaping_slots.contains(&slot) {
+                if sorted_set_contains(&analysis.non_escaping_slots, slot) {
                     flush_overlapping(
                         slot,
                         byte_offset,
@@ -1351,7 +1430,8 @@ pub(super) fn promote_vec256(
                 }
             } else if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
                 if let Some(op0) = inst.operands.first()
-                    && let Some(&(slot, base_off)) = ptr_origin.get(&op0.virtual_register)
+                    && let Some(&(slot, base_off)) =
+                        sorted_map_get(&ptr_origin, op0.virtual_register)
                 {
                     let total_off = base_off.saturating_add(byte_offset);
                     flush_overlapping(
@@ -1385,7 +1465,7 @@ pub(super) fn promote_vec256(
                 ext_vec256.clear();
                 for op in &inst.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
-                        && let Some(&(slot, _)) = ptr_origin.get(&op.virtual_register)
+                        && let Some(&(slot, _)) = sorted_map_get(&ptr_origin, op.virtual_register)
                     {
                         let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
                         flush_overlapping(
@@ -1417,8 +1497,8 @@ pub(super) fn promote_vec256(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    gpr_qword.remove(&op.virtual_register);
-                    ext_vec256.retain(|&(base, _), &mut v| {
+                    sorted_map_remove(&mut gpr_qword, op.virtual_register);
+                    ext_vec256.retain(|&((base, _), v)| {
                         base != op.virtual_register && v != op.virtual_register
                     });
                 }
@@ -1441,8 +1521,12 @@ pub(super) fn promote_vec256(
                 pending_flush,
                 ptr_origin,
             };
-            for target_idx in inheriting_succs {
-                forwarded_state.insert(target_idx, saved.clone());
+            if inheriting_succs.len() == 1 {
+                forwarded_state[inheriting_succs[0]] = Some(saved);
+            } else {
+                for target_idx in inheriting_succs {
+                    forwarded_state[target_idx] = Some(saved.clone());
+                }
             }
         } else {
             // 1. Resolve incoming `VECTOR256` BlockParameter arguments for every promoted successor.
@@ -1454,39 +1538,40 @@ pub(super) fn promote_vec256(
                 }
                 let mut pairs = Vec::with_capacity(block_vec256_params[succ_idx].len());
                 for vp in &block_vec256_params[succ_idx] {
-                    let arg_vreg = if let Some(&cached) = slot_vec256.get(&(vp.slot, vp.offset)) {
-                        cached
-                    } else {
-                        let addr = emit_local_addr(
-                            vp.slot,
-                            vp.offset,
-                            &mut out,
-                            &mut local_addr,
-                            next_inst_id,
-                            next_vreg_id,
-                            &mut added_vregs,
-                        );
-                        let load_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id = next_inst_id.saturating_add(1);
-                        let vreg = alloc_scratch_vreg(
-                            next_vreg_id,
-                            &mut added_vregs,
-                            packed_vec256_scalar_type(),
-                            vk.vec256_class,
-                            load_id,
-                            1,
-                        );
-                        out.push(build_inst(
-                            load_id,
-                            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                            vk.load_256_key,
-                            vk.load_256_row,
-                            &[addr, vreg],
-                            SelectedInstructionProvenance::default(),
-                        ));
-                        slot_vec256.insert((vp.slot, vp.offset), vreg);
-                        vreg
-                    };
+                    let arg_vreg =
+                        if let Some(&cached) = sorted_map_get(&slot_vec256, (vp.slot, vp.offset)) {
+                            cached
+                        } else {
+                            let addr = emit_local_addr(
+                                vp.slot,
+                                vp.offset,
+                                &mut out,
+                                &mut local_addr,
+                                next_inst_id,
+                                next_vreg_id,
+                                &mut added_vregs,
+                            );
+                            let load_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id = next_inst_id.saturating_add(1);
+                            let vreg = alloc_scratch_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                packed_vec256_scalar_type(),
+                                vk.vec256_class,
+                                load_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                load_id,
+                                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                                vk.load_256_key,
+                                vk.load_256_row,
+                                &[addr, vreg],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            sorted_map_insert(&mut slot_vec256, (vp.slot, vp.offset), vreg);
+                            vreg
+                        };
                     pairs.push((vp, arg_vreg));
                 }
                 resolved_edges.push((edge_ord, pairs));
@@ -1494,21 +1579,18 @@ pub(super) fn promote_vec256(
 
             // 2. Flush any pending BlockParameter chunks that may be observed in memory by an
             //    unpromoted non-inheriting successor or a `structural_bindings` edge read.
-            let mut pending_list: Vec<(LocalStorageSlotId, u32)> =
-                pending_flush.iter().copied().collect();
-            pending_list.sort();
+            //    `pending_flush` is already kept sorted by `(slot, offset)`.
+            let pending_list: Vec<(LocalStorageSlotId, u32)> = pending_flush.clone();
+            let edge_read_slots = &analysis.structural_edge_read_slots[block_idx];
             for (slot, offset) in pending_list {
-                let mut needs_flush = analysis
-                    .structural_edge_read_slots
-                    .get(&block_idx)
-                    .is_some_and(|set| set.contains(&slot));
+                let mut needs_flush = sorted_set_contains(edge_read_slots, slot);
                 if !needs_flush {
-                    if let Some(&ci) = slot_chunk_lookup.get(&(slot, offset)) {
+                    if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
                         for &(_, succ_idx) in &cfg.succs[block_idx] {
                             if inherits_from_pred[succ_idx] == Some(block_idx) {
                                 continue;
                             }
-                            if chunk_live_in[succ_idx][ci]
+                            if chunk_live_in[succ_idx * m + ci]
                                 && !block_vec256_params[succ_idx]
                                     .iter()
                                     .any(|vp| vp.slot == slot && vp.offset == offset)
@@ -1541,63 +1623,68 @@ pub(super) fn promote_vec256(
 
             if !inheriting_succs.is_empty() {
                 let saved = SavedVec256State {
-                    slot_vec256: slot_vec256.clone(),
-                    slot_qwords: slot_qwords.clone(),
-                    gpr_qword: gpr_qword.clone(),
-                    pending_flush: pending_flush.clone(),
-                    ptr_origin: ptr_origin.clone(),
+                    slot_vec256,
+                    slot_qwords,
+                    gpr_qword,
+                    pending_flush,
+                    ptr_origin,
                 };
-                for target_idx in inheriting_succs {
-                    forwarded_state.insert(target_idx, saved.clone());
+                if inheriting_succs.len() == 1 {
+                    forwarded_state[inheriting_succs[0]] = Some(saved);
+                } else {
+                    for target_idx in inheriting_succs {
+                        forwarded_state[target_idx] = Some(saved.clone());
+                    }
                 }
             }
 
             // 3. Attach edge bindings, inserting `PackedCopy256Reg` when needed to avoid
             //    duplicate edge arguments, `early_clobber`, or `SameHomeComponents` interference.
             if !resolved_edges.is_empty() {
-                let mut def_info: HashMap<VirtualRegisterId, (usize, bool)> = HashMap::new();
-                let mut last_use: HashMap<VirtualRegisterId, usize> = HashMap::new();
+                def_info.clear();
+                last_use.clear();
                 for (inst_idx, inst) in out.iter().enumerate() {
                     for op in &inst.operands {
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            def_info.insert(op.virtual_register, (inst_idx, op.early_clobber));
+                            def_info.insert(op.virtual_register.0, (inst_idx, op.early_clobber));
                         }
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         ) {
-                            last_use.insert(op.virtual_register, inst_idx);
+                            last_use.insert(op.virtual_register.0, inst_idx);
                         }
                     }
                 }
-                let block_param_set: HashSet<VirtualRegisterId> = block_vec256_params[block_idx]
-                    .iter()
-                    .map(|p| p.param_vreg)
-                    .collect();
+                let block_params = &block_vec256_params[block_idx];
 
                 for (edge_ord, pairs) in resolved_edges {
-                    let mut used_on_edge: HashSet<VirtualRegisterId> = HashSet::new();
+                    let mut used_on_edge: Vec<VirtualRegisterId> = Vec::with_capacity(pairs.len());
                     let mut final_bindings = Vec::with_capacity(pairs.len());
                     for (vp, mut arg_vreg) in pairs {
-                        let matching_param_in_b = block_vec256_params[block_idx]
+                        let matching_param_in_b = block_params
                             .iter()
                             .find(|p| p.slot == vp.slot && p.offset == vp.offset)
                             .map(|p| p.param_vreg);
-                        let dup_on_edge = !used_on_edge.insert(arg_vreg);
-                        let is_param_mismatch = block_param_set.contains(&arg_vreg)
-                            && Some(arg_vreg) != matching_param_in_b;
-                        let is_ec_or_interferes = if let Some(&(def_idx, is_ec)) =
-                            def_info.get(&arg_vreg)
-                        {
-                            is_ec
-                                || matching_param_in_b
-                                    .is_some_and(|p| last_use.get(&p).is_some_and(|&u| u > def_idx))
-                        } else {
-                            Some(arg_vreg) != matching_param_in_b
-                        };
+                        let dup_on_edge = used_on_edge.contains(&arg_vreg);
+                        if !dup_on_edge {
+                            used_on_edge.push(arg_vreg);
+                        }
+                        let is_param_mismatch =
+                            block_params.iter().any(|p| p.param_vreg == arg_vreg)
+                                && Some(arg_vreg) != matching_param_in_b;
+                        let is_ec_or_interferes =
+                            if let Some(&(def_idx, is_ec)) = def_info.get(arg_vreg.0) {
+                                is_ec
+                                    || matching_param_in_b.is_some_and(|p| {
+                                        last_use.get(p.0).is_some_and(|&u| u > def_idx)
+                                    })
+                            } else {
+                                Some(arg_vreg) != matching_param_in_b
+                            };
                         let unsupported_origin = added_vregs
                             .iter()
                             .chain(function.virtual_registers.iter())

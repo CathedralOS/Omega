@@ -1,0 +1,354 @@
+use vec256_promotion.omg as vp;
+
+public trait Vec256PromotionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_overlap_mask_32()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let full: u32 = |vp|::overlap_mask_32(32u32, 32u32, 32u32);
+    let q0: u32 = |vp|::overlap_mask_32(32u32, 32u32, 8u32);
+    let q1: u32 = |vp|::overlap_mask_32(32u32, 40u32, 8u32);
+    let q3: u32 = |vp|::overlap_mask_32(32u32, 56u32, 8u32);
+    let straddle: u32 = |vp|::overlap_mask_32(32u32, 28u32, 8u32);
+    let disjoint: u32 = |vp|::overlap_mask_32(32u32, 64u32, 16u32);
+    let empty: u32 = |vp|::overlap_mask_32(32u32, 40u32, 0u32);
+
+    require_true(full == 4294967295u32);
+    require_true(q0 == 255u32);
+    require_true(q1 == 65280u32);
+    require_true(q3 == 4278190080u32);
+    require_true(straddle == 15u32);
+    require_true(disjoint == 0u32);
+    require_true(empty == 0u32);
+}
+
+public machine test_escape_and_chunk_liveness()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let slots: [|vp|::SlotSpec; 4] = [
+        |vp|::SlotSpec {
+            slot_id: 0u32,
+            size_bytes: 64u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        },
+        |vp|::SlotSpec {
+            slot_id: 1u32,
+            size_bytes: 32u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        },
+        |vp|::SlotSpec {
+            slot_id: 2u32,
+            size_bytes: 32u32,
+            is_foreign_result_home: true,
+            is_dedicated_local: false
+        },
+        |vp|::SlotSpec {
+            slot_id: 3u32,
+            size_bytes: 16u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        }
+    ];
+
+    // Block 0: local_addr(slot 0), local_addr(slot 1), addr_offset(slot 1), escape(slot 1), full write chunk 0
+    // Block 1 (loop header): partial write (8B) to chunk 0 + read chunk 1, edges -> Block 1, Block 2
+    // Block 2 (exit): read chunk 0
+    let insts: [|vp|::InstOp; 8] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 1u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 2u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 3u32,
+            src0: 2u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 8u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ESCAPE_USE,
+            dst: 0u32,
+            src0: 3u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 11u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 12u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 32u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 13u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        }
+    ];
+
+    let blocks: [|vp|::BlockSpan; 3] = [
+        |vp|::BlockSpan {
+            inst_start: 0u32,
+            inst_count: 5u32,
+            succ0: 1u32,
+            succ1: 0u32,
+            succ_count: 1u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        },
+        |vp|::BlockSpan {
+            inst_start: 5u32,
+            inst_count: 2u32,
+            succ0: 1u32,
+            succ1: 2u32,
+            succ_count: 2u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        },
+        |vp|::BlockSpan {
+            inst_start: 7u32,
+            inst_count: 1u32,
+            succ0: 0u32,
+            succ1: 0u32,
+            succ_count: 0u32,
+            edge_read_mask: 0u64,
+            escape_mask: 0u32
+        }
+    ];
+
+    mutable vreg_slot: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable vreg_off: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let esc: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+
+    let chunks: [|vp|::ChunkDesc; 2] = [
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 32u32 }
+    ];
+    mutable written: [u32; 2] = [0u32, 0u32];
+    mutable use_masks: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable kill_masks: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
+    |vp|::compute_vec256_chunk_liveness(
+        @blocks[..],
+        @insts[..],
+        @chunks[..],
+        @mutable written[..],
+        @mutable use_masks[..],
+        @mutable kill_masks[..],
+        @mutable live_in[..]
+    );
+
+    // Slot 0 & 1 eligible (mask 3), slot 1 escaped (mask 2), only slot 0 promotable (mask 1).
+    // Chunk 0 (bit 0) is killed in block 0 (full 32B store), NOT killed in block 1 (only 8B store),
+    // and live-in at block 2 (read) -> propagates to block 1 (live_in[1] == 3) -> killed at block 0 (live_in[0] == 2).
+    require_true(esc.eligible_mask == 3u32);
+    require_true(esc.escaped_mask == 2u32);
+    require_true(esc.promotable_mask == 1u32);
+    require_true(kill_masks[0u64] == 1u64);
+    require_true(kill_masks[1u64] == 0u64);
+    require_true(live_in[2u64] == 1u64);
+    require_true(live_in[1u64] == 3u64);
+    require_true(live_in[0u64] == 2u64);
+}
+
+public machine test_symbolic_forwarding_reassembly_and_flush()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let chunks: [|vp|::ChunkDesc; 2] = [
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 32u32 }
+    ];
+
+    // Chunk 0 (live-out): PackedStore256(v10) -> PackedLoad256(fwd v10) -> Load64 partial overlap (flushes) -> PackedLoad256 (miss, reloads)
+    // Chunk 1 (dead-out): 4x Store64 -> PackedLoad256 (reassembles from qwords) -> PackedStore256 (dead store)
+    let insts: [|vp|::InstOp; 10] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 11u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            dst: 12u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 8u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 13u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 20u32,
+            slot_id: 0u32,
+            offset: 32u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 21u32,
+            slot_id: 0u32,
+            offset: 40u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 22u32,
+            slot_id: 0u32,
+            offset: 48u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 23u32,
+            slot_id: 0u32,
+            offset: 56u32,
+            access_bytes: 8u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 24u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 32u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 25u32,
+            slot_id: 0u32,
+            offset: 32u32,
+            access_bytes: 32u32
+        }
+    ];
+
+    mutable cached_vec: [u32; 2] = [0u32, 0u32];
+    mutable qword_valid: [u32; 2] = [0u32, 0u32];
+    let z: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
+    mutable outcomes: [|vp|::RewriteOutcome; 10] = [z, z, z, z, z, z, z, z, z, z];
+
+    let summary: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
+        @insts[..],
+        @chunks[..],
+        1u64,
+        @mutable cached_vec[..],
+        @mutable qword_valid[..],
+        @mutable outcomes[..]
+    );
+
+    require_true(summary.forwarded_loads == 1u32);
+    require_true(summary.reassembled_loads == 1u32);
+    require_true(summary.flushes_emitted == 1u32);
+    require_true(summary.dead_stores_removed == 1u32);
+    require_true(summary.pending_flush_mask == 0u64);
+    require_true(outcomes[1u64].action == |vp|::ACTION_FORWARD_COPY256);
+    require_true(outcomes[1u64].forwarded_vreg == 10u32);
+    require_true(outcomes[2u64].action == |vp|::ACTION_FLUSH_AND_KEEP);
+    require_true(outcomes[2u64].flushed_before);
+    require_true(outcomes[3u64].action == |vp|::ACTION_KEEP);
+    require_true(outcomes[8u64].action == |vp|::ACTION_REASSEMBLE_QWORDS);
+    require_true(outcomes[9u64].action == |vp|::ACTION_DELETE_DEAD_STORE);
+}

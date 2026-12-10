@@ -1,0 +1,8 @@
+use vec256_promotion_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "vec256_promotion" };
+    _ = builder.tests.group::<|test|::Vec256PromotionTests::run>();
+}
