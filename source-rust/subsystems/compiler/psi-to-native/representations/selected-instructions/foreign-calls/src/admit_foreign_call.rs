@@ -98,12 +98,30 @@ impl<Fixup> Template<Fixup> {
         bytes: &[u8],
         fixup: Fixup,
     ) -> Self {
+        Self::from_owned(
+            kind,
+            alternative,
+            operand_views.to_vec(),
+            effects.clone(),
+            bytes.to_vec(),
+            fixup,
+        )
+    }
+
+    pub const fn from_owned(
+        kind: SelectedInstructionKind,
+        alternative: MachineAlternativeKey,
+        operand_views: Vec<RegisterViewId>,
+        effects: MachineEncodedEffects,
+        bytes: Vec<u8>,
+        fixup: Fixup,
+    ) -> Self {
         Self {
             kind,
             alternative,
-            operand_views: operand_views.to_vec(),
-            effects: effects.clone(),
-            bytes: bytes.to_vec(),
+            operand_views,
+            effects,
+            bytes,
             fixup,
         }
     }
@@ -170,12 +188,12 @@ pub fn admit(
                         .binding
                         .matches_execution(record.call.provider_execution)
             }))
+        || operand_views.len() != operand_accesses.len()
     {
         return Err(Error::OperandViewMismatch);
     }
     let row = constraint(record).ok_or(Error::OperandViewMismatch)?;
     if row.operands.len() != operand_views.len()
-        || row.operands.len() != operand_accesses.len()
         || row
             .operands
             .iter()

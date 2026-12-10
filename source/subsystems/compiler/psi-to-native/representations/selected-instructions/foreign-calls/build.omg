@@ -1,0 +1,8 @@
+use foreign_calls_test.omg as fctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "normalized_foreign_call_plan" };
+    _ = builder.tests.group::<|fctest|::ForeignCallsTests::run, |fctest|::with_foreign_call_bufs>();
+}

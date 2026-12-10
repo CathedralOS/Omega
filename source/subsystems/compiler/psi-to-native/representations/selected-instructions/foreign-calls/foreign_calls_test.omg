@@ -1,0 +1,322 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-native/representations/selected-instructions/foreign-calls/`.
+
+use admit_foreign_call.omg as afc;
+
+public data ForeignCallTestBufs {
+    fixup: |afc|::Fixup;
+    template: |afc|::Template;
+}
+
+public trait ForeignCallsTests {
+    machine run(
+        bufs: @mutable ForeignCallTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ForeignCallTestFn = machine(bufs: @mutable ForeignCallTestBufs) crashes? Trap terminates?;
+
+public machine with_foreign_call_bufs<const Test: ForeignCallTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ForeignCallTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill32(
+    v: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable d: [u8; 32];
+    go(@mutable d, v, 0u64);
+    d
+
+    machine go(
+        d: @mutable [u8; 32],
+        v: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                d[i] = v;
+                go(d, v, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_admit_foreign_call_precedence_and_template(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    let phys: [u8; 32] = fill32(11u8);
+    let wrong_phys: [u8; 32] = fill32(12u8);
+    let eff: [u8; 32] = fill32(22u8);
+    let wrong_eff: [u8; 32] = fill32(23u8);
+
+    let kind_ok: |afc|::SelectedInstructionKind = |afc|::SelectedInstructionKind {
+        tag: |afc|::KIND_NORMALIZED_FOREIGN_CALL,
+        boundary: 7u64,
+        ordinal: 3u32
+    };
+    let kind_other: |afc|::SelectedInstructionKind = |afc|::SelectedInstructionKind { tag: |afc|::KIND_OTHER, boundary: 7u64, ordinal: 3u32 };
+
+    let rec_import: |afc|::SelectedForeignCallRecord = |afc|::SelectedForeignCallRecord {
+        boundary: 7u64,
+        has_native_target: true,
+        native_target: 1u8,
+        has_import_locator: true,
+        has_fixed_activation: false,
+        fixed_activation_boundary: 0u64,
+        fixed_matches_execution: false,
+        callback_count: 1u64
+    };
+    let rec_fixed_ok: |afc|::SelectedForeignCallRecord = |afc|::SelectedForeignCallRecord {
+        boundary: 7u64,
+        has_native_target: true,
+        native_target: 1u8,
+        has_import_locator: false,
+        has_fixed_activation: true,
+        fixed_activation_boundary: 7u64,
+        fixed_matches_execution: true,
+        callback_count: 0u64
+    };
+    let rec_fixed_with_cb: |afc|::SelectedForeignCallRecord = |afc|::SelectedForeignCallRecord {
+        boundary: 7u64,
+        has_native_target: true,
+        native_target: 1u8,
+        has_import_locator: false,
+        has_fixed_activation: true,
+        fixed_activation_boundary: 7u64,
+        fixed_matches_execution: true,
+        callback_count: 1u64
+    };
+
+    let views: [u32; 2] = [10u32, 20u32];
+    let accesses: [u8; 2] = [1u8, 2u8];
+    let bad_accesses: [u8; 2] = [1u8, 9u8];
+    let constraints: [|afc|::OperandConstraint; 2] = [
+        |afc|::OperandConstraint { has_fixed_view: true, fixed_view: 10u32, access: 1u8 },
+        |afc|::OperandConstraint { has_fixed_view: true, fixed_view: 20u32, access: 2u8 }
+    ];
+    let alts_one: [|afc|::MachineAlternative; 1] = [|afc|::MachineAlternative { key: 5u32, encoded_effects_digest: eff }];
+    let alts_two: [|afc|::MachineAlternative; 2] = [
+        |afc|::MachineAlternative { key: 5u32, encoded_effects_digest: eff },
+        |afc|::MachineAlternative { key: 6u32, encoded_effects_digest: eff }
+    ];
+
+    // Positive: import locator & fixed activation without callbacks.
+    let ok1: |afc|::AdmitResult = |afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    );
+    require_true(ok1.status == |afc|::NFC_OK && ok1.boundary == 7u64 && ok1.ordinal == 3u32);
+
+    let ok2: |afc|::AdmitResult = |afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_fixed_ok,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    );
+    require_true(ok2.status == |afc|::NFC_OK);
+
+    // Negative: every refusal variant in exact precedence order.
+    require_true(|afc|::admit_foreign_call(
+        false,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_UNSUPPORTED_TARGET);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @wrong_phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_NON_CANONICAL_PHYSICAL_MODEL);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_other,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_INSTRUCTION_KIND_MISMATCH);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_fixed_with_cb,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_OPERAND_VIEW_MISMATCH);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @bad_accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_OPERAND_VIEW_MISMATCH);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_two[..]
+    ).status == |afc|::NFC_ERR_ALTERNATIVE_MISMATCH);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        9u32,
+        @views[..],
+        @accesses[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_ALTERNATIVE_MISMATCH);
+    require_true(|afc|::admit_foreign_call(
+        true,
+        1u8,
+        @phys,
+        @phys,
+        kind_ok,
+        5u32,
+        @views[..],
+        @accesses[..],
+        @wrong_eff,
+        rec_import,
+        true,
+        @constraints[..],
+        true,
+        @alts_one[..]
+    ).status == |afc|::NFC_ERR_EFFECT_MISMATCH);
+
+    // Template carrier preserves views, bytes, and callback fixups.
+    bufs.fixup.kind = 1u16;
+    bufs.fixup.state = 2u16;
+    bufs.fixup.boundary = 7u64;
+    bufs.fixup.ordinal = 3u32;
+    bufs.fixup.opcode_byte_offset = 4u16;
+    bufs.fixup.patch_byte_offset = 5u16;
+    bufs.fixup.reference_byte_offset = 9u16;
+    bufs.fixup.patch_byte_width = 4u8;
+    bufs.fixup.callback_count = 1u64;
+    bufs.fixup.callbacks[0u64] = |afc|::CallbackFixup {
+        application_index: 0u32,
+        destination_tag: 3u16,
+        patch_byte_offset: 1u16
+    };
+    let code: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|afc|::template_init(@mutable bufs.template, kind_ok, 5u32, @views[..], eff, @code[..], @bufs.fixup));
+    require_true(bufs.template.operand_view_count == 2u64 && bufs.template.byte_len == 5u64 && bufs.template.fixup.callback_count == 1u64);
+}
