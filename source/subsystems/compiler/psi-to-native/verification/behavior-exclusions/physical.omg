@@ -1,0 +1,69 @@
+// Physical terminal-authority closure validation against requested exclusions.
+// An unclassified leaf cannot satisfy any physical authority exclusion.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/behavior-exclusions/physical.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+use exclusions.omg as ex;
+
+public const PHYS_OK: u8 = 0u8;
+public const PHYS_ERR_UNCLASSIFIED_LEAF: u8 = 1u8;
+public const PHYS_ERR_EXCLUDED_CLASS: u8 = 2u8;
+
+public data AuthorityClosureLeaf [copy] {
+    subject_id: u64;
+    mechanism_tag: u8;
+    classified: bool;
+    exercised: |auth|::TerminalAuthorityDisposition;
+}
+
+public data PhysicalClosureResult [copy] {
+    status: u8;
+    leaf_index: u64;
+    offending_mask: u16;
+}
+
+public machine validate_physical_authority_closure(
+    exclusions: |ex|::BehaviorExclusions,
+    leaves: @[AuthorityClosureLeaf]
+) -> PhysicalClosureResult
+    terminates?
+{
+    transition exclusions.physical_mask == 0u16 {
+        true -> PhysicalClosureResult { status: PHYS_OK, leaf_index: 0u64, offending_mask: 0u16 },
+        _ -> scan(exclusions.physical_mask, leaves, 0u64)
+    }
+
+    machine scan(
+        excluded_mask: u16,
+        leaves: @[AuthorityClosureLeaf],
+        i: u64
+    ) -> PhysicalClosureResult
+        requires i <= leaves.length
+        terminates?
+    {
+        transition i < leaves.length {
+            true -> {
+                let leaf: AuthorityClosureLeaf = leaves[i];
+                transition !leaf.classified {
+                    true -> PhysicalClosureResult {
+                            status: PHYS_ERR_UNCLASSIFIED_LEAF,
+                            leaf_index: i,
+                            offending_mask: 0u16
+                        },
+                    _ -> {
+                        let overlap: u16 = excluded_mask & leaf.exercised.mask;
+                        transition overlap != 0u16 {
+                            true -> PhysicalClosureResult {
+                                    status: PHYS_ERR_EXCLUDED_CLASS,
+                                    leaf_index: i,
+                                    offending_mask: overlap
+                                },
+                            _ -> scan(excluded_mask, leaves, i + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> PhysicalClosureResult { status: PHYS_OK, leaf_index: 0u64, offending_mask: 0u16 }
+        }
+    }
+}

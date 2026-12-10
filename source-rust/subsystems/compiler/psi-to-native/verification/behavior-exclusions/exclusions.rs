@@ -87,6 +87,9 @@ impl BehaviorExclusions {
     }
 
     pub fn union(&mut self, other: &Self) {
+        if other.is_empty() {
+            return;
+        }
         self.crash_causes.extend_from_slice(&other.crash_causes);
         self.services.extend_from_slice(&other.services);
         self.absent_service_identities
@@ -108,7 +111,7 @@ impl BehaviorExclusions {
     }
 
     pub(crate) fn excludes_service(&self, service: ServiceId) -> bool {
-        self.services.contains(&service)
+        self.services.binary_search(&service).is_ok()
     }
 
     pub(crate) fn excludes_physical_authority_class(&self, class: TerminalAuthorityClass) -> bool {
@@ -181,14 +184,22 @@ impl BehaviorExclusions {
     }
 
     fn sort_and_deduplicate(&mut self) {
-        self.crash_causes.sort_unstable();
-        self.crash_causes.dedup();
-        self.services.sort_unstable();
-        self.services.dedup();
-        self.absent_service_identities.sort_unstable();
-        self.absent_service_identities.dedup();
-        self.physical_authority_classes.sort_unstable();
-        self.physical_authority_classes.dedup();
+        if self.crash_causes.len() > 1 {
+            self.crash_causes.sort_unstable();
+            self.crash_causes.dedup();
+        }
+        if self.services.len() > 1 {
+            self.services.sort_unstable();
+            self.services.dedup();
+        }
+        if self.absent_service_identities.len() > 1 {
+            self.absent_service_identities.sort_unstable();
+            self.absent_service_identities.dedup();
+        }
+        if self.physical_authority_classes.len() > 1 {
+            self.physical_authority_classes.sort_unstable();
+            self.physical_authority_classes.dedup();
+        }
     }
 }
 

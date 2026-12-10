@@ -1,0 +1,640 @@
+// Content-addressed behavior-exclusion receipts, canonical policy coverage,
+// saved-publication verification, and replacement-envelope checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/behavior-exclusions/receipt.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/authority.omg as auth;
+use exclusions.omg as ex;
+
+public const BEHAVIOR_EXCLUSION_SCHEMA_V1: u32 = 1u32;
+
+// Receipt verification error codes.
+public const RCPT_OK: u8 = 0u8;
+public const RCPT_ERR_UNSUPPORTED_SCHEMA: u8 = 1u8;
+public const RCPT_ERR_DIGEST_MISMATCH: u8 = 2u8;
+public const RCPT_ERR_ARTIFACT_DIFFERS: u8 = 3u8;
+public const RCPT_ERR_SEMANTIC_DIFFERS: u8 = 4u8;
+public const RCPT_ERR_TARGET_DIFFERS: u8 = 5u8;
+public const RCPT_ERR_ENTRY_DIFFERS: u8 = 6u8;
+public const RCPT_ERR_SCOPE_DIFFERS: u8 = 7u8;
+public const RCPT_ERR_PROVIDER_CLOSURE_DIFFERS: u8 = 8u8;
+public const RCPT_ERR_AUTHORITY_REVIEW_DIFFERS: u8 = 9u8;
+public const RCPT_ERR_REALIZATION_DIFFERS: u8 = 10u8;
+public const RCPT_ERR_WEAKER_POLICY: u8 = 11u8;
+
+public data ByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+// Canonical sorted, deduplicated exclusion policy.
+public data CanonicalBehaviorExclusionSet [copy] {
+    crash_mask: u8; // bit 0 = Trap (wire 1), bit 1 = Abort (wire 2)
+    physical_mask: u16; // canonical tags 0..=15
+    service_count: u64;
+    service_spans: [ByteSpan; 16]; // sorted lexicographically, deduplicated, indexing into service_text_pool
+}
+
+public data BehaviorExclusionReceipt [copy] {
+    schema: u32;
+    artifact_identity: [u8; 32];
+    vocabulary_marker: u32;
+    program_fingerprint: [u8; 32];
+    target_span: ByteSpan;
+    entry: u64;
+    selected_machine_count: u64;
+    selected_machines: [u64; 16]; // sorted, deduplicated
+    selected_provider_closure: [u8; 32];
+    terminal_authority_closure_review: [u8; 32];
+    has_realization_identity: bool;
+    realization_identity: [u8; 32];
+    exclusions: CanonicalBehaviorExclusionSet;
+    evidence_digest: [u8; 32];
+}
+
+public machine zero_digest32(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    step(a, b, 0u64)
+
+    machine step(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> step(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine span_bytes_eq(
+    pool_a: @[u8],
+    a: ByteSpan,
+    pool_b: @[u8],
+    b: ByteSpan
+) -> bool
+    terminates?
+{
+    let as_: u64 = a.start;
+    let al: u64 = a.len;
+    let bs_: u64 = b.start;
+    let bl: u64 = b.len;
+    transition al != bl || as_ > pool_a.length || al > pool_a.length - as_ || bs_ > pool_b.length || bl > pool_b.length - bs_ {
+        true -> false,
+        _ -> step(pool_a, as_, pool_b, bs_, al, 0u64)
+    }
+
+    machine step(
+        pool_a: @[u8],
+        as_: u64,
+        pool_b: @[u8],
+        bs_: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires as_ <= pool_a.length
+        requires len <= pool_a.length - as_
+        requires bs_ <= pool_b.length
+        requires len <= pool_b.length - bs_
+        requires i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition pool_a[as_ + i] == pool_b[bs_ + i] {
+                    true -> step(pool_a, as_, pool_b, bs_, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine canonical_set_empty(
+) -> CanonicalBehaviorExclusionSet {
+    let z: ByteSpan = ByteSpan { start: 0u64, len: 0u64 };
+    CanonicalBehaviorExclusionSet {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 0u64,
+        service_spans: [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+    }
+}
+
+public machine canonical_set_covers(
+    superset: CanonicalBehaviorExclusionSet,
+    super_pool: @[u8],
+    required: CanonicalBehaviorExclusionSet,
+    req_pool: @[u8]
+) -> bool
+    terminates?
+{
+    transition (superset.crash_mask & required.crash_mask) != required.crash_mask || (superset.physical_mask & required.physical_mask) != required.physical_mask {
+        true -> false,
+        _ -> {
+            let rn: u64 = required.service_count;
+            let sn: u64 = superset.service_count;
+            transition rn > 16u64 || sn > 16u64 {
+                true -> false,
+                _ -> all_services_covered(@superset.service_spans[..], sn, super_pool, @required.service_spans[..], rn, req_pool, 0u64)
+            }
+        }
+    }
+
+    machine contains_service(
+        spans: @[ByteSpan],
+        sn: u64,
+        super_pool: @[u8],
+        target: ByteSpan,
+        req_pool: @[u8],
+        j: u64
+    ) -> bool
+        requires sn <= spans.length
+        requires j <= sn
+        terminates?
+    {
+        transition j < sn {
+            true -> {
+                transition span_bytes_eq(super_pool, spans[j], req_pool, target) {
+                    true -> true,
+                    _ -> contains_service(spans, sn, super_pool, target, req_pool, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine all_services_covered(
+        super_spans: @[ByteSpan],
+        sn: u64,
+        super_pool: @[u8],
+        req_spans: @[ByteSpan],
+        rn: u64,
+        req_pool: @[u8],
+        i: u64
+    ) -> bool
+        requires sn <= super_spans.length
+        requires rn <= req_spans.length
+        requires i <= rn
+        terminates?
+    {
+        transition i < rn {
+            true -> {
+                transition contains_service(super_spans, sn, super_pool, req_spans[i], req_pool, 0u64) {
+                    true -> all_services_covered(super_spans, sn, super_pool, req_spans, rn, req_pool, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine count_bits_u8(
+    m: u8
+) -> u64 {
+    let b0: u64 = match (m & 1u8) != 0u8 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let b1: u64 = match (m & 2u8) != 0u8 {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    b0 + b1
+}
+
+machine count_bits_u16(
+    m: u16,
+    bit: u8,
+    acc: u64
+) -> u64
+    requires bit <= 16u8
+    requires acc <= bit as u64
+    terminates?
+{
+    transition bit < 16u8 {
+        true -> {
+            let hit: u64 = match (m & |auth|::authority_class_bit(bit)) != 0u16 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            count_bits_u16(m, bit + 1u8, acc + hit)
+        },
+        _ -> acc
+    }
+}
+
+// Bit-identical to Rust `compute_receipt_digest` in `receipt.rs`.
+public machine compute_receipt_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    receipt: BehaviorExclusionReceipt,
+    text_pool: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 35] = "omega.behavior-exclusion-receipt.v1";
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_u32(enc, receipt.schema);
+    |dde|::dde_raw(enc, @receipt.artifact_identity[..]);
+    |dde|::dde_u32(enc, receipt.vocabulary_marker);
+    |dde|::dde_raw(enc, @receipt.program_fingerprint[..]);
+    feed_span(enc, text_pool, receipt.target_span);
+    |dde|::dde_u64(enc, receipt.entry);
+    let mn: u64 = match receipt.selected_machine_count <= 16u64 {
+        true -> receipt.selected_machine_count,
+        _ -> 16u64
+    };
+    |dde|::dde_u64(enc, mn);
+    feed_machines(enc, @receipt.selected_machines[..], mn, 0u64);
+    |dde|::dde_raw(enc, @receipt.selected_provider_closure[..]);
+    |dde|::dde_raw(enc, @receipt.terminal_authority_closure_review[..]);
+    feed_opt_realization(enc, receipt.has_realization_identity, receipt.realization_identity);
+    let cm: u8 = receipt.exclusions.crash_mask;
+    |dde|::dde_u64(enc, count_bits_u8(cm));
+    feed_crash_bit(enc, cm, |ex|::CRASH_BIT_TRAP, 1u8);
+    feed_crash_bit(enc, cm, |ex|::CRASH_BIT_ABORT, 2u8);
+    let sn: u64 = match receipt.exclusions.service_count <= 16u64 {
+        true -> receipt.exclusions.service_count,
+        _ -> 16u64
+    };
+    |dde|::dde_u64(enc, sn);
+    feed_services(enc, @receipt.exclusions.service_spans[..], sn, text_pool, 0u64);
+    let pm: u16 = receipt.exclusions.physical_mask;
+    |dde|::dde_u64(enc, count_bits_u16(pm, 0u8, 0u64));
+    feed_physical(enc, pm, 0u8);
+    |dde|::dde_finish(enc)
+
+    machine feed_span(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        sp: ByteSpan
+    )
+        terminates?
+    {
+        let s: u64 = sp.start;
+        let l: u64 = sp.len;
+        transition s <= pool.length && l <= pool.length - s {
+            true -> |dde|::dde_bytes(enc, @pool[s..s + l]),
+            _ -> |dde|::dde_bytes(enc, "")
+        }
+    }
+
+    machine feed_opt_realization(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        present: bool,
+        id: [u8; 32]
+    )
+        terminates?
+    {
+        transition present {
+            true -> {
+                |dde|::dde_byte(enc, 1u8);
+                |dde|::dde_raw(enc, @id[..])
+            },
+            _ -> |dde|::dde_byte(enc, 0u8)
+        }
+    }
+
+    machine feed_crash_bit(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        mask: u8,
+        bit: u8,
+        tag: u8
+    )
+        terminates?
+    {
+        transition (mask & bit) != 0u8 {
+            true -> |dde|::dde_byte(enc, tag),
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_machines(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        machines: @[u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= machines.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                |dde|::dde_u64(enc, machines[i]);
+                feed_machines(enc, machines, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_services(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        spans: @[ByteSpan],
+        n: u64,
+        pool: @[u8],
+        i: u64
+    )
+        requires n <= spans.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                feed_span(enc, pool, spans[i]);
+                feed_services(enc, spans, n, pool, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_phys_tag(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        mask: u16,
+        tag: u8
+    )
+        terminates?
+    {
+        transition (mask & |auth|::authority_class_bit(tag)) != 0u16 {
+            true -> |dde|::dde_byte(enc, tag),
+            _ -> {
+            }
+        }
+    }
+
+    machine feed_physical(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        mask: u16,
+        tag: u8
+    )
+        requires tag <= 16u8
+        terminates?
+    {
+        transition tag < 16u8 {
+            true -> {
+                feed_phys_tag(enc, mask, tag);
+                feed_physical(enc, mask, tag + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine receipt_seal(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    artifact_identity: [u8; 32],
+    vocabulary_marker: u32,
+    program_fingerprint: [u8; 32],
+    target_span: ByteSpan,
+    entry: u64,
+    selected_machine_count: u64,
+    selected_machines: [u64; 16],
+    selected_provider_closure: [u8; 32],
+    terminal_authority_closure_review: [u8; 32],
+    has_realization_identity: bool,
+    realization_identity: [u8; 32],
+    exclusions: CanonicalBehaviorExclusionSet,
+    text_pool: @[u8]
+) -> BehaviorExclusionReceipt
+    terminates?
+{
+    let draft: BehaviorExclusionReceipt = BehaviorExclusionReceipt {
+        schema: BEHAVIOR_EXCLUSION_SCHEMA_V1,
+        artifact_identity: artifact_identity,
+        vocabulary_marker: vocabulary_marker,
+        program_fingerprint: program_fingerprint,
+        target_span: target_span,
+        entry: entry,
+        selected_machine_count: selected_machine_count,
+        selected_machines: selected_machines,
+        selected_provider_closure: selected_provider_closure,
+        terminal_authority_closure_review: terminal_authority_closure_review,
+        has_realization_identity: has_realization_identity,
+        realization_identity: realization_identity,
+        exclusions: exclusions,
+        evidence_digest: zero_digest32()
+    };
+    let dig: [u8; 32] = compute_receipt_digest(enc, draft, text_pool);
+    BehaviorExclusionReceipt {
+        schema: draft.schema,
+        artifact_identity: draft.artifact_identity,
+        vocabulary_marker: draft.vocabulary_marker,
+        program_fingerprint: draft.program_fingerprint,
+        target_span: draft.target_span,
+        entry: draft.entry,
+        selected_machine_count: draft.selected_machine_count,
+        selected_machines: draft.selected_machines,
+        selected_provider_closure: draft.selected_provider_closure,
+        terminal_authority_closure_review: draft.terminal_authority_closure_review,
+        has_realization_identity: draft.has_realization_identity,
+        realization_identity: draft.realization_identity,
+        exclusions: draft.exclusions,
+        evidence_digest: dig
+    }
+}
+
+public machine receipt_verify_integrity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    receipt: BehaviorExclusionReceipt,
+    text_pool: @[u8]
+) -> u8
+    terminates?
+{
+    transition receipt.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
+        true -> RCPT_ERR_UNSUPPORTED_SCHEMA,
+        _ -> {
+            let expected: [u8; 32] = compute_receipt_digest(enc, receipt, text_pool);
+            match digest32_eq(receipt.evidence_digest, expected) {
+                true -> RCPT_OK,
+                _ -> RCPT_ERR_DIGEST_MISMATCH
+            }
+        }
+    }
+}
+
+machine u64_slices_eq(
+    a: @[u64],
+    na: u64,
+    b: @[u64],
+    nb: u64
+) -> bool
+    requires na <= a.length
+    requires nb <= b.length
+    terminates?
+{
+    transition na != nb {
+        true -> false,
+        _ -> step(a, b, na, 0u64)
+    }
+
+    machine step(
+        a: @[u64],
+        b: @[u64],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= a.length
+        requires n <= b.length
+        requires i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> step(a, b, n, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public data SavedPublicationCheckInputs [copy] {
+    artifact_identity: [u8; 32];
+    vocabulary_marker: u32;
+    program_fingerprint: [u8; 32];
+    target_span: ByteSpan;
+    entry: u64;
+    expected_scope_count: u64;
+    expected_scope: [u64; 16];
+    selected_provider_closure: [u8; 32];
+    terminal_authority_closure_review: [u8; 32];
+    has_realization_identity: bool;
+    realization_identity: [u8; 32];
+}
+
+// Mirrors `verify_saved_publication_exclusions` pre-check (integrity, freshness,
+// and policy coverage) prior to fresh closure re-verification.
+public machine verify_saved_publication_claim(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    inputs: SavedPublicationCheckInputs,
+    claimed: BehaviorExclusionReceipt,
+    required: CanonicalBehaviorExclusionSet,
+    text_pool: @[u8]
+) -> u8
+    terminates?
+{
+    let integ: u8 = receipt_verify_integrity(enc, claimed, text_pool);
+    transition integ != RCPT_OK {
+        true -> integ,
+        _ -> {
+            transition !digest32_eq(claimed.artifact_identity, inputs.artifact_identity) {
+                true -> RCPT_ERR_ARTIFACT_DIFFERS,
+                _ -> {
+                    transition claimed.vocabulary_marker != inputs.vocabulary_marker || !digest32_eq(claimed.program_fingerprint, inputs.program_fingerprint) {
+                        true -> RCPT_ERR_SEMANTIC_DIFFERS,
+                        _ -> {
+                            transition !span_bytes_eq(text_pool, claimed.target_span, text_pool, inputs.target_span) {
+                                true -> RCPT_ERR_TARGET_DIFFERS,
+                                _ -> {
+                                    transition claimed.entry != inputs.entry {
+                                        true -> RCPT_ERR_ENTRY_DIFFERS,
+                                        _ -> {
+                                            let cn: u64 = claimed.selected_machine_count;
+                                            let en: u64 = inputs.expected_scope_count;
+                                            transition cn > 16u64 || en > 16u64 || !u64_slices_eq(
+                                                    @claimed.selected_machines[..],
+                                                    cn,
+                                                    @inputs.expected_scope[..],
+                                                    en
+                                                ) {
+                                                true -> RCPT_ERR_SCOPE_DIFFERS,
+                                                _ -> {
+                                                    transition !digest32_eq(claimed.selected_provider_closure, inputs.selected_provider_closure) {
+                                                        true -> RCPT_ERR_PROVIDER_CLOSURE_DIFFERS,
+                                                        _ -> {
+                                                            transition !digest32_eq(
+                                                                    claimed.terminal_authority_closure_review,
+                                                                    inputs.terminal_authority_closure_review
+                                                                ) {
+                                                                true -> RCPT_ERR_AUTHORITY_REVIEW_DIFFERS,
+                                                                _ -> {
+                                                                    let real_match: bool = claimed.has_realization_identity == inputs.has_realization_identity
+                                                                        && (!claimed.has_realization_identity || digest32_eq(
+                                                                        claimed.realization_identity,
+                                                                        inputs.realization_identity
+                                                                    ));
+                                                                    transition !real_match {
+                                                                        true -> RCPT_ERR_REALIZATION_DIFFERS,
+                                                                        _ -> {
+                                                                            transition !canonical_set_covers(claimed.exclusions, text_pool, required, text_pool) {
+                                                                                true -> RCPT_ERR_WEAKER_POLICY,
+                                                                                _ -> RCPT_OK
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
