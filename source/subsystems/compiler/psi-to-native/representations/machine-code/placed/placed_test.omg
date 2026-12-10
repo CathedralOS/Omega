@@ -1,0 +1,195 @@
+use branches.omg as br;
+use placed.omg as pl;
+
+public trait PlacedBodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine sample_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+public machine test_checked_function_branches_and_sorting()
+    satisfies PlacedBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsorted sparse spans are sorted by instruction id; dense and sparse lookups both work.
+    mutable spans: [|br|::CheckedBranchSpan; 3] = [
+        |br|::CheckedBranchSpan {
+            instruction: 9u64,
+            offset: 4u64,
+            checked_start: 2u64,
+            checked_end: 4u64
+        },
+        |br|::CheckedBranchSpan {
+            instruction: 1u64,
+            offset: 0u64,
+            checked_start: 0u64,
+            checked_end: 2u64
+        },
+        |br|::CheckedBranchSpan {
+            instruction: 5u64,
+            offset: 2u64,
+            checked_start: 4u64,
+            checked_end: 6u64
+        }
+    ];
+    |br|::sort_branch_spans_by_instruction(@mutable spans[..]);
+    require_true(spans[0u64].instruction == 1u64 && spans[1u64].instruction == 5u64 && spans[2u64].instruction == 9u64);
+    require_true(|br|::checked_branches_contains(@spans[..], 1u64));
+    require_true(|br|::checked_branches_contains(@spans[..], 5u64));
+    require_true(|br|::checked_branches_contains(@spans[..], 9u64));
+    require_true(!|br|::checked_branches_contains(@spans[..], 2u64));
+    require_true(!|br|::checked_branches_contains(@spans[..], 10u64));
+
+    // Verify bytes: exact match, length mismatch, and branch byte mismatch.
+    let expected_pool: [u8; 6] = [0xebu8, 0x02u8, 0x74u8, 0x04u8, 0x75u8, 0x06u8];
+    let good_code: [u8; 8] = [0xebu8, 0x02u8, 0x75u8, 0x06u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
+    let short_code: [u8; 4] = [0xebu8, 0x02u8, 0x75u8, 0x06u8];
+    let bad_code: [u8; 8] = [0xebu8, 0x02u8, 0x75u8, 0x99u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @good_code[..]) == |br|::VERIFY_BYTES_OK);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @short_code[..]) == |br|::VERIFY_BYTES_ERR_LENGTH);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @bad_code[..]) == |br|::VERIFY_BYTES_ERR_MISMATCH);
+}
+
+public machine test_placed_body_evidence_branch_checks()
+    satisfies PlacedBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|br|::CheckedBranchSpan; 2] = [
+        |br|::CheckedBranchSpan {
+            instruction: 1u64,
+            offset: 0u64,
+            checked_start: 0u64,
+            checked_end: 2u64
+        },
+        |br|::CheckedBranchSpan {
+            instruction: 2u64,
+            offset: 4u64,
+            checked_start: 2u64,
+            checked_end: 4u64
+        }
+    ];
+    let pool: [u8; 4] = [0xebu8, 0x02u8, 0x74u8, 0x04u8];
+    let entries: [|br|::InstalledFunctionBranches; 2] = [
+        |br|::InstalledFunctionBranches {
+            machine: 1u64,
+            error: |br|::branch_error_none(),
+            checked: |br|::CheckedFunctionBranchesSummary {
+                function_length: 8u64,
+                rows_start: 0u64,
+                rows_len: 2u64,
+                bytes_start: 0u64,
+                bytes_len: 4u64
+            }
+        },
+        |br|::InstalledFunctionBranches {
+            machine: 5u64,
+            error: |br|::RelativeBranchError { kind: |br|::BRANCH_ERR_BRANCH_BYTES, id: 7u64 },
+            checked: |br|::CheckedFunctionBranchesSummary {
+                function_length: 0u64,
+                rows_start: 0u64,
+                rows_len: 0u64,
+                bytes_start: 0u64,
+                bytes_len: 0u64
+            }
+        }
+    ];
+    let ev: |pl|::PlacedBodyEvidenceSummary = |pl|::PlacedBodyEvidenceSummary {
+        bindings_digest: sample_digest(1u8),
+        code_digest: sample_digest(2u8),
+        has_installed_branch_checks: true,
+        branches_start: 0u64,
+        branches_len: 2u64
+    };
+    require_true(|pl|::placed_body_has_branch_checks(ev));
+
+    let good_fn1: [u8; 8] = [0xebu8, 0x02u8, 0x90u8, 0x90u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
+    let bad_fn1: [u8; 8] = [0xebu8, 0x03u8, 0x90u8, 0x90u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
+
+    // Dense 1-based probe hit on machine 1.
+    let ok1: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @good_fn1[..]);
+    require_true(ok1.status == |pl|::CHECK_BRANCHES_OK && ok1.checked_index == 0u64);
+
+    // Byte mismatch on machine 1.
+    let mismatch1: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @bad_fn1[..]);
+    require_true(mismatch1.status == |pl|::CHECK_BRANCHES_ERR_BYTES_MISMATCH);
+
+    // Sparse binary-search hit on machine 5 surfaces recorded error.
+    let err5: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 5u64, @good_fn1[..]);
+    require_true(err5.status == |pl|::CHECK_BRANCHES_ERR_RECORDED_ERROR && err5.recorded_error.kind == |br|::BRANCH_ERR_BRANCH_BYTES && err5.recorded_error.id == 7u64);
+
+    // Missing function fails cleanly.
+    let missing: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 3u64, @good_fn1[..]);
+    require_true(missing.status == |pl|::CHECK_BRANCHES_ERR_MISSING_FUNCTION);
+
+    // Disabled branch checks fails cleanly.
+    let disabled: |pl|::PlacedBodyEvidenceSummary = |pl|::PlacedBodyEvidenceSummary {
+        bindings_digest: sample_digest(1u8),
+        code_digest: sample_digest(2u8),
+        has_installed_branch_checks: false,
+        branches_start: 0u64,
+        branches_len: 0u64
+    };
+    let not_req: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(disabled, @entries[..], @rows[..], @pool[..], 1u64, @good_fn1[..]);
+    require_true(not_req.status == |pl|::CHECK_BRANCHES_ERR_NOT_REQUESTED);
+}

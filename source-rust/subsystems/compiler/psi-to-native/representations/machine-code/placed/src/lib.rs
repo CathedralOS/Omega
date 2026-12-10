@@ -7,6 +7,7 @@ pub mod issuer;
 
 mod branches;
 
+use crate::placed_body::issuer::PlacementIssuer;
 pub use branches::{
     CheckedBranchSpan, CheckedFunctionBranches, InstalledFunctionBranches, RelativeBranchError,
 };
@@ -16,7 +17,6 @@ use machine_code::{
     RelocationFreeTextSectionPlacement, ResolvedMachineProgram, WholeFunctionExitContract,
 };
 use optimization_core::OptimizationSelectionIdentity;
-use crate::placed_body::issuer::PlacementIssuer;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 
@@ -113,11 +113,20 @@ impl<Contracts> PlacedFunctionText<Contracts> {
 
 /// Current layout output and obligations carried with the placed code. It contains
 /// no compiler stage, original instruction graph or capability to run a producer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PlacedBodyEvidence {
     pub bindings: machine_code::import_code::EncodedBodyBindings,
     code: Arc<machine_code::placed_body::NativeBodyReadback>,
     installed_branches: Option<Box<[InstalledFunctionBranches]>>,
+}
+
+impl PartialEq for PlacedBodyEvidence {
+    fn eq(&self, other: &Self) -> bool {
+        self.installed_branches.is_some() == other.installed_branches.is_some()
+            && self.bindings == other.bindings
+            && (Arc::ptr_eq(&self.code, &other.code) || self.code == other.code)
+            && self.installed_branches == other.installed_branches
+    }
 }
 
 impl PlacedBodyEvidence {
@@ -152,9 +161,17 @@ impl PlacedBodyEvidence {
             .installed_branches
             .as_deref()
             .ok_or("installed branch checks were not requested for this body")?;
-        let index = functions
-            .binary_search_by_key(&machine, |f| f.machine)
-            .map_err(|_| "no installed branch check for this function")?;
+        let probe = machine.get().saturating_sub(1) as usize;
+        let index = if functions
+            .get(probe)
+            .is_some_and(|entry| entry.machine == machine)
+        {
+            probe
+        } else {
+            functions
+                .binary_search_by_key(&machine, |f| f.machine)
+                .map_err(|_| "no installed branch check for this function")?
+        };
         let checked = functions[index]
             .checked
             .as_ref()

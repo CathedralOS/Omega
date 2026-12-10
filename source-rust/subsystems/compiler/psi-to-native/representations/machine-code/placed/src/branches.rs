@@ -45,7 +45,9 @@ impl CheckedFunctionBranches {
         mut rows: Vec<CheckedBranchSpan>,
         bytes: Vec<u8>,
     ) -> Self {
-        rows.sort_unstable_by_key(|row| row.instruction);
+        if !rows.is_sorted_by_key(|row| row.instruction) {
+            rows.sort_unstable_by_key(|row| row.instruction);
+        }
         Self {
             function_length,
             rows,
@@ -71,6 +73,14 @@ impl CheckedFunctionBranches {
     }
 
     pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
+        let probe = instruction.0 as usize;
+        if self
+            .rows
+            .get(probe)
+            .is_some_and(|row| row.instruction == instruction)
+        {
+            return true;
+        }
         self.rows
             .binary_search_by_key(&instruction, |row| row.instruction)
             .is_ok()
@@ -81,4 +91,76 @@ impl CheckedFunctionBranches {
 pub struct InstalledFunctionBranches {
     pub machine: MachineId,
     pub checked: Result<CheckedFunctionBranches, RelativeBranchError>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::placed_body::issuer::PLACER;
+
+    #[test]
+    fn checked_branches_sorts_unsorted_rows_and_verifies_bytes() {
+        let i0 = SelectedInstructionId(0);
+        let i1 = SelectedInstructionId(1);
+        let i5 = SelectedInstructionId(5);
+        let i9 = SelectedInstructionId(9);
+
+        let dense = CheckedFunctionBranches::from_placement(
+            PLACER,
+            8,
+            vec![
+                CheckedBranchSpan {
+                    instruction: i0,
+                    offset: 0,
+                    checked_bytes: 0..2,
+                },
+                CheckedBranchSpan {
+                    instruction: i1,
+                    offset: 4,
+                    checked_bytes: 2..4,
+                },
+            ],
+            vec![0xeb, 0x02, 0x74, 0x04],
+        );
+        assert!(dense.contains(i0));
+        assert!(dense.contains(i1));
+        assert!(!dense.contains(i9));
+        assert!(
+            dense
+                .verify_bytes(&[0xeb, 0x02, 0x90, 0x90, 0x74, 0x04, 0xc3, 0x90])
+                .is_ok()
+        );
+        assert!(dense.verify_bytes(&[0xeb, 0x02, 0x90]).is_err());
+        assert!(
+            dense
+                .verify_bytes(&[0xeb, 0x03, 0x90, 0x90, 0x74, 0x04, 0xc3, 0x90])
+                .is_err()
+        );
+
+        let sparse = CheckedFunctionBranches::from_placement(
+            PLACER,
+            6,
+            vec![
+                CheckedBranchSpan {
+                    instruction: i5,
+                    offset: 2,
+                    checked_bytes: 2..4,
+                },
+                CheckedBranchSpan {
+                    instruction: i1,
+                    offset: 0,
+                    checked_bytes: 0..2,
+                },
+            ],
+            vec![0xeb, 0x00, 0x75, 0x02],
+        );
+        assert!(sparse.contains(i1));
+        assert!(sparse.contains(i5));
+        assert!(!sparse.contains(i0));
+        assert!(
+            sparse
+                .verify_bytes(&[0xeb, 0x00, 0x75, 0x02, 0xc3, 0x90])
+                .is_ok()
+        );
+    }
 }
