@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use target_matrix.omg as tm;
 use names.omg as nm;
+use object_plan.omg as op;
 use relocation_free_object.omg as rfo;
 
 public trait ObjectFileTests {
@@ -216,4 +217,125 @@ public machine test_validate_relocation_free_object()
         @pool[..],
         @mutable scratch[..]
     ) == |rfo|::ERR_WRONG_TEXT_SECTION_ALIGNMENT);
+}
+
+public machine test_object_plan_origins_bindings_and_relocations()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. SemanticOperation and SemanticEdge keep disjoint identities.
+    let op_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_OPERATION, 7u64);
+    let edge_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_CLEANUP, 7u64);
+    require_true(|op|::relocation_origin_symbol_handle(op_origin) == |op|::INVALID_SYMBOL_HANDLE);
+    require_true(|op|::relocation_origin_symbol_handle(edge_origin) == |op|::INVALID_SYMBOL_HANDLE);
+    require_true(!|op|::relocation_origin_eq(op_origin, edge_origin));
+
+    // 2. check_bindings: single-import fast path, unsorted multi-import match, duplicate rejection, and private-ref sorting.
+    let d_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let d_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let enc_one: [[u8; 32]; 1] = [d_a];
+    let sym_one: [[u8; 32]; 1] = [d_a];
+    let sym_one_bad: [[u8; 32]; 1] = [d_b];
+    let enc_two: [[u8; 32]; 2] = [d_b, d_a];
+    let sym_two: [[u8; 32]; 2] = [d_a, d_b];
+    let enc_dup: [[u8; 32]; 2] = [d_a, d_a];
+    let sym_dup: [[u8; 32]; 2] = [d_a, d_a];
+    mutable sc_enc: [[u8; 32]; 4];
+    mutable sc_sym: [[u8; 32]; 4];
+    mutable sc_refs: [u64; 4];
+
+    let refs_sorted: [u64; 2] = [10u64, 20u64];
+    let refs_unsorted: [u64; 2] = [20u64, 10u64];
+    let refs_wrong: [u64; 2] = [10u64, 99u64];
+
+    require_true(|op|::check_bindings(
+        @enc_one[..],
+        @sym_one[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_OK);
+    require_true(|op|::check_bindings(
+        @enc_one[..],
+        @sym_one_bad[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_ERR_IMPORTS_MISMATCH);
+    require_true(|op|::check_bindings(
+        @enc_two[..],
+        @sym_two[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_unsorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_OK);
+    require_true(|op|::check_bindings(
+        @enc_dup[..],
+        @sym_dup[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_sorted[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_ERR_IMPORTS_MISMATCH);
+    require_true(|op|::check_bindings(
+        @enc_one[..],
+        @sym_one[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_wrong[..],
+        @refs_sorted[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_ERR_PRIVATE_REFS_MISMATCH);
+
+    // 3. emit_import_relocations: caller text offset + AArch64 callback Page21/PageOffset12 + call relocation.
+    let syms: [|nm|::SymbolPlanView; 3] = [
+        |nm|::SymbolPlanView {
+            kind: |nm|::SYM_KIND_FUNCTION,
+            section: |nm|::SYM_SECT_TEXT,
+            offset: 64u64,
+            size: 32u64
+        },
+        |nm|::SymbolPlanView {
+            kind: |nm|::SYM_KIND_FUNCTION,
+            section: |nm|::SYM_SECT_TEXT,
+            offset: 96u64,
+            size: 16u64
+        },
+        |nm|::SymbolPlanView {
+            kind: |nm|::SYM_KIND_IMPORT,
+            section: |nm|::SYM_SECT_NONE,
+            offset: 0u64,
+            size: 0u64
+        }
+    ];
+    let fn_syms: [|nm|::FunctionSymbolRow; 1] = [|nm|::FunctionSymbolRow { symbol_index: 1u64, identity_valid: true, identity_hash: 55u64 }];
+    let imps: [|nm|::NormalizedImportRow; 1] = [|nm|::NormalizedImportRow { symbol_index: 2u64, locator_digest: d_a }];
+    let cbs: [|op|::PlacedCallbackArg; 1] = [|op|::PlacedCallbackArg { callback_identity_valid: true, callback_identity_hash: 55u64, encoding_kind: |op|::CB_ENC_AARCH64_PAGE_ADDR, reloc_offset_a: 8u64, reloc_offset_b: 12u64 }];
+    let calls: [|op|::PlacedImportCallView; 1] = [|op|::PlacedImportCallView { caller_symbol: 0u32, invocation_site_kind: |op|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |op|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 1u64 }];
+    mutable out_recs: [|op|::RelocationRecord; 4];
+    let rel_res: |op|::ImportRelocationsResult = |op|::emit_import_relocations(@calls[..], @cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]);
+    require_true(rel_res.code == |op|::IMPORT_RELOC_OK && rel_res.record_count == 3u64);
+    require_true(out_recs[0u64].offset == 72u64 && out_recs[0u64].kind == |op|::RELOC_KIND_AARCH64_PAGE21 && out_recs[0u64].symbol_handle == 1u32);
+    require_true(out_recs[1u64].offset == 76u64 && out_recs[1u64].kind == |op|::RELOC_KIND_AARCH64_PAGE_OFFSET12 && out_recs[1u64].symbol_handle == 1u32);
+    require_true(out_recs[2u64].offset == 80u64 && out_recs[2u64].kind == |op|::RELOC_KIND_AARCH64_BRANCH26 && out_recs[2u64].symbol_handle == 2u32);
+
+    // Missing caller function must fail closed.
+    let bad_calls: [|op|::PlacedImportCallView; 1] = [|op|::PlacedImportCallView { caller_symbol: 2u32, invocation_site_kind: |op|::INVOCATION_SITE_OPERATION, invocation_site_id: 42u64, field_section_offset: 80u64, field_byte_width: 4u8, addend: 0i64, res_kind: |op|::FOREIGN_RES_AARCH64_BL26, locator_digest: d_a, callbacks_start: 0u64, callbacks_len: 0u64 }];
+    let bad_res: |op|::ImportRelocationsResult = |op|::emit_import_relocations(
+        @bad_calls[..],
+        @cbs[..],
+        @syms[..],
+        @fn_syms[..],
+        @imps[..],
+        @mutable out_recs[..]
+    );
+    require_true(bad_res.code == |op|::IMPORT_RELOC_ERR_MISMATCH);
 }

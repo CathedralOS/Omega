@@ -1,0 +1,660 @@
+// Object layout, relocation plan, binding verification, and import relocation records.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/src/object_plan.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use names.omg as nm;
+use target_matrix.omg as tm;
+
+public const INVALID_SYMBOL_HANDLE: u32 = 4294967295u32;
+
+// RelocationKind tags matching `relocation_kind_tag`.
+public const RELOC_KIND_AARCH64_PAGE21: u8 = 1u8;
+public const RELOC_KIND_AARCH64_PAGE_OFFSET12: u8 = 2u8;
+public const RELOC_KIND_AARCH64_BRANCH26: u8 = 3u8;
+public const RELOC_KIND_ABSOLUTE64: u8 = 4u8;
+public const RELOC_KIND_X86_64_RELATIVE32: u8 = 5u8;
+
+// RelocationOrigin discriminants (SemanticOperation and SemanticEdge stay disjoint).
+public const RELOC_ORIGIN_INSTRUCTION: u8 = 0u8;
+public const RELOC_ORIGIN_SEMANTIC_OPERATION: u8 = 1u8;
+public const RELOC_ORIGIN_SEMANTIC_EDGE: u8 = 2u8;
+public const RELOC_ORIGIN_MATERIALIZATION: u8 = 3u8;
+
+// InvocationSite tags.
+public const INVOCATION_SITE_OPERATION: u8 = 0u8;
+public const INVOCATION_SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 2u8;
+public const INVOCATION_SITE_CLEANUP: u8 = 3u8;
+
+// NormalizedForeignCallResolutionKind tags.
+public const FOREIGN_RES_X86_REL32: u8 = 0u8;
+public const FOREIGN_RES_AARCH64_BL26: u8 = 1u8;
+
+// CallbackAddressEncoding tags.
+public const CB_ENC_X86_64_REL32: u8 = 0u8;
+public const CB_ENC_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+// check_bindings status codes.
+public const BINDINGS_OK: u8 = 0u8;
+public const BINDINGS_ERR_IMPORTS_MISMATCH: u8 = 1u8;
+public const BINDINGS_ERR_PRIVATE_REFS_MISMATCH: u8 = 2u8;
+public const BINDINGS_ERR_SCRATCH_TOO_SMALL: u8 = 3u8;
+
+// with_import_relocations status codes.
+public const IMPORT_RELOC_OK: u8 = 0u8;
+public const IMPORT_RELOC_ERR_MISMATCH: u8 = 1u8;
+public const IMPORT_RELOC_ERR_OVERFLOW: u8 = 2u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SectionPlan [copy] {
+    kind: u8;
+    size: u64;
+    alignment: u64;
+}
+
+public data FunctionUnwindPlan [copy] {
+    symbol: u32;
+    frame_size: u64;
+    has_frame_pointer: bool;
+}
+
+public data ObjectContainerOutputHeader [copy] {
+    text_bytes: u64;
+    data_bytes: u64;
+    bss_bytes: u64;
+    symbols: u64;
+    relocations: u64;
+}
+
+public data RelocationOrigin [copy] {
+    kind: u8;
+    symbol_handle: u32;
+    identity: u64;
+}
+
+public data RelocationRecord [copy] {
+    origin: RelocationOrigin;
+    section: u8;
+    offset: u64;
+    byte_width: u64;
+    symbol_handle: u32;
+    addend: i64;
+    kind: u8;
+}
+
+public data PlacedCallbackArg [copy] {
+    callback_identity_valid: bool;
+    callback_identity_hash: u64;
+    encoding_kind: u8;
+    reloc_offset_a: u64;
+    reloc_offset_b: u64;
+}
+
+public data PlacedImportCallView [copy] {
+    caller_symbol: u32;
+    invocation_site_kind: u8;
+    invocation_site_id: u64;
+    field_section_offset: u64;
+    field_byte_width: u8;
+    addend: i64;
+    res_kind: u8;
+    locator_digest: [u8; 32];
+    callbacks_start: u64;
+    callbacks_len: u64;
+}
+
+public data ImportRelocationsResult [copy] {
+    code: u8;
+    record_count: u64;
+}
+
+public machine relocation_kind_tag(
+    kind: u8
+) -> u8 {
+    kind
+}
+
+public machine relocation_kind_from_foreign_resolution(
+    res_kind: u8
+) -> u8 {
+    match res_kind {
+        0u8 -> RELOC_KIND_X86_64_RELATIVE32,
+        _ -> RELOC_KIND_AARCH64_BRANCH26
+    }
+}
+
+public machine invocation_relocation_origin(
+    symbol: u32,
+    site_kind: u8,
+    site_id: u64
+) -> RelocationOrigin {
+    match site_kind {
+        0u8 -> RelocationOrigin {
+                kind: RELOC_ORIGIN_SEMANTIC_OPERATION,
+                symbol_handle: symbol,
+                identity: site_id
+            },
+        _ -> RelocationOrigin {
+                kind: RELOC_ORIGIN_SEMANTIC_EDGE,
+                symbol_handle: symbol,
+                identity: site_id
+            }
+    }
+}
+
+public machine relocation_origin_symbol_handle(
+    origin: RelocationOrigin
+) -> u32 {
+    origin.symbol_handle
+}
+
+public machine relocation_origin_eq(
+    a: RelocationOrigin,
+    b: RelocationOrigin
+) -> bool {
+    a.kind == b.kind && a.symbol_handle == b.symbol_handle && a.identity == b.identity
+}
+
+public machine digest32_cmp(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    terminates?
+{
+    walk(a, b, 0u64)
+
+    machine walk(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> walk(a, b, i + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+machine copy_digests(
+    dst: @mutable [[u8; 32]],
+    src: @[[u8; 32]],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_digests(dst, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_digests(
+    buf: @mutable [[u8; 32]]
+)
+    terminates?
+{
+    match buf.length > 1u64 {
+        true -> outer(buf, 1u64),
+        _ -> {
+        }
+    }
+
+    machine outer(
+        buf: @mutable [[u8; 32]],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                let key: [u8; 32] = buf[i];
+                shift(buf, key, i);
+                outer(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        buf: @mutable [[u8; 32]],
+        key: [u8; 32],
+        j: u64
+    )
+        requires j < buf.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: [u8; 32] = buf[j - 1u64];
+                match digest32_cmp(@prev, @key) > 0i8 {
+                    true -> {
+                        buf[j] = prev;
+                        shift(buf, key, j - 1u64)
+                    },
+                    _ -> {
+                        buf[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = key;
+            }
+        }
+    }
+}
+
+machine digests_equal_and_strictly_increasing(
+    a: @[[u8; 32]],
+    b: @[[u8; 32]]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[[u8; 32]],
+        b: @[[u8; 32]],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match digest32_cmp(@a[i], @b[i]) == 0i8 {
+                    true -> {
+                        let dup: bool = match i > 0u64 {
+                            true -> digest32_cmp(@a[i - 1u64], @a[i]) == 0i8,
+                            _ -> false
+                        };
+                        match dup {
+                            true -> false,
+                            _ -> walk(a, b, i + 1u64)
+                        }
+                    },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine u64_slices_eq(
+    a: @[u64],
+    b: @[u64]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[u64],
+        b: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine copy_u64s(
+    dst: @mutable [u64],
+    src: @[u64],
+    i: u64
+)
+    requires src.length <= dst.length
+    requires i <= src.length
+    terminates?
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            copy_u64s(dst, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_u64s(
+    buf: @mutable [u64]
+)
+    terminates?
+{
+    match buf.length > 1u64 {
+        true -> outer(buf, 1u64),
+        _ -> {
+        }
+    }
+
+    machine outer(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates?
+    {
+        transition i < buf.length {
+            true -> {
+                let key: u64 = buf[i];
+                shift(buf, key, i);
+                outer(buf, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        buf: @mutable [u64],
+        key: u64,
+        j: u64
+    )
+        requires j < buf.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = buf[j - 1u64];
+                match prev > key {
+                    true -> {
+                        buf[j] = prev;
+                        shift(buf, key, j - 1u64)
+                    },
+                    _ -> {
+                        buf[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                buf[0u64] = key;
+            }
+        }
+    }
+}
+
+// Mirrors `ObjectPlan::check_bindings`, including single-import and already-sorted
+// private-reference fast paths and duplicate import digest rejection.
+public machine check_bindings(
+    encoded_import_digests: @[[u8; 32]],
+    symbol_import_digests: @[[u8; 32]],
+    scratch_enc: @mutable [[u8; 32]],
+    scratch_sym: @mutable [[u8; 32]],
+    function_ref_hashes: @[u64],
+    expected_private_refs: @[u64],
+    scratch_refs: @mutable [u64]
+) -> u8
+    terminates?
+{
+    let n_imp: u64 = encoded_import_digests.length;
+    match n_imp == symbol_import_digests.length {
+        false -> BINDINGS_ERR_IMPORTS_MISMATCH,
+        true -> {
+            let imp_status: u8 = match n_imp {
+                0u64 -> BINDINGS_OK,
+                1u64 ->
+                    match digest32_cmp(@encoded_import_digests[0u64], @symbol_import_digests[0u64]) == 0i8 {
+                        true -> BINDINGS_OK,
+                        _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                    },
+                _ ->
+                    match n_imp <= scratch_enc.length && n_imp <= scratch_sym.length {
+                        false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
+                        true -> {
+                            copy_digests(@mutable scratch_enc[0u64..n_imp], encoded_import_digests, 0u64);
+                            copy_digests(@mutable scratch_sym[0u64..n_imp], symbol_import_digests, 0u64);
+                            sort_digests(@mutable scratch_enc[0u64..n_imp]);
+                            sort_digests(@mutable scratch_sym[0u64..n_imp]);
+                            match digests_equal_and_strictly_increasing(@scratch_enc[0u64..n_imp], @scratch_sym[0u64..n_imp]) {
+                                true -> BINDINGS_OK,
+                                _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                            }
+                        }
+                    }
+            };
+            match imp_status == BINDINGS_OK {
+                false -> imp_status,
+                true -> check_refs(function_ref_hashes, expected_private_refs, scratch_refs)
+            }
+        }
+    }
+
+    machine check_refs(
+        function_ref_hashes: @[u64],
+        expected_private_refs: @[u64],
+        scratch_refs: @mutable [u64]
+    ) -> u8
+        terminates?
+    {
+        let n_ref: u64 = function_ref_hashes.length;
+        match n_ref == expected_private_refs.length {
+            false -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
+            true ->
+                match u64_slices_eq(function_ref_hashes, expected_private_refs) {
+                    true -> BINDINGS_OK,
+                    _ ->
+                        match n_ref <= scratch_refs.length {
+                            false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
+                            true -> {
+                                copy_u64s(@mutable scratch_refs[0u64..n_ref], function_ref_hashes, 0u64);
+                                sort_u64s(@mutable scratch_refs[0u64..n_ref]);
+                                match u64_slices_eq(@scratch_refs[0u64..n_ref], expected_private_refs) {
+                                    true -> BINDINGS_OK,
+                                    _ -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `ObjectPlan::with_import_relocations` and `record_import_call`.
+public machine emit_import_relocations(
+    calls: @[PlacedImportCallView],
+    callbacks: @[PlacedCallbackArg],
+    symbols: @[|nm|::SymbolPlanView],
+    function_symbols: @[|nm|::FunctionSymbolRow],
+    imports: @[|nm|::NormalizedImportRow],
+    out_records: @mutable [RelocationRecord]
+) -> ImportRelocationsResult
+    terminates?
+{
+    walk_calls(calls, callbacks, symbols, function_symbols, imports, out_records, 0u64, 0u64)
+
+    machine walk_calls(
+        calls: @[PlacedImportCallView],
+        callbacks: @[PlacedCallbackArg],
+        symbols: @[|nm|::SymbolPlanView],
+        function_symbols: @[|nm|::FunctionSymbolRow],
+        imports: @[|nm|::NormalizedImportRow],
+        out_records: @mutable [RelocationRecord],
+        call_idx: u64,
+        written: u64
+    ) -> ImportRelocationsResult
+        requires call_idx <= calls.length
+        requires written <= out_records.length
+        terminates?
+    {
+        transition call_idx < calls.length {
+            true -> {
+                let c: PlacedImportCallView = calls[call_idx];
+                let caller_u64: u64 = c.caller_symbol as u64;
+                match caller_u64 < symbols.length && symbols[caller_u64].kind == |nm|::SYM_KIND_FUNCTION && symbols[caller_u64].section == |nm|::SYM_SECT_TEXT {
+                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
+                    true -> {
+                        let caller_text_offset: u64 = symbols[caller_u64].offset;
+                        let origin: RelocationOrigin = invocation_relocation_origin(c.caller_symbol, c.invocation_site_kind, c.invocation_site_id);
+                        match c.callbacks_start <= callbacks.length && c.callbacks_len <= callbacks.length - c.callbacks_start {
+                            false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
+                            true -> {
+                                let out_len: u64 = out_records.length;
+                                let cb_res: ImportRelocationsResult = emit_callbacks(
+                                    @callbacks[c.callbacks_start..c.callbacks_start + c.callbacks_len],
+                                    caller_text_offset,
+                                    origin,
+                                    symbols,
+                                    function_symbols,
+                                    @mutable out_records[written..out_len],
+                                    0u64,
+                                    0u64
+                                );
+                                match cb_res.code == IMPORT_RELOC_OK && cb_res.record_count <= out_len - written {
+                                    false -> ImportRelocationsResult { code: cb_res.code, record_count: written },
+                                    true -> {
+                                        let next_written: u64 = written + cb_res.record_count;
+                                        let imp_opt: |cb|::OptU64 = |nm|::find_unique_import_symbol(imports, symbols, c.locator_digest);
+                                        match imp_opt.some && imp_opt.value < 4294967295u64 && next_written < out_len {
+                                            false ->
+                                                match !imp_opt.some || imp_opt.value >= 4294967295u64 {
+                                                    true -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: next_written },
+                                                    _ -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: next_written }
+                                                },
+                                            true -> {
+                                                out_records[next_written] = RelocationRecord {
+                                                    origin: origin,
+                                                    section: |tm|::SECTION_TEXT,
+                                                    offset: c.field_section_offset,
+                                                    byte_width: c.field_byte_width as u64,
+                                                    symbol_handle: imp_opt.value as u32,
+                                                    addend: c.addend,
+                                                    kind: relocation_kind_from_foreign_resolution(c.res_kind)
+                                                };
+                                                walk_calls(
+                                                    calls,
+                                                    callbacks,
+                                                    symbols,
+                                                    function_symbols,
+                                                    imports,
+                                                    out_records,
+                                                    call_idx + 1u64,
+                                                    next_written + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
+        }
+    }
+
+    machine emit_callbacks(
+        cbs: @[PlacedCallbackArg],
+        caller_text_offset: u64,
+        origin: RelocationOrigin,
+        symbols: @[|nm|::SymbolPlanView],
+        function_symbols: @[|nm|::FunctionSymbolRow],
+        dst: @mutable [RelocationRecord],
+        i: u64,
+        written: u64
+    ) -> ImportRelocationsResult
+        requires i <= cbs.length
+        requires written <= dst.length
+        terminates?
+    {
+        transition i < cbs.length {
+            true -> {
+                let cb_arg: PlacedCallbackArg = cbs[i];
+                let fn_opt: |cb|::OptU64 = |nm|::find_unique_function_symbol(
+                    function_symbols,
+                    symbols,
+                    cb_arg.callback_identity_valid,
+                    cb_arg.callback_identity_hash
+                );
+                match fn_opt.some && fn_opt.value < 4294967295u64 {
+                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
+                    true -> {
+                        let cb_sym: u32 = fn_opt.value as u32;
+                        match cb_arg.encoding_kind {
+                            0u8 ->
+                                match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && written < dst.length {
+                                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: written },
+                                    true -> {
+                                        dst[written] = RelocationRecord {
+                                            origin: origin,
+                                            section: |tm|::SECTION_TEXT,
+                                            offset: caller_text_offset + cb_arg.reloc_offset_a,
+                                            byte_width: 4u64,
+                                            symbol_handle: cb_sym,
+                                            addend: 0i64,
+                                            kind: RELOC_KIND_X86_64_RELATIVE32
+                                        };
+                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 1u64)
+                                    }
+                                },
+                            _ ->
+                                match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && caller_text_offset <= U64_MAX - cb_arg.reloc_offset_b
+                                        && written < dst.length && written + 1u64 < dst.length {
+                                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: written },
+                                    true -> {
+                                        dst[written] = RelocationRecord {
+                                            origin: origin,
+                                            section: |tm|::SECTION_TEXT,
+                                            offset: caller_text_offset + cb_arg.reloc_offset_a,
+                                            byte_width: 4u64,
+                                            symbol_handle: cb_sym,
+                                            addend: 0i64,
+                                            kind: RELOC_KIND_AARCH64_PAGE21
+                                        };
+                                        dst[written + 1u64] = RelocationRecord {
+                                            origin: origin,
+                                            section: |tm|::SECTION_TEXT,
+                                            offset: caller_text_offset + cb_arg.reloc_offset_b,
+                                            byte_width: 4u64,
+                                            symbol_handle: cb_sym,
+                                            addend: 0i64,
+                                            kind: RELOC_KIND_AARCH64_PAGE_OFFSET12
+                                        };
+                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 2u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
+        }
+    }
+}

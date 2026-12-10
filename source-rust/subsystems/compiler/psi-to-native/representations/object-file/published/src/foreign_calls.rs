@@ -94,6 +94,103 @@ pub fn resolve_instruction_sequence(
     Some((start, end.checked_sub(start)?))
 }
 
+#[derive(Clone, Copy)]
+enum IndexedSpan {
+    Absent,
+    Valid(u64, u64),
+    Invalid,
+}
+
+enum FragmentSpanIndex {
+    Dense(Vec<IndexedSpan>),
+    Sorted(Vec<(u32, IndexedSpan)>),
+}
+
+impl FragmentSpanIndex {
+    fn build(fragment: &machine_code::PlacedFunctionFragment) -> Self {
+        let mut count = 0usize;
+        let mut max_id = 0u32;
+        for span in fragment.instructions() {
+            count += 1;
+            max_id = max_id.max(span.instruction.0);
+        }
+        let dense_len = (max_id as usize).saturating_add(1);
+        if dense_len <= 4096 && dense_len <= count.saturating_mul(4).max(64) {
+            let mut table = vec![IndexedSpan::Absent; dense_len];
+            for span in fragment.instructions() {
+                let slot = &mut table[span.instruction.0 as usize];
+                *slot = match *slot {
+                    IndexedSpan::Absent => {
+                        if span.section_offset.checked_add(span.byte_count).is_some() {
+                            IndexedSpan::Valid(span.section_offset, span.byte_count)
+                        } else {
+                            IndexedSpan::Invalid
+                        }
+                    }
+                    IndexedSpan::Valid(_, _) | IndexedSpan::Invalid => IndexedSpan::Invalid,
+                };
+            }
+            Self::Dense(table)
+        } else {
+            let mut entries = Vec::with_capacity(count);
+            for span in fragment.instructions() {
+                let entry = if span.section_offset.checked_add(span.byte_count).is_some() {
+                    IndexedSpan::Valid(span.section_offset, span.byte_count)
+                } else {
+                    IndexedSpan::Invalid
+                };
+                entries.push((span.instruction.0, entry));
+            }
+            if entries.len() > 1 && !entries.is_sorted_by_key(|(id, _)| *id) {
+                entries.sort_unstable_by_key(|(id, _)| *id);
+            }
+            let mut write = 0usize;
+            let mut read = 0usize;
+            while read < entries.len() {
+                let id = entries[read].0;
+                let mut merged = entries[read].1;
+                read += 1;
+                while read < entries.len() && entries[read].0 == id {
+                    merged = IndexedSpan::Invalid;
+                    read += 1;
+                }
+                entries[write] = (id, merged);
+                write += 1;
+            }
+            entries.truncate(write);
+            Self::Sorted(entries)
+        }
+    }
+
+    fn get(&self, instruction: selected_instructions::SelectedInstructionId) -> Option<(u64, u64)> {
+        let entry = match self {
+            Self::Dense(table) => table.get(instruction.0 as usize).copied(),
+            Self::Sorted(entries) => entries
+                .binary_search_by_key(&instruction.0, |(id, _)| *id)
+                .ok()
+                .map(|index| entries[index].1),
+        };
+        match entry {
+            Some(IndexedSpan::Valid(offset, count)) => Some((offset, count)),
+            _ => None,
+        }
+    }
+
+    fn resolve_sequence(&self, sequence: &InstructionSpanSequence) -> Option<(u64, u64)> {
+        let (&first, rest) = sequence.0.split_first()?;
+        let (start, count) = self.get(first)?;
+        let mut end = start.checked_add(count)?;
+        for &instruction in rest {
+            let (next, count) = self.get(instruction)?;
+            if next != end {
+                return None;
+            }
+            end = next.checked_add(count)?;
+        }
+        Some((start, end.checked_sub(start)?))
+    }
+}
+
 pub fn place_foreign_call(
     plan: &PhysicalForeignCallPlan,
     section: &machine_code::RelocationFreeTextSectionPlacement,
@@ -107,13 +204,6 @@ pub fn place_foreign_call(
             reason,
         })
     };
-    let mut functions = section
-        .functions
-        .iter()
-        .filter(|function| function.machine == plan.machine);
-    let (Some(fragment), None) = (functions.next(), functions.next()) else {
-        return Err(invalid("foreign call has no unique placed caller"));
-    };
     if record.call.binding.native_target() != Some(section.target)
         || !record.call.binding.has_valid_entry_mechanism()
     {
@@ -121,6 +211,13 @@ pub fn place_foreign_call(
             "binding target or native entry mechanism does not match",
         ));
     }
+    let mut functions = section
+        .functions
+        .iter()
+        .filter(|function| function.machine == plan.machine);
+    let (Some(fragment), None) = (functions.next(), functions.next()) else {
+        return Err(invalid("foreign call has no unique placed caller"));
+    };
     let mut spans = fragment
         .blocks
         .iter()
@@ -132,21 +229,25 @@ pub fn place_foreign_call(
             "native call has no unique emitted instruction span",
         ));
     };
+    let span_index = (!plan.spans.is_empty()
+        || !plan.arguments.is_empty()
+        || plan.result.is_some()
+        || plan.floating_control.is_some())
+    .then(|| FragmentSpanIndex::build(fragment));
     for obligation in &plan.spans {
+        let index = span_index.as_ref().expect("built for non-empty spans");
         let valid = match obligation {
             InstructionSpanObligation::NonEmpty(instruction) => {
-                fragment_instruction_span(fragment, *instruction)
-                    .is_some_and(|(_, count)| count != 0)
+                index.get(*instruction).is_some_and(|(_, count)| count != 0)
             }
-            InstructionSpanObligation::Before { first, second } => {
-                fragment_instruction_span(fragment, *first)
-                    .zip(fragment_instruction_span(fragment, *second))
-                    .is_some_and(|((start, count), (next, _))| {
-                        start.checked_add(count).is_some_and(|end| end <= next)
-                    })
-            }
+            InstructionSpanObligation::Before { first, second } => index
+                .get(*first)
+                .zip(index.get(*second))
+                .is_some_and(|((start, count), (next, _))| {
+                    start.checked_add(count).is_some_and(|end| end <= next)
+                }),
             InstructionSpanObligation::Contiguous(sequence) => {
-                resolve_instruction_sequence(fragment, sequence).is_some()
+                index.resolve_sequence(sequence).is_some()
             }
         };
         if !valid {
@@ -208,10 +309,10 @@ pub fn place_foreign_call(
         .arguments
         .iter()
         .map(|argument| {
-            let (offset, count) = resolve_instruction_sequence(fragment, &argument.span)
-                .ok_or_else(|| {
-                    invalid("scalar argument transport has no exact contiguous emitted span")
-                })?;
+            let index = span_index.as_ref().expect("built for non-empty arguments");
+            let (offset, count) = index.resolve_sequence(&argument.span).ok_or_else(|| {
+                invalid("scalar argument transport has no exact contiguous emitted span")
+            })?;
             Ok(machine_code::ForeignCallScalarArgumentRecord {
                 parameter_index: argument.parameter_index,
                 source: argument.source,
@@ -227,7 +328,9 @@ pub fn place_foreign_call(
         .result
         .as_ref()
         .map(|result| {
-            let (offset, count) = fragment_instruction_span(fragment, result.instruction)
+            let index = span_index.as_ref().expect("built for present result");
+            let (offset, count) = index
+                .get(result.instruction)
                 .ok_or_else(|| invalid("scalar result normalization has no emitted span"))?;
             Ok::<_, ForeignCallPlacementError>(machine_code::ForeignCallScalarResultRecord {
                 home: result.home,
@@ -242,9 +345,14 @@ pub fn place_foreign_call(
     let control = plan
         .floating_control
         .map(|control| {
-            let (save, save_count) = fragment_instruction_span(fragment, control.save)
+            let index = span_index
+                .as_ref()
+                .expect("built for present floating control");
+            let (save, save_count) = index
+                .get(control.save)
                 .ok_or_else(|| invalid("foreign control save has no emitted span"))?;
-            let (restore, restore_count) = fragment_instruction_span(fragment, control.restore)
+            let (restore, restore_count) = index
+                .get(control.restore)
                 .ok_or_else(|| invalid("foreign control restore has no emitted span"))?;
             Ok::<_, ForeignCallPlacementError>(machine_code::ForeignCallFloatingControlRecord {
                 target: section.target,
@@ -440,5 +548,45 @@ mod tests {
             resolve_instruction_sequence(&fragment(32, &[4]), &InstructionSpanSequence(Vec::new())),
             None
         );
+    }
+
+    #[test]
+    fn fragment_span_index_matches_linear_lookup_in_dense_and_sparse_modes() {
+        let dense = fragment(32, &[7, 0, 3]);
+        let dense_index = FragmentSpanIndex::build(&dense);
+        assert!(matches!(dense_index, FragmentSpanIndex::Dense(_)));
+        let seq = InstructionSpanSequence(vec![
+            SelectedInstructionId(0),
+            SelectedInstructionId(1),
+            SelectedInstructionId(2),
+        ]);
+        assert_eq!(dense_index.resolve_sequence(&seq), Some((32, 10)));
+        assert_eq!(dense_index.get(SelectedInstructionId(99)), None);
+
+        // Force sparse sorted table via a large instruction ID.
+        let mut sparse = fragment(100, &[4, 8]);
+        sparse.blocks[0].instructions[1].instruction = SelectedInstructionId(50_000);
+        let sparse_index = FragmentSpanIndex::build(&sparse);
+        assert!(matches!(sparse_index, FragmentSpanIndex::Sorted(_)));
+        assert_eq!(sparse_index.get(SelectedInstructionId(0)), Some((100, 4)));
+        assert_eq!(
+            sparse_index.get(SelectedInstructionId(50_000)),
+            Some((104, 8))
+        );
+        assert_eq!(
+            sparse_index.resolve_sequence(&InstructionSpanSequence(vec![
+                SelectedInstructionId(0),
+                SelectedInstructionId(50_000),
+            ])),
+            Some((100, 12))
+        );
+
+        // Duplicate instruction IDs must fail closed in both modes.
+        let mut dup = sparse;
+        let clone_row = dup.blocks[0].instructions[1].clone();
+        dup.blocks[0].instructions.push(clone_row);
+        let dup_index = FragmentSpanIndex::build(&dup);
+        assert_eq!(dup_index.get(SelectedInstructionId(50_000)), None);
+        assert_eq!(dup_index.get(SelectedInstructionId(0)), Some((100, 4)));
     }
 }

@@ -1,0 +1,90 @@
+// Entry, private-callable, and foreign-adapter object records issued by stage 14.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/published/src/entries.rs` 1:1.
+
+use sections.omg as sec;
+
+public data NativeBridgeObjectHeader [copy] {
+    code_handle: u64;
+    relocation: |sec|::BridgeCallRelocation;
+}
+
+public data ForeignAdapterObjectParts [copy] {
+    bridge: NativeBridgeObjectHeader;
+    locator_digest: [u8; 32];
+    application: [u8; 32];
+    imports_handle: u64;
+    object_handle: u64;
+    relocations_handle: u64;
+    export_name: |sec|::NameSpan;
+    export_commitment: [u8; 32];
+}
+
+public data CallableEntryTransport [copy] {
+    context_handle: u64;
+    has_bridge: bool;
+    bridge: NativeBridgeObjectHeader;
+}
+
+public data PrivateEntryObject [copy] {
+    identity_valid: bool;
+    identity_hash: u64;
+    transport: CallableEntryTransport;
+}
+
+public data HostedProgramObjectHeader [copy] {
+    context_handle: u64;
+    entry_handle: u64;
+    imports_handle: u64;
+    fixup_count: u64;
+    relocation_count: u64;
+}
+
+public data PhysicalProgramObjectHeader [copy] {
+    context_handle: u64;
+    bridge: NativeBridgeObjectHeader;
+    switch_handle: u64;
+}
+
+public machine bridge_call_relocation_eq(
+    a: |sec|::BridgeCallRelocation,
+    b: |sec|::BridgeCallRelocation
+) -> bool {
+    a.offset == b.offset && a.kind == b.kind
+}
+
+public machine native_bridge_issue(
+    code_handle: u64,
+    relocation: |sec|::BridgeCallRelocation
+) -> NativeBridgeObjectHeader {
+    NativeBridgeObjectHeader { code_handle: code_handle, relocation: relocation }
+}
+
+public machine callable_entry_transport_issue(
+    context_handle: u64,
+    has_bridge: bool,
+    bridge: NativeBridgeObjectHeader
+) -> CallableEntryTransport {
+    CallableEntryTransport {
+        context_handle: context_handle,
+        has_bridge: has_bridge,
+        bridge: bridge
+    }
+}
+
+public machine private_entry_issue(
+    identity_valid: bool,
+    identity_hash: u64,
+    transport: CallableEntryTransport
+) -> PrivateEntryObject {
+    PrivateEntryObject {
+        identity_valid: identity_valid,
+        identity_hash: identity_hash,
+        transport: transport
+    }
+}
+
+public machine hosted_program_relocations_aligned(
+    program: @HostedProgramObjectHeader
+) -> bool {
+    program.fixup_count == program.relocation_count
+}

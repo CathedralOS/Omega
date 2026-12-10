@@ -1,0 +1,99 @@
+// Issued body object publications and optional replay containers.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/object-file/published/src/publication.rs` 1:1.
+// RelocationFreeObjectContainerError codes.
+public const CONTAINER_OK: u8 = 0u8;
+public const CONTAINER_ERR_SECTIONS: u8 = 1u8;
+public const CONTAINER_ERR_PUBLICATION_MISMATCH: u8 = 2u8;
+public const CONTAINER_ERR_INVALID_OBJECT: u8 = 3u8;
+public const CONTAINER_ERR_LENGTH_OVERFLOW: u8 = 4u8;
+public const CONTAINER_ERR_MISSING_SEMANTIC_ENTRY: u8 = 5u8;
+public const CONTAINER_ERR_ARTIFACT_MISMATCH: u8 = 6u8;
+
+public data ObjectPublicationView [copy] {
+    contracts_handle: u64;
+    object_handle: u64;
+    text_handle: u64;
+    native_layouts_ok: bool;
+    native_layouts_handle: u64;
+    body_handle: u64;
+    fixed_activations_handle: u64;
+    needs_installed_branch_checks: bool;
+}
+
+public data PlacedFunctionTextView [copy] {
+    encoding_subject_hash: u64;
+    has_installed_branch_checks: bool;
+    contracts_handle: u64;
+    text_handle: u64;
+    fixed_activations_handle: u64;
+}
+
+public data PublishedFunctionObjectView [copy] {
+    publication: ObjectPublicationView;
+    sections_handle: u64;
+    has_replay: bool;
+    replay_handle: u64;
+}
+
+public data StagedObjectContainerView [copy] {
+    sections_handle: u64;
+    publication: ObjectPublicationView;
+    source_handle: u64;
+    frame_application_handle: u64;
+}
+
+public machine object_publication_same_issuance(
+    a: @ObjectPublicationView,
+    b: @ObjectPublicationView
+) -> bool {
+    a.object_handle == b.object_handle
+}
+
+public machine object_publication_same_text(
+    a: @ObjectPublicationView,
+    b: @ObjectPublicationView,
+    text_structurally_eq: bool,
+    fixed_activations_structurally_eq: bool
+) -> bool {
+    (a.text_handle == b.text_handle || text_structurally_eq) && (a.fixed_activations_handle == b.fixed_activations_handle || fixed_activations_structurally_eq)
+}
+
+public machine object_publication_eq(
+    a: @ObjectPublicationView,
+    b: @ObjectPublicationView
+) -> bool {
+    a.object_handle == b.object_handle && a.text_handle == b.text_handle && a.fixed_activations_handle == b.fixed_activations_handle && a.contracts_handle == b.contracts_handle
+        && a.body_handle == b.body_handle && a.native_layouts_ok == b.native_layouts_ok && a.native_layouts_handle == b.native_layouts_handle
+        && a.needs_installed_branch_checks == b.needs_installed_branch_checks
+}
+
+// Mirrors `StagedOptimizedRelocationFreeObjectContainer::published_object`,
+// sharing sections and publication while omitting the replay container.
+public machine staged_container_published_object(
+    container: @StagedObjectContainerView
+) -> PublishedFunctionObjectView {
+    PublishedFunctionObjectView {
+        publication: container.publication,
+        sections_handle: container.sections_handle,
+        has_replay: false,
+        replay_handle: 0u64
+    }
+}
+
+// Mirrors `StagedOptimizedRelocationFreeObjectContainer::verify_placement`.
+public machine verify_placement(
+    container: @StagedObjectContainerView,
+    placed: @PlacedFunctionTextView,
+    bound_subject_ok: bool,
+    bound_subject_hash: u64,
+    contracts_structurally_eq: bool,
+    text_structurally_eq: bool,
+    fixed_activations_structurally_eq: bool
+) -> u8 {
+    match container.publication.needs_installed_branch_checks == placed.has_installed_branch_checks && (container.publication.text_handle == placed.text_handle
+            || text_structurally_eq) && (container.publication.fixed_activations_handle == placed.fixed_activations_handle || fixed_activations_structurally_eq)
+            && (container.publication.contracts_handle == placed.contracts_handle || contracts_structurally_eq) && bound_subject_ok && bound_subject_hash == placed.encoding_subject_hash {
+        true -> CONTAINER_OK,
+        _ -> CONTAINER_ERR_PUBLICATION_MISMATCH
+    }
+}
