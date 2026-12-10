@@ -1,0 +1,196 @@
+// Pure Omega port of declaration-encoding domain access wire framing,
+// byte-sequence predicate masks, structural multiplicity tags, and quotient adaptation licenses.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/domains.rs`
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/results.rs`
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/quotients.rs`
+// ByteSequencePredicate mask encoding:
+// 0 = None, 1 = ValidUtf8, 2 = NoNul, 4 = AsciiOnly, 8 = NonEmpty.
+public machine decode_optional_byte_predicate(
+    tag: u8
+) -> u8 {
+    match tag == 0u8 || tag == 1u8 || tag == 2u8 || tag == 4u8 || tag == 8u8 {
+        true -> tag,
+        false -> 255u8
+    }
+}
+
+// StructuralMultiplicity tag: 1 = Unrestricted, 2 = Affine, 3 = Linear; 0 = invalid.
+public machine decode_multiplicity_tag(
+    tag: u8
+) -> u8 {
+    match tag >= 1u8 && tag <= 3u8 {
+        true -> tag,
+        false -> 0u8
+    }
+}
+
+// AccessPermissions canonical check: swap must be false (reserved in observation family tag).
+public data AccessPermissionsWire [copy] {
+    read: bool;
+    take: bool;
+    write: bool;
+    swap: bool;
+    atomic_bits: u16;
+}
+
+public machine can_encode_access_permissions(
+    p: AccessPermissionsWire
+) -> bool {
+    !p.swap
+}
+
+public data ReadU32Result [copy] {
+    ok: bool;
+    value: u32;
+    next_offset: u64;
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> ReadU32Result {
+    step(bytes, offset, 0u32, 0u32, 4u64)
+
+    machine step(
+        bytes: @[u8],
+        cur: u64,
+        shift: u32,
+        acc: u32,
+        remaining: u64
+    ) -> ReadU32Result
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> ReadU32Result { ok: true, value: acc, next_offset: cur },
+            true ->
+                match cur < bytes.length && shift <= 24u32 {
+                    false -> ReadU32Result { ok: false, value: 0u32, next_offset: cur },
+                    true -> {
+                        let b: u32 = bytes[cur] as u32;
+                        let part: u32 = b << shift;
+                        step(bytes, cur + 1u64, shift + 8u32, acc | part, remaining - 1u64)
+                    }
+                }
+        }
+    }
+}
+
+public data QuotientLicense [copy] {
+    // kind: 0 = Invalid, 1 = Mint, 2 = Input, 3 = Result
+    kind: u8;
+    operation: u32;
+    position: u32;
+    next_offset: u64;
+}
+
+// Decode a `TerminalQuotientAdaptationLicense` from wire bytes starting at `offset`.
+public machine decode_quotient_license(
+    bytes: @[u8],
+    offset: u64
+) -> QuotientLicense {
+    match offset >= bytes.length {
+        true -> QuotientLicense {
+                kind: 0u8,
+                operation: 0u32,
+                position: 0u32,
+                next_offset: offset
+            },
+        false -> {
+            let tag: u8 = bytes[offset];
+            let p1: u64 = offset + 1u64;
+            match tag == 1u8 {
+                true -> QuotientLicense { kind: 1u8, operation: 0u32, position: 0u32, next_offset: p1 },
+                false ->
+                    match tag == 2u8 {
+                        true -> {
+                            let op_r: ReadU32Result = read_u32_le(bytes, p1);
+                            match !op_r.ok {
+                                true -> QuotientLicense {
+                                        kind: 0u8,
+                                        operation: 0u32,
+                                        position: 0u32,
+                                        next_offset: offset
+                                    },
+                                false -> {
+                                    let pos_r: ReadU32Result = read_u32_le(bytes, op_r.next_offset);
+                                    match !pos_r.ok {
+                                        true -> QuotientLicense {
+                                                kind: 0u8,
+                                                operation: 0u32,
+                                                position: 0u32,
+                                                next_offset: offset
+                                            },
+                                        false -> QuotientLicense {
+                                                kind: 2u8,
+                                                operation: op_r.value,
+                                                position: pos_r.value,
+                                                next_offset: pos_r.next_offset
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match tag == 3u8 {
+                                true -> {
+                                    let op_r: ReadU32Result = read_u32_le(bytes, p1);
+                                    match !op_r.ok {
+                                        true -> QuotientLicense {
+                                                kind: 0u8,
+                                                operation: 0u32,
+                                                position: 0u32,
+                                                next_offset: offset
+                                            },
+                                        false -> QuotientLicense {
+                                                kind: 3u8,
+                                                operation: op_r.value,
+                                                position: 0u32,
+                                                next_offset: op_r.next_offset
+                                            }
+                                    }
+                                },
+                                false -> QuotientLicense {
+                                        kind: 0u8,
+                                        operation: 0u32,
+                                        position: 0u32,
+                                        next_offset: offset
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data BoundedCountResult [copy] {
+    ok: bool;
+    count: u64;
+    next_offset: u64;
+}
+
+// Decode a little-endian u32 count and validate `count <= remaining / min_element_bytes`,
+// mirroring `wire.rs::bounded_count`.
+public machine decode_bounded_count(
+    bytes: @[u8],
+    offset: u64,
+    min_element_bytes: u64
+) -> BoundedCountResult {
+    match min_element_bytes == 0u64 {
+        true -> BoundedCountResult { ok: false, count: 0u64, next_offset: offset },
+        false -> {
+            let cnt_r: ReadU32Result = read_u32_le(bytes, offset);
+            match !cnt_r.ok || cnt_r.next_offset > bytes.length {
+                true -> BoundedCountResult { ok: false, count: 0u64, next_offset: offset },
+                false -> {
+                    let count: u64 = cnt_r.value as u64;
+                    let rem: u64 = bytes.length - cnt_r.next_offset;
+                    match count > rem / min_element_bytes {
+                        true -> BoundedCountResult { ok: false, count: 0u64, next_offset: offset },
+                        false -> BoundedCountResult { ok: true, count: count, next_offset: cnt_r.next_offset }
+                    }
+                }
+            }
+        }
+    }
+}

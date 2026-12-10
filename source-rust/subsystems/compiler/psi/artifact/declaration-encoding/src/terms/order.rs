@@ -1,7 +1,8 @@
 //! Check the order of clauses and operands in encoded propositions.
 use crate::CodecError;
-use crate::terms::proposition::canonical_proposition_order_key;
+use crate::terms::proposition::encode_proposition;
 use crate::terms::scalar::canonical_scalar_term_order_key;
+use crate::wire::Writer;
 use semantic_vocabulary::Proposition;
 
 pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), CodecError> {
@@ -9,8 +10,9 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
         Validate(&'a Proposition),
         StrictlyIncreasing(&'a [Proposition], &'static str),
     }
-    let mut pending = vec![Step::Validate(proposition)];
-    while let Some(step) = pending.pop() {
+    let mut current = Some(Step::Validate(proposition));
+    let mut pending: Vec<Step<'_>> = Vec::new();
+    while let Some(step) = current.take().or_else(|| pending.pop()) {
         match step {
             Step::Validate(proposition) => match proposition {
                 Proposition::FloatIntegerConversion(_)
@@ -63,7 +65,9 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                 Proposition::IsMere(inner)
                 | Proposition::Squash(inner)
                 | Proposition::Boxed(inner)
-                | Proposition::Universal { body: inner, .. } => pending.push(Step::Validate(inner)),
+                | Proposition::Universal { body: inner, .. } => {
+                    current = Some(Step::Validate(inner));
+                }
                 Proposition::Conjunction(conjuncts) => {
                     if conjuncts
                         .iter()
@@ -71,12 +75,17 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                     {
                         return Err(CodecError::NestedConjunction);
                     }
-                    pending.push(Step::StrictlyIncreasing(
-                        conjuncts,
-                        "conjunction propositions",
-                    ));
-                    for conjunct in conjuncts.iter().rev() {
-                        pending.push(Step::Validate(conjunct));
+                    if conjuncts.len() > 1 {
+                        pending.push(Step::StrictlyIncreasing(
+                            conjuncts,
+                            "conjunction propositions",
+                        ));
+                    }
+                    if let Some((first, rest)) = conjuncts.split_first() {
+                        for conjunct in rest.iter().rev() {
+                            pending.push(Step::Validate(conjunct));
+                        }
+                        current = Some(Step::Validate(first));
                     }
                 }
                 Proposition::Disjunction(disjuncts) => {
@@ -86,12 +95,17 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                     {
                         return Err(CodecError::NestedDisjunction);
                     }
-                    pending.push(Step::StrictlyIncreasing(
-                        disjuncts,
-                        "disjunction propositions",
-                    ));
-                    for disjunct in disjuncts.iter().rev() {
-                        pending.push(Step::Validate(disjunct));
+                    if disjuncts.len() > 1 {
+                        pending.push(Step::StrictlyIncreasing(
+                            disjuncts,
+                            "disjunction propositions",
+                        ));
+                    }
+                    if let Some((first, rest)) = disjuncts.split_first() {
+                        for disjunct in rest.iter().rev() {
+                            pending.push(Step::Validate(disjunct));
+                        }
+                        current = Some(Step::Validate(first));
                     }
                 }
                 Proposition::Implication {
@@ -99,7 +113,7 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                     conclusion,
                 } => {
                     pending.push(Step::Validate(conclusion));
-                    pending.push(Step::Validate(premise));
+                    current = Some(Step::Validate(premise));
                 }
                 Proposition::ContentConservation(_) => {}
             },
@@ -116,13 +130,22 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
 pub fn canonical_propositions_strictly_increase(
     propositions: &[Proposition],
 ) -> Result<bool, CodecError> {
-    let mut previous = None;
-    for proposition in propositions {
-        let bytes = canonical_proposition_order_key(proposition)?;
-        if previous.as_ref().is_some_and(|previous| previous >= &bytes) {
+    let Some((first, rest)) = propositions.split_first() else {
+        return Ok(true);
+    };
+    if rest.is_empty() {
+        return Ok(true);
+    }
+    let mut previous = Writer::checking_identity();
+    encode_proposition(&mut previous, first)?;
+    let mut current = Writer::checking_identity();
+    for proposition in rest {
+        current.clear();
+        encode_proposition(&mut current, proposition)?;
+        if previous.as_bytes() >= current.as_bytes() {
             return Ok(false);
         }
-        previous = Some(bytes);
+        std::mem::swap(&mut previous, &mut current);
     }
     Ok(true)
 }

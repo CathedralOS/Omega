@@ -151,6 +151,7 @@ impl Writer {
         if value.len() > MAX_CONTENT_IDENTITY_BYTES {
             return Err(CodecError::StringTooLong(label));
         }
+        self.reserve(4 + value.len());
         self.len(label, value.len())?;
         self.bytes(value.as_bytes());
         Ok(())
@@ -279,6 +280,9 @@ impl<'bytes> Reader<'bytes> {
 
     pub fn string(&mut self, label: &'static str) -> Result<String, CodecError> {
         let len = usize::try_from(self.count()?).map_err(|_| CodecError::StringTooLong(label))?;
+        if len == 0 {
+            return Ok(String::new());
+        }
         if len > MAX_CONTENT_IDENTITY_BYTES {
             return Err(CodecError::StringTooLong(label));
         }
@@ -290,6 +294,9 @@ impl<'bytes> Reader<'bytes> {
 
     pub fn strings(&mut self, label: &'static str) -> Result<Vec<String>, CodecError> {
         let count = bounded_count(self, 4)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         let mut values = Vec::with_capacity(count);
         for _ in 0..count {
             values.push(self.string(label)?);
@@ -335,6 +342,9 @@ pub fn decode_counted<T>(
     mut decode: impl FnMut(&mut Reader<'_>) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     let count = bounded_count(reader, 1)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
         values.push(decode(reader)?);
@@ -347,6 +357,9 @@ pub fn decode_ids<I: NumericId>(
     label: &'static str,
 ) -> Result<Vec<I>, CodecError> {
     let count = bounded_count(reader, 8)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -374,6 +387,9 @@ pub fn require_increasing<T: Ord>(
 
 pub fn decode_bytes(reader: &mut Reader<'_>) -> Result<Vec<u8>, CodecError> {
     let len = bounded_count(reader, 1)?;
+    if len == 0 {
+        return Ok(Vec::new());
+    }
     Ok(reader.take(len)?.to_vec())
 }
 
