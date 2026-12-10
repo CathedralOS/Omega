@@ -22,16 +22,16 @@ def write(work, name, data):
     print(f"{name}: {len(data)} bytes sha256={sha256(data).hexdigest()}")
 
 
-def constructor_source(work):
-    library = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
-    return library + (ROOT / "bootstrap/omega/construct_omega.epsilon").read_bytes()
+def constructor_source(work, source_root=ROOT):
+    library = pack(source_root / "bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
+    return library + (source_root / "bootstrap/omega/construct_omega.epsilon").read_bytes()
 
 
-def deployment_constructor(work, packet, manifest):
+def deployment_constructor(work, packet, manifest, source_root=ROOT):
     from independent.process_domain import embedding
     roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
-    library = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
-    return embedding(library, packet, roots)
+    library = pack(source_root / "bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "omega.epsilon")
+    return embedding(library, packet, roots, source_root=source_root)
 
 
 def small_constructor_case(root):

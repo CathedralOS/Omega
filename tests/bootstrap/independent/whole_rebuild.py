@@ -8,12 +8,15 @@ import runpy
 import struct
 import subprocess
 import sys
+import tarfile
+from tempfile import TemporaryDirectory
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 from compiled import gamma_request, pack
 from conformance.vectors import epsilon_request
+from independent.deployment_origins import check_revision
 from independent.whole_request import constructor_source, deployment_constructor
 from route import save_report
 
@@ -97,22 +100,41 @@ def check_compiler(directory, runner, run):
             raise ValueError(f"{label} exited {status} and wrote {len(output)} bytes")
 
 
-def first_input(directory, mode, packet, manifest, report):
-    if mode == "constructor":
-        return packet
+def interpreter_input(directory, mode, packet, manifest, report, source_root):
     if manifest.get("closed_set_version") == 2:
         if not manifest.get("source_revision"):
             raise ValueError("an interpreted v2 process deployment requires an immutable source revision")
-        source = deployment_constructor(directory, packet, manifest)
+        source = deployment_constructor(directory, packet, manifest, source_root)
     else:
-        source = constructor_source(directory)
-    closure = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", directory / "evaluator.delta")
-    evaluator = closure + (ROOT / "bootstrap/epsilon/interpreter.delta").read_bytes()
+        source = constructor_source(directory, source_root)
+    closure = pack(source_root / "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", directory / "evaluator.delta")
+    evaluator = closure + (source_root / "bootstrap/epsilon/interpreter.delta").read_bytes()
     envelope = epsilon_request(closure, source, packet)
     report["first_generation"].update(constructor_source_sha256=digest(source),
                                       evaluator_program_sha256=digest(evaluator),
                                       epsilon_request_sha256=digest(envelope))
     return gamma_request(evaluator, envelope) if mode == "direct-delta" else envelope
+
+
+def first_input(directory, mode, packet, manifest, report, bootstrap_revision=None):
+    if mode == "constructor":
+        return packet
+    if not bootstrap_revision:
+        return interpreter_input(directory, mode, packet, manifest, report, ROOT)
+    check_revision(ROOT, bootstrap_revision)
+    # Product revision and compiler revision are independent. Reproduce the
+    # exact historical source closures without changing the active checkout.
+    with TemporaryDirectory(dir=directory) as temp:
+        root = Path(temp)
+        archive = root / "bootstrap.tar"
+        with archive.open("wb") as stream:
+            subprocess.run(["git", "--no-replace-objects", "-C", ROOT, "archive", bootstrap_revision,
+                            "bootstrap/omega", "bootstrap/epsilon/interpreter", "bootstrap/epsilon/interpreter.delta"],
+                           stdout=stream, check=True)
+        with tarfile.open(archive) as source:
+            source.extractall(root, filter="data")
+        report["first_generation"]["bootstrap_revision"] = bootstrap_revision
+        return interpreter_input(directory, mode, packet, manifest, report, root)
 
 
 def main():
@@ -127,7 +149,11 @@ def main():
     parser.add_argument("--first-route", choices=("constructor", "epsilon-evaluator", "direct-delta"),
                         dest="first_mode", default="constructor",
                         help="run a compiled constructor, a native Epsilon evaluator or a direct Delta interpreter")
+    parser.add_argument("--bootstrap-revision", metavar="COMMIT",
+                        help="assemble interpreted compiler sources from this immutable Git revision")
     args = parser.parse_args()
+    if args.bootstrap_revision and args.first_mode == "constructor":
+        parser.error("--bootstrap-revision applies to interpreted source; a compiled constructor is identified by its digest")
     if args.reuse_tape and args.first_mode != "constructor":
         parser.error("--reuse-tape requires the native constructor receipt written by construct.py")
     packet = args.input.read_bytes()
@@ -163,7 +189,7 @@ def main():
             verify_receipt(packet, json.loads(receipt_bytes), first, producer_hash)
             report["reused_epsilon_receipt_sha256"] = digest(receipt_bytes)
         else:
-            request = first_input(directory, args.first_mode, packet, manifest, report)
+            request = first_input(directory, args.first_mode, packet, manifest, report, args.bootstrap_revision)
             status, observation = run(producer, request, "build-omega-1")
             if report["stages"][-1]["runner_sha256"] != producer_hash:
                 raise ValueError("first-generation runner changed after capture")

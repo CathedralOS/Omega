@@ -16,10 +16,10 @@ def epsilon_literal(data):
                            else f'\\x{byte:02x}'.encode() for byte in data) + b'"'
 
 
-def embedding(library, deployment, roots=b''):
+def embedding(library, deployment, roots=b'', *, source_root=ROOT):
     # The immutable argument belongs to the embedding. Guest input has its own
     # transport and cannot select the argument or modify the entry source.
-    entry = (ROOT / 'bootstrap/omega/construct_omega.epsilon').read_bytes()
+    entry = (source_root / 'bootstrap/omega/construct_omega.epsilon').read_bytes()
     hook = b'self.construct_standalone("");'
     if entry.count(hook) != 1:
         raise ValueError('standalone embedding hook changed')
