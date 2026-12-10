@@ -1,4 +1,5 @@
 use address_mode_fold.omg as amf;
+use common_base.omg as cb;
 
 public trait AddressModeFoldTests {
     machine run()
@@ -115,4 +116,234 @@ public machine test_copy_propagation_and_x86_flag_scans()
     require_true(!|amf|::check_x86_add_mem_flags_dead(@safe_after[..], 0u64, false, true));
     require_true(|amf|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, true));
     require_true(!|amf|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, false));
+}
+
+machine index_add(
+    id: u32,
+    reg: u32,
+    offset: i64
+) -> |cb|::Instruction {
+    |cb|::Instruction {
+        id: id,
+        kind: |cb|::INDEX_ADD,
+        operand_count: 2u8,
+        base: 1u32,
+        index: reg,
+        value: 0u32,
+        width: 0u8,
+        scale: 0u8,
+        offset: offset,
+        signed: false,
+        constraint: 1u32,
+        can_fold: true,
+        immediate_admitted: false,
+        immediate_constraint: 0u32
+    }
+}
+
+machine indexed_access(
+    id: u32,
+    reg: u32,
+    width: u8,
+    scale: u8,
+    store: bool
+) -> |cb|::Instruction {
+    |cb|::Instruction {
+        id: id,
+        kind: match store {
+            true -> |cb|::STORE_INDEXED,
+            _ -> |cb|::LOAD_INDEXED
+        },
+        operand_count: 3u8,
+        base: 0u32,
+        index: reg,
+        value: match store {
+            true -> 1u32,
+            _ -> reg +% 8u32
+        },
+        width: width,
+        scale: scale,
+        offset: 0i64,
+        signed: false,
+        constraint: 2u32,
+        can_fold: true,
+        immediate_admitted: true,
+        immediate_constraint: 3u32
+    }
+}
+
+// The fixture's only uses of a derived index are the index operands and
+// the optional return. Count them before and after the fold to check DCE liveness.
+machine index_uses(
+    rows: @[|cb|::Instruction],
+    reg: u32,
+    pos: u64,
+    count: u64
+) -> u64
+    terminates?
+{
+    transition pos < rows.length {
+        true -> {
+            let row: |cb|::Instruction = rows[pos];
+            let increment: u64 = match (row.kind == |cb|::LOAD_INDEXED || row.kind == |cb|::STORE_INDEXED) && row.index == reg {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            index_uses(rows, reg, pos + 1u64, count +% increment)
+        },
+        _ -> count
+    }
+}
+
+machine fold_fixture(
+    rows: @[|cb|::Instruction],
+    return_first_index: bool,
+    out: @mutable [|cb|::Instruction]
+) -> |cb|::Result
+    terminates?
+{
+    let entry: |cb|::RegisterFacts = |cb|::RegisterFacts { multi_def: false, uses: 0u64 };
+    let once: |cb|::RegisterFacts = |cb|::RegisterFacts { multi_def: false, uses: 1u64 };
+    let return_uses: u64 = match return_first_index {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let first: |cb|::RegisterFacts = |cb|::RegisterFacts {
+        multi_def: false,
+        uses: index_uses(rows, 2u32, 0u64, return_uses)
+    };
+    let facts: [|cb|::RegisterFacts; 16] = [
+        entry,
+        entry,
+        first,
+        once,
+        once,
+        once,
+        once,
+        once,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
+    ];
+    mutable offsets: [|cb|::IndexOffset; 16];
+    mutable candidates: [|cb|::Candidate; 12];
+    mutable order: [u64; 12];
+    mutable uses: [u64; 16];
+    |cb|::fold_aarch64_common_base(
+        rows,
+        @facts[..],
+        false,
+        true,
+        4u32,
+        16u32,
+        20u32,
+        @mutable offsets[..],
+        @mutable candidates[..],
+        @mutable order[..],
+        @mutable uses[..],
+        out
+    )
+}
+
+machine check_memory(
+    row: |cb|::Instruction,
+    id: u32,
+    kind: u8,
+    base: u32,
+    offset: i64
+)
+    crashes? Trap
+{
+    require_true(row.id == id && row.kind == kind && row.base == base && row.offset == offset);
+}
+
+public machine test_aarch64_common_base_folds_five_byte_loads()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|cb|::Instruction; 10] = [
+        index_add(0u32, 2u32, 1i64),
+        indexed_access(1u32, 2u32, 1u8, 1u8, false),
+        index_add(2u32, 3u32, 12i64),
+        indexed_access(3u32, 3u32, 1u8, 1u8, false),
+        index_add(4u32, 4u32, 13i64),
+        indexed_access(5u32, 4u32, 1u8, 1u8, false),
+        index_add(6u32, 5u32, 2i64),
+        indexed_access(7u32, 5u32, 1u8, 1u8, false),
+        index_add(8u32, 6u32, 24i64),
+        indexed_access(9u32, 6u32, 1u8, 1u8, false)
+    ];
+    mutable out: [|cb|::Instruction; 15];
+    let result: |cb|::Result = fold_fixture(@rows[..], false, @mutable out[..]);
+    require_true(result.groups == 1u64 && result.length == 11u64);
+    let add: |cb|::Instruction = out[1u64];
+    require_true(add.kind == |cb|::ADD && add.base == 0u32 && add.index == 1u32 && add.value == 16u32);
+    check_memory(out[2u64], 1u32, |cb|::LOAD_IMMEDIATE, add.value, 1i64);
+    check_memory(out[4u64], 3u32, |cb|::LOAD_IMMEDIATE, add.value, 12i64);
+    check_memory(out[6u64], 5u32, |cb|::LOAD_IMMEDIATE, add.value, 13i64);
+    check_memory(out[8u64], 7u32, |cb|::LOAD_IMMEDIATE, add.value, 2i64);
+    check_memory(out[10u64], 9u32, |cb|::LOAD_IMMEDIATE, add.value, 24i64);
+}
+
+public machine test_aarch64_common_base_checks_scaled_offset_range_and_alignment()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|cb|::Instruction; 12] = [
+        index_add(0u32, 2u32, 1i64),
+        indexed_access(1u32, 2u32, 2u8, 2u8, false),
+        index_add(2u32, 3u32, 4095i64),
+        indexed_access(3u32, 3u32, 2u8, 2u8, true),
+        index_add(4u32, 4u32, 4096i64),
+        indexed_access(5u32, 4u32, 2u8, 2u8, false),
+        index_add(6u32, 5u32, 2i64),
+        indexed_access(7u32, 5u32, 2u8, 1u8, false),
+        index_add(8u32, 6u32, 4i64),
+        indexed_access(9u32, 6u32, 2u8, 1u8, false),
+        index_add(10u32, 7u32, 3i64),
+        indexed_access(11u32, 7u32, 2u8, 1u8, false)
+    ];
+    mutable out: [|cb|::Instruction; 18];
+    let result: |cb|::Result = fold_fixture(@rows[..], false, @mutable out[..]);
+    require_true(result.groups == 2u64 && result.length == 14u64);
+    require_true(out[1u64].kind == |cb|::ADD_SHIFTED && out[1u64].offset == 1i64);
+    check_memory(out[2u64], 1u32, |cb|::LOAD_IMMEDIATE, 17u32, 2i64);
+    check_memory(out[4u64], 3u32, |cb|::STORE_IMMEDIATE, 17u32, 8190i64);
+    check_memory(out[6u64], 5u32, |cb|::LOAD_INDEXED, 0u32, 0i64);
+    require_true(out[6u64].index == 4u32 && out[8u64].kind == |cb|::ADD);
+    check_memory(out[9u64], 7u32, |cb|::LOAD_IMMEDIATE, 16u32, 2i64);
+    check_memory(out[11u64], 9u32, |cb|::LOAD_IMMEDIATE, 16u32, 4i64);
+    check_memory(out[13u64], 11u32, |cb|::LOAD_INDEXED, 0u32, 0i64);
+    require_true(out[13u64].index == 7u32);
+}
+
+public machine test_aarch64_common_base_preserves_index_add_used_by_return()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|cb|::Instruction; 4] = [
+        index_add(0u32, 2u32, 1i64),
+        indexed_access(1u32, 2u32, 1u8, 1u8, false),
+        index_add(2u32, 3u32, 12i64),
+        indexed_access(3u32, 3u32, 1u8, 1u8, false)
+    ];
+    // The extra use of v2 models the return terminator outside this block body.
+    let return_reg: u32 = 2u32;
+    mutable out: [|cb|::Instruction; 6];
+    let result: |cb|::Result = fold_fixture(@rows[..], true, @mutable out[..]);
+    require_true(result.groups == 1u64 && result.length == 5u64);
+    require_true(out[0u64].id == 0u32 && out[0u64].kind == |cb|::INDEX_ADD && out[0u64].index == return_reg && out[0u64].offset == 1i64);
+    require_true(out[1u64].kind == |cb|::ADD);
+    check_memory(out[2u64], 1u32, |cb|::LOAD_IMMEDIATE, 16u32, 1i64);
+    check_memory(out[4u64], 3u32, |cb|::LOAD_IMMEDIATE, 16u32, 12i64);
+    require_true(index_uses(@out[0u64..5u64], return_reg, 0u64, 1u64) == 1u64);
+    require_true(index_uses(@out[0u64..5u64], 3u32, 0u64, 0u64) == 0u64);
 }
