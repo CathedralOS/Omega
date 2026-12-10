@@ -10,15 +10,16 @@ pub(super) fn storage(
     reference: TypeReferenceHandle,
 ) -> Vec<LayoutStorageArguments> {
     let mut pending = vec![reference];
-    let mut visited: std::collections::HashSet<_, arena::BuildIndexHasher> =
-        std::collections::HashSet::default();
+    let mut visited: Vec<TypeReferenceHandle> = Vec::new();
     let mut applications = Vec::new();
     while let Some(reference) = pending.pop() {
         let reference = typed
             .type_reference_table
             .unconstrained_type_reference(reference);
-        if !visited.insert(reference) {
-            continue;
+        let key = (reference.arena_index(), reference.generation());
+        match visited.binary_search_by_key(&key, |h| (h.arena_index(), h.generation())) {
+            Ok(_) => continue,
+            Err(slot) => visited.insert(slot, reference),
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
             if super::storage_can_be_planned(typed, storage) {

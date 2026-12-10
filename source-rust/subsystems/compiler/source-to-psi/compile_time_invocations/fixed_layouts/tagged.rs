@@ -6,14 +6,13 @@ use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::PlanLaidSchemaField;
 use layout_plans::StorageGeometry;
 use layout_plans::tagged::{CaseLayout, FieldRegion, TaggedSumLayout};
-use std::collections::BTreeMap;
 
 pub(super) fn placement(
     schema: &LayoutSchema,
     plan: &ReturnedPlan<'_>,
 ) -> Result<TaggedSumLayout, String> {
-    let mut offsets = BTreeMap::new();
-    let mut tags = BTreeMap::new();
+    let mut offsets: Vec<(u64, u64)> = Vec::new();
+    let mut tags: Vec<(u64, u64)> = Vec::new();
     let mut tag_location = None;
     for cell in plan.entries {
         let key = count(field(cell, "key")?, "layout key")?;
@@ -36,18 +35,23 @@ pub(super) fn placement(
                 {
                     return Err("layout cases specify different tag locations or widths".into());
                 }
-                if tags.insert(key, count(tag, "tag value")?).is_some() {
-                    return Err(format!(
-                        "layout specifies more than one tag for case key {key}"
-                    ));
+                let tag_value = count(tag, "tag value")?;
+                match tags.binary_search_by_key(&key, |&(existing_key, _)| existing_key) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "layout specifies more than one tag for case key {key}"
+                        ));
+                    }
+                    Err(slot) => tags.insert(slot, (key, tag_value)),
                 }
             }
             ("At", [(name, offset)]) if name == "offset" => {
-                if offsets
-                    .insert(key, count(offset, "field offset")?)
-                    .is_some()
-                {
-                    return Err(format!("layout places field key {key} more than once"));
+                let offset_value = count(offset, "field offset")?;
+                match offsets.binary_search_by_key(&key, |&(existing_key, _)| existing_key) {
+                    Ok(_) => {
+                        return Err(format!("layout places field key {key} more than once"));
+                    }
+                    Err(slot) => offsets.insert(slot, (key, offset_value)),
                 }
             }
             _ => {
@@ -66,10 +70,13 @@ pub(super) fn placement(
         ordered
             .into_iter()
             .map(|field| {
+                let offset = offsets
+                    .binary_search_by_key(&field.key, |&(existing_key, _)| existing_key)
+                    .ok()
+                    .map(|slot| offsets.remove(slot).1)
+                    .ok_or_else(|| format!("layout omits field key {}", field.key))?;
                 Ok(FieldRegion {
-                    offset: offsets
-                        .remove(&field.key)
-                        .ok_or_else(|| format!("layout omits field key {}", field.key))?,
+                    offset,
                     geometry: StorageGeometry {
                         byte_size: field.byte_size,
                         byte_alignment: field.byte_alignment,
@@ -84,20 +91,23 @@ pub(super) fn placement(
     let cases = cases
         .into_iter()
         .map(|case| {
+            let tag = tags
+                .binary_search_by_key(&case.key, |&(existing_key, _)| existing_key)
+                .ok()
+                .map(|slot| tags.remove(slot).1)
+                .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?;
             Ok::<_, String>(CaseLayout {
-                tag: tags
-                    .remove(&case.key)
-                    .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?,
+                tag,
                 payload: placed_fields(&case.fields)?,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(key) = tags.keys().next() {
+    if let Some(&(key, _)) = tags.first() {
         return Err(format!(
             "layout tag key {key} does not name a case of this schema"
         ));
     }
-    if let Some(key) = offsets.keys().next() {
+    if let Some(&(key, _)) = offsets.first() {
         return Err(format!(
             "layout field key {key} does not name a field of this schema"
         ));

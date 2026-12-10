@@ -10,7 +10,6 @@ use checked_program_to_psi::{
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
-use std::collections::BTreeMap;
 
 fn choices(
     subject: &str,
@@ -28,7 +27,7 @@ fn choices(
         ]
     })?;
     let mut targets = Vec::new();
-    let mut boundaries = BTreeMap::new();
+    let mut boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = Vec::new();
     for &target in inputs.targets {
         let demand = PreparedTargetSupply::prepare(TargetSupplyRequest {
             purpose: SupplyPurpose::CompilerInvocation,
@@ -44,12 +43,18 @@ fn choices(
             target: Some(target),
             numeric_support: None,
         })?;
-        let mut selected = BTreeMap::new();
+        let mut selected: Vec<(semantic_vocabulary::BoundaryMachineId, _)> = Vec::new();
         for requirement in demand.requirements() {
-            boundaries.insert(
-                requirement.reached.boundary,
-                requirement.reached.name.clone(),
-            );
+            match boundaries.binary_search_by_key(&requirement.reached.boundary, |&(b, _)| b) {
+                Ok(slot) => boundaries[slot].1 = requirement.reached.name.clone(),
+                Err(slot) => boundaries.insert(
+                    slot,
+                    (
+                        requirement.reached.boundary,
+                        requirement.reached.name.clone(),
+                    ),
+                ),
+            }
             let Some(provider) = requirement.chosen().and_then(|supply| supply.checked()) else {
                 continue;
             };
@@ -64,7 +69,13 @@ fn choices(
                     .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
                 ]);
             }
-            selected.insert(requirement.reached.boundary, provider.provider_type.clone());
+            match selected.binary_search_by_key(&requirement.reached.boundary, |&(b, _)| b) {
+                Ok(slot) => selected[slot].1 = provider.provider_type.clone(),
+                Err(slot) => selected.insert(
+                    slot,
+                    (requirement.reached.boundary, provider.provider_type.clone()),
+                ),
+            }
             if !selections.contains(provider) {
                 selections.push(provider.clone());
             }
@@ -73,9 +84,15 @@ fn choices(
     }
     for (boundary, requirement) in boundaries {
         let (anchor, anchor_row) = &targets[0];
-        let first = anchor_row.get(&boundary);
+        let first = anchor_row
+            .binary_search_by_key(&boundary, |&(b, _)| b)
+            .ok()
+            .map(|slot| &anchor_row[slot].1);
         for (target, row) in &targets[1..] {
-            let choice = row.get(&boundary);
+            let choice = row
+                .binary_search_by_key(&boundary, |&(b, _)| b)
+                .ok()
+                .map(|slot| &row[slot].1);
             let agrees = first.zip(choice).is_some_and(|(left, right)| {
                 accepted.source().implementation_value_head(left.symbol)
                     == accepted.source().implementation_value_head(right.symbol)
