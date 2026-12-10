@@ -1,5 +1,8 @@
 use branch_encoding.omg as be;
+use encoding_records.omg as enc;
 use exit_requirements.omg as er;
+use fragments.omg as frg;
+use import_code.omg as imp;
 use layout.omg as lay;
 use layout_requirements.omg as lr;
 use relaxation_policy.omg as rp;
@@ -17,6 +20,12 @@ public data MachineCodeTestBufs {
     text_blocks: [|ts|::PlacedBlockSpan; 4];
     text_spans: [|ts|::PlacedInstructionSpan; 6];
     exit_funcs: [|er|::ExitFunctionRequirements; 4];
+    imp_a: [|imp|::EncodedImportRow; 6];
+    imp_b: [|imp|::EncodedImportRow; 4];
+    frag_funcs: [|frg|::FunctionFragment; 4];
+    frag_blocks: [|frg|::FunctionFragmentBlockSpan; 4];
+    frag_spans: [|frg|::FunctionFragmentInstructionSpan; 6];
+    orig_blocks: [|frg|::FragmentBlockOrigin; 4];
 }
 
 public trait MachineCodeCoreTests {
@@ -404,4 +413,257 @@ public machine test_requirements_text_section_and_exit_contracts(
     require_true(|er|::exit_source_returned_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
     require_true(|er|::exit_source_trap_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
     require_true(|er|::exit_source_process_exit_status(@no_special) == |er|::EXIT_ERR_NON_RETURN_CONTROL_EFFECT);
+}
+
+public machine test_encoding_records_and_import_program_join(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // ImageAddressFields shift/unshift and wire identity encoding.
+    let f_x86: |enc|::ImageAddressFields = |enc|::ImageAddressFields {
+        kind: |enc|::IMG_ADDR_X86_64_REL32,
+        offset_a: 12u64,
+        offset_b: 0u64
+    };
+    let shifted: |enc|::OptImageAddressFields = |enc|::image_address_fields_shifted(f_x86, 100u64);
+    require_true(shifted.found && shifted.value.offset_a == 112u64);
+    let unshifted: |enc|::OptImageAddressFields = |enc|::image_address_fields_unshifted(shifted.value, 100u64);
+    require_true(unshifted.found && unshifted.value.offset_a == 12u64);
+    require_true(!|enc|::image_address_fields_unshifted(f_x86, 20u64).found);
+    let enc_id: |enc|::EncodedIdentityBuf = |enc|::image_address_fields_encode_identity(f_x86);
+    require_true(enc_id.len == 9u64 && enc_id.bytes[0u64] == 1u8 && enc_id.bytes[1u64] == 12u8 && enc_id.bytes[2u64] == 0u8);
+
+    let f_arm: |enc|::ImageAddressFields = |enc|::ImageAddressFields {
+        kind: |enc|::IMG_ADDR_AARCH64_PAGE_ADDR,
+        offset_a: 4u64,
+        offset_b: 8u64
+    };
+    let enc_arm: |enc|::EncodedIdentityBuf = |enc|::image_address_fields_encode_identity(f_arm);
+    require_true(enc_arm.len == 17u64 && enc_arm.bytes[0u64] == 2u8 && enc_arm.bytes[1u64] == 4u8 && enc_arm.bytes[9u64] == 8u8);
+
+    let placed_bl: |enc|::PlacedImageAddress = |enc|::PlacedImageAddress {
+        machine: 1u64,
+        block: 0u32,
+        instruction: 2u32,
+        ref_kind: |enc|::IMG_REF_BYTE_LITERAL,
+        ref_operation_or_descriptor: 7u64,
+        ref_place: 3u64,
+        operation: 7u64,
+        instruction_function_offset: 0u64,
+        instruction_section_offset: 16u64,
+        instruction_byte_count: 7u64,
+        fields: f_x86
+    };
+    let bl_ref: |enc|::OptByteLiteralReference = |enc|::placed_image_address_byte_literal(@placed_bl);
+    require_true(bl_ref.found && bl_ref.value.operation == 7u64 && bl_ref.value.place == 3u64);
+    require_true(!|enc|::placed_image_address_machine_descriptor(@placed_bl).found);
+
+    require_true(|enc|::windows_receiver_import_target_valid(|enc|::PROFILE_WINDOWS_X64));
+    require_true(|enc|::windows_receiver_import_target_valid(|enc|::PROFILE_WINDOWS_ARM64));
+    require_true(!|enc|::windows_receiver_import_target_valid(1u8));
+
+    // BoundEncodingSubject root check.
+    let bud: |lay|::WorkBudget5 = |lay|::WorkBudget5 {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        validation_steps: 1u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    mutable roots_v: |enc|::BoundEncodingRootsView = |enc|::BoundEncodingRootsView {
+        has_execution: true,
+        roots_psi_hash: 10u64,
+        encoded_psi_hash: 10u64,
+        roots_entry: 1u64,
+        encoded_entry: 1u64,
+        roots_work_schedule: 2u64,
+        encoded_work_schedule: 2u64,
+        roots_opt_unit_hash: 3u64,
+        pub_opt_unit_hash: 3u64,
+        roots_selection_hash: 4u64,
+        pub_selection_hash: 4u64,
+        roots_budget: bud,
+        pub_budget: bud
+    };
+    require_true(|enc|::bound_encoding_subject_roots_valid(@roots_v));
+    roots_v.has_execution = false;
+    require_true(!|enc|::bound_encoding_subject_roots_valid(@roots_v));
+
+    // EncodedImportProgram atomic join and unique lookup.
+    let id_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let id_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let id_c: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let body_1: [u8; 32] = "11111111111111111111111111111111";
+    let body_2: [u8; 32] = "22222222222222222222222222222222";
+    let body_9: [u8; 32] = "99999999999999999999999999999999";
+    let res_0: [u8; 32] = "00000000000000000000000000000000";
+
+    bufs.imp_a[0u64] = |imp|::EncodedImportRow {
+        identity_digest: id_a,
+        body_digest: body_1,
+        local_stack_bytes: 0u64
+    };
+    bufs.imp_b[0u64] = |imp|::EncodedImportRow {
+        identity_digest: id_a,
+        body_digest: body_1,
+        local_stack_bytes: 0u64
+    };
+    bufs.imp_b[1u64] = |imp|::EncodedImportRow {
+        identity_digest: id_b,
+        body_digest: body_2,
+        local_stack_bytes: 16u64
+    };
+    bufs.imp_b[2u64] = |imp|::EncodedImportRow {
+        identity_digest: id_b,
+        body_digest: body_2,
+        local_stack_bytes: 16u64
+    };
+
+    let jr1: |imp|::ImportJoinResult = |imp|::import_program_join(
+        1u32,
+        false,
+        res_0,
+        @mutable bufs.imp_a[..],
+        1u64,
+        1u32,
+        true,
+        body_1,
+        @bufs.imp_b[0u64..3u64]
+    );
+    require_true(jr1.status == |imp|::JOIN_OK && jr1.new_len == 2u64 && jr1.has_resolver);
+    let found_b: |lay|::OptIndex = |imp|::import_program_find_unique_body(@bufs.imp_a[0u64..2u64], @id_b);
+    require_true(found_b.found && found_b.index == 1u64);
+
+    // Conflicting body for id_b after new id_c must fail atomically without mutating len.
+    bufs.imp_b[0u64] = |imp|::EncodedImportRow {
+        identity_digest: id_c,
+        body_digest: body_1,
+        local_stack_bytes: 0u64
+    };
+    bufs.imp_b[1u64] = |imp|::EncodedImportRow {
+        identity_digest: id_b,
+        body_digest: body_9,
+        local_stack_bytes: 16u64
+    };
+    let jr_bad: |imp|::ImportJoinResult = |imp|::import_program_join(
+        1u32,
+        true,
+        body_1,
+        @mutable bufs.imp_a[..],
+        2u64,
+        1u32,
+        true,
+        body_1,
+        @bufs.imp_b[0u64..2u64]
+    );
+    require_true(jr_bad.status == |imp|::JOIN_ERR_BODY_CONFLICT && jr_bad.new_len == 2u64);
+}
+
+public machine test_fragments_lookup_and_origin_elision(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.frag_spans[0u64] = |frg|::FunctionFragmentInstructionSpan {
+        instruction: 0u32,
+        alternative_family: 1u16,
+        alternative_variant: 0u32,
+        offset: 0u64,
+        bytes: |lay|::SliceRange { start: 0u64, end: 4u64 },
+        control_kind: |frg|::CTRL_NONE,
+        has_branch: false,
+        has_internal_fixup: false,
+        has_foreign_fixup: false,
+        has_image_address_fixup: false
+    };
+    bufs.frag_spans[1u64] = |frg|::FunctionFragmentInstructionSpan {
+        instruction: 1u32,
+        alternative_family: 2u16,
+        alternative_variant: 0u32,
+        offset: 4u64,
+        bytes: |lay|::SliceRange { start: 4u64, end: 8u64 },
+        control_kind: |frg|::CTRL_RETURN,
+        has_branch: false,
+        has_internal_fixup: false,
+        has_foreign_fixup: false,
+        has_image_address_fixup: false
+    };
+    bufs.frag_blocks[0u64] = |frg|::FunctionFragmentBlockSpan {
+        block: 0u32,
+        offset: 0u64,
+        byte_count: 8u64,
+        instructions: |lay|::SliceRange { start: 0u64, end: 2u64 }
+    };
+    bufs.frag_funcs[0u64] = |frg|::FunctionFragment {
+        machine: 1u64,
+        has_attachment: false,
+        attachment: 0u64,
+        byte_count: 8u64,
+        bytes: |lay|::SliceRange { start: 0u64, end: 8u64 },
+        blocks: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.frag_funcs[1u64] = |frg|::FunctionFragment {
+        machine: 8u64,
+        has_attachment: false,
+        attachment: 0u64,
+        byte_count: 8u64,
+        bytes: |lay|::SliceRange { start: 0u64, end: 8u64 },
+        blocks: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    let ff1: |lay|::OptIndex = |frg|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 1u64);
+    let ff8: |lay|::OptIndex = |frg|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 8u64);
+    require_true(ff1.found && ff1.index == 0u64);
+    require_true(ff8.found && ff8.index == 1u64);
+    let fs1: |lay|::OptIndex = |frg|::fragment_instruction_span(@bufs.frag_funcs[0u64], @bufs.frag_blocks[..], @bufs.frag_spans[..], 1u32);
+    require_true(fs1.found && fs1.index == 1u64);
+
+    bufs.orig_blocks[0u64] = |frg|::FragmentBlockOrigin {
+        id: 0u32,
+        instructions: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    bufs.orig_blocks[1u64] = |frg|::FragmentBlockOrigin {
+        id: 6u32,
+        instructions: |lay|::SliceRange { start: 1u64, end: 2u64 }
+    };
+    let ob0: |lay|::OptIndex = |frg|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 0u32);
+    let ob6: |lay|::OptIndex = |frg|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 6u32);
+    require_true(ob0.found && ob0.index == 0u64);
+    require_true(ob6.found && ob6.index == 1u64);
+
+    // Compact metadata elision: plain ordinary instruction sets has_metadata = false.
+    let plain: |frg|::FragmentInstructionOrigin = |frg|::fragment_instruction_origin_from_parts(
+        0u32,
+        false,
+        |frg|::FRAG_OK,
+        |frg|::CTRL_NONE,
+        false,
+        0u64,
+        false,
+        0u64,
+        0u32,
+        false,
+        |frg|::FRAG_OK,
+        false
+    );
+    let call_orig: |frg|::FragmentInstructionOrigin = |frg|::fragment_instruction_origin_from_parts(
+        1u32,
+        true,
+        |frg|::FRAG_OK,
+        |frg|::CTRL_INTERNAL_CALL,
+        true,
+        2u64,
+        false,
+        0u64,
+        0u32,
+        false,
+        |frg|::FRAG_OK,
+        false
+    );
+    require_true(!plain.has_metadata && !plain.has_provenance);
+    require_true(call_orig.has_metadata && call_orig.has_provenance && call_orig.has_callee && call_orig.callee == 2u64);
 }

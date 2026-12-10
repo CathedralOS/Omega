@@ -1,0 +1,279 @@
+// Image-address fixups, hosted entry records, fixed activation wrappers,
+// and bound encoding subject contracts.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/src/encoding/{image_addresses.rs,hosted_entry.rs,fixed_activation.rs,program_context.rs}` 1:1.
+
+use layout.omg as lay;
+
+// ImageAddressFields wire tags matching `ImageAddressFields::encode_identity`.
+public const IMG_ADDR_X86_64_REL32: u8 = 1u8;
+public const IMG_ADDR_AARCH64_PAGE_ADDR: u8 = 2u8;
+
+// SelectedImageAddressReference tags.
+public const IMG_REF_BYTE_LITERAL: u8 = 0u8;
+public const IMG_REF_MACHINE_DESCRIPTOR: u8 = 1u8;
+public const IMG_REF_OTHER: u8 = 2u8;
+
+// Windows hosted receiver observation constants.
+public const WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES: u32 = 128u32;
+public const WINDOWS_OBSERVATION_GENERIC_WRITE: u32 = 1073741824u32;
+public const WINDOWS_OBSERVATION_OPEN_EXISTING: u32 = 3u32;
+public const HOSTED_OBSERVATION_FAILURE_EXIT_CODE: u32 = 200u32;
+public const WINDOWS_RECEIVER_IMPORT_COUNT: u64 = 5u64;
+
+// HostedEntryMode tags.
+public const HOSTED_MODE_LOADER_STACK: u8 = 0u8;
+public const HOSTED_MODE_LINUX_ARGUMENTS: u8 = 1u8;
+public const HOSTED_MODE_OWNED_STACK: u8 = 2u8;
+public const HOSTED_MODE_RECEIVER: u8 = 3u8;
+
+// EntrySymbol tags.
+public const ENTRY_SYM_SCRATCH: u8 = 0u8;
+public const ENTRY_SYM_STACK_TOP: u8 = 1u8;
+public const ENTRY_SYM_PRIVATE_RAM: u8 = 2u8;
+public const ENTRY_SYM_OBSERVATION_HEADER: u8 = 3u8;
+public const ENTRY_SYM_BODY: u8 = 4u8;
+public const ENTRY_SYM_IMPORT: u8 = 5u8;
+
+// EntryFixupKind tags.
+public const ENTRY_FIXUP_X86_REL32: u8 = 0u8;
+public const ENTRY_FIXUP_AARCH64_BRANCH26: u8 = 1u8;
+public const ENTRY_FIXUP_AARCH64_PAGE21: u8 = 2u8;
+public const ENTRY_FIXUP_AARCH64_PAGE_OFFSET12: u8 = 3u8;
+
+// Target profiles for Windows PE target validation.
+public const PROFILE_WINDOWS_X64: u8 = 4u8;
+public const PROFILE_WINDOWS_ARM64: u8 = 5u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data ByteLiteralReference [copy] {
+    operation: u64;
+    place: u64;
+}
+
+public data OptByteLiteralReference [copy] {
+    found: bool;
+    value: ByteLiteralReference;
+}
+
+public data ImageAddressFields [copy] {
+    kind: u8;
+    offset_a: u64;
+    offset_b: u64;
+}
+
+public data OptImageAddressFields [copy] {
+    found: bool;
+    value: ImageAddressFields;
+}
+
+public data PlacedImageAddress [copy] {
+    machine: u64;
+    block: u32;
+    instruction: u32;
+    ref_kind: u8;
+    ref_operation_or_descriptor: u64;
+    ref_place: u64;
+    operation: u64;
+    instruction_function_offset: u64;
+    instruction_section_offset: u64;
+    instruction_byte_count: u64;
+    fields: ImageAddressFields;
+}
+
+public data EntryFixup [copy] {
+    offset: u64;
+    dest_kind: u8;
+    dest_index: u64;
+    addend: i64;
+    kind: u8;
+}
+
+public data EncodedSplitSwitchStubHeader [copy] {
+    caller: u64;
+    callee: u64;
+    bytes: |lay|::SliceRange;
+    direct_jump: u64;
+    switched_call: u64;
+}
+
+public data EncodedFixedActivationCallHeader [copy] {
+    physical_identity: [u8; 32];
+    frame_handle: u64;
+    bytes: |lay|::SliceRange;
+    has_worker_call: bool;
+    worker_call_offset: u64;
+    worker_call_machine: u64;
+    split_switch_stubs: |lay|::SliceRange;
+    caller_stack_bytes: u64;
+}
+
+public data BoundEncodingRootsView [copy] {
+    has_execution: bool;
+    roots_psi_hash: u64;
+    encoded_psi_hash: u64;
+    roots_entry: u64;
+    encoded_entry: u64;
+    roots_work_schedule: u64;
+    encoded_work_schedule: u64;
+    roots_opt_unit_hash: u64;
+    pub_opt_unit_hash: u64;
+    roots_selection_hash: u64;
+    pub_selection_hash: u64;
+    roots_budget: |lay|::WorkBudget5;
+    pub_budget: |lay|::WorkBudget5;
+}
+
+public data EncodedIdentityBuf [copy] {
+    len: u64;
+    bytes: [u8; 17];
+}
+
+// Mirrors `ImageAddressFields::shifted`.
+public machine image_address_fields_shifted(
+    fields: ImageAddressFields,
+    by: u64
+) -> OptImageAddressFields {
+    match fields.kind {
+        1u8 ->
+            match fields.offset_a <= U64_MAX - by {
+                true ->
+                    OptImageAddressFields {
+                        found: true,
+                        value: ImageAddressFields {
+                            kind: IMG_ADDR_X86_64_REL32,
+                            offset_a: fields.offset_a + by,
+                            offset_b: 0u64
+                        }
+                    },
+                _ -> OptImageAddressFields { found: false, value: fields }
+            },
+        _ ->
+            match fields.offset_a <= U64_MAX - by && fields.offset_b <= U64_MAX - by {
+                true ->
+                    OptImageAddressFields {
+                        found: true,
+                        value: ImageAddressFields {
+                            kind: IMG_ADDR_AARCH64_PAGE_ADDR,
+                            offset_a: fields.offset_a + by,
+                            offset_b: fields.offset_b + by
+                        }
+                    },
+                _ -> OptImageAddressFields { found: false, value: fields }
+            }
+    }
+}
+
+// Mirrors `ImageAddressFields::unshifted`.
+public machine image_address_fields_unshifted(
+    fields: ImageAddressFields,
+    by: u64
+) -> OptImageAddressFields {
+    match fields.kind {
+        1u8 ->
+            match fields.offset_a >= by {
+                true ->
+                    OptImageAddressFields {
+                        found: true,
+                        value: ImageAddressFields {
+                            kind: IMG_ADDR_X86_64_REL32,
+                            offset_a: fields.offset_a - by,
+                            offset_b: 0u64
+                        }
+                    },
+                _ -> OptImageAddressFields { found: false, value: fields }
+            },
+        _ ->
+            match fields.offset_a >= by && fields.offset_b >= by {
+                true ->
+                    OptImageAddressFields {
+                        found: true,
+                        value: ImageAddressFields {
+                            kind: IMG_ADDR_AARCH64_PAGE_ADDR,
+                            offset_a: fields.offset_a - by,
+                            offset_b: fields.offset_b - by
+                        }
+                    },
+                _ -> OptImageAddressFields { found: false, value: fields }
+            }
+    }
+}
+
+machine write_le_u64(
+    dst: @mutable [u8],
+    offset: u64,
+    v: u64
+)
+    requires dst.length == 17u64
+    requires offset <= 9u64
+{
+    dst[offset] = (v & 255u64) as u8;
+    dst[offset + 1u64] = ((v >> 8u64) & 255u64) as u8;
+    dst[offset + 2u64] = ((v >> 16u64) & 255u64) as u8;
+    dst[offset + 3u64] = ((v >> 24u64) & 255u64) as u8;
+    dst[offset + 4u64] = ((v >> 32u64) & 255u64) as u8;
+    dst[offset + 5u64] = ((v >> 40u64) & 255u64) as u8;
+    dst[offset + 6u64] = ((v >> 48u64) & 255u64) as u8;
+    dst[offset + 7u64] = ((v >> 56u64) & 255u64) as u8;
+}
+
+// Mirrors `ImageAddressFields::encode_identity` exact wire bytes.
+public machine image_address_fields_encode_identity(
+    fields: ImageAddressFields
+) -> EncodedIdentityBuf {
+    mutable out: [u8; 17];
+    match fields.kind {
+        1u8 -> {
+            out[0u64] = 1u8;
+            write_le_u64(@mutable out[..], 1u64, fields.offset_a);
+            EncodedIdentityBuf { len: 9u64, bytes: out }
+        },
+        _ -> {
+            out[0u64] = 2u8;
+            write_le_u64(@mutable out[..], 1u64, fields.offset_a);
+            write_le_u64(@mutable out[..], 9u64, fields.offset_b);
+            EncodedIdentityBuf { len: 17u64, bytes: out }
+        }
+    }
+}
+
+public machine placed_image_address_byte_literal(
+    addr: @PlacedImageAddress
+) -> OptByteLiteralReference {
+    match addr.ref_kind == IMG_REF_BYTE_LITERAL {
+        true -> OptByteLiteralReference {
+                found: true,
+                value: ByteLiteralReference {
+                    operation: addr.ref_operation_or_descriptor,
+                    place: addr.ref_place
+                }
+            },
+        _ -> OptByteLiteralReference {
+                found: false,
+                value: ByteLiteralReference { operation: 0u64, place: 0u64 }
+            }
+    }
+}
+
+public machine placed_image_address_machine_descriptor(
+    addr: @PlacedImageAddress
+) -> |lay|::OptIndex {
+    match addr.ref_kind == IMG_REF_MACHINE_DESCRIPTOR {
+        true -> |lay|::OptIndex { found: true, index: addr.ref_operation_or_descriptor },
+        _ -> |lay|::OptIndex { found: false, index: 0u64 }
+    }
+}
+
+public machine windows_receiver_import_target_valid(
+    profile: u8
+) -> bool {
+    profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
+}
+
+// Mirrors `BoundEncodingSubject::from_encoded` root consistency checks.
+public machine bound_encoding_subject_roots_valid(
+    v: @BoundEncodingRootsView
+) -> bool {
+    v.has_execution && v.roots_psi_hash == v.encoded_psi_hash && v.roots_entry == v.encoded_entry && v.roots_work_schedule == v.encoded_work_schedule
+        && v.roots_opt_unit_hash == v.pub_opt_unit_hash && v.roots_selection_hash == v.pub_selection_hash && |lay|::work_budget_eq(v.roots_budget, v.pub_budget)
+}
