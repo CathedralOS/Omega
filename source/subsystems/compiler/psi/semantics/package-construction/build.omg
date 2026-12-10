@@ -1,0 +1,8 @@
+use package_construction_test.omg as pctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_package_construction" };
+    _ = builder.tests.group::<|pctest|::PsiSemanticsPackageConstructionTests::run>();
+}

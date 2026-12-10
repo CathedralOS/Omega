@@ -1,0 +1,76 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/store.rs`.
+
+public const STORE_OP_STRUCTURAL: u8 = 0u8;
+public const STORE_OP_SCALAR_CALLABLE: u8 = 1u8;
+public const STORE_OP_OTHER: u8 = 2u8;
+
+public const PROJ_DESCRIPTOR: u8 = 0u8;
+public const PROJ_REFERENCE: u8 = 1u8;
+public const PROJ_OWNER: u8 = 2u8;
+
+public const STORE_OK: u8 = 0u8;
+public const STORE_ERR_OP_KIND: u8 = 1u8;
+public const STORE_ERR_FIELD_SELECT: u8 = 2u8;
+public const STORE_ERR_OUTSIDE_OPENING: u8 = 3u8;
+public const STORE_ERR_NO_SOURCE_OR_OWNER: u8 = 4u8;
+public const STORE_ERR_MIXED_OR_STALE: u8 = 5u8;
+public const STORE_ERR_WITNESS_TYPE: u8 = 6u8;
+
+public data CheckedStoreInput [copy] {
+    op_kind: u8;
+    structural_value_owned_whole: bool;
+    scalar_is_callable_no_range: bool;
+    field_present_non_erased: bool;
+    has_explicit_field: bool;
+    explicit_field_matches: bool;
+    path_tail_field_matches: bool;
+    same_storage_at_parent: bool;
+    parent_enters_package: bool;
+    has_projected_source: bool;
+    source_kind: u8;
+    source_record_matches: bool;
+    source_witnesses_match: bool;
+    same_storage_version: bool;
+    field_uses_any_witness: bool;
+    substitution_admits: bool;
+}
+
+// 1:1 with `store::checked_store`.
+public machine validate_checked_store(
+    inp: CheckedStoreInput
+) -> u8
+    terminates?
+{
+    let op_ok: bool = (inp.op_kind == STORE_OP_STRUCTURAL && inp.structural_value_owned_whole) || (inp.op_kind == STORE_OP_SCALAR_CALLABLE && inp.scalar_is_callable_no_range);
+    transition op_ok {
+        false -> STORE_ERR_OP_KIND,
+        true -> {
+            let field_ok: bool = inp.field_present_non_erased && ((inp.has_explicit_field && inp.explicit_field_matches) || (!inp.has_explicit_field
+                && inp.path_tail_field_matches));
+            transition field_ok {
+                false -> STORE_ERR_FIELD_SELECT,
+                true -> {
+                    transition inp.same_storage_at_parent && !inp.parent_enters_package {
+                        false -> STORE_ERR_OUTSIDE_OPENING,
+                        true -> {
+                            transition inp.has_projected_source && inp.source_kind != PROJ_OWNER {
+                                false -> STORE_ERR_NO_SOURCE_OR_OWNER,
+                                true -> {
+                                    transition inp.source_record_matches && inp.source_witnesses_match && inp.same_storage_version {
+                                        false -> STORE_ERR_MIXED_OR_STALE,
+                                        true -> {
+                                            transition inp.field_uses_any_witness && inp.substitution_admits {
+                                                true -> STORE_OK,
+                                                false -> STORE_ERR_WITNESS_TYPE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -29,18 +29,20 @@ pub(super) fn construction(
     // instead use a live opening's abstract witnesses, whose actual value is
     // known only to the presented package.
     let mut repacked = Vec::new();
-    for (&public, &actual) in schema.witnesses.iter().zip(witnesses) {
-        if abstract_types.binary_search(&actual).is_ok() {
-            if !module
-                .execution
-                .packages
-                .openings
-                .iter()
-                .any(|row| row.machine == machine.id && row.witnesses.contains(&actual))
-            {
-                return Err("construction uses an abstract witness outside its opening");
+    if !abstract_types.is_empty() {
+        for (&public, &actual) in schema.witnesses.iter().zip(witnesses) {
+            if abstract_types.binary_search(&actual).is_ok() {
+                if !module
+                    .execution
+                    .packages
+                    .openings
+                    .iter()
+                    .any(|row| row.machine == machine.id && row.witnesses.contains(&actual))
+                {
+                    return Err("construction uses an abstract witness outside its opening");
+                }
+                repacked.push((public, actual));
             }
-            repacked.push((public, actual));
         }
     }
     let substitutions = Substitution {

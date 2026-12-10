@@ -1,0 +1,266 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/construction.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const INIT_SCALAR: u8 = 0u8;
+public const INIT_STRUCTURAL: u8 = 1u8;
+
+public const CONS_OK: u8 = 0u8;
+public const CONS_ERR_WITNESS_TUPLE: u8 = 1u8;
+public const CONS_ERR_ABSTRACT_OUTSIDE_OPENING: u8 = 2u8;
+public const CONS_ERR_FIELD_MISMATCH: u8 = 3u8;
+public const CONS_ERR_NOT_OWNED_INIT: u8 = 4u8;
+public const CONS_ERR_SUBSTITUTION_MISMATCH: u8 = 5u8;
+public const CONS_ERR_REPACKED_STALE_OR_MISSING: u8 = 6u8;
+public const CONS_ERR_OMITTED_FIELD: u8 = 7u8;
+
+public data OpeningWitnessRow [copy] {
+    machine_id: u64;
+    witness_type: u64;
+}
+
+public data DeclaredFieldRow [copy] {
+    field_id: u64;
+    is_erased: bool;
+    uses_repacked_witness: bool;
+    nominal_uses_witness: bool;
+}
+
+public data SuppliedInitRow [copy] {
+    field_id: u64;
+    kind: u8;
+    access: u8;
+    path_empty: bool;
+    has_producer_type: bool;
+    substitution_admits: bool;
+    has_opening_origin: bool;
+    contributor_has_witness: bool;
+    same_storage_version: bool;
+}
+
+public data WitnessCheckResult [copy] {
+    status: u8;
+    repacked_count: u64;
+}
+
+machine binary_search_u64_loop(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= values.length
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = values[mid];
+            transition v == target {
+                true -> true,
+                false -> {
+                    transition v < target {
+                        true -> binary_search_u64_loop(values, target, mid + 1u64, hi),
+                        false -> binary_search_u64_loop(values, target, lo, mid)
+                    }
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+machine machine_has_opening_witness_loop(
+    openings: @[OpeningWitnessRow],
+    idx: u64,
+    machine_id: u64,
+    witness: u64
+) -> bool
+    requires idx <= openings.length
+    terminates?
+{
+    transition idx < openings.length {
+        true -> {
+            let row: OpeningWitnessRow = openings[idx];
+            transition row.machine_id == machine_id && row.witness_type == witness {
+                true -> true,
+                false -> machine_has_opening_witness_loop(openings, idx + 1u64, machine_id, witness)
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_witnesses_loop(
+    witnesses: @[u64],
+    witness_resolved: @[bool],
+    idx: u64,
+    abstract_types: @[u64],
+    openings: @[OpeningWitnessRow],
+    machine_id: u64,
+    repacked_count: u64
+) -> WitnessCheckResult
+    requires witnesses.length == witness_resolved.length
+    requires idx <= witnesses.length
+    requires repacked_count <= idx
+    terminates?
+{
+    transition idx < witnesses.length {
+        true -> {
+            transition witness_resolved[idx] {
+                false -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
+                true -> {
+                    let actual: u64 = witnesses[idx];
+                    let is_abstract: bool = abstract_types.length > 0u64 && binary_search_u64_loop(abstract_types, actual, 0u64, abstract_types.length);
+                    transition is_abstract {
+                        false -> check_witnesses_loop(witnesses, witness_resolved, idx + 1u64, abstract_types, openings, machine_id, repacked_count),
+                        true -> {
+                            transition machine_has_opening_witness_loop(openings, 0u64, machine_id, actual) {
+                                false -> WitnessCheckResult {
+                                        status: CONS_ERR_ABSTRACT_OUTSIDE_OPENING,
+                                        repacked_count: 0u64
+                                    },
+                                true ->
+                                    check_witnesses_loop(witnesses, witness_resolved, idx + 1u64, abstract_types, openings, machine_id, repacked_count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> WitnessCheckResult { status: CONS_OK, repacked_count: repacked_count }
+    }
+}
+
+// 1:1 with witness tuple + abstract opening check in `construction::construction`.
+public machine validate_witness_tuple(
+    schema_witness_count: u64,
+    witnesses: @[u64],
+    witness_resolved: @[bool],
+    abstract_types: @[u64],
+    openings: @[OpeningWitnessRow],
+    machine_id: u64
+) -> WitnessCheckResult
+    requires witnesses.length == witness_resolved.length
+    terminates?
+{
+    transition witnesses.length != schema_witness_count {
+        true -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
+        false -> check_witnesses_loop(witnesses, witness_resolved, 0u64, abstract_types, openings, machine_id, 0u64)
+    }
+}
+
+machine next_non_erased_decl_loop(
+    decls: @[DeclaredFieldRow],
+    idx: u64
+) -> u64
+    requires idx <= decls.length
+    ensures result <= decls.length
+    terminates?
+{
+    transition idx < decls.length {
+        true -> {
+            transition decls[idx].is_erased {
+                true -> next_non_erased_decl_loop(decls, idx + 1u64),
+                false -> idx
+            }
+        },
+        false -> idx
+    }
+}
+
+machine check_repacked_field(
+    decl: DeclaredFieldRow,
+    init: SuppliedInitRow
+) -> bool
+    terminates?
+{
+    transition init.kind == INIT_SCALAR {
+        true -> {
+            init.has_opening_origin && init.contributor_has_witness && init.same_storage_version
+        },
+        false -> {
+            transition init.path_empty {
+                false -> false,
+                true -> {
+                    // Owner carries its opening through the checked move; Reference
+                    // must additionally preserve its original storage version.
+                    transition decl.nominal_uses_witness {
+                        true -> {
+                            init.has_opening_origin && init.contributor_has_witness
+                        },
+                        false -> {
+                            init.has_opening_origin && init.contributor_has_witness && init.same_storage_version
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_construction_fields_loop(
+    decls: @[DeclaredFieldRow],
+    decl_idx: u64,
+    supplied: @[SuppliedInitRow],
+    sup_idx: u64,
+    has_repacked: bool
+) -> u8
+    requires decl_idx <= decls.length
+    requires sup_idx <= supplied.length
+    terminates?
+{
+    let next_decl: u64 = next_non_erased_decl_loop(decls, decl_idx);
+    transition sup_idx < supplied.length {
+        false -> {
+            transition next_decl < decls.length {
+                true -> CONS_ERR_OMITTED_FIELD,
+                false -> CONS_OK
+            }
+        },
+        true -> {
+            transition next_decl < decls.length {
+                false -> CONS_ERR_FIELD_MISMATCH,
+                true -> {
+                    let decl: DeclaredFieldRow = decls[next_decl];
+                    let init: SuppliedInitRow = supplied[sup_idx];
+                    transition decl.field_id != init.field_id {
+                        true -> CONS_ERR_FIELD_MISMATCH,
+                        false -> {
+                            let owned_ok: bool = init.kind == INIT_SCALAR || init.access == ACCESS_OWNED;
+                            transition owned_ok {
+                                false -> CONS_ERR_NOT_OWNED_INIT,
+                                true -> {
+                                    transition init.has_producer_type && init.substitution_admits {
+                                        false -> CONS_ERR_SUBSTITUTION_MISMATCH,
+                                        true -> {
+                                            let repacked_ok: bool = !has_repacked || !decl.uses_repacked_witness || check_repacked_field(decl, init);
+                                            transition repacked_ok {
+                                                false -> CONS_ERR_REPACKED_STALE_OR_MISSING,
+                                                true -> check_construction_fields_loop(decls, next_decl + 1u64, supplied, sup_idx + 1u64, has_repacked)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with field-by-field construction validation in `construction::construction`.
+public machine validate_construction_fields(
+    decls: @[DeclaredFieldRow],
+    supplied: @[SuppliedInitRow],
+    has_repacked: bool
+) -> u8
+    terminates?
+{
+    check_construction_fields_loop(decls, 0u64, supplied, 0u64, has_repacked)
+}

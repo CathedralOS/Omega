@@ -1,0 +1,244 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/packages/owned.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_CALL_MACHINE: u8 = 1u8;
+public const OP_MOVE_VALUE: u8 = 2u8;
+public const OP_STORE_FIELD_TO_LOCAL: u8 = 3u8;
+
+public const SOURCE_NONE: u8 = 0u8;
+public const SOURCE_OPENING: u8 = 1u8;
+public const SOURCE_MOVE: u8 = 2u8;
+
+public data OwnerWriteOp [copy] {
+    is_opening_producer: bool;
+    opening_index: u32;
+    producer_op: u64;
+    op_kind: u8;
+    arg_access: u8;
+    arg_path_empty: bool;
+    arg_place: u64;
+    dest_place: u64;
+    dest_and_input_same_type: bool;
+}
+
+public data OwnerWriteResult [copy] {
+    kind: u8;
+    destination: u64;
+    source_place: u64;
+    opening_index: u32;
+    producer_op: u64;
+}
+
+public data ReachingEdge [copy] {
+    place: u64;
+    cut_pos: u64;
+    unique_source: bool;
+    source_kind: u8;
+    next_place: u64;
+    next_cut: u64;
+    opening_index: u32;
+    producer_op: u64;
+}
+
+public data OriginTraceResult [copy] {
+    found: bool;
+    opening_index: u32;
+    producer_op: u64;
+}
+
+// 1:1 with `owned::writes` (checking Owned + empty path before type equality).
+public machine classify_owner_write_op(
+    op: OwnerWriteOp
+) -> OwnerWriteResult
+    terminates?
+{
+    transition op.is_opening_producer {
+        true ->
+            OwnerWriteResult {
+                kind: SOURCE_OPENING,
+                destination: op.dest_place,
+                source_place: 0u64,
+                opening_index: op.opening_index,
+                producer_op: op.producer_op
+            },
+        false -> {
+            transition op.op_kind == OP_CALL_MACHINE {
+                true -> {
+                    transition op.arg_access == ACCESS_MUTABLE_BORROW && op.arg_path_empty {
+                        true ->
+                            OwnerWriteResult {
+                                kind: SOURCE_MOVE,
+                                destination: op.arg_place,
+                                source_place: op.arg_place,
+                                opening_index: 0u32,
+                                producer_op: 0u64
+                            },
+                        false -> OwnerWriteResult {
+                                kind: SOURCE_NONE,
+                                destination: 0u64,
+                                source_place: 0u64,
+                                opening_index: 0u32,
+                                producer_op: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    let is_move_or_store: bool = op.op_kind == OP_MOVE_VALUE || op.op_kind == OP_STORE_FIELD_TO_LOCAL;
+                    transition is_move_or_store && op.arg_access == ACCESS_OWNED && op.arg_path_empty && op.dest_and_input_same_type {
+                        true ->
+                            OwnerWriteResult {
+                                kind: SOURCE_MOVE,
+                                destination: op.dest_place,
+                                source_place: op.arg_place,
+                                opening_index: 0u32,
+                                producer_op: 0u64
+                            },
+                        false -> OwnerWriteResult {
+                                kind: SOURCE_NONE,
+                                destination: 0u64,
+                                source_place: 0u64,
+                                opening_index: 0u32,
+                                producer_op: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seen_contains_loop(
+    seen_places: @[u64],
+    seen_cuts: @[u64],
+    count: u64,
+    idx: u64,
+    place: u64,
+    cut: u64
+) -> bool
+    requires count <= seen_places.length
+    requires count <= seen_cuts.length
+    requires idx <= count
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            transition seen_places[idx] == place && seen_cuts[idx] == cut {
+                true -> true,
+                false -> seen_contains_loop(seen_places, seen_cuts, count, idx + 1u64, place, cut)
+            }
+        },
+        false -> false
+    }
+}
+
+machine find_edge_loop(
+    edges: @[ReachingEdge],
+    idx: u64,
+    place: u64,
+    cut: u64
+) -> u64
+    requires idx <= edges.length
+    ensures result <= edges.length
+    terminates?
+{
+    transition idx < edges.length {
+        true -> {
+            let e: ReachingEdge = edges[idx];
+            transition e.place == place && e.cut_pos == cut {
+                true -> idx,
+                false -> find_edge_loop(edges, idx + 1u64, place, cut)
+            }
+        },
+        false -> edges.length
+    }
+}
+
+machine trace_origin_loop(
+    edges: @[ReachingEdge],
+    place: u64,
+    cut: u64,
+    seen_places: @mutable [u64],
+    seen_cuts: @mutable [u64],
+    seen_len: u64,
+    budget: u64
+) -> OriginTraceResult
+    requires seen_len <= seen_places.length
+    requires seen_len <= seen_cuts.length
+    terminates?
+{
+    transition budget == 0u64 {
+        true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+        false -> {
+            transition seen_contains_loop(@seen_places[..], @seen_cuts[..], seen_len, 0u64, place, cut) {
+                true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+                false -> {
+                    transition seen_len < seen_places.length {
+                        false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+                        true -> {
+                            transition seen_len < seen_cuts.length {
+                                false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+                                true -> {
+                                    seen_places[seen_len] = place;
+                                    seen_cuts[seen_len] = cut;
+                                    let pos: u64 = find_edge_loop(edges, 0u64, place, cut);
+                                    transition pos < edges.length {
+                                        false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+                                        true -> {
+                                            let edge: ReachingEdge = edges[pos];
+                                            transition edge.unique_source {
+                                                false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
+                                                true -> {
+                                                    transition edge.source_kind == SOURCE_OPENING {
+                                                        true ->
+                                                            OriginTraceResult {
+                                                                found: true,
+                                                                opening_index: edge.opening_index,
+                                                                producer_op: edge.producer_op
+                                                            },
+                                                        false -> {
+                                                            transition edge.source_kind == SOURCE_MOVE {
+                                                                true ->
+                                                                    trace_origin_loop(
+                                                                        edges,
+                                                                        edge.next_place,
+                                                                        edge.next_cut,
+                                                                        seen_places,
+                                                                        seen_cuts,
+                                                                        seen_len + 1u64,
+                                                                        budget - 1u64
+                                                                    ),
+                                                                false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `owned::origin` reaching-definition walk with cycle detection.
+public machine trace_owner_origin(
+    edges: @[ReachingEdge],
+    start_place: u64,
+    start_cut: u64,
+    seen_places: @mutable [u64],
+    seen_cuts: @mutable [u64],
+    budget: u64
+) -> OriginTraceResult
+    terminates?
+{
+    trace_origin_loop(edges, start_place, start_cut, seen_places, seen_cuts, 0u64, budget)
+}

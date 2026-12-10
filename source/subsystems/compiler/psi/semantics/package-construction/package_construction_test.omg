@@ -1,0 +1,247 @@
+// Tests for `construction.omg`, `store.omg`, and `owned.omg`.
+
+use construction.omg as cons;
+use owned.omg as own;
+use store.omg as st;
+
+public trait PsiSemanticsPackageConstructionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine package_construction_and_repacking_test()
+    satisfies PsiSemanticsPackageConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    let witnesses: [u64; 2] = [10u64, 20u64];
+    let resolved: [bool; 2] = [true, true];
+    let abstract_types: [u64; 1] = [20u64];
+    let openings_ok: [|cons|::OpeningWitnessRow; 1] = [|cons|::OpeningWitnessRow { machine_id: 1u64, witness_type: 20u64 }];
+    let wr: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings_ok[..], 1u64);
+    assert_true(wr.status == |cons|::CONS_OK && wr.repacked_count == 1u64);
+
+    // Abstract witness outside this machine's openings is refused.
+    let wr_bad: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings_ok[..], 2u64);
+    assert_true(wr_bad.status == |cons|::CONS_ERR_ABSTRACT_OUTSIDE_OPENING);
+
+    // Declared fields: [erased 0, owner 1 (nominal witness), ref 2 (uses witness)].
+    let decls: [|cons|::DeclaredFieldRow; 3] = [
+        |cons|::DeclaredFieldRow {
+            field_id: 0u64,
+            is_erased: true,
+            uses_repacked_witness: false,
+            nominal_uses_witness: false
+        },
+        |cons|::DeclaredFieldRow {
+            field_id: 1u64,
+            is_erased: false,
+            uses_repacked_witness: true,
+            nominal_uses_witness: true
+        },
+        |cons|::DeclaredFieldRow {
+            field_id: 2u64,
+            is_erased: false,
+            uses_repacked_witness: true,
+            nominal_uses_witness: false
+        }
+    ];
+    // Owner skips same_storage_version (false ok), Reference requires same_storage_version (true).
+    let supplied_ok: [|cons|::SuppliedInitRow; 2] = [
+        |cons|::SuppliedInitRow {
+            field_id: 1u64,
+            kind: |cons|::INIT_STRUCTURAL,
+            access: |cons|::ACCESS_OWNED,
+            path_empty: true,
+            has_producer_type: true,
+            substitution_admits: true,
+            has_opening_origin: true,
+            contributor_has_witness: true,
+            same_storage_version: false
+        },
+        |cons|::SuppliedInitRow {
+            field_id: 2u64,
+            kind: |cons|::INIT_STRUCTURAL,
+            access: |cons|::ACCESS_OWNED,
+            path_empty: true,
+            has_producer_type: true,
+            substitution_admits: true,
+            has_opening_origin: true,
+            contributor_has_witness: true,
+            same_storage_version: true
+        }
+    ];
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_ok[..], true) == |cons|::CONS_OK);
+
+    // Stale storage version on repacked Reference field is refused.
+    let supplied_stale: [|cons|::SuppliedInitRow; 2] = [
+        supplied_ok[0u64],
+        |cons|::SuppliedInitRow {
+            field_id: 2u64,
+            kind: |cons|::INIT_STRUCTURAL,
+            access: |cons|::ACCESS_OWNED,
+            path_empty: true,
+            has_producer_type: true,
+            substitution_admits: true,
+            has_opening_origin: true,
+            contributor_has_witness: true,
+            same_storage_version: false
+        }
+    ];
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_stale[..], true) == |cons|::CONS_ERR_REPACKED_STALE_OR_MISSING);
+
+    // Omitting a declared non-erased field is refused.
+    let supplied_short: [|cons|::SuppliedInitRow; 1] = [supplied_ok[0u64]];
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_short[..], true) == |cons|::CONS_ERR_OMITTED_FIELD);
+}
+
+machine package_checked_store_test()
+    satisfies PsiSemanticsPackageConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_ref: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
+        op_kind: |st|::STORE_OP_STRUCTURAL,
+        structural_value_owned_whole: true,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: false,
+        explicit_field_matches: false,
+        path_tail_field_matches: true,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: |st|::PROJ_REFERENCE,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: true,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+    assert_true(|st|::validate_checked_store(ok_ref) == |st|::STORE_OK);
+
+    // Moved Owner source is rejected for checked field store.
+    let bad_owner: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
+        op_kind: |st|::STORE_OP_STRUCTURAL,
+        structural_value_owned_whole: true,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: false,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: |st|::PROJ_OWNER,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: true,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+    assert_true(|st|::validate_checked_store(bad_owner) == |st|::STORE_ERR_NO_SOURCE_OR_OWNER);
+
+    // Stale projection is rejected.
+    let bad_stale: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
+        op_kind: |st|::STORE_OP_SCALAR_CALLABLE,
+        structural_value_owned_whole: false,
+        scalar_is_callable_no_range: true,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: false,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: |st|::PROJ_DESCRIPTOR,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: false,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+    assert_true(|st|::validate_checked_store(bad_stale) == |st|::STORE_ERR_MIXED_OR_STALE);
+}
+
+machine package_owned_origin_tracing_test()
+    satisfies PsiSemanticsPackageConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    let mv_ok: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
+        is_opening_producer: false,
+        opening_index: 0u32,
+        producer_op: 0u64,
+        op_kind: |own|::OP_MOVE_VALUE,
+        arg_access: |own|::ACCESS_OWNED,
+        arg_path_empty: true,
+        arg_place: 10u64,
+        dest_place: 20u64,
+        dest_and_input_same_type: true
+    };
+    let r_mv: |own|::OwnerWriteResult = |own|::classify_owner_write_op(mv_ok);
+    assert_true(r_mv.kind == |own|::SOURCE_MOVE && r_mv.destination == 20u64 && r_mv.source_place == 10u64);
+
+    // Borrowed move fails before type check.
+    let mv_bor: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
+        is_opening_producer: false,
+        opening_index: 0u32,
+        producer_op: 0u64,
+        op_kind: |own|::OP_MOVE_VALUE,
+        arg_access: |own|::ACCESS_SHARED_BORROW,
+        arg_path_empty: true,
+        arg_place: 10u64,
+        dest_place: 20u64,
+        dest_and_input_same_type: true
+    };
+    assert_true(|own|::classify_owner_write_op(mv_bor).kind == |own|::SOURCE_NONE);
+
+    // 2-hop move chain (place 30 @ 5 -> place 20 @ 3 -> Opening(2, 99)).
+    let edges: [|own|::ReachingEdge; 2] = [
+        |own|::ReachingEdge {
+            place: 30u64,
+            cut_pos: 5u64,
+            unique_source: true,
+            source_kind: |own|::SOURCE_MOVE,
+            next_place: 20u64,
+            next_cut: 3u64,
+            opening_index: 0u32,
+            producer_op: 0u64
+        },
+        |own|::ReachingEdge {
+            place: 20u64,
+            cut_pos: 3u64,
+            unique_source: true,
+            source_kind: |own|::SOURCE_OPENING,
+            next_place: 0u64,
+            next_cut: 0u64,
+            opening_index: 2u32,
+            producer_op: 99u64
+        }
+    ];
+    mutable seen_p: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable seen_c: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let tr: |own|::OriginTraceResult = |own|::trace_owner_origin(@edges[..], 30u64, 5u64, @mutable seen_p[..], @mutable seen_c[..], 16u64);
+    assert_true(tr.found && tr.opening_index == 2u32 && tr.producer_op == 99u64);
+
+    // Cyclic move chain terminates and returns not found.
+    let cyc_edges: [|own|::ReachingEdge; 1] = [|own|::ReachingEdge { place: 30u64, cut_pos: 5u64, unique_source: true, source_kind: |own|::SOURCE_MOVE, next_place: 30u64, next_cut: 5u64, opening_index: 0u32, producer_op: 0u64 }];
+    let tr_cyc: |own|::OriginTraceResult = |own|::trace_owner_origin(@cyc_edges[..], 30u64, 5u64, @mutable seen_p[..], @mutable seen_c[..], 16u64);
+    assert_true(!tr_cyc.found);
+}
