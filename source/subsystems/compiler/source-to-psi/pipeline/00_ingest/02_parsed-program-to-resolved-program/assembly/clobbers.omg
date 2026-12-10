@@ -1,0 +1,302 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/assembly/clobbers.omg:
+1:1 Omega port of sorted flat assembly register/clobber sets and contract
+validation from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/assembly.rs`.
+
+Replaces `BTreeSet<String>` / `BTreeSet<&'static str>` with flat sorted slices
+over the register name pool and validates exact clobber contracts in a single
+O(N + M) sorted scan.
+*/
+
+public const ASM_MAX_CLOBBERS: u64 = 64u64;
+
+public data RegSlice [copy] {
+    start: u32;
+    len: u32;
+}
+
+public data ClobberSet [copy] {
+    regs: [RegSlice; 64];
+    len: u64;
+}
+
+public data ClobberContractVerdict [copy] {
+    ok: bool;
+    missing_count: u64;
+    extra_count: u64;
+}
+
+machine cs_bytes_cmp(
+    a_buf: @[u8],
+    sa: u64,
+    ea: u64,
+    b_buf: @[u8],
+    sb: u64,
+    eb: u64
+) -> i8
+    requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
+    reaches none
+    terminates?
+{
+    transition sa < ea && sb < eb {
+        true -> {
+            let ba: u8 = a_buf[sa];
+            let bb: u8 = b_buf[sb];
+            transition ba < bb {
+                true -> -1i8,
+                _ -> {
+                    transition ba > bb {
+                        true -> 1i8,
+                        _ -> cs_bytes_cmp(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition sa < ea {
+                true -> 1i8,
+                _ -> {
+                    transition sb < eb {
+                        true -> -1i8,
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cs_cmp_reg(
+    a: RegSlice,
+    b: RegSlice,
+    pool: @[u8]
+) -> i8
+    reaches none
+    terminates?
+{
+    let sa: u64 = a.start as u64;
+    let la: u64 = a.len as u64;
+    let sb: u64 = b.start as u64;
+    let lb: u64 = b.len as u64;
+    let a_ok: bool = sa <= pool.length && la <= pool.length - sa;
+    let b_ok: bool = sb <= pool.length && lb <= pool.length - sb;
+    transition a_ok && b_ok {
+        true -> cs_bytes_cmp(pool, sa, sa + la, pool, sb, sb + lb),
+        _ -> 0i8
+    }
+}
+
+public machine clobber_reset(
+    set: @mutable ClobberSet
+)
+    reaches none
+    terminates?
+{
+    set.len = 0u64;
+}
+
+machine cs_lower_bound(
+    set: @ClobberSet,
+    pool: @[u8],
+    lo: u64,
+    hi: u64,
+    target: RegSlice
+) -> u64
+    requires lo <= hi && hi <= ASM_MAX_CLOBBERS
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition cs_cmp_reg(set.regs[mid], target, pool) < 0i8 {
+                true -> cs_lower_bound(set, pool, mid + 1u64, hi, target),
+                _ -> cs_lower_bound(set, pool, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine cs_shift_right(
+    set: @mutable ClobberSet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < ASM_MAX_CLOBBERS
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            set.regs[cur] = set.regs[cur - 1u64];
+            cs_shift_right(set, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Insert a register name into the sorted set.
+// Returns `true` if newly inserted, `false` if already present or full.
+public machine clobber_insert(
+    set: @mutable ClobberSet,
+    pool: @[u8],
+    reg: RegSlice
+) -> bool
+    reaches none
+    terminates?
+{
+    let len: u64 = set.len;
+    transition len == 0u64 {
+        true -> {
+            set.regs[0u64] = reg;
+            set.len = 1u64;
+            true
+        },
+        _ -> {
+            transition len <= ASM_MAX_CLOBBERS {
+                true -> {
+                    let last_cmp: i8 = cs_cmp_reg(set.regs[len - 1u64], reg, pool);
+                    transition last_cmp < 0i8 {
+                        true -> {
+                            transition len < ASM_MAX_CLOBBERS {
+                                true -> {
+                                    set.regs[len] = reg;
+                                    set.len = len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            transition last_cmp == 0i8 {
+                                true -> false,
+                                _ -> {
+                                    let pos: u64 = cs_lower_bound(set, pool, 0u64, len, reg);
+                                    let dup: bool = match pos < len {
+                                        true -> cs_cmp_reg(set.regs[pos], reg, pool) == 0i8,
+                                        _ -> false
+                                    };
+                                    transition dup {
+                                        true -> false,
+                                        _ -> {
+                                            transition len < ASM_MAX_CLOBBERS && pos <= len {
+                                                true -> {
+                                                    cs_shift_right(set, pos, len);
+                                                    set.regs[pos] = reg;
+                                                    set.len = len + 1u64;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine cs_union_loop(
+    dst: @mutable ClobberSet,
+    src: @ClobberSet,
+    pool: @[u8],
+    i: u64,
+    len: u64
+)
+    requires len <= ASM_MAX_CLOBBERS && i <= len
+    reaches none
+    terminates?
+{
+    transition i < len {
+        true -> {
+            _ = clobber_insert(dst, pool, src.regs[i]);
+            cs_union_loop(dst, src, pool, i + 1u64, len)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine clobber_union_from(
+    dst: @mutable ClobberSet,
+    src: @ClobberSet,
+    pool: @[u8]
+)
+    reaches none
+    terminates?
+{
+    let len: u64 = src.len;
+    transition len <= ASM_MAX_CLOBBERS {
+        true -> {
+            cs_union_loop(dst, src, pool, 0u64, len);
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cs_validate_merge(
+    declared: @ClobberSet,
+    d_idx: u64,
+    d_len: u64,
+    realized: @ClobberSet,
+    r_idx: u64,
+    r_len: u64,
+    pool: @[u8],
+    missing: u64,
+    extra: u64
+) -> ClobberContractVerdict
+    requires d_idx <= d_len && d_len <= ASM_MAX_CLOBBERS && r_idx <= r_len && r_len <= ASM_MAX_CLOBBERS && missing <= r_idx && extra <= d_idx
+    reaches none
+    terminates?
+{
+    transition d_idx < d_len && r_idx < r_len {
+        true -> {
+            let cmp: i8 = cs_cmp_reg(declared.regs[d_idx], realized.regs[r_idx], pool);
+            transition cmp == 0i8 {
+                true -> cs_validate_merge(declared, d_idx + 1u64, d_len, realized, r_idx + 1u64, r_len, pool, missing, extra),
+                _ -> {
+                    transition cmp < 0i8 {
+                        true -> cs_validate_merge(declared, d_idx + 1u64, d_len, realized, r_idx, r_len, pool, missing, extra + 1u64),
+                        _ -> cs_validate_merge(declared, d_idx, d_len, realized, r_idx + 1u64, r_len, pool, missing + 1u64, extra)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let total_missing: u64 = missing + (r_len - r_idx);
+            let total_extra: u64 = extra + (d_len - d_idx);
+            ClobberContractVerdict {
+                ok: total_missing == 0u64 && total_extra == 0u64,
+                missing_count: total_missing,
+                extra_count: total_extra
+            }
+        }
+    }
+}
+
+// Validate `declared` against `realized` in a single O(N + M) sorted scan.
+public machine clobber_validate_contract(
+    declared: @ClobberSet,
+    realized: @ClobberSet,
+    pool: @[u8]
+) -> ClobberContractVerdict
+    reaches none
+    terminates?
+{
+    let d_len: u64 = declared.len;
+    let r_len: u64 = realized.len;
+    transition d_len <= ASM_MAX_CLOBBERS && r_len <= ASM_MAX_CLOBBERS {
+        true -> cs_validate_merge(declared, 0u64, d_len, realized, 0u64, r_len, pool, 0u64, 0u64),
+        _ -> ClobberContractVerdict { ok: false, missing_count: 0u64, extra_count: 0u64 }
+    }
+}

@@ -1,9 +1,12 @@
 use sorted_handles.omg as seh;
 use member_index.omg as mi;
+use conformance_retention.omg as cr;
 
 public data Stage02SelectionsBufs [copy] {
     handles: |seh|::SortedExpressionHandles;
+    discarded: |seh|::SortedExpressionHandles;
     members: |mi|::MemberIndex;
+    retention: |cr|::RetentionPlan;
 }
 
 public trait Stage02SelectionsTests {
@@ -189,4 +192,43 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         && r_miss_name.status == |mi|::MEMBER_LOOKUP_NOT_FOUND && r_miss_owner.status == |mi|::MEMBER_LOOKUP_NOT_FOUND;
 
     require_true(ok);
+}
+
+public machine test_conformance_retention_discards_unselected_subtrees(
+    bufs: @mutable Stage02SelectionsBufs
+)
+    satisfies Stage02SelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let m0: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
+    let m1_root: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
+    let m1_child: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 3u32, generation: 1u32 };
+    let m2_selected: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 4u32, generation: 1u32 };
+
+    let rows: [|cr|::MachineOwnerRow; 4] = [
+        |cr|::MachineOwnerRow { symbol: m0, lexical_root: m0 },
+        |cr|::MachineOwnerRow { symbol: m1_root, lexical_root: m1_root },
+        |cr|::MachineOwnerRow { symbol: m1_child, lexical_root: m1_root },
+        |cr|::MachineOwnerRow { symbol: m2_selected, lexical_root: m2_selected }
+    ];
+
+    // Fast path: no synthesized default candidates -> identity ordinals.
+    let no_cands: [|seh|::ExprHandleKey; 0] = [];
+    |seh|::seh_reset(@mutable bufs.handles);
+    |cr|::cr_plan_retention(@rows[..], @bufs.handles, @no_cands[..], @mutable bufs.discarded, @mutable bufs.retention);
+    let fast_ok: bool = bufs.retention.retained_count == 4u32 && bufs.retention.discarded_count == 0u32 && bufs.retention.ordinals[0u64] == 0u32
+        && bufs.retention.ordinals[3u64] == 3u32;
+
+    // Synthesized candidates `{m1_root, m2_selected}`, only `m2_selected` is selected:
+    // `m1_root` and its nested child `m1_child` must be discarded; `m0 -> 0`, `m2_selected -> 1`.
+    let cands: [|seh|::ExprHandleKey; 2] = [m1_root, m2_selected];
+    |seh|::seh_reset(@mutable bufs.handles);
+    _ = |seh|::seh_push_raw(@mutable bufs.handles, m2_selected);
+    |seh|::seh_finalize(@mutable bufs.handles);
+    |cr|::cr_plan_retention(@rows[..], @bufs.handles, @cands[..], @mutable bufs.discarded, @mutable bufs.retention);
+    let discard_ok: bool = bufs.retention.retained_count == 2u32 && bufs.retention.discarded_count == 2u32 && bufs.retention.ordinals[0u64] == 0u32
+        && bufs.retention.ordinals[1u64] == |cr|::ORDINAL_DISCARDED && bufs.retention.ordinals[2u64] == |cr|::ORDINAL_DISCARDED && bufs.retention.ordinals[3u64] == 1u32;
+
+    require_true(fast_ok && discard_ok);
 }

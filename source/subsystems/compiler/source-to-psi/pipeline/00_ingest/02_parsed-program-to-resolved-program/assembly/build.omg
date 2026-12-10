@@ -1,0 +1,8 @@
+use clobbers_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_assembly" };
+    _ = builder.tests.group::<|ctest|::Stage02AssemblyTests::run, |ctest|::with_stage02_assembly_bufs>();
+}
