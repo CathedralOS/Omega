@@ -176,6 +176,140 @@ pub(crate) fn load_u8(window: &[u8; 72], offset: usize) -> u8 {
     unsafe { *window.as_ptr().add(offset) }
 }
 
+/// Single-loop 4x-unrolled Stage 2 drain for clean 64-byte chunks into SoA `kinds` and `offsets`
+/// buffers, using 4 slack slots (`reserve(total + 4)`) to eliminate the scalar tail loop and
+/// pack 4 `u8` kinds into one `u32` store per iteration.
+#[inline(always)]
+pub(crate) fn drain_clean_chunk_compact(
+    window: &[u8; 72],
+    chunk_start: u32,
+    starts: u64,
+    last_bit: u32,
+    kinds: &mut Vec<u8>,
+    offsets: &mut Vec<u32>,
+    resolve: impl Fn(&[u8; 72], usize, u64, usize) -> u8,
+) {
+    let valid = starts & ((1u64 << last_bit) - 1);
+    let total = valid.count_ones() as usize;
+    if total == 0 {
+        return;
+    }
+
+    // Reserve `total + 4` so the 4-wide unrolled loop can unconditionally write 4 tokens
+    // without a tail loop; `set_len(base_len + total)` discards any <=3 slack writes.
+    kinds.reserve(total + 4);
+    offsets.reserve(total + 4);
+    let base_len = kinds.len();
+    debug_assert_eq!(base_len, offsets.len());
+
+    // SAFETY: `kinds` and `offsets` have reserved at least `total + 4` spare slots.
+    // The loop runs `ceil(total / 4)` iterations, writing at most `total + 3` elements,
+    // and every `load_u64_le` masks its offset with `& 63` (`<= 63`, so `+ 8 <= 71 < 72`).
+    unsafe {
+        let mut kp = kinds.as_mut_ptr().add(base_len);
+        let mut sp = offsets.as_mut_ptr().add(base_len);
+
+        let last_mask = 1u64 << last_bit;
+        let mut s = starts;
+        let mut b0 = s.trailing_zeros() as usize;
+
+        loop {
+            let s1 = s & (s - 1);
+            let b1 = s1.trailing_zeros() as usize;
+            let s2 = s1 & (s1.wrapping_sub(1));
+            let b2 = s2.trailing_zeros() as usize;
+            let s3 = s2 & (s2.wrapping_sub(1));
+            let b3 = s3.trailing_zeros() as usize;
+            let s4 = s3 & (s3.wrapping_sub(1));
+            let b4 = s4.trailing_zeros() as usize;
+
+            let p0 = b0 & 63;
+            let p1 = b1 & 63;
+            let p2 = b2 & 63;
+            let p3 = b3 & 63;
+
+            let w0 = load_u64_le(window, p0);
+            let w1 = load_u64_le(window, p1);
+            let w2 = load_u64_le(window, p2);
+            let w3 = load_u64_le(window, p3);
+
+            let k0 = resolve(window, p0, w0, b1.wrapping_sub(b0));
+            let k1 = resolve(window, p1, w1, b2.wrapping_sub(b1));
+            let k2 = resolve(window, p2, w2, b3.wrapping_sub(b2));
+            let k3 = resolve(window, p3, w3, b4.wrapping_sub(b3));
+
+            let k_packed = (k0 as u32)
+                | ((k1 as u32) << 8)
+                | ((k2 as u32) << 16)
+                | ((k3 as u32) << 24);
+            std::ptr::write_unaligned(kp.cast::<u32>(), k_packed);
+
+            *sp = chunk_start.wrapping_add(p0 as u32);
+            *sp.add(1) = chunk_start.wrapping_add(p1 as u32);
+            *sp.add(2) = chunk_start.wrapping_add(p2 as u32);
+            *sp.add(3) = chunk_start.wrapping_add(p3 as u32);
+
+            kp = kp.add(4);
+            sp = sp.add(4);
+            s = s4;
+            b0 = b4;
+            if s <= last_mask {
+                break;
+            }
+        }
+
+        kinds.set_len(base_len + total);
+        offsets.set_len(base_len + total);
+    }
+}
+
+/// Drains safe prefix tokens `[bit .. stop_bit)` in a complex chunk directly into SoA buffers.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drain_run_compact(
+    window: &[u8; 72],
+    chunk_start: u32,
+    mut s: u64,
+    mut bit: usize,
+    stop_bit: usize,
+    kinds: &mut Vec<u8>,
+    offsets: &mut Vec<u32>,
+    resolve: impl Fn(&[u8; 72], usize, u64, usize) -> u8,
+) -> (u64, usize) {
+    let valid = s & ((1u64 << stop_bit) - 1);
+    let total = valid.count_ones() as usize;
+    if total == 0 {
+        return (s, bit);
+    }
+    kinds.reserve(total);
+    offsets.reserve(total);
+    let base_len = kinds.len();
+    debug_assert_eq!(base_len, offsets.len());
+
+    // SAFETY: `kinds` and `offsets` reserved `total` slots, and the loop executes exactly `total`
+    // iterations (one per set bit in `s` strictly below `stop_bit`).
+    unsafe {
+        let mut kp = kinds.as_mut_ptr().add(base_len);
+        let mut sp = offsets.as_mut_ptr().add(base_len);
+        while bit < stop_bit {
+            let b = bit & 63;
+            let rest = s & (s - 1);
+            let next_b = rest.trailing_zeros() as usize;
+            let word = load_u64_le(window, b);
+            let tok_len = next_b.wrapping_sub(b);
+            *kp = resolve(window, b, word, tok_len);
+            *sp = chunk_start.wrapping_add(b as u32);
+            kp = kp.add(1);
+            sp = sp.add(1);
+            s = rest;
+            bit = next_b;
+        }
+        kinds.set_len(base_len + total);
+        offsets.set_len(base_len + total);
+    }
+    (s, bit)
+}
+
 /// Classify a 64-byte slice into `ChunkMasks`.
 #[inline(always)]
 pub(crate) fn classify_chunk64(chunk: &[u8; 64]) -> ChunkMasks {
