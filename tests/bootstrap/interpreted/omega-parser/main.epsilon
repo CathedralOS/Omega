@@ -3791,6 +3791,16 @@ machine Main::check_nested_transition_arm_blocks(@mutable self) {
     assert self.parser.active_arm_scope == -1;
     assert self.parser.transition_statement_count == 6;
 
+    // A match can keep a live frame while a statement in its braced arm owns
+    // a different subject, guard list and acknowledged call targets.
+    self.parser.parse_view("machine f(a:bool,b:bool,c:bool)->u8 blocks? {transition a {true -> match b {true -> 3u8, false -> {transition c {true -> blocks? hit(), false -> blocks? miss()}}}, false -> 1u8}}");
+    self.check_complete();
+    assert self.parser.transition_statement_count == 4;
+    assert self.parser.match_depth == 0;
+    assert self.parser.active_arm_scope == -1;
+    self.parser.parse_view("machine f(a:bool,b:bool)->u8 {match a {true -> {transition b {true -> 1, false -> }}, false -> 2}}");
+    self.check_refused();
+
     self.parser.parse_view("machine bad(a: bool) -> u64 { transition a { true -> { machine nested() {} }, false -> 0 } }");
     self.check_refused();
     self.parser.parse_view("machine bad(a: bool) -> u64 { transition a { true -> { transition a { true -> 1 } } }");

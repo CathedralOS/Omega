@@ -1167,6 +1167,8 @@ data OmegaMatchExpressionFrame {
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
+    // Statements inside a braced arm own their nested transition operands.
+    reading_arm_body: i32;
     inverted_boolean: i32;
     position: OmegaMatchPosition;
     block_test: i32;
