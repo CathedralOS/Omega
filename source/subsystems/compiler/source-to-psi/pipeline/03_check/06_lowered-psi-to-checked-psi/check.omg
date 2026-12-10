@@ -2997,16 +2997,11 @@ machine record_ir_call_edges(
         requires u < |arena|::MAX_DECLS, v < |arena|::MAX_DECLS, eid < |arena|::MAX_CALL_EDGES
         terminates?
     {
-        prog.term.edge_count = eid as u16;
-        prog.term.edge_from[eid] = u as u16;
-        prog.term.edge_to[eid] = v as u16;
-        prog.term.edge_next[eid] = prog.term.cg_head[u];
-        prog.term.cg_head[u] = eid as u16;
-        prog.term.edge_status[eid] = match is_prov {
+        let status: u8 = match is_prov {
             true -> EDGE_PROVIDER,
             _ -> |arena|::EDGE_UNCHECKED
         };
-        prog.term.dirty = 1;
+        |pops|::append_call_edge(@mutable prog.term, u, v, eid, status);
     }
 }
 

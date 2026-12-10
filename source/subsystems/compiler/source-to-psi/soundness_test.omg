@@ -1140,3 +1140,32 @@ public machine soundness_float_bit_twins(
         }
     );
 }
+
+machine project_selects_transitive_library_callers(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "machine root() {} machine left() {} machine right() {}";
+    let indexed: bool = |index|::scan_file(src, ts, prog);
+    prog.mods.file_pkg_id[1] = |ptab|::PKG_OMEGA;
+    prog.decls[1].file_id = 0;
+    prog.decls[2].file_id = 1;
+    prog.decls[3].file_id = 1;
+    let cycle: bool = |arena|::push_call_edge(prog, 2, 3, 0) > 0 && |arena|::push_call_edge(prog, 3, 2, 0) > 0;
+    let isolated: bool = !|drv|::selects_body(prog, 3, true);
+    let linked: bool = |arena|::push_call_edge(prog, 1, 2, 0) > 0 && |drv|::selects_body(prog, 3, true);
+    |pops|::reset_term(@mutable prog.term, prog.decl_count);
+    let reused: bool = |arena|::push_call_edge(prog, 1, 2, 0) > 0 && !|drv|::selects_body(prog, 3, true);
+    require_zero(
+        match indexed && cycle && isolated && linked && reused {
+            true -> 0,
+            _ -> 1
+        }
+    );
+}
