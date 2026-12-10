@@ -1,0 +1,14 @@
+trait LocalValue {
+    machine value(
+    ) -> u64;
+}
+Choice satisfies LocalValue {
+    machine value(
+    ) -> u64 {
+        23u64
+    }
+}
+public machine read(
+) -> u64 {
+    Choice::value()
+}

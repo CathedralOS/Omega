@@ -1,0 +1,13 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "named implementation `Choice`",
+    "`value`"
+  ],
+  "rejection_at": {
+    "file": "right.omg",
+    "line": 13,
+    "column": 5
+  }
+}

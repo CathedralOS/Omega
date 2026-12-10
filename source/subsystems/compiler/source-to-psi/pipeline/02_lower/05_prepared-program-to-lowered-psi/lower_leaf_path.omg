@@ -7,6 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 
 // Allocate and index a named local place with exact aggregate or array sizing.
 public machine push_named_place_typed(
@@ -3612,23 +3613,19 @@ public machine resolve_path_call(
 {
     let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_TRAIT_IMPL, base_s, base_l);
-    let sat_did: u64 = match gidx == 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, base_s, base_l),
+    let owner: u64 = match gidx == 0 {
+        true -> lookup_owner(src, prog, cur_did, base_s, base_l, pos),
         _ -> 0
     };
-    let bnd_did: u64 = match gidx == 0 && sat_did == 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l),
-        _ -> 0
-    };
-    let tr_did: u64 = match gidx == 0 && sat_did == 0 && bnd_did == 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_TRAIT, false, base_s, base_l),
+    let kind: u8 = match owner > 0 && owner < |arena|::MAX_DECLS {
+        true -> prog.decls[owner].kind,
         _ -> 0
     };
     transition {
         gidx > 0 && gidx <= 16 -> from_gparam(src, prog, mono, prov, @cur_s, gidx - 1, base_s, base_l, op_s, op_l, slot_arg_hash, pos),
-        sat_did > 0 && sat_did < |arena|::MAX_DECLS -> from_concrete_sat(src, prog, mono, sat_did, op_s, op_l, pos),
-        bnd_did > 0 && bnd_did < |arena|::MAX_DECLS -> from_boundary_slot(src, prog, mono, prov, bnd_did, op_s, op_l, slot_arg_hash, pos),
-        tr_did > 0 && cur_did > 0 && cur_did < |arena|::MAX_DECLS -> read_def_sat(src, prog, mono, cur_did, op_s, op_l),
+        kind == |arena|::DECL_SATISFIES && owner < |arena|::MAX_DECLS -> from_concrete_sat(src, prog, mono, owner, op_s, op_l, pos),
+        kind == |arena|::DECL_BOUNDARY && owner < |arena|::MAX_DECLS -> from_boundary_slot(src, prog, mono, prov, owner, op_s, op_l, slot_arg_hash, pos),
+        kind == |arena|::DECL_TRAIT && cur_did > 0 && cur_did < |arena|::MAX_DECLS -> read_def_sat(src, prog, mono, cur_did, op_s, op_l),
         _ -> |lcor|::PathCallTarget {
                 kind: 0,
                 callee_id: 0,
@@ -3636,6 +3633,53 @@ public machine resolve_path_call(
                 allow_bnd: false,
                 invoke_bit: 0
             }
+    }
+
+    machine lookup_owner(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        caller: u64,
+        name_s: u64,
+        name_l: u64,
+        pos: u64
+    ) -> u64
+        terminates?
+    {
+        // A previously resolved implementation contributes its declaration's name span.
+        let fid: u64 = match name_s == pos {
+            true -> |lali|::effective_decl_fid(prog, caller, prog.mods.active_fid),
+            _ -> |lali|::find_file_id_for_pos(prog, name_s)
+        };
+        let local: u64 = match fid > 0 {
+            true -> lookup_at(src, prog, fid, name_s, name_l),
+            _ -> 0
+        };
+        transition local > 0 {
+            true -> local,
+            _ -> lookup_at(src, prog, 0, name_s, name_l)
+        }
+    }
+
+    machine lookup_at(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fid: u64,
+        name_s: u64,
+        name_l: u64
+    ) -> u64
+        terminates?
+    {
+        let sat: u64 = |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_SATISFIES, false, name_s, name_l);
+        transition sat > 0 {
+            true -> sat,
+            _ -> {
+                let boundary: u64 = |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_BOUNDARY, false, name_s, name_l);
+                match boundary > 0 {
+                    true -> boundary,
+                    _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_TRAIT, false, name_s, name_l)
+                }
+            }
+        }
     }
 
     machine from_gparam(
