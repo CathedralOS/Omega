@@ -22,37 +22,50 @@ pub(crate) fn verify_preserved(
     })?;
 
     // 1. Verify exact comment preservation in order without intermediate Vecs.
-    let mut orig_comments = original_tokens
+    let mut original_comments = original_tokens
         .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Comment(_)))
-        .map(|t| (t.kind, &original_source[t.span.start..t.span.end]));
-    let mut new_comments = reparsed
+        .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
+        .map(|comment_token| {
+            (
+                comment_token.kind,
+                &original_source[comment_token.span.start..comment_token.span.end],
+            )
+        });
+    let mut formatted_comments = reparsed
         .tokens
         .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Comment(_)))
-        .map(|t| (t.kind, &formatted[t.span.start..t.span.end]));
-    let mut orig_comment_count = 0usize;
-    let mut new_comment_count = 0usize;
+        .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
+        .map(|comment_token| {
+            (
+                comment_token.kind,
+                &formatted[comment_token.span.start..comment_token.span.end],
+            )
+        });
+    let mut original_comment_count = 0usize;
+    let mut formatted_comment_count = 0usize;
     loop {
-        match (orig_comments.next(), new_comments.next()) {
-            (Some(a), Some(b)) => {
-                orig_comment_count += 1;
-                new_comment_count += 1;
-                if a != b {
-                    let orig_total = orig_comment_count + orig_comments.count();
-                    let new_total = new_comment_count + new_comments.count();
+        match (original_comments.next(), formatted_comments.next()) {
+            (Some(original_comment), Some(formatted_comment)) => {
+                original_comment_count += 1;
+                formatted_comment_count += 1;
+                if original_comment != formatted_comment {
+                    let original_total = original_comment_count + original_comments.count();
+                    let formatted_total = formatted_comment_count + formatted_comments.count();
                     return Err(format!(
-                        "internal formatter error: comment mismatch (original {orig_total}, formatted {new_total})"
+                        "internal formatter error: comment mismatch (original {original_total}, formatted {formatted_total})"
                     ));
                 }
             }
             (None, None) => break,
-            (a, b) => {
-                let orig_total =
-                    orig_comment_count + usize::from(a.is_some()) + orig_comments.count();
-                let new_total = new_comment_count + usize::from(b.is_some()) + new_comments.count();
+            (original_comment, formatted_comment) => {
+                let original_total = original_comment_count
+                    + usize::from(original_comment.is_some())
+                    + original_comments.count();
+                let formatted_total = formatted_comment_count
+                    + usize::from(formatted_comment.is_some())
+                    + formatted_comments.count();
                 return Err(format!(
-                    "internal formatter error: comment mismatch (original {orig_total}, formatted {new_total})"
+                    "internal formatter error: comment mismatch (original {original_total}, formatted {formatted_total})"
                 ));
             }
         }
@@ -144,11 +157,11 @@ fn previous_code_token_index(tokens: &[Token], mut token_index: usize) -> Option
     None
 }
 
-fn count_remaining_code_tokens(tokens: &[Token], mut code_cursor: Option<usize>) -> usize {
+fn count_remaining_code_tokens(tokens: &[Token], mut next_code_index: Option<usize>) -> usize {
     let mut count = 0usize;
-    while let Some(token_index) = code_cursor {
+    while let Some(token_index) = next_code_index {
         count += 1;
-        code_cursor = next_code_token_index(tokens, token_index + 1);
+        next_code_index = next_code_token_index(tokens, token_index + 1);
     }
     count
 }
@@ -158,9 +171,9 @@ fn is_trailing_comma(tokens: &[Token], comma_index: usize) -> bool {
     if tokens[comma_index].kind != TokenKind::Punctuation(PunctuationKind::Comma) {
         return false;
     }
-    next_code_token_index(tokens, comma_index + 1).is_some_and(|next| {
+    next_code_token_index(tokens, comma_index + 1).is_some_and(|following_token_index| {
         matches!(
-            tokens[next].kind,
+            tokens[following_token_index].kind,
             TokenKind::Punctuation(
                 PunctuationKind::RightParen
                     | PunctuationKind::RightBracket
