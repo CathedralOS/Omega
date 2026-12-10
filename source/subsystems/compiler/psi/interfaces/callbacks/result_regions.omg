@@ -1,0 +1,160 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/callbacks/result_regions.rs`.
+
+public data ReferenceRegionRow [copy] {
+    path_start: u64;
+    path_len: u64;
+    origin_kind: u8;
+    origin_value: u64;
+    source_path_start: u64;
+    source_path_len: u64;
+    access: u8;
+}
+
+public data StructuralParamSummary [copy] {
+    structural_type: u64;
+    access: u8;
+}
+
+public data StructuralParamLookup [copy] {
+    found: bool;
+    structural_type: u64;
+    access: u8;
+}
+
+machine paths_equal_step(
+    segments: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires a_start <= segments.length
+    requires len <= segments.length - a_start
+    requires b_start <= b.length
+    requires len <= b.length - b_start
+    requires idx <= len
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition segments[a_start + idx] != b[b_start + idx] {
+                true -> false,
+                false -> paths_equal_step(segments, a_start, b, b_start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine region_matches_path(
+    row: ReferenceRegionRow,
+    segments: @[u64],
+    target_path: @[u64],
+    target_len: u64
+) -> bool
+    requires target_len <= target_path.length
+    terminates?
+{
+    transition row.path_len != target_len {
+        true -> false,
+        false -> {
+            transition row.path_start <= segments.length {
+                false -> false,
+                true -> {
+                    transition row.path_len <= segments.length - row.path_start {
+                        false -> false,
+                        true -> paths_equal_step(segments, row.path_start, target_path, 0u64, 0u64, target_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_matching_regions_step(
+    regions: @[ReferenceRegionRow],
+    idx: u64,
+    regions_len: u64,
+    segments: @[u64],
+    target_path: @[u64],
+    target_len: u64,
+    out_indices: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= regions_len
+    requires regions_len <= regions.length
+    requires target_len <= target_path.length
+    requires out_len <= out_indices.length
+    terminates?
+{
+    transition idx == regions_len {
+        true -> out_len,
+        false -> {
+            let row: ReferenceRegionRow = regions[idx];
+            transition region_matches_path(row, segments, target_path, target_len) {
+                false -> collect_matching_regions_step(regions, idx + 1u64, regions_len, segments, target_path, target_len, out_indices, out_len),
+                true -> {
+                    transition out_len < out_indices.length {
+                        false -> out_len,
+                        true -> {
+                            out_indices[out_len] = idx;
+                            collect_matching_regions_step(regions, idx + 1u64, regions_len, segments, target_path, target_len, out_indices, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceResultShape::maximum_reference_leaves`.
+public machine maximum_reference_leaves(
+    regions_len: u64
+) -> u64 {
+    regions_len
+}
+
+// Mirrors `ReferenceResultShape::reference_regions` for `BoundaryMachineDeclaration`.
+public machine collect_reference_regions_for_path(
+    regions: @[ReferenceRegionRow],
+    regions_len: u64,
+    segments: @[u64],
+    target_path: @[u64],
+    target_len: u64,
+    out_indices: @mutable [u64]
+) -> u64
+    requires regions_len <= regions.length
+    requires target_len <= target_path.length
+    terminates?
+{
+    collect_matching_regions_step(regions, 0u64, regions_len, segments, target_path, target_len, out_indices, 0u64)
+}
+
+// Mirrors `ReferenceResultShape::structural_parameter_count`.
+public machine structural_parameter_count(
+    params_len: u64
+) -> u64 {
+    params_len
+}
+
+// Mirrors `ReferenceResultShape::structural_parameter`.
+public machine structural_parameter_at(
+    params: @[StructuralParamSummary],
+    params_len: u64,
+    index: u64
+) -> StructuralParamLookup
+    requires params_len <= params.length
+{
+    transition index < params_len {
+        false -> StructuralParamLookup { found: false, structural_type: 0u64, access: 0u8 },
+        true -> {
+            let p: StructuralParamSummary = params[index];
+            StructuralParamLookup {
+                found: true,
+                structural_type: p.structural_type,
+                access: p.access
+            }
+        }
+    }
+}

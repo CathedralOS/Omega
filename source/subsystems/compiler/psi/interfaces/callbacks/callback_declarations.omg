@@ -1,0 +1,192 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/callbacks/callback_declarations.rs`,
+// `callback_application.rs`, and `installed_interrupt.rs`.
+
+public data CallbackRequirementDeclaration [copy] {
+    has_owner: bool;
+    owner_identity: u64;
+    has_member: bool;
+    member_identity: u64;
+    has_callable: bool;
+    callable_identity: u64;
+    is_boundary: bool;
+}
+
+public data CallbackContractEnvelope [copy] {
+    report_fingerprint: u64;
+    commitment_lo: u64;
+    commitment_hi: u64;
+}
+
+public data CallbackContractRefinement [copy] {
+    published: CallbackContractEnvelope;
+    actual: CallbackContractEnvelope;
+}
+
+public data CallbackEntryResources [copy] {
+    has_machine: bool;
+    machine_identity: u64;
+    has_entry: bool;
+    entry_identity: u64;
+    contract: CallbackContractEnvelope;
+    stack_report_fingerprint: u64;
+    logical_work_report_fingerprint: u64;
+    machine_state_report_fingerprint: u64;
+    envelope_report_fingerprint: u64;
+}
+
+public data CallbackUseDeclaration [copy] {
+    application_index: u32;
+    static_machine_ordinal: u32;
+    has_registration: bool;
+    registration_id: u64;
+    has_registration_declaration: bool;
+    requirement_index: u64;
+    requirement_overload_identity: u64;
+    published: CallbackContractEnvelope;
+    actual: CallbackContractEnvelope;
+    refinement: CallbackContractRefinement;
+    has_entry: bool;
+    has_selected_declaration: bool;
+    has_selected_entry: bool;
+}
+
+public data CallbackDeclarationView [copy] {
+    valid: bool;
+    has_registration: bool;
+    registration_id: u64;
+    satisfaction_is_boundary: bool;
+    has_checked_entry: bool;
+    requirement_overload_identity: u64;
+}
+
+public data TerminalCallbackApplication [copy] {
+    application_index: u32;
+    registrar_machine: u64;
+    registrar_operation: u64;
+    static_machine_ordinal: u32;
+    requirement_identity: u64;
+    calling_owner_application: u64;
+    has_boundary: bool;
+    boundary_id: u64;
+    published_contract_lo: u64;
+    entry_admitted: bool;
+    body_machine: u64;
+}
+
+public data TerminalInstalledInterruptRegistration [copy] {
+    machine: u64;
+    operation: u64;
+    installer: u64;
+    service: u64;
+    registrar_boundary: u64;
+    registrar_identity: u64;
+    slot_commitment_lo: u64;
+    callbacks_start: u64;
+    callbacks_len: u64;
+}
+
+public machine default_callback_requirement(
+) -> CallbackRequirementDeclaration {
+    CallbackRequirementDeclaration {
+        has_owner: false,
+        owner_identity: 0u64,
+        has_member: false,
+        member_identity: 0u64,
+        has_callable: false,
+        callable_identity: 0u64,
+        is_boundary: false
+    }
+}
+
+public machine default_callback_envelope(
+) -> CallbackContractEnvelope {
+    CallbackContractEnvelope {
+        report_fingerprint: 0u64,
+        commitment_lo: 0u64,
+        commitment_hi: 0u64
+    }
+}
+
+public machine callback_requirement_is_complete(
+    req: CallbackRequirementDeclaration
+) -> bool {
+    req.has_owner && req.has_member && req.has_callable
+}
+
+// Mirrors `CallbackDeclarationRoster::declaration`.
+public machine roster_callback_declaration(
+    requirements: @[CallbackRequirementDeclaration],
+    req_len: u64,
+    usage: CallbackUseDeclaration
+) -> CallbackDeclarationView
+    requires req_len <= requirements.length
+{
+    let idx: u64 = usage.requirement_index;
+    transition idx < req_len {
+        false ->
+            CallbackDeclarationView {
+                valid: false,
+                has_registration: false,
+                registration_id: 0u64,
+                satisfaction_is_boundary: false,
+                has_checked_entry: false,
+                requirement_overload_identity: 0u64
+            },
+        true -> {
+            let req: CallbackRequirementDeclaration = requirements[idx];
+            CallbackDeclarationView {
+                valid: true,
+                has_registration: usage.has_registration,
+                registration_id: usage.registration_id,
+                satisfaction_is_boundary: req.is_boundary,
+                has_checked_entry: usage.has_entry,
+                requirement_overload_identity: usage.requirement_overload_identity
+            }
+        }
+    }
+}
+
+public machine callback_application_is_admitted_boundary(
+    app: TerminalCallbackApplication
+) -> bool {
+    app.entry_admitted && app.has_boundary
+}
+
+public machine count_admitted_interrupt_callbacks_step(
+    callbacks: @[TerminalCallbackApplication],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= callbacks.length
+    requires acc <= idx
+    terminates?
+{
+    transition idx == end {
+        true -> acc,
+        false -> {
+            let app: TerminalCallbackApplication = callbacks[idx];
+            transition app.entry_admitted {
+                false -> count_admitted_interrupt_callbacks_step(callbacks, idx + 1u64, end, acc),
+                true -> {
+                    transition acc < end {
+                        true -> count_admitted_interrupt_callbacks_step(callbacks, idx + 1u64, end, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine count_admitted_interrupt_callbacks(
+    reg: TerminalInstalledInterruptRegistration,
+    callbacks: @[TerminalCallbackApplication]
+) -> u64
+    requires reg.callbacks_start <= callbacks.length
+    requires reg.callbacks_len <= callbacks.length - reg.callbacks_start
+    terminates?
+{
+    count_admitted_interrupt_callbacks_step(callbacks, reg.callbacks_start, reg.callbacks_start + reg.callbacks_len, 0u64)
+}

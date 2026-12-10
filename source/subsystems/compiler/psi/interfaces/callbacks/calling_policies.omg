@@ -1,0 +1,220 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/callbacks/calling_policies.rs`.
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public const ABI_IDENTITY_OK: u8 = 0u8;
+public const ABI_IDENTITY_MISSING_TEXT: u8 = 1u8;
+public const ABI_IDENTITY_UNORDERED_OPERANDS: u8 = 2u8;
+public const ABI_IDENTITY_COORDINATE_MISMATCH: u8 = 3u8;
+
+public const OPERAND_KIND_TYPE: u8 = 1u8;
+public const OPERAND_KIND_CONST: u8 = 2u8;
+public const OPERAND_KIND_VALUE: u8 = 3u8;
+public const OPERAND_KIND_MACHINE: u8 = 4u8;
+public const OPERAND_KIND_IMPLEMENTATION: u8 = 5u8;
+
+public data IdentityTextEntry [copy] {
+    present: bool;
+    non_empty: bool;
+    digest: u64;
+}
+
+public data CallingStaticOperand [copy] {
+    ordinal: u32;
+    kind: u8;
+    identity: u64;
+}
+
+public data CallingAbiParameter [copy] {
+    structural_type: u64;
+    has_callback_backing: bool;
+    callback_backing: u64;
+    access: u8;
+}
+
+public data CallingRuntimeFormal [copy] {
+    identity: u64;
+    native_ordinal: u32;
+}
+
+public data CallingCallbackBinder [copy] {
+    binder: u64;
+    requirement: u64;
+    requirement_identity: u64;
+    static_machine_ordinal: u32;
+    invokes_synchronously: bool;
+}
+
+public data CallingDirectCallback [copy] {
+    identity: u64;
+    native_ordinal: u32;
+    binder: u64;
+    requirement: u64;
+}
+
+public data CallingAbiDeclaration [copy] {
+    id: u64;
+    requirement_identity: u64;
+    declaring_application: u64;
+    operands_start: u64;
+    operands_len: u64;
+    default_eligible: bool;
+    has_physical_owner: bool;
+    has_storage: bool;
+}
+
+public data CallingSignatureDeclaration [copy] {
+    boundary: u64;
+    has_application: bool;
+    application: u64;
+}
+
+public data CallingPolicyInstance [copy] {
+    declaring_application: u64;
+    has_policy_declaration: bool;
+    policy_declaration: u32;
+    has_policy: bool;
+    has_signatures: bool;
+    signatures_len: u64;
+}
+
+machine clamp_hash(
+    h: u64
+) -> u64 {
+    transition h <= 1u64 {
+        true -> 2u64,
+        false -> h
+    }
+}
+
+machine mix_u64(
+    hash: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = hash ^ v;
+    x *% FNV1A_PRIME
+}
+
+machine lookup_nonempty_identity(
+    identities: @[IdentityTextEntry],
+    id_len: u64,
+    index: u64
+) -> bool
+    requires id_len <= identities.length
+{
+    transition index < id_len {
+        false -> false,
+        true -> {
+            let entry: IdentityTextEntry = identities[index];
+            entry.present && entry.non_empty
+        }
+    }
+}
+
+machine identity_digest(
+    identities: @[IdentityTextEntry],
+    id_len: u64,
+    index: u64
+) -> u64
+    requires id_len <= identities.length
+{
+    transition index < id_len {
+        false -> 0u64,
+        true -> identities[index].digest
+    }
+}
+
+machine check_and_hash_operands_step(
+    operands: @[CallingStaticOperand],
+    idx: u64,
+    end: u64,
+    identities: @[IdentityTextEntry],
+    id_len: u64,
+    has_prev: bool,
+    prev_ordinal: u32,
+    hash: u64
+) -> u64
+    requires idx <= end
+    requires end <= operands.length
+    requires id_len <= identities.length
+    terminates?
+{
+    transition idx == end {
+        true -> hash,
+        false -> {
+            let op: CallingStaticOperand = operands[idx];
+            let valid_order: bool = !has_prev || prev_ordinal < op.ordinal;
+            transition valid_order {
+                false -> 0u64,
+                true -> {
+                    transition lookup_nonempty_identity(identities, id_len, op.identity) {
+                        false -> 1u64,
+                        true -> {
+                            let h1: u64 = mix_u64(hash, op.ordinal as u64);
+                            let h2: u64 = mix_u64(h1, op.kind as u64);
+                            let h3: u64 = mix_u64(h2, identity_digest(identities, id_len, op.identity));
+                            let safe_h: u64 = clamp_hash(h3);
+                            check_and_hash_operands_step(operands, idx + 1u64, end, identities, id_len, true, op.ordinal, safe_h)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes the compact coordinate from resolved portable identities (returns 0 on unordered, 1 on missing text).
+public machine compute_calling_abi_coordinate(
+    decl: CallingAbiDeclaration,
+    operands: @[CallingStaticOperand],
+    identities: @[IdentityTextEntry],
+    id_len: u64
+) -> u64
+    requires decl.operands_start <= operands.length
+    requires decl.operands_len <= operands.length - decl.operands_start
+    requires id_len <= identities.length
+    terminates?
+{
+    let req_ok: bool = lookup_nonempty_identity(identities, id_len, decl.requirement_identity);
+    let app_ok: bool = lookup_nonempty_identity(identities, id_len, decl.declaring_application);
+    transition req_ok && app_ok {
+        false -> 1u64,
+        true -> {
+            let h0: u64 = mix_u64(FNV1A_OFFSET_BASIS, identity_digest(identities, id_len, decl.requirement_identity));
+            let h1: u64 = mix_u64(h0, identity_digest(identities, id_len, decl.declaring_application));
+            let h2: u64 = mix_u64(h1, decl.operands_len);
+            let safe_h2: u64 = clamp_hash(h2);
+            check_and_hash_operands_step(operands, decl.operands_start, decl.operands_start + decl.operands_len, identities, id_len, false, 0u32, safe_h2)
+        }
+    }
+}
+
+// Mirrors `CallingAbiDeclaration::identity` validation and compact-coordinate check.
+public machine validate_calling_abi_identity(
+    decl: CallingAbiDeclaration,
+    operands: @[CallingStaticOperand],
+    identities: @[IdentityTextEntry],
+    id_len: u64
+) -> u8
+    requires decl.operands_start <= operands.length
+    requires decl.operands_len <= operands.length - decl.operands_start
+    requires id_len <= identities.length
+    terminates?
+{
+    let computed: u64 = compute_calling_abi_coordinate(decl, operands, identities, id_len);
+    transition computed == 1u64 {
+        true -> ABI_IDENTITY_MISSING_TEXT,
+        false -> {
+            transition computed == 0u64 {
+                true -> ABI_IDENTITY_UNORDERED_OPERANDS,
+                false -> {
+                    transition computed == decl.id {
+                        true -> ABI_IDENTITY_OK,
+                        false -> ABI_IDENTITY_COORDINATE_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}

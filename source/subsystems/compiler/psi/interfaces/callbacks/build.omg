@@ -1,0 +1,8 @@
+use callbacks_test.omg as cbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_interfaces_callbacks" };
+    _ = builder.tests.group::<|cbtest|::PsiInterfacesCallbacksTests::run>();
+}
