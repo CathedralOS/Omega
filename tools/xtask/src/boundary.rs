@@ -1549,6 +1549,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "backend_calling_conventions",
             "backend_target_x86_64",
             "backend_target_aarch64",
+            "backend_x86_64_encoding",
             "native_intrinsics",
             "optimization_core",
             "operation_evidence",
@@ -1670,6 +1671,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/targets/target-aarch64",
         "backend_target_aarch64",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/targets/x86_64-encoding",
+        "backend_x86_64_encoding",
     ),
     (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",

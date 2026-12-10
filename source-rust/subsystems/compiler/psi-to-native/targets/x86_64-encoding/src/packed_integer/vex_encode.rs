@@ -5,6 +5,7 @@ pub(super) struct VexSpec {
     map: u8, // 1 = 0F, 2 = 0F38, 3 = 0F3A
     pp: u8,  // 0 = none, 1 = 66, 2 = F3, 3 = F2
     w: bool,
+    is_256: bool,
     vvvv: u8,
     opcode: u8,
     reg: u8,
@@ -13,34 +14,68 @@ pub(super) struct VexSpec {
     imm8: Option<u8>,
 }
 
+const fn reg_bin(pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8) -> Option<VexSpec> {
+    Some(VexSpec {
+        map: 1,
+        pp,
+        w: false,
+        is_256: false,
+        vvvv: lhs,
+        opcode,
+        reg: dst,
+        rm: rhs,
+        mem_disp: None,
+        imm8: None,
+    })
+}
+
+const fn reg_bin_256(pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8) -> Option<VexSpec> {
+    Some(VexSpec {
+        map: 1,
+        pp,
+        w: false,
+        is_256: true,
+        vvvv: lhs,
+        opcode,
+        reg: dst,
+        rm: rhs,
+        mem_disp: None,
+        imm8: None,
+    })
+}
+
+const fn mem(pp: u8, opcode: u8, reg: u8, base: u8, disp: i32) -> Option<VexSpec> {
+    Some(VexSpec {
+        map: 1,
+        pp,
+        w: false,
+        is_256: false,
+        vvvv: 0,
+        opcode,
+        reg,
+        rm: base,
+        mem_disp: Some(disp),
+        imm8: None,
+    })
+}
+
+const fn mem_256(pp: u8, opcode: u8, reg: u8, base: u8, disp: i32) -> Option<VexSpec> {
+    Some(VexSpec {
+        map: 1,
+        pp,
+        w: false,
+        is_256: true,
+        vvvv: 0,
+        opcode,
+        reg,
+        rm: base,
+        mem_disp: Some(disp),
+        imm8: None,
+    })
+}
+
 impl Instruction {
-    pub(super) fn vex_spec(self) -> Option<VexSpec> {
-        let reg_bin = |pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8| {
-            Some(VexSpec {
-                map: 1,
-                pp,
-                w: false,
-                vvvv: lhs,
-                opcode,
-                reg: dst,
-                rm: rhs,
-                mem_disp: None,
-                imm8: None,
-            })
-        };
-        let mem = |pp: u8, opcode: u8, reg: u8, base: u8, disp: i32| {
-            Some(VexSpec {
-                map: 1,
-                pp,
-                w: false,
-                vvvv: 0,
-                opcode,
-                reg,
-                rm: base,
-                mem_disp: Some(disp),
-                imm8: None,
-            })
-        };
+    pub(super) const fn vex_spec(self) -> Option<VexSpec> {
         match self {
             Self::VmovdquLoad {
                 destination_xmm,
@@ -76,6 +111,7 @@ impl Instruction {
                 destination_xmm,
                 source_gpr,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: true,
@@ -90,6 +126,7 @@ impl Instruction {
                 destination_gpr,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: true,
@@ -105,6 +142,7 @@ impl Instruction {
                 source_xmm,
                 lane,
             } => Some(VexSpec {
+                is_256: false,
                 map: 3,
                 pp: 1,
                 w: true,
@@ -121,6 +159,7 @@ impl Instruction {
                 source_gpr,
                 lane,
             } => Some(VexSpec {
+                is_256: false,
                 map: 3,
                 pp: 1,
                 w: true,
@@ -161,6 +200,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -251,6 +291,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -266,6 +307,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -281,6 +323,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -296,6 +339,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -311,6 +355,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -326,6 +371,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -341,6 +387,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -356,6 +403,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -386,6 +434,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -401,6 +450,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -421,6 +471,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -485,6 +536,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -499,6 +551,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -513,6 +566,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -528,6 +582,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -543,6 +598,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -558,6 +614,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -573,6 +630,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -588,6 +646,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -603,6 +662,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -618,6 +678,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -633,6 +694,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -648,6 +710,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -663,6 +726,7 @@ impl Instruction {
                 source_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -678,6 +742,7 @@ impl Instruction {
                 source_xmm,
                 lane,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -694,6 +759,7 @@ impl Instruction {
                 source_gpr,
                 lane,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -748,6 +814,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -762,6 +829,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -787,6 +855,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -802,6 +871,7 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -887,37 +957,52 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
                 predicate,
-            } => (predicate < 32).then_some(VexSpec {
-                map: 1,
-                pp: 0,
-                w: false,
-                vvvv: left_xmm,
-                opcode: 0xc2,
-                reg: destination_xmm,
-                rm: right_xmm,
-                mem_disp: None,
-                imm8: Some(predicate),
-            }),
+            } => {
+                if predicate < 32 {
+                    Some(VexSpec {
+                        map: 1,
+                        pp: 0,
+                        w: false,
+                        is_256: false,
+                        vvvv: left_xmm,
+                        opcode: 0xc2,
+                        reg: destination_xmm,
+                        rm: right_xmm,
+                        mem_disp: None,
+                        imm8: Some(predicate),
+                    })
+                } else {
+                    None
+                }
+            }
             Self::Vcmppd {
                 destination_xmm,
                 left_xmm,
                 right_xmm,
                 predicate,
-            } => (predicate < 32).then_some(VexSpec {
-                map: 1,
-                pp: 1,
-                w: false,
-                vvvv: left_xmm,
-                opcode: 0xc2,
-                reg: destination_xmm,
-                rm: right_xmm,
-                mem_disp: None,
-                imm8: Some(predicate),
-            }),
+            } => {
+                if predicate < 32 {
+                    Some(VexSpec {
+                        map: 1,
+                        pp: 1,
+                        w: false,
+                        is_256: false,
+                        vvvv: left_xmm,
+                        opcode: 0xc2,
+                        reg: destination_xmm,
+                        rm: right_xmm,
+                        mem_disp: None,
+                        imm8: Some(predicate),
+                    })
+                } else {
+                    None
+                }
+            }
             Self::Vsqrtps {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 0,
                 w: false,
@@ -932,6 +1017,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -946,6 +1032,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 0,
                 w: false,
@@ -960,6 +1047,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 2,
                 w: false,
@@ -974,6 +1062,7 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 0,
                 w: false,
@@ -990,6 +1079,7 @@ impl Instruction {
                 right_xmm,
                 high,
             } => Some(VexSpec {
+                is_256: false,
                 map: 3,
                 pp: 1,
                 w: false,
@@ -1006,6 +1096,7 @@ impl Instruction {
                 right_xmm,
                 count,
             } => Some(VexSpec {
+                is_256: false,
                 map: 3,
                 pp: 1,
                 w: false,
@@ -1020,6 +1111,7 @@ impl Instruction {
                 destination_gpr,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1034,6 +1126,7 @@ impl Instruction {
                 destination_gpr,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 0,
                 w: false,
@@ -1048,6 +1141,7 @@ impl Instruction {
                 destination_gpr,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1063,6 +1157,7 @@ impl Instruction {
                 source_xmm,
                 control,
             } => Some(VexSpec {
+                is_256: false,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1078,6 +1173,7 @@ impl Instruction {
                 a_xmm,
                 b_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1093,6 +1189,7 @@ impl Instruction {
                 c_xmm,
                 b_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1108,6 +1205,7 @@ impl Instruction {
                 a_xmm,
                 b_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: true,
@@ -1123,6 +1221,7 @@ impl Instruction {
                 c_xmm,
                 b_xmm,
             } => Some(VexSpec {
+                is_256: false,
                 map: 2,
                 pp: 1,
                 w: true,
@@ -1137,20 +1236,21 @@ impl Instruction {
                 destination_ymm,
                 base,
                 disp,
-            } => mem(0, 0x10, destination_ymm, base, disp),
+            } => mem_256(0, 0x10, destination_ymm, base, disp),
             Self::VmovupsYmmStore {
                 base,
                 disp,
                 source_ymm,
-            } => mem(0, 0x11, source_ymm, base, disp),
+            } => mem_256(0, 0x11, source_ymm, base, disp),
             Self::VmovapsYmmReg {
                 destination_ymm,
                 source_ymm,
-            } => reg_bin(0, 0x28, destination_ymm, 0, source_ymm),
+            } => reg_bin_256(0, 0x28, destination_ymm, 0, source_ymm),
             Self::VbroadcastssYmm {
                 destination_ymm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1165,22 +1265,23 @@ impl Instruction {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(0, 0x58, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(0, 0x58, destination_ymm, left_ymm, right_ymm),
             Self::VsubpsYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(0, 0x5c, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(0, 0x5c, destination_ymm, left_ymm, right_ymm),
             Self::VmulpsYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(0, 0x59, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(0, 0x59, destination_ymm, left_ymm, right_ymm),
             Self::Vfmadd231psYmm {
                 destination_ymm,
                 a_ymm,
                 b_ymm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1196,6 +1297,7 @@ impl Instruction {
                 c_ymm,
                 b_ymm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1210,6 +1312,7 @@ impl Instruction {
                 destination_xmm,
                 source_ymm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 3,
                 pp: 1,
                 w: false,
@@ -1229,32 +1332,33 @@ impl Instruction {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xfd, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xfd, destination_ymm, left_ymm, right_ymm),
             Self::VpsubwYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xf9, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xf9, destination_ymm, left_ymm, right_ymm),
             Self::VpmaddwdYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xf5, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xf5, destination_ymm, left_ymm, right_ymm),
             Self::VpadddYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xfe, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xfe, destination_ymm, left_ymm, right_ymm),
             Self::VpsubdYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xfa, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xfa, destination_ymm, left_ymm, right_ymm),
             Self::VpmulldYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1269,17 +1373,18 @@ impl Instruction {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x6b, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x6b, destination_ymm, left_ymm, right_ymm),
             Self::VpackuswbYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x67, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x67, destination_ymm, left_ymm, right_ymm),
             Self::VpermqYmm {
                 destination_ymm,
                 source_ymm,
                 imm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 3,
                 pp: 1,
                 w: true,
@@ -1295,6 +1400,7 @@ impl Instruction {
                 source_ymm,
                 count,
             } => Some(VexSpec {
+                is_256: true,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1310,6 +1416,7 @@ impl Instruction {
                 source_ymm,
                 count,
             } => Some(VexSpec {
+                is_256: true,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1324,6 +1431,7 @@ impl Instruction {
                 destination_ymm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1338,6 +1446,7 @@ impl Instruction {
                 destination_ymm,
                 source_xmm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1352,87 +1461,88 @@ impl Instruction {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xfc, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xfc, destination_ymm, left_ymm, right_ymm),
             Self::VpsubbYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xf8, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xf8, destination_ymm, left_ymm, right_ymm),
             Self::VpxorYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xef, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xef, destination_ymm, left_ymm, right_ymm),
             Self::VpandYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xdb, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xdb, destination_ymm, left_ymm, right_ymm),
             Self::VporYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xeb, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xeb, destination_ymm, left_ymm, right_ymm),
             Self::VpminubYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xda, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xda, destination_ymm, left_ymm, right_ymm),
             Self::VpmaxubYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0xde, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0xde, destination_ymm, left_ymm, right_ymm),
             Self::VpcmpeqbYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x74, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x74, destination_ymm, left_ymm, right_ymm),
             Self::VpunpcklwdYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x61, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x61, destination_ymm, left_ymm, right_ymm),
             Self::VpunpckhwdYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x69, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x69, destination_ymm, left_ymm, right_ymm),
             Self::VpunpckldqYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x62, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x62, destination_ymm, left_ymm, right_ymm),
             Self::VpunpckhdqYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x6a, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x6a, destination_ymm, left_ymm, right_ymm),
             Self::VpunpcklqdqYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x6c, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x6c, destination_ymm, left_ymm, right_ymm),
             Self::VpunpckhqdqYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x6d, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x6d, destination_ymm, left_ymm, right_ymm),
             Self::VpunpcklbwYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x60, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x60, destination_ymm, left_ymm, right_ymm),
             Self::VpunpckhbwYmm {
                 destination_ymm,
                 left_ymm,
                 right_ymm,
-            } => reg_bin(1, 0x68, destination_ymm, left_ymm, right_ymm),
+            } => reg_bin_256(1, 0x68, destination_ymm, left_ymm, right_ymm),
             Self::VpsrlwImmYmm {
                 destination_ymm,
                 source_ymm,
                 count,
             } => Some(VexSpec {
+                is_256: true,
                 map: 1,
                 pp: 1,
                 w: false,
@@ -1449,6 +1559,7 @@ impl Instruction {
                 right_ymm,
                 imm,
             } => Some(VexSpec {
+                is_256: true,
                 map: 3,
                 pp: 1,
                 w: false,
@@ -1464,6 +1575,7 @@ impl Instruction {
                 base,
                 disp,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1479,6 +1591,7 @@ impl Instruction {
                 base,
                 disp,
             } => Some(VexSpec {
+                is_256: true,
                 map: 2,
                 pp: 1,
                 w: false,
@@ -1493,108 +1606,83 @@ impl Instruction {
         }
     }
 
-    pub(super) fn is_vex256(self) -> bool {
-        matches!(
-            self,
-            Self::VmovupsYmmLoad { .. }
-                | Self::VmovupsYmmStore { .. }
-                | Self::VmovapsYmmReg { .. }
-                | Self::VbroadcastssYmm { .. }
-                | Self::VaddpsYmm { .. }
-                | Self::VsubpsYmm { .. }
-                | Self::VmulpsYmm { .. }
-                | Self::Vfmadd231psYmm { .. }
-                | Self::Vfmadd132psYmm { .. }
-                | Self::Vextractf128Hi { .. }
-                | Self::VpaddwYmm { .. }
-                | Self::VpsubwYmm { .. }
-                | Self::VpmaddwdYmm { .. }
-                | Self::VpadddYmm { .. }
-                | Self::VpsubdYmm { .. }
-                | Self::VpmulldYmm { .. }
-                | Self::VpackssdwYmm { .. }
-                | Self::VpackuswbYmm { .. }
-                | Self::VpermqYmm { .. }
-                | Self::VpsrawImmYmm { .. }
-                | Self::VpsradImmYmm { .. }
-                | Self::VpmovzxbwYmm { .. }
-                | Self::VpmovsxwdYmm { .. }
-                | Self::VpaddbYmm { .. }
-                | Self::VpsubbYmm { .. }
-                | Self::VpxorYmm { .. }
-                | Self::VpandYmm { .. }
-                | Self::VporYmm { .. }
-                | Self::VpminubYmm { .. }
-                | Self::VpmaxubYmm { .. }
-                | Self::VpcmpeqbYmm { .. }
-                | Self::VpunpcklwdYmm { .. }
-                | Self::VpunpckhwdYmm { .. }
-                | Self::VpunpckldqYmm { .. }
-                | Self::VpunpckhdqYmm { .. }
-                | Self::VpunpcklqdqYmm { .. }
-                | Self::VpunpckhqdqYmm { .. }
-                | Self::VpunpcklbwYmm { .. }
-                | Self::VpunpckhbwYmm { .. }
-                | Self::VpsrlwImmYmm { .. }
-                | Self::VpblenddYmm { .. }
-                | Self::VpbroadcastqYmmLoad { .. }
-                | Self::Vbroadcasti128Load { .. }
-        )
-    }
-
-    pub(super) fn encode_vex(spec: VexSpec, is_256: bool, output: &mut Vec<u8>) -> Option<()> {
+    pub(super) const fn encode_vex_fixed(spec: VexSpec) -> Option<([u8; 15], u8)> {
         if spec.reg >= 16 || spec.rm >= 16 || spec.vvvv >= 16 {
             return None;
         }
-        match spec.opcode {
-            0x71 if spec.imm8.is_some_and(|c| c >= 16) => return None,
-            0x73 if matches!(spec.reg, 3 | 7) && spec.imm8.is_some_and(|c| c >= 16) => return None,
-            0x73 if matches!(spec.reg, 2 | 6) && spec.imm8.is_some_and(|c| c >= 64) => return None,
-            0x72 if spec.imm8.is_some_and(|c| c >= 32) => return None,
-            0xc4 | 0xc5 if spec.imm8.is_some_and(|l| l >= 8) => return None,
-            0x22 if spec.imm8.is_some_and(|l| l >= 2) => return None,
-            _ => {}
+        if let Some(imm) = spec.imm8 {
+            match spec.opcode {
+                0x71 if imm >= 16 => return None,
+                0x73 if (spec.reg == 3 || spec.reg == 7) && imm >= 16 => return None,
+                0x73 if (spec.reg == 2 || spec.reg == 6) && imm >= 64 => return None,
+                0x72 if imm >= 32 => return None,
+                0xc4 | 0xc5 if imm >= 8 => return None,
+                0x22 if imm >= 2 => return None,
+                _ => {}
+            }
         }
+        let mut buf = [0_u8; 15];
         let inv_r = ((spec.reg >> 3) ^ 1) << 7;
         let inv_vvvv = ((!spec.vvvv) & 0x0f) << 3;
-        let l_bit = u8::from(is_256) << 2;
-        if spec.map == 1 && !spec.w && spec.rm < 8 {
-            output.extend([0xc5, inv_r | inv_vvvv | l_bit | spec.pp]);
+        let l_bit = if spec.is_256 { 0x04 } else { 0 };
+        let mut len: usize = if spec.map == 1 && !spec.w && spec.rm < 8 {
+            buf[0] = 0xc5;
+            buf[1] = inv_r | inv_vvvv | l_bit | spec.pp;
+            2
         } else {
             let inv_b = ((spec.rm >> 3) ^ 1) << 5;
             let b1 = inv_r | 0x40 | inv_b | spec.map;
-            let b2 = (u8::from(spec.w) << 7) | inv_vvvv | l_bit | spec.pp;
-            output.extend([0xc4, b1, b2]);
-        }
-        output.push(spec.opcode);
+            let w_bit = if spec.w { 0x80 } else { 0 };
+            let b2 = w_bit | inv_vvvv | l_bit | spec.pp;
+            buf[0] = 0xc4;
+            buf[1] = b1;
+            buf[2] = b2;
+            3
+        };
+        buf[len] = spec.opcode;
+        len += 1;
         let low_rm = spec.rm & 7;
         match spec.mem_disp {
             None => {
-                output.push(0xc0 | ((spec.reg & 7) << 3) | low_rm);
+                buf[len] = 0xc0 | ((spec.reg & 7) << 3) | low_rm;
+                len += 1;
             }
             Some(disp) => {
                 let (mode, disp_len) = if disp == 0 && low_rm != 5 {
                     (0_u8, 0_usize)
-                } else if i8::try_from(disp).is_ok() {
+                } else if disp >= -128 && disp <= 127 {
                     (1, 1)
                 } else {
                     (2, 4)
                 };
-                output.push((mode << 6) | ((spec.reg & 7) << 3) | low_rm);
+                buf[len] = (mode << 6) | ((spec.reg & 7) << 3) | low_rm;
+                len += 1;
                 if low_rm == 4 {
-                    output.push(0x24);
+                    buf[len] = 0x24;
+                    len += 1;
                 }
                 match disp_len {
                     0 => {}
-                    1 => output.push((disp as i8) as u8),
-                    4 => output.extend(disp.to_le_bytes()),
+                    1 => {
+                        buf[len] = (disp as i8) as u8;
+                        len += 1;
+                    }
+                    4 => {
+                        let [d0, d1, d2, d3] = disp.to_le_bytes();
+                        buf[len] = d0;
+                        buf[len + 1] = d1;
+                        buf[len + 2] = d2;
+                        buf[len + 3] = d3;
+                        len += 4;
+                    }
                     _ => unreachable!(),
                 }
             }
         }
         if let Some(imm) = spec.imm8 {
-            output.push(imm);
+            buf[len] = imm;
+            len += 1;
         }
-        Some(())
+        Some((buf, len as u8))
     }
 }

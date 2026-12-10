@@ -28,16 +28,12 @@ port-read (`0x64`) operations.
 
 pub use target_x86_64::form_effects::port_write::IMMEDIATE_PORT_WRITE_WIDTH;
 
-pub fn encode_immediate_port_write(port: u16, value: u8) -> [u8; IMMEDIATE_PORT_WRITE_WIDTH] {
-    let mut bytes = [0_u8; IMMEDIATE_PORT_WRITE_WIDTH];
-    bytes[0..2].copy_from_slice(&[0x49, 0xba]);
-    bytes[2..10].copy_from_slice(&u64::from(port).to_le_bytes());
-    bytes[10..13].copy_from_slice(&[0x44, 0x89, 0xd2]);
-    bytes[13..15].copy_from_slice(&[0x49, 0xbb]);
-    bytes[15..23].copy_from_slice(&u64::from(value).to_le_bytes());
-    bytes[23..26].copy_from_slice(&[0x44, 0x89, 0xd8]);
-    bytes[26] = 0xee;
-    bytes
+pub const fn encode_immediate_port_write(port: u16, value: u8) -> [u8; IMMEDIATE_PORT_WRITE_WIDTH] {
+    let [p0, p1] = port.to_le_bytes();
+    [
+        0x49, 0xba, p0, p1, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd2, 0x49, 0xbb, value, 0, 0, 0, 0, 0,
+        0, 0, 0x44, 0x89, 0xd8, 0xee,
+    ]
 }
 
 #[cfg(test)]

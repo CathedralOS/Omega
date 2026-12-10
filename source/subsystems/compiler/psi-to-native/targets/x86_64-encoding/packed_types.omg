@@ -1,0 +1,461 @@
+// Flat data-oriented representation of all 234 x86-64 packed integer/float SSE & VEX instructions.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
+
+public const OP_LOAD_UNALIGNED: u16 = 1u16;
+public const OP_STORE_UNALIGNED: u16 = 2u16;
+public const OP_LOAD_QUAD: u16 = 3u16;
+public const OP_STORE_QUAD: u16 = 4u16;
+public const OP_LOAD_DWORD: u16 = 5u16;
+public const OP_STORE_DWORD: u16 = 6u16;
+public const OP_ADD_WORDS: u16 = 7u16;
+public const OP_SUB_WORDS: u16 = 8u16;
+public const OP_MUL_LOW_WORDS: u16 = 9u16;
+public const OP_MUL_HIGH_WORDS: u16 = 10u16;
+public const OP_MUL_HIGH_ROUND_SCALE_WORDS: u16 = 11u16;
+public const OP_COMPARE_EQUAL_WORDS: u16 = 12u16;
+public const OP_ADD_BYTES: u16 = 13u16;
+public const OP_ADD_DOUBLEWORDS: u16 = 14u16;
+public const OP_ADD_QUADWORDS: u16 = 15u16;
+public const OP_SUB_QUADWORDS: u16 = 16u16;
+public const OP_MIN_WORDS_SIGNED: u16 = 17u16;
+public const OP_MAX_WORDS_SIGNED: u16 = 18u16;
+public const OP_ADD_BYTES_UNSIGNED_SATURATING: u16 = 19u16;
+public const OP_SUB_BYTES_UNSIGNED_SATURATING: u16 = 20u16;
+public const OP_ADD_BYTES_SIGNED_SATURATING: u16 = 21u16;
+public const OP_SUB_BYTES_SIGNED_SATURATING: u16 = 22u16;
+public const OP_ADD_WORDS_SIGNED_SATURATING: u16 = 23u16;
+public const OP_SUB_WORDS_SIGNED_SATURATING: u16 = 24u16;
+public const OP_ADD_WORDS_UNSIGNED_SATURATING: u16 = 25u16;
+public const OP_SUB_WORDS_UNSIGNED_SATURATING: u16 = 26u16;
+public const OP_MIN_BYTES_SIGNED: u16 = 27u16;
+public const OP_MAX_BYTES_SIGNED: u16 = 28u16;
+public const OP_MIN_WORDS_UNSIGNED: u16 = 29u16;
+public const OP_MAX_WORDS_UNSIGNED: u16 = 30u16;
+public const OP_MIN_DOUBLEWORDS_SIGNED: u16 = 31u16;
+public const OP_MAX_DOUBLEWORDS_SIGNED: u16 = 32u16;
+public const OP_MIN_DOUBLEWORDS_UNSIGNED: u16 = 33u16;
+public const OP_MAX_DOUBLEWORDS_UNSIGNED: u16 = 34u16;
+public const OP_AVG_BYTES_UNSIGNED: u16 = 35u16;
+public const OP_AVG_WORDS_UNSIGNED: u16 = 36u16;
+public const OP_MUL_HIGH_WORDS_UNSIGNED: u16 = 37u16;
+public const OP_MUL_ADD_WORDS_SIGNED: u16 = 38u16;
+public const OP_COMPARE_EQUAL_QUADWORDS: u16 = 39u16;
+public const OP_COMPARE_GREATER_QUADWORDS_SIGNED: u16 = 40u16;
+public const OP_COMPARE_GREATER_WORDS_SIGNED: u16 = 41u16;
+public const OP_COMPARE_EQUAL_BYTES: u16 = 42u16;
+public const OP_COMPARE_GREATER_BYTES_SIGNED: u16 = 43u16;
+public const OP_SUB_BYTES: u16 = 44u16;
+public const OP_MIN_BYTES_UNSIGNED: u16 = 45u16;
+public const OP_MAX_BYTES_UNSIGNED: u16 = 46u16;
+public const OP_COMPARE_EQUAL_DOUBLEWORDS: u16 = 47u16;
+public const OP_COMPARE_GREATER_DOUBLEWORDS_SIGNED: u16 = 48u16;
+public const OP_MOVE_MASK_BYTES: u16 = 49u16;
+public const OP_STORE_DWORD_FROM_GPR: u16 = 50u16;
+public const OP_BITWISE_AND_PACKED: u16 = 51u16;
+public const OP_BITWISE_AND_NOT_PACKED: u16 = 52u16;
+public const OP_BITWISE_OR_PACKED: u16 = 53u16;
+public const OP_ABS_WORDS_SIGNED: u16 = 54u16;
+public const OP_UNPACK_LOW_BYTES: u16 = 55u16;
+public const OP_UNPACK_LOW_WORDS: u16 = 56u16;
+public const OP_UNPACK_HIGH_WORDS: u16 = 57u16;
+public const OP_UNPACK_LOW_DOUBLEWORDS: u16 = 58u16;
+public const OP_UNPACK_HIGH_DOUBLEWORDS: u16 = 59u16;
+public const OP_UNPACK_LOW_QUADWORDS: u16 = 60u16;
+public const OP_UNPACK_HIGH_QUADWORDS: u16 = 61u16;
+public const OP_XOR_PACKED: u16 = 62u16;
+public const OP_PACK_UNSIGNED_SATURATING_WORDS_TO_BYTES: u16 = 63u16;
+public const OP_SHIFT_RIGHT_ARITHMETIC_WORDS: u16 = 64u16;
+public const OP_SHIFT_LEFT_WORDS: u16 = 65u16;
+public const OP_SHIFT_RIGHT_LOGICAL_WORDS: u16 = 66u16;
+public const OP_SHIFT_LEFT_QUADWORDS: u16 = 67u16;
+public const OP_SHIFT_RIGHT_LOGICAL_QUADWORDS: u16 = 68u16;
+public const OP_SHIFT_LEFT_DOUBLEWORDS: u16 = 69u16;
+public const OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS: u16 = 70u16;
+public const OP_EXTRACT_WORD: u16 = 71u16;
+public const OP_INSERT_WORD: u16 = 72u16;
+public const OP_VMOVDQU_LOAD: u16 = 73u16;
+public const OP_VMOVDQU_STORE: u16 = 74u16;
+public const OP_VMOVQ_LOAD: u16 = 75u16;
+public const OP_VMOVQ_STORE: u16 = 76u16;
+public const OP_VMOVD_LOAD: u16 = 77u16;
+public const OP_VMOVD_STORE: u16 = 78u16;
+public const OP_VMOVQ_FROM_GPR: u16 = 79u16;
+public const OP_VMOVQ_TO_GPR: u16 = 80u16;
+public const OP_VPEXTRQ: u16 = 81u16;
+public const OP_VPINSRQ: u16 = 82u16;
+public const OP_VPXOR: u16 = 83u16;
+public const OP_VPADDW: u16 = 84u16;
+public const OP_VPSUBW: u16 = 85u16;
+public const OP_VPMULLW: u16 = 86u16;
+public const OP_VPMULHW: u16 = 87u16;
+public const OP_VPMULHRSW: u16 = 88u16;
+public const OP_VPCMPEQW: u16 = 89u16;
+public const OP_VPADDB: u16 = 90u16;
+public const OP_VPADDD: u16 = 91u16;
+public const OP_VPADDQ: u16 = 92u16;
+public const OP_VPSUBQ: u16 = 93u16;
+public const OP_VPMINSW: u16 = 94u16;
+public const OP_VPMAXSW: u16 = 95u16;
+public const OP_VPADDUSB: u16 = 96u16;
+public const OP_VPSUBUSB: u16 = 97u16;
+public const OP_VPADDSB: u16 = 98u16;
+public const OP_VPSUBSB: u16 = 99u16;
+public const OP_VPADDSW: u16 = 100u16;
+public const OP_VPSUBSW: u16 = 101u16;
+public const OP_VPADDUSW: u16 = 102u16;
+public const OP_VPSUBUSW: u16 = 103u16;
+public const OP_VPMINSB: u16 = 104u16;
+public const OP_VPMAXSB: u16 = 105u16;
+public const OP_VPMINUW: u16 = 106u16;
+public const OP_VPMAXUW: u16 = 107u16;
+public const OP_VPMINSD: u16 = 108u16;
+public const OP_VPMAXSD: u16 = 109u16;
+public const OP_VPMINUD: u16 = 110u16;
+public const OP_VPMAXUD: u16 = 111u16;
+public const OP_VPAVGB: u16 = 112u16;
+public const OP_VPAVGW: u16 = 113u16;
+public const OP_VPMULHUW: u16 = 114u16;
+public const OP_VPCMPEQQ: u16 = 115u16;
+public const OP_VPCMPGTQ: u16 = 116u16;
+public const OP_VPCMPGTW: u16 = 117u16;
+public const OP_VPSHUFB: u16 = 118u16;
+public const OP_VPCMPEQB: u16 = 119u16;
+public const OP_VPCMPGTB: u16 = 120u16;
+public const OP_VPSUBB: u16 = 121u16;
+public const OP_VPMINUB: u16 = 122u16;
+public const OP_VPMAXUB: u16 = 123u16;
+public const OP_VPCMPEQD: u16 = 124u16;
+public const OP_VPCMPGTD: u16 = 125u16;
+public const OP_VPAND: u16 = 126u16;
+public const OP_VPANDN: u16 = 127u16;
+public const OP_VPOR: u16 = 128u16;
+public const OP_VPABSW: u16 = 129u16;
+public const OP_VPABSB: u16 = 130u16;
+public const OP_VPABSD: u16 = 131u16;
+public const OP_VPSRAW_IMM: u16 = 132u16;
+public const OP_VPSLLW_IMM: u16 = 133u16;
+public const OP_VPSRLW_IMM: u16 = 134u16;
+public const OP_VPSLLQ_IMM: u16 = 135u16;
+public const OP_VPSRLQ_IMM: u16 = 136u16;
+public const OP_VPSLLD_IMM: u16 = 137u16;
+public const OP_VPSRAD_IMM: u16 = 138u16;
+public const OP_VPSRLD_IMM: u16 = 139u16;
+public const OP_VPSLLDQ_IMM: u16 = 140u16;
+public const OP_VPSRLDQ_IMM: u16 = 141u16;
+public const OP_VPEXTRW: u16 = 142u16;
+public const OP_VPINSRW: u16 = 143u16;
+public const OP_MOVABS_GPR_IMM64: u16 = 144u16;
+public const OP_VPUNPCKLBW: u16 = 145u16;
+public const OP_VPUNPCKHBW: u16 = 146u16;
+public const OP_VPUNPCKLWD: u16 = 147u16;
+public const OP_VPUNPCKHWD: u16 = 148u16;
+public const OP_VPUNPCKLDQ: u16 = 149u16;
+public const OP_VPUNPCKHDQ: u16 = 150u16;
+public const OP_VPUNPCKLQDQ: u16 = 151u16;
+public const OP_VPUNPCKHQDQ: u16 = 152u16;
+public const OP_VPMOVSXWD: u16 = 153u16;
+public const OP_VPMOVZXBW: u16 = 154u16;
+public const OP_VPMADDWD: u16 = 155u16;
+public const OP_VPMULLD: u16 = 156u16;
+public const OP_VPSUBD: u16 = 157u16;
+public const OP_VPHADDD: u16 = 158u16;
+public const OP_VPACKSSDW: u16 = 159u16;
+public const OP_VPACKUSWB: u16 = 160u16;
+public const OP_VADDPS: u16 = 161u16;
+public const OP_VSUBPS: u16 = 162u16;
+public const OP_VMULPS: u16 = 163u16;
+public const OP_VDIVPS: u16 = 164u16;
+public const OP_VADDPD: u16 = 165u16;
+public const OP_VSUBPD: u16 = 166u16;
+public const OP_VMULPD: u16 = 167u16;
+public const OP_VDIVPD: u16 = 168u16;
+public const OP_VMINPS: u16 = 169u16;
+public const OP_VMAXPS: u16 = 170u16;
+public const OP_VMINPD: u16 = 171u16;
+public const OP_VMAXPD: u16 = 172u16;
+public const OP_VCMPPS: u16 = 173u16;
+public const OP_VCMPPD: u16 = 174u16;
+public const OP_VSQRTPS: u16 = 175u16;
+public const OP_VSQRTPD: u16 = 176u16;
+public const OP_VCVTDQ2PS: u16 = 177u16;
+public const OP_VCVTTPS2DQ: u16 = 178u16;
+public const OP_VMOVAPS_REG: u16 = 179u16;
+public const OP_VPCLMULQDQ: u16 = 180u16;
+public const OP_VPALIGNR: u16 = 181u16;
+public const OP_VPMOVMSKB: u16 = 182u16;
+public const OP_VMOVMSKPS: u16 = 183u16;
+public const OP_VMOVMSKPD: u16 = 184u16;
+public const OP_VPSHUFD: u16 = 185u16;
+public const OP_VFMADD231PS: u16 = 186u16;
+public const OP_VFMADD132PS: u16 = 187u16;
+public const OP_VFMADD231PD: u16 = 188u16;
+public const OP_VFMADD132PD: u16 = 189u16;
+public const OP_VZEROUPPER: u16 = 190u16;
+public const OP_VMOVUPS_YMM_LOAD: u16 = 191u16;
+public const OP_VMOVUPS_YMM_STORE: u16 = 192u16;
+public const OP_VMOVAPS_YMM_REG: u16 = 193u16;
+public const OP_VBROADCASTSS_YMM: u16 = 194u16;
+public const OP_VADDPS_YMM: u16 = 195u16;
+public const OP_VSUBPS_YMM: u16 = 196u16;
+public const OP_VMULPS_YMM: u16 = 197u16;
+public const OP_VFMADD231PS_YMM: u16 = 198u16;
+public const OP_VFMADD132PS_YMM: u16 = 199u16;
+public const OP_VEXTRACTF128_HI: u16 = 200u16;
+public const OP_VHADDPS: u16 = 201u16;
+public const OP_VPADDW_YMM: u16 = 202u16;
+public const OP_VPSUBW_YMM: u16 = 203u16;
+public const OP_VPMADDWD_YMM: u16 = 204u16;
+public const OP_VPADDD_YMM: u16 = 205u16;
+public const OP_VPSUBD_YMM: u16 = 206u16;
+public const OP_VPMULLD_YMM: u16 = 207u16;
+public const OP_VPACKSSDW_YMM: u16 = 208u16;
+public const OP_VPACKUSWB_YMM: u16 = 209u16;
+public const OP_VPERMQ_YMM: u16 = 210u16;
+public const OP_VPSRAW_IMM_YMM: u16 = 211u16;
+public const OP_VPSRAD_IMM_YMM: u16 = 212u16;
+public const OP_VPMOVZXBW_YMM: u16 = 213u16;
+public const OP_VPMOVSXWD_YMM: u16 = 214u16;
+public const OP_VPADDB_YMM: u16 = 215u16;
+public const OP_VPSUBB_YMM: u16 = 216u16;
+public const OP_VPXOR_YMM: u16 = 217u16;
+public const OP_VPAND_YMM: u16 = 218u16;
+public const OP_VPOR_YMM: u16 = 219u16;
+public const OP_VPMINUB_YMM: u16 = 220u16;
+public const OP_VPMAXUB_YMM: u16 = 221u16;
+public const OP_VPCMPEQB_YMM: u16 = 222u16;
+public const OP_VPUNPCKLWD_YMM: u16 = 223u16;
+public const OP_VPUNPCKHWD_YMM: u16 = 224u16;
+public const OP_VPUNPCKLDQ_YMM: u16 = 225u16;
+public const OP_VPUNPCKHDQ_YMM: u16 = 226u16;
+public const OP_VPUNPCKLQDQ_YMM: u16 = 227u16;
+public const OP_VPUNPCKHQDQ_YMM: u16 = 228u16;
+public const OP_VPUNPCKLBW_YMM: u16 = 229u16;
+public const OP_VPUNPCKHBW_YMM: u16 = 230u16;
+public const OP_VPSRLW_IMM_YMM: u16 = 231u16;
+public const OP_VPBLENDD_YMM: u16 = 232u16;
+public const OP_VPBROADCASTQ_YMM_LOAD: u16 = 233u16;
+public const OP_VBROADCASTI128_LOAD: u16 = 234u16;
+
+public data PackedInstruction [copy] {
+    op: u16;
+    r0: u8;
+    r1: u8;
+    r2: u8;
+    imm8: u8;
+    disp: i32;
+    imm64: u64;
+}
+
+public data EncodedInsn [copy] {
+    ok: bool;
+    len: u8;
+    bytes: [u8; 15];
+}
+
+public data DecodedInsn [copy] {
+    ok: bool;
+    insn: PackedInstruction;
+    consumed: u64;
+}
+
+public data VexSpec [copy] {
+    ok: bool;
+    map: u8;
+    pp: u8;
+    w: bool;
+    is_256: bool;
+    vvvv: u8;
+    opcode: u8;
+    reg: u8;
+    rm: u8;
+    has_mem_disp: bool;
+    mem_disp: i32;
+    has_imm8: bool;
+    imm8: u8;
+}
+
+public machine insn_none(
+    op: u16
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: 0u8,
+        r1: 0u8,
+        r2: 0u8,
+        imm8: 0u8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_rr(
+    op: u16,
+    r0: u8,
+    r1: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: r0,
+        r1: r1,
+        r2: 0u8,
+        imm8: 0u8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_rri(
+    op: u16,
+    r0: u8,
+    r1: u8,
+    imm8: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: r0,
+        r1: r1,
+        r2: 0u8,
+        imm8: imm8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_rrr(
+    op: u16,
+    r0: u8,
+    r1: u8,
+    r2: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: r0,
+        r1: r1,
+        r2: r2,
+        imm8: 0u8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_rrri(
+    op: u16,
+    r0: u8,
+    r1: u8,
+    r2: u8,
+    imm8: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: r0,
+        r1: r1,
+        r2: r2,
+        imm8: imm8,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_shift(
+    op: u16,
+    xmm: u8,
+    count: u8
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: xmm,
+        r1: 0u8,
+        r2: 0u8,
+        imm8: count,
+        disp: 0i32,
+        imm64: 0u64
+    }
+}
+
+public machine insn_mem(
+    op: u16,
+    r0: u8,
+    r1: u8,
+    disp: i32
+) -> PackedInstruction {
+    PackedInstruction {
+        op: op,
+        r0: r0,
+        r1: r1,
+        r2: 0u8,
+        imm8: 0u8,
+        disp: disp,
+        imm64: 0u64
+    }
+}
+
+public machine insn_movabs(
+    dst_gpr: u8,
+    immediate: u64
+) -> PackedInstruction {
+    PackedInstruction {
+        op: OP_MOVABS_GPR_IMM64,
+        r0: dst_gpr,
+        r1: 0u8,
+        r2: 0u8,
+        imm8: 0u8,
+        disp: 0i32,
+        imm64: immediate
+    }
+}
+
+public machine packed_insn_eq(
+    a: PackedInstruction,
+    b: PackedInstruction
+) -> bool {
+    a.op == b.op && a.r0 == b.r0 && a.r1 == b.r1 && a.r2 == b.r2 && a.imm8 == b.imm8 && a.disp == b.disp && a.imm64 == b.imm64
+}
+
+public machine encoded_fail(
+) -> EncodedInsn {
+    EncodedInsn {
+        ok: false,
+        len: 0u8,
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    }
+}
+
+public machine decoded_fail(
+) -> DecodedInsn {
+    DecodedInsn { ok: false, insn: insn_none(0u16), consumed: 0u64 }
+}
+
+public machine vex_none(
+) -> VexSpec {
+    VexSpec {
+        ok: false,
+        map: 0u8,
+        pp: 0u8,
+        w: false,
+        is_256: false,
+        vvvv: 0u8,
+        opcode: 0u8,
+        reg: 0u8,
+        rm: 0u8,
+        has_mem_disp: false,
+        mem_disp: 0i32,
+        has_imm8: false,
+        imm8: 0u8
+    }
+}

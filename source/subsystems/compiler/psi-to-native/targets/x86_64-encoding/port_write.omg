@@ -1,0 +1,41 @@
+// Fixed-width x86-64 machine-code sequence for an immediate port write (`out dx, al`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/lib.rs` 1:1.
+
+public const IMMEDIATE_PORT_WRITE_WIDTH: u64 = 27u64;
+
+public machine encode_immediate_port_write(
+    port: u16,
+    value: u8
+) -> [u8; 27] {
+    let p0: u8 = (port & 255u16) as u8;
+    let p1: u8 = ((port >> 8u16) & 255u16) as u8;
+    [
+        73u8,
+        186u8,
+        p0,
+        p1,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        210u8,
+        73u8,
+        187u8,
+        value,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        216u8,
+        238u8
+    ]
+}
