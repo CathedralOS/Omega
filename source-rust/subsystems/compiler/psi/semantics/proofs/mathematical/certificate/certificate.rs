@@ -183,7 +183,8 @@ pub fn certificate_type_signature_prefix(
     arena: &TermArena,
     certificate: &MathematicalCertificate,
 ) -> Result<usize, CoreError> {
-    let mut pending = certificate.context.clone();
+    let mut pending = Vec::with_capacity(certificate.context.len() + 1);
+    pending.extend_from_slice(&certificate.context);
     pending.push(certificate.expected);
     let mut visited = vec![0u64; (arena.len() + 65) / 64];
     let mut required = 0;

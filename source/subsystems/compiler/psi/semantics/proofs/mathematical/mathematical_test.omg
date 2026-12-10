@@ -1,4 +1,5 @@
 use levels.omg as lv;
+use terms_and_whnf.omg as tw;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -155,4 +156,299 @@ public machine test_normal_form_equality_inequality_and_sorts()
     let s_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_STRICT, level: m_s1_s0.handle };
     require_true(|lv|::sorts_equal(@arena[..], len, t_a, t_b));
     require_true(!|lv|::sorts_equal(@arena[..], len, t_a, s_b));
+}
+
+machine zero_terms(
+    buf: @mutable [|tw|::TermNode],
+    i: u64
+)
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = |tw|::term_node_dummy();
+            zero_terms(buf, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine test_term_substitution_and_whnf_reductions()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = two.next_len;
+    let z: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = z.next_len;
+    let o: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = o.next_len;
+    let v0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = v0.next_len;
+
+    // id_fn = \x:Two. x; app = id_fn(TwoOne) -> whnf == TwoOne
+    let id_fn: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: two.handle,
+            c1: v0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = id_fn.next_len;
+    let app: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: id_fn.handle,
+            c1: o.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = app.next_len;
+
+    // pair = (TwoZero, app); snd(pair) -> app -> TwoOne (2 steps)
+    let pair: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: z.handle,
+            c1: app.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = pair.next_len;
+    let snd_p: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SND,
+            payload: 0u32,
+            c0: pair.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = snd_p.next_len;
+
+    // case_two(Two, TwoZero, TwoOne, snd(pair)) -> TwoOne (3 steps)
+    let case_t: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CASE_TWO,
+            payload: 0u32,
+            c0: two.handle,
+            c1: z.handle,
+            c2: o.handle,
+            c3: snd_p.handle
+        }
+    );
+    len = case_t.next_len;
+
+    let empty_decls: [|tw|::Declaration; 0] = [];
+    let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(@mutable arena[..], len, @empty_decls[..], case_t.handle, |tw|::Budget { remaining_steps: 10u32 });
+    require_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == o.handle && whnf.budget.remaining_steps == 7u32);
+    len = whnf.next_len;
+
+    // Budget ceiling of 2 steps refuses the 3-step reduction.
+    let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable arena[..],
+        len,
+        @empty_decls[..],
+        case_t.handle,
+        |tw|::Budget { remaining_steps: 2u32 }
+    );
+    require_true(exhausted.status == |tw|::KERNEL_ERR_STEP_CEILING);
+}
+
+public machine test_assumption_closure_and_binding_position()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arena: [|tw|::TermNode; 64];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = two.next_len;
+    let c0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = c0.next_len;
+    let c1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = c1.next_len;
+    let c2: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 2u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = c2.next_len;
+    let pair_01: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: c0.handle,
+            c1: c1.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = pair_01.next_len;
+
+    // decl 0: assumption (Two)
+    // decl 1: definition (Two := c0)
+    // decl 2: assumption (Two) [unreachable from c1, reachable from c2]
+    let decls: [|tw|::Declaration; 3] = [
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: two.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: two.handle,
+            has_body: true,
+            body: c0.handle,
+            kind: |tw|::DECL_ORDINARY
+        },
+        |tw|::Declaration {
+            level_arity: 0u32,
+            ty: two.handle,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        }
+    ];
+
+    // Constant unfolding via WHNF unfolds decl 1 -> decl 0 (neutral assumption, stops after 1 step).
+    let whnf_c1: |tw|::TermOpResult = |tw|::weak_head_normalize(@mutable arena[..], len, @decls[..], c1.handle, |tw|::budget_default());
+    require_true(whnf_c1.status == |tw|::KERNEL_OK && whnf_c1.handle == c0.handle);
+
+    // Assumption closure of pair(c0, c1) finds exactly 1 assumption (decl 0).
+    let roots_a: [u32; 1] = [pair_01.handle];
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @roots_a[..]) == 1u64);
+
+    // Assumption closure of [c1, c2] finds 2 assumptions (decl 0 and decl 2).
+    let roots_b: [u32; 2] = [c1.handle, c2.handle];
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @roots_b[..]) == 2u64);
+
+    // Relocate constants shifts c0 -> Constant(5).
+    let reloc: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, c0.handle, 5u32);
+    let rh: u64 = reloc.handle as u64;
+    require_true(reloc.status == |tw|::KERNEL_OK && rh < 64u64);
+    len = reloc.next_len;
+    require_true(arena[rh].tag == |tw|::TERM_CONSTANT && arena[rh].payload == 5u32);
+
+    // Binding position matches Rust `typing.rs::binding_position`.
+    let bp0: |tw|::BindingPositionResult = |tw|::context_binding_position(4u64, 0u32);
+    require_true(bp0.found && bp0.position == 3u64 && bp0.distance == 1u32);
+    let bp3: |tw|::BindingPositionResult = |tw|::context_binding_position(4u64, 3u32);
+    require_true(bp3.found && bp3.position == 0u64 && bp3.distance == 4u32);
+    require_true(!|tw|::context_binding_position(4u64, 4u32).found);
 }
