@@ -1,0 +1,176 @@
+use proof_bearing_scalar.omg as pb;
+use structural_effect.omg as se;
+
+public trait PsiSemanticsOperationCohortsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine proof_bearing_scalar_cohort_and_policy_test()
+    satisfies PsiSemanticsOperationCohortsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|pb|::ProofBearingScalarRow; 12];
+    rows[0u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_INTEGER_EXACT_CAST).row;
+    rows[1u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SHIFT_LEFT).row;
+    rows[2u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SHIFT_RIGHT).row;
+    rows[3u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_ADD).row;
+    rows[4u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_SUBTRACT).row;
+    rows[5u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_MULTIPLY).row;
+    rows[6u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_DIVIDE).row;
+    rows[7u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_EXACT_REMAINDER).row;
+    rows[8u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_WRAPPING_DIVIDE).row;
+    rows[9u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_WRAPPING_REMAINDER).row;
+    rows[10u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_SATURATING_DIVIDE).row;
+    rows[11u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_SATURATING_REMAINDER).row;
+
+    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_OK);
+    expect(!|pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_NON_COHORT).found);
+
+    // Trapping operations map to their Exact proof-bearing counterpart.
+    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_ADD) == |pb|::PB_TAG_EXACT_ADD);
+    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_DIVIDE) == |pb|::PB_TAG_EXACT_DIVIDE);
+    expect(|pb|::trapping_exact_tag(|pb|::TRAPPING_CONVERT) == |pb|::PB_TAG_INTEGER_EXACT_CAST);
+
+    // Integer policy catalog bridge agrees with canonical goal shape.
+    let add_bind: |pb|::ProofBearingIntegerPolicyBinding = |pb|::proof_bearing_integer_policy_binding(|pb|::PB_TAG_EXACT_ADD);
+    expect(add_bind.has_binding);
+    expect(|pb|::catalog_goal_shape(add_bind) == |pb|::GOAL_EXACT_ARITHMETIC_REPRESENTABLE);
+    let cast_bind: |pb|::ProofBearingIntegerPolicyBinding = |pb|::proof_bearing_integer_policy_binding(|pb|::PB_TAG_INTEGER_EXACT_CAST);
+    expect(!cast_bind.has_binding);
+
+    // Missing row detected when truncated.
+    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 11u64) == |pb|::COHORT_MISSING);
+
+    // Schema mismatch detected.
+    rows[3u64] = |pb|::ProofBearingScalarRow {
+        tag: |pb|::PB_TAG_EXACT_ADD,
+        operands: |pb|::OPERAND_BINARY_INTEGER,
+        goal: |pb|::GOAL_NONZERO_DIVISOR
+    };
+    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_SCHEMA_MISMATCH);
+
+    // Duplicate detected.
+    rows[3u64] = rows[0u64];
+    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_DUPLICATE);
+
+    // Unexpected tag detected.
+    rows[3u64] = |pb|::ProofBearingScalarRow { tag: |pb|::PB_TAG_NON_COHORT, operands: 0u8, goal: 0u8 };
+    expect(|pb|::validate_proof_bearing_scalar_semantic_rows(@rows[..], 12u64) == |pb|::COHORT_UNEXPECTED);
+}
+
+machine structural_effect_cohort_and_multiplicity_test()
+    satisfies PsiSemanticsOperationCohortsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|se|::StructuralEffectRow; 12];
+    rows[0u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BORROW_AT).row;
+    rows[1u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ESTABLISH_REFERENCE).row;
+    rows[2u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_RELEASE_REFERENCE).row;
+    rows[3u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BYTE_SEQUENCE_STORE).row;
+    rows[4u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BYTE_FIELD_STORE).row;
+    rows[5u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BYTE_SEQUENCE_READ).row;
+    rows[6u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BYTE_SEQUENCE_SUBSLICE).row;
+    rows[7u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ELEMENT_VIEW_READ).row;
+    rows[8u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ELEMENT_VIEW_SUBSLICE).row;
+    rows[9u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ELEMENT_VIEW_FIXED_ARRAY).row;
+    rows[10u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_PORT_WRITE).row;
+    rows[11u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ESTABLISH_RECORD).row;
+
+    expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 12u64) == |se|::SE_OK);
+    expect(!|se|::structural_effect_row_for_tag(|se|::SE_TAG_NON_COHORT).found);
+
+    // Pure vs external-effect check (mirrors storage_and_writes O(1) for_tag lookup).
+    expect(|se|::is_pure_structural_effect_tag(|se|::SE_TAG_ESTABLISH_RECORD));
+    expect(!|se|::is_pure_structural_effect_tag(|se|::SE_TAG_PORT_WRITE));
+    expect(!|se|::is_pure_structural_effect_tag(|se|::SE_TAG_NON_COHORT));
+
+    // Result multiplicity: reference carriers force Affine; others unchanged.
+    expect(|se|::required_result_multiplicity(|se|::SE_FRONTIER_NATIVE_BACKING_REF) == |se|::MULT_AFFINE);
+    expect(|se|::required_result_multiplicity(|se|::SE_FRONTIER_CAPTURES_LOAN_REF) == |se|::MULT_AFFINE);
+    expect(|se|::required_result_multiplicity(|se|::SE_FRONTIER_BORROWED_VIEW) == |se|::MULT_UNCHANGED);
+
+    // Negative controls: missing, schema mismatch, duplicate, unexpected.
+    expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 11u64) == |se|::SE_MISSING);
+
+    rows[9u64] = |se|::StructuralEffectRow {
+        tag: |se|::SE_TAG_ELEMENT_VIEW_FIXED_ARRAY,
+        result: |se|::SE_RESULT_STRUCTURAL,
+        external_effect: |se|::SE_EXT_NONE,
+        goal: |se|::SE_GOAL_NONE,
+        frontier: |se|::SE_FRONTIER_CAPTURES_LOAN_REF
+    };
+    expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 12u64) == |se|::SE_SCHEMA_MISMATCH);
+
+    rows[9u64] = rows[0u64];
+    expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 12u64) == |se|::SE_DUPLICATE);
+
+    rows[9u64] = |se|::StructuralEffectRow {
+        tag: |se|::SE_TAG_NON_COHORT,
+        result: 0u8,
+        external_effect: 0u8,
+        goal: 0u8,
+        frontier: 0u8
+    };
+    expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 12u64) == |se|::SE_UNEXPECTED);
+}
+
+machine descriptor_coordinate_equality_test()
+    satisfies PsiSemanticsOperationCohortsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable segs: [|se|::StructuralPathSeg; 5];
+    segs[0u64] = |se|::StructuralPathSeg {
+        kind: |se|::SEG_FIELD,
+        id_or_index: 2u32,
+        obligation_id: 0u32
+    };
+    segs[1u64] = |se|::StructuralPathSeg {
+        kind: |se|::SEG_RUNTIME_INDEX,
+        id_or_index: 7u32,
+        obligation_id: 10u32
+    };
+    segs[2u64] = |se|::StructuralPathSeg {
+        kind: |se|::SEG_FIELD,
+        id_or_index: 2u32,
+        obligation_id: 0u32
+    };
+    segs[3u64] = |se|::StructuralPathSeg {
+        kind: |se|::SEG_RUNTIME_INDEX,
+        id_or_index: 7u32,
+        obligation_id: 99u32
+    };
+    segs[4u64] = |se|::StructuralPathSeg {
+        kind: |se|::SEG_RUNTIME_INDEX,
+        id_or_index: 8u32,
+        obligation_id: 10u32
+    };
+
+    let a: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 0u64, path_len: 2u64 };
+    let b: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 2u64, path_len: 2u64 };
+    let diff_idx: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 3u64, path_len: 2u64 };
+    let diff_place: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 2u32, access: 1u8, path_start: 0u64, path_len: 2u64 };
+
+    // Runtime index obligation metadata is ignored when comparing descriptor coordinates.
+    expect(|se|::same_descriptor_coordinate(@segs[..], a, b));
+    expect(!|se|::same_descriptor_coordinate(@segs[..], a, diff_idx));
+    expect(!|se|::same_descriptor_coordinate(@segs[..], a, diff_place));
+}

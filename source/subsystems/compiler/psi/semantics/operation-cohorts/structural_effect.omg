@@ -1,0 +1,458 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_effect/structural_effect.rs`
+// and `structural/structural_effect/observation.rs::same_descriptor_coordinate`.
+
+public const SE_OK: u8 = 0u8;
+public const SE_MISSING: u8 = 1u8;
+public const SE_DUPLICATE: u8 = 2u8;
+public const SE_UNEXPECTED: u8 = 3u8;
+public const SE_SCHEMA_MISMATCH: u8 = 4u8;
+
+// Structural effect result shapes.
+public const SE_RESULT_SCALAR: u8 = 0u8;
+public const SE_RESULT_BOOLEAN: u8 = 1u8;
+public const SE_RESULT_BYTE_COUNT: u8 = 2u8;
+public const SE_RESULT_ELEMENT_COUNT: u8 = 3u8;
+public const SE_RESULT_BYTE: u8 = 4u8;
+public const SE_RESULT_STRUCTURAL: u8 = 5u8;
+public const SE_RESULT_UNIT: u8 = 6u8;
+
+// Structural effect external effects.
+public const SE_EXT_NONE: u8 = 0u8;
+public const SE_EXT_PORT_WRITE: u8 = 1u8;
+
+// Structural effect goal shapes.
+public const SE_GOAL_NONE: u8 = 0u8;
+public const SE_GOAL_BYTE_INDEX_IN_BOUNDS: u8 = 1u8;
+public const SE_GOAL_BYTE_RANGE_IN_BOUNDS: u8 = 2u8;
+public const SE_GOAL_BYTE_LENGTH_WITHIN_FIELD_CAP: u8 = 3u8;
+public const SE_GOAL_BYTE_LENGTH_WITHIN_OWNER_CAP: u8 = 4u8;
+public const SE_GOAL_ELEMENT_INDEX_IN_BOUNDS: u8 = 5u8;
+public const SE_GOAL_ELEMENT_RANGE_IN_BOUNDS: u8 = 6u8;
+public const SE_GOAL_ELEMENT_EXTENT_MATCHES_ARRAY: u8 = 7u8;
+
+// Structural effect frontier policies.
+public const SE_FRONTIER_NATIVE_BACKING_REF: u8 = 0u8;
+public const SE_FRONTIER_CAPTURES_LOAN_REF: u8 = 1u8;
+public const SE_FRONTIER_RELEASES_REF: u8 = 2u8;
+public const SE_FRONTIER_TRANSFERS_OWNED: u8 = 3u8;
+public const SE_FRONTIER_KEEPS_STRUCTURAL: u8 = 4u8;
+public const SE_FRONTIER_BORROWED_VIEW: u8 = 5u8;
+public const SE_FRONTIER_ADDS_UNRESTRICTED: u8 = 6u8;
+public const SE_FRONTIER_KEEPS_PLACE_FRONTIER: u8 = 7u8;
+public const SE_FRONTIER_ADDS_OWNED: u8 = 8u8;
+
+// Result multiplicity requirement.
+public const MULT_UNCHANGED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+
+// Representative canonical structural effect tags (covering every goal shape, frontier, and external effect).
+public const SE_TAG_BORROW_AT: u16 = 0u16;
+public const SE_TAG_ESTABLISH_REFERENCE: u16 = 1u16;
+public const SE_TAG_RELEASE_REFERENCE: u16 = 2u16;
+public const SE_TAG_BYTE_SEQUENCE_STORE: u16 = 3u16;
+public const SE_TAG_BYTE_FIELD_STORE: u16 = 4u16;
+public const SE_TAG_BYTE_SEQUENCE_READ: u16 = 5u16;
+public const SE_TAG_BYTE_SEQUENCE_SUBSLICE: u16 = 6u16;
+public const SE_TAG_ELEMENT_VIEW_READ: u16 = 7u16;
+public const SE_TAG_ELEMENT_VIEW_SUBSLICE: u16 = 8u16;
+public const SE_TAG_ELEMENT_VIEW_FIXED_ARRAY: u16 = 9u16;
+public const SE_TAG_PORT_WRITE: u16 = 10u16;
+public const SE_TAG_ESTABLISH_RECORD: u16 = 11u16;
+public const SE_COHORT_COUNT: u64 = 12u64;
+public const SE_TAG_NON_COHORT: u16 = 200u16;
+
+public data StructuralEffectRow [copy] {
+    tag: u16;
+    result: u8;
+    external_effect: u8;
+    goal: u8;
+    frontier: u8;
+}
+
+public data StructuralEffectRowLookup [copy] {
+    found: bool;
+    row: StructuralEffectRow;
+}
+
+// Mirrors `StructuralEffectLeafSchema::required_result_multiplicity`.
+public machine required_result_multiplicity(
+    frontier: u8
+) -> u8
+    terminates?
+{
+    transition frontier == SE_FRONTIER_NATIVE_BACKING_REF || frontier == SE_FRONTIER_CAPTURES_LOAN_REF {
+        true -> MULT_AFFINE,
+        false -> MULT_UNCHANGED
+    }
+}
+
+// Mirrors `structural_effect_leaf` goal derivation from action/tag.
+public machine structural_effect_goal_for_tag(
+    tag: u16
+) -> u8
+    terminates?
+{
+    transition tag {
+        3u16 -> SE_GOAL_BYTE_LENGTH_WITHIN_OWNER_CAP,
+        4u16 -> SE_GOAL_BYTE_LENGTH_WITHIN_FIELD_CAP,
+        5u16 -> SE_GOAL_BYTE_INDEX_IN_BOUNDS,
+        6u16 -> SE_GOAL_BYTE_RANGE_IN_BOUNDS,
+        7u16 -> SE_GOAL_ELEMENT_INDEX_IN_BOUNDS,
+        8u16 -> SE_GOAL_ELEMENT_RANGE_IN_BOUNDS,
+        9u16 -> SE_GOAL_ELEMENT_EXTENT_MATCHES_ARRAY,
+        _ -> SE_GOAL_NONE
+    }
+}
+
+// Mirrors O(1) `StructuralEffectSemanticRow::for_tag(tag)`.
+public machine structural_effect_row_for_tag(
+    tag: u16
+) -> StructuralEffectRowLookup
+    terminates?
+{
+    let goal: u8 = structural_effect_goal_for_tag(tag);
+    transition tag {
+        0u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_NATIVE_BACKING_REF
+                }
+            },
+        1u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_CAPTURES_LOAN_REF
+                }
+            },
+        2u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_UNIT,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_RELEASES_REF
+                }
+            },
+        3u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_UNIT,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_KEEPS_STRUCTURAL
+                }
+            },
+        4u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_UNIT,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_KEEPS_STRUCTURAL
+                }
+            },
+        5u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_SCALAR,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_KEEPS_STRUCTURAL
+                }
+            },
+        6u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_BORROWED_VIEW
+                }
+            },
+        7u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_SCALAR,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_KEEPS_STRUCTURAL
+                }
+            },
+        8u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_BORROWED_VIEW
+                }
+            },
+        9u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_CAPTURES_LOAN_REF
+                }
+            },
+        10u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_UNIT,
+                    external_effect: SE_EXT_PORT_WRITE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_KEEPS_PLACE_FRONTIER
+                }
+            },
+        11u16 ->
+            StructuralEffectRowLookup {
+                found: true,
+                row: StructuralEffectRow {
+                    tag: tag,
+                    result: SE_RESULT_STRUCTURAL,
+                    external_effect: SE_EXT_NONE,
+                    goal: goal,
+                    frontier: SE_FRONTIER_TRANSFERS_OWNED
+                }
+            },
+        _ -> StructuralEffectRowLookup {
+                found: false,
+                row: StructuralEffectRow {
+                    tag: 0u16,
+                    result: 0u8,
+                    external_effect: 0u8,
+                    goal: 0u8,
+                    frontier: 0u8
+                }
+            }
+    }
+}
+
+public machine is_pure_structural_effect_tag(
+    tag: u16
+) -> bool
+    terminates?
+{
+    let lookup: StructuralEffectRowLookup = structural_effect_row_for_tag(tag);
+    lookup.found && lookup.row.external_effect == SE_EXT_NONE
+}
+
+machine reject_unexpected_se_step(
+    rows: @[StructuralEffectRow],
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> SE_OK,
+        false -> {
+            let canonical: StructuralEffectRowLookup = structural_effect_row_for_tag(rows[idx].tag);
+            transition canonical.found {
+                false -> SE_UNEXPECTED,
+                true -> reject_unexpected_se_step(rows, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine find_exact_se_row_step(
+    rows: @[StructuralEffectRow],
+    idx: u64,
+    len: u64,
+    tag: u16,
+    seen: u64,
+    first_idx: u64
+) -> u8
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+            transition seen == 1u64 && first_idx < len {
+                false -> SE_MISSING,
+                true -> {
+                    let row: StructuralEffectRow = rows[first_idx];
+                    let expected: StructuralEffectRowLookup = structural_effect_row_for_tag(tag);
+                    transition expected.found && row.result == expected.row.result && row.external_effect == expected.row.external_effect && row.goal == expected.row.goal
+                            && row.frontier == expected.row.frontier {
+                        true -> SE_OK,
+                        false -> SE_SCHEMA_MISMATCH
+                    }
+                }
+            }
+        },
+        false -> {
+            transition rows[idx].tag != tag {
+                true -> find_exact_se_row_step(rows, idx + 1u64, len, tag, seen, first_idx),
+                false -> {
+                    transition seen == 0u64 {
+                        true -> find_exact_se_row_step(rows, idx + 1u64, len, tag, 1u64, idx),
+                        false -> SE_DUPLICATE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_all_se_tags_step(
+    rows: @[StructuralEffectRow],
+    len: u64,
+    tag_idx: u64
+) -> u8
+    requires len <= rows.length
+    requires tag_idx <= SE_COHORT_COUNT
+    terminates?
+{
+    transition tag_idx == SE_COHORT_COUNT {
+        true -> SE_OK,
+        false -> {
+            let status: u8 = find_exact_se_row_step(rows, 0u64, len, tag_idx as u16, 0u64, 0u64);
+            transition status != SE_OK {
+                true -> status,
+                false -> validate_all_se_tags_step(rows, len, tag_idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_structural_effect_semantic_rows(
+    rows: @[StructuralEffectRow],
+    len: u64
+) -> u8
+    requires len <= rows.length
+    terminates?
+{
+    let unexpected: u8 = reject_unexpected_se_step(rows, 0u64, len);
+    transition unexpected != SE_OK {
+        true -> unexpected,
+        false -> validate_all_se_tags_step(rows, len, 0u64)
+    }
+}
+
+// Descriptor coordinate equality (`same_descriptor_coordinate`).
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_STATIC_INDEX: u8 = 1u8;
+public const SEG_RUNTIME_INDEX: u8 = 2u8;
+public const SEG_CASE: u8 = 3u8;
+
+public data StructuralPathSeg [copy] {
+    kind: u8;
+    id_or_index: u32;
+    obligation_id: u32;
+}
+
+public data DescriptorCoordinate [copy] {
+    place: u32;
+    access: u8;
+    path_start: u64;
+    path_len: u64;
+}
+
+machine segs_equal(
+    left: StructuralPathSeg,
+    right: StructuralPathSeg
+) -> bool
+    terminates?
+{
+    transition left.kind != right.kind {
+        true -> false,
+        false -> {
+            // RuntimeIndex compares only index value, ignoring obligation metadata.
+            left.id_or_index == right.id_or_index
+        }
+    }
+}
+
+machine compare_coord_paths_step(
+    segs: @[StructuralPathSeg],
+    left_start: u64,
+    right_start: u64,
+    offset: u64,
+    len: u64
+) -> bool
+    requires offset <= len
+    requires left_start <= segs.length
+    requires len <= segs.length - left_start
+    requires right_start <= segs.length
+    requires len <= segs.length - right_start
+    terminates?
+{
+    transition offset == len {
+        true -> true,
+        false -> {
+            let l_idx: u64 = left_start + offset;
+            let r_idx: u64 = right_start + offset;
+            transition segs_equal(segs[l_idx], segs[r_idx]) {
+                false -> false,
+                true -> compare_coord_paths_step(segs, left_start, right_start, offset + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine same_descriptor_coordinate(
+    segs: @[StructuralPathSeg],
+    left: DescriptorCoordinate,
+    right: DescriptorCoordinate
+) -> bool
+    terminates?
+{
+    transition left.place != right.place || left.access != right.access || left.path_len != right.path_len {
+        true -> false,
+        false -> {
+            transition left.path_start <= segs.length {
+                false -> false,
+                true -> {
+                    transition right.path_start <= segs.length {
+                        false -> false,
+                        true -> {
+                            transition left.path_len <= segs.length - left.path_start {
+                                false -> false,
+                                true -> {
+                                    transition right.path_len <= segs.length - right.path_start {
+                                        false -> false,
+                                        true -> compare_coord_paths_step(segs, left.path_start, right.path_start, 0u64, left.path_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

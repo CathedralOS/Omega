@@ -629,14 +629,12 @@ impl FlowAdapter<'_> {
                     .ok()?
                     .goal_free_scalar_leaf()
                     .is_some()
-                    || crate::ProofBearingScalarSemanticRow::ALL
-                        .iter()
-                        .any(|row| row.tag() == tag);
-                let structural = crate::StructuralEffectSemanticRow::ALL.iter().any(|row| {
-                    row.tag() == tag
-                        && row.schema().external_effect()
+                    || crate::ProofBearingScalarSemanticRow::for_tag(tag).is_some();
+                let structural =
+                    crate::StructuralEffectSemanticRow::for_tag(tag).is_some_and(|row| {
+                        row.schema().external_effect()
                             == crate::StructuralEffectExternalEffect::None
-                });
+                    });
                 if !scalar && !structural {
                     // A semantic family not represented by this
                     // storage flow cannot publish an empty frame.

@@ -1,0 +1,8 @@
+use operation_cohorts_test.omg as octest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_operation_cohorts" };
+    _ = builder.tests.group::<|octest|::PsiSemanticsOperationCohortsTests::run>();
+}

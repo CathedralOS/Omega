@@ -408,6 +408,15 @@ pub(crate) fn validate_structural_effect_semantic_rows(
     Ok(())
 }
 
+pub(crate) fn ensure_canonical_structural_effect_rows_valid() -> Result<(), OperationSemanticError>
+{
+    static VALIDATED: std::sync::OnceLock<Result<(), OperationSemanticError>> =
+        std::sync::OnceLock::new();
+    VALIDATED
+        .get_or_init(|| validate_structural_effect_semantic_rows(&StructuralEffectSemanticRow::ALL))
+        .clone()
+}
+
 /// `ElementViewFixedArray` borrows a measured view's whole window as a
 /// reference carrier.
 fn fixed_array_schema(schema: StructuralEffectLeafSchema) -> bool {
@@ -841,5 +850,8 @@ mod tests {
     fn every_structural_effect_row_passes_schema_validation() {
         validate_structural_effect_semantic_rows(&StructuralEffectSemanticRow::ALL)
             .expect("every declared structural-effect row must match its schema validator");
+        for row in StructuralEffectSemanticRow::ALL {
+            assert_eq!(StructuralEffectSemanticRow::for_tag(row.tag()), Some(row));
+        }
     }
 }
