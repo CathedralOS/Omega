@@ -10,10 +10,27 @@ use super::{
 use crate::declarations::PackageKey;
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 
+#[derive(Clone, Copy)]
+struct ParentLink {
+    requester: u32,
+    edge: u32,
+}
+
+impl ParentLink {
+    const NONE: Self = Self {
+        requester: u32::MAX,
+        edge: u32::MAX,
+    };
+
+    const fn is_none(self) -> bool {
+        self.edge == u32::MAX
+    }
+}
+
 pub(super) struct Paths<'a> {
     subject: &'a CanonicalSourceClosureSubject,
     root: usize,
-    parents: Vec<Option<usize>>,
+    parents: Vec<ParentLink>,
 }
 impl<'a> Paths<'a> {
     pub(super) fn new(
@@ -21,24 +38,28 @@ impl<'a> Paths<'a> {
         budget: &mut Budget,
     ) -> Result<Self, Error> {
         let packages = subject.packages();
+        let edges = subject.dependency_requests();
+        if packages.len() >= u32::MAX as usize || edges.len() >= u32::MAX as usize {
+            return Err(Error::AllocationFailed);
+        }
         let root_key = subject.root().selected().key();
         let root = packages
             .binary_search_by(|package| package.key().cmp(root_key))
             .map_err(|_| Error::InvalidSourcePath {
                 package: Box::new(root_key.clone()),
             })?;
-        budget.slots::<Option<usize>>(packages.len())?;
+        budget.slots::<ParentLink>(packages.len())?;
         budget.slots::<usize>(packages.len())?;
         let mut parents = Vec::new();
         super::limits::reserve(&mut parents, packages.len())?;
-        parents.resize(packages.len(), None);
+        parents.resize(packages.len(), ParentLink::NONE);
         let mut queue = Vec::new();
         super::limits::reserve(&mut queue, packages.len())?;
         queue.push(root);
         let mut position = 0;
-        let edges = subject.dependency_requests();
         while position < queue.len() {
-            let requester = packages[queue[position]].key();
+            let requester_index = queue[position];
+            let requester = packages[requester_index].key();
             position += 1;
             let first = edges.partition_point(|edge| edge.requester() < requester);
             for (index, edge) in edges
@@ -53,7 +74,10 @@ impl<'a> Paths<'a> {
                         package: Box::new(edge.selected().key().clone()),
                     })?;
                 if selected != root && parents[selected].is_none() {
-                    parents[selected] = Some(index);
+                    parents[selected] = ParentLink {
+                        requester: requester_index as u32,
+                        edge: index as u32,
+                    };
                     queue.push(selected);
                 }
             }
@@ -91,20 +115,16 @@ impl<'a> Paths<'a> {
                     package: Box::new(key.clone()),
                 });
             }
-            let edge = self.edge(current, key)?;
+            let (requester_index, edge) = self.parent(current, key)?;
             budget.context(edge.alias().as_str().len())?;
-            current = packages
-                .binary_search_by(|package| package.key().cmp(edge.requester()))
-                .map_err(|_| Error::InvalidSourcePath {
-                    package: Box::new(key.clone()),
-                })?;
+            current = requester_index;
         }
         budget.slots::<PackagePolicyDependencyPathStep>(count)?;
         let mut steps = Vec::new();
         super::limits::reserve(&mut steps, count)?;
         current = start;
         while current != self.root {
-            let edge = self.edge(current, key)?;
+            let (requester_index, edge) = self.parent(current, key)?;
             let mut alias = String::new();
             crate::reserve!(alias, edge.alias().as_str().len(), Error);
             alias.push_str(edge.alias().as_str());
@@ -115,11 +135,7 @@ impl<'a> Paths<'a> {
                 alias,
                 target: edge.selected().key().identity(),
             });
-            current = packages
-                .binary_search_by(|package| package.key().cmp(edge.requester()))
-                .map_err(|_| Error::InvalidSourcePath {
-                    package: Box::new(key.clone()),
-                })?;
+            current = requester_index;
         }
         steps.reverse();
         Ok(PackagePolicyDependencyPath {
@@ -128,13 +144,27 @@ impl<'a> Paths<'a> {
         })
     }
 
-    fn edge(
+    fn parent(
         &self,
         index: usize,
         key: &PackageKey,
-    ) -> Result<&crate::resolution::graph::CanonicalDependencySourceSelection, Error> {
-        self.parents[index]
-            .and_then(|edge| self.subject.dependency_requests().get(edge))
+    ) -> Result<
+        (
+            usize,
+            &crate::resolution::graph::CanonicalDependencySourceSelection,
+        ),
+        Error,
+    > {
+        let link = self.parents[index];
+        if link.is_none() {
+            return Err(Error::InvalidSourcePath {
+                package: Box::new(key.clone()),
+            });
+        }
+        self.subject
+            .dependency_requests()
+            .get(link.edge as usize)
+            .map(|edge| (link.requester as usize, edge))
             .ok_or_else(|| Error::InvalidSourcePath {
                 package: Box::new(key.clone()),
             })

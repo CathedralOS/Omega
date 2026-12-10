@@ -138,8 +138,13 @@ pub(super) fn validate_subject(
         previous = Some(edge);
     }
     let mut aliases = budget.reserve::<&str>(edges.len())?;
+    let mut edge_cursor = 0usize;
     for (source, projection) in packages.iter().zip(projections) {
-        let selected = selected_edges(edges, source);
+        let start = edge_cursor;
+        while edge_cursor < edges.len() && &edges[edge_cursor].requester == source.key() {
+            edge_cursor += 1;
+        }
+        let selected = &edges[start..edge_cursor];
         for purpose in DependencyPurpose::ALL {
             let authored_requests = projection.requests(purpose);
             let mut expected_index = 0usize;
@@ -169,11 +174,11 @@ pub(super) fn validate_subject(
     walk::validate(packages, edges, root_index, budget)
 }
 
-pub(super) fn selected_edges<'a>(
-    edges: &'a [CanonicalDependencySourceSelection],
+pub(super) fn selected_edge_range(
+    edges: &[CanonicalDependencySourceSelection],
     source: &ResolvedSourceIdentity,
-) -> &'a [CanonicalDependencySourceSelection] {
+) -> std::ops::Range<usize> {
     let start = edges.partition_point(|edge| &edge.requester < source.key());
-    let end = edges[start..].partition_point(|edge| &edge.requester == source.key());
-    &edges[start..start + end]
+    let len = edges[start..].partition_point(|edge| &edge.requester == source.key());
+    start..start + len
 }

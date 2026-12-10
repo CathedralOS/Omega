@@ -28,12 +28,12 @@ pub(crate) use accepted::{
     admit_locked_build_activation, admit_locked_issued_source_request, admit_locked_source_request,
     mutable_local_graph_matches,
 };
+use build_consent::source_acquisition::{IdentityError, ImmutableSourceResolution};
 pub(crate) use git_pins::{GitDependencyPins, GitResolutionOptions};
 pub(crate) use reconcile::{
     DependencyRequestPath, ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure,
 };
 pub(crate) use root_request::PackageRootSourceRequest;
-use build_consent::source_acquisition::{IdentityError, ImmutableSourceResolution};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use subject::{
     CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,
@@ -186,7 +186,7 @@ impl ResolvedPackageClosure {
 
             let mut aliases = BTreeSet::new();
             for dependency in package.dependencies() {
-                if !aliases.insert((dependency.purpose(), dependency.alias().clone())) {
+                if !aliases.insert((dependency.purpose(), dependency.alias())) {
                     errors.push(PackageClosureValidationError::DuplicateAlias {
                         requester: key.clone(),
                         purpose: dependency.purpose(),
@@ -217,14 +217,23 @@ impl ResolvedPackageClosure {
             }
         }
 
-        if package_indices.contains_key(&root) {
-            let reachable = reachable_packages(
-                &root,
-                |key| package_indices.get(key).map(|index| &packages[*index]),
-                |_, dependency| package_indices.contains_key(dependency.target()),
-            );
-            for key in package_indices.keys() {
-                if !reachable.contains(key) {
+        if let Some(&root_index) = package_indices.get(&root) {
+            let mut reachable = vec![false; packages.len()];
+            let mut pending = Vec::with_capacity(package_indices.len());
+            reachable[root_index] = true;
+            pending.push(root_index);
+            while let Some(index) = pending.pop() {
+                for dependency in packages[index].dependencies().iter().rev() {
+                    if let Some(&target_index) = package_indices.get(dependency.target())
+                        && !reachable[target_index]
+                    {
+                        reachable[target_index] = true;
+                        pending.push(target_index);
+                    }
+                }
+            }
+            for (key, &index) in &package_indices {
+                if !reachable[index] {
                     errors.push(PackageClosureValidationError::UnreachablePackage {
                         key: key.clone(),
                     });
@@ -331,23 +340,17 @@ pub(crate) fn reachable_packages<'node>(
     reachable
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VisitState {
-    Visiting,
-    Visited,
-}
-
 fn find_dependency_cycle(
     packages: &[ResolvedPackageNode],
     package_indices: &BTreeMap<PackageKey, usize>,
 ) -> Option<Vec<PackageKey>> {
-    let mut states = BTreeMap::new();
-    let mut stack = Vec::new();
+    let mut states = vec![0u8; packages.len()];
+    let mut stack = Vec::with_capacity(package_indices.len());
 
-    for key in package_indices.keys() {
-        if !states.contains_key(key)
+    for &index in package_indices.values() {
+        if states[index] == 0
             && let Some(cycle) =
-                visit_for_cycle(key, packages, package_indices, &mut states, &mut stack)
+                visit_for_cycle(index, packages, package_indices, &mut states, &mut stack)
         {
             return Some(cycle);
         }
@@ -357,36 +360,37 @@ fn find_dependency_cycle(
 }
 
 fn visit_for_cycle(
-    key: &PackageKey,
+    index: usize,
     packages: &[ResolvedPackageNode],
     package_indices: &BTreeMap<PackageKey, usize>,
-    states: &mut BTreeMap<PackageKey, VisitState>,
-    stack: &mut Vec<PackageKey>,
+    states: &mut [u8],
+    stack: &mut Vec<usize>,
 ) -> Option<Vec<PackageKey>> {
-    states.insert(key.clone(), VisitState::Visiting);
-    stack.push(key.clone());
+    states[index] = 1;
+    stack.push(index);
 
-    let index = package_indices[key];
     for dependency in packages[index].dependencies() {
-        let target = dependency.target();
-        if !package_indices.contains_key(target) {
+        let Some(&target_index) = package_indices.get(dependency.target()) else {
             continue;
-        }
+        };
 
-        match states.get(target) {
-            Some(VisitState::Visiting) => {
+        match states[target_index] {
+            1 => {
                 let cycle_start = stack
                     .iter()
-                    .position(|candidate| candidate == target)
+                    .position(|&candidate| candidate == target_index)
                     .expect("a visiting package is present in the DFS stack");
-                let mut cycle = stack[cycle_start..].to_vec();
-                cycle.push(target.clone());
+                let mut cycle = Vec::with_capacity(stack.len() - cycle_start + 1);
+                for &member in &stack[cycle_start..] {
+                    cycle.push(packages[member].source.key().clone());
+                }
+                cycle.push(packages[target_index].source.key().clone());
                 return Some(cycle);
             }
-            Some(VisitState::Visited) => {}
-            None => {
+            2 => {}
+            _ => {
                 if let Some(cycle) =
-                    visit_for_cycle(target, packages, package_indices, states, stack)
+                    visit_for_cycle(target_index, packages, package_indices, states, stack)
                 {
                     return Some(cycle);
                 }
@@ -395,7 +399,7 @@ fn visit_for_cycle(
     }
 
     let removed = stack.pop();
-    debug_assert_eq!(removed.as_ref(), Some(key));
-    states.insert(key.clone(), VisitState::Visited);
+    debug_assert_eq!(removed, Some(index));
+    states[index] = 2;
     None
 }
