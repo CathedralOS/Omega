@@ -87,8 +87,10 @@ machine call_proves_false(
     terminates?
 {
     let p: u64 = guard.parameter as u64;
-    transition p > 0 && p <= argc && first_arg > 0 && first_arg < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count {
-        true -> value_proves_false(ir, ir.call_args[first_arg + (p - 1)], guard, cs),
+    transition {
+        guard.operation == |ptab|::CRASH_GUARD_NEVER && p == 0 -> true,
+        p > 0 && p <= argc && first_arg > 0 && first_arg < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count ->
+            value_proves_false(ir, ir.call_args[first_arg + (p - 1)], guard, cs),
         _ -> false
     }
 }

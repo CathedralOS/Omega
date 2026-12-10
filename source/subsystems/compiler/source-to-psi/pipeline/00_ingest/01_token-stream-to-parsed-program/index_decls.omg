@@ -2753,8 +2753,97 @@ machine step_contract_token(
             _ -> 0
         };
         let param: u64 = |icor|::find_param_index(src, prog, first_p, p_cnt, |icor|::tok_start(ts, i), ts.tokens[i].len);
-        transition operation != 0 && param > 0 && param <= 255 && first_p < |arena|::MAX_PARAMS && first_p + (param - 1) < |arena|::MAX_PARAMS {
-            true -> index_guard_literal(src, ts, guard, i + 2, prog.params[first_p + (param - 1)], param as u8, operation),
+        transition {
+            operation != 0 && param == 0 -> index_closed_guard(src, ts, prog, guard, i, operation),
+            operation != 0 && param > 0 && param <= 255 && first_p < |arena|::MAX_PARAMS && first_p + (param - 1) < |arena|::MAX_PARAMS ->
+                index_guard_literal(src, ts, guard, i + 2, prog.params[first_p + (param - 1)], param as u8, operation),
+            _ -> guard
+        }
+    }
+
+    machine index_closed_guard(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        guard: |ptab|::CrashGuardSpan,
+        i: u64,
+        operation: u8
+    ) -> |ptab|::CrashGuardSpan
+        requires i < 4092
+        terminates?
+    {
+        let did: u64 = find_unindexed_guard_constant(src, prog, |icor|::tok_start(ts, i), ts.tokens[i].len, prog.decl_count);
+        transition did > 0 && did < |arena|::MAX_DECLS && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_INT {
+            true -> check_closed_guard_literal(src, ts, prog, guard, did, i + 2, operation),
+            _ -> guard
+        }
+    }
+
+    // The current file's declaration batch has yet to be assigned file IDs.
+    machine find_unindexed_guard_constant(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        name_start: u64,
+        name_len: u64,
+        did: u64
+    ) -> u64
+        terminates?
+    {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> step(src, prog, name_start, name_len, did),
+            _ -> 0
+        }
+
+        machine step(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            name_start: u64,
+            name_len: u64,
+            did: u64
+        ) -> u64
+            requires did > 0, did < |arena|::MAX_DECLS
+            terminates?
+        {
+            let d: |ptab|::Decl = prog.decls[did];
+            transition {
+                d.file_id != 0 -> 0,
+                d.kind == |arena|::DECL_CONST && d.parent_decl == 0 && |icor|::spans_eq(src, d.name_start, d.name_len, name_start, name_len) -> did,
+                _ -> find_unindexed_guard_constant(src, prog, name_start, name_len, did - 1)
+            }
+        }
+    }
+
+    machine check_closed_guard_literal(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        guard: |ptab|::CrashGuardSpan,
+        did: u64,
+        i: u64,
+        operation: u8
+    ) -> |ptab|::CrashGuardSpan
+        requires did < |arena|::MAX_DECLS, i < 4094
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        // An initializer with a retained expression can still be unresolved.
+        let rhs: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
+        let is_false: bool = match operation {
+            |ptab|::CRASH_GUARD_EQ -> d.const_val != rhs.val,
+            |ptab|::CRASH_GUARD_NE -> d.const_val == rhs.val,
+            _ -> false
+        };
+        let literal_const: bool = d.alias_type_len == 0 && |icor|::span_eq_lit(src, d.ret_type_start, d.ret_type_len, "u64");
+        let valid_rhs: bool = rhs.ok && (rhs.suf_kind == |lex|::INT_SUF_NONE || rhs.suf_kind == |lex|::INT_SUF_U64);
+        match literal_const && valid_rhs && is_false {
+            true -> |ptab|::CrashGuardSpan {
+                    start: guard.start,
+                    len: guard.len,
+                    literal: 0,
+                    parameter: 0,
+                    operation: |ptab|::CRASH_GUARD_NEVER,
+                    carrier: 0
+                },
             _ -> guard
         }
     }

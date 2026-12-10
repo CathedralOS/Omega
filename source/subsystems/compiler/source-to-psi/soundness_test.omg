@@ -1057,6 +1057,27 @@ public machine crash_guard_twin_status(
         ir,
         cs
     );
+    let safe_closed: bool = |drv|::check_source(
+        "const DIVISOR: u64 = 1u64; machine guarded() -> u64 crashes? Trap DIVISOR == 0u64 { transition DIVISOR == 0u64 { true -> bad(), false -> 7u64 } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() { _ = guarded(); }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let forbidden_closed: bool = uncovered_crash_rejected(
+        "const DIVISOR: u64 = 0u64; machine guarded() -> u64 crashes? Trap DIVISOR == 0u64 { transition DIVISOR == 0u64 { true -> bad(), false -> 7u64 } machine bad() -> u64 crashes Trap { crash Trap; } } machine main() { _ = guarded(); }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let uncovered_closed: bool = uncovered_crash_rejected(
+        "const DIVISOR: u64 = 1u64; machine guarded() -> u64 crashes? Trap DIVISOR == 0u64 { crash Trap; } machine main() { _ = guarded(); }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
     transition {
         !safe_integer -> 1u64,
         !forbidden_integer -> 2u64,
@@ -1068,6 +1089,9 @@ public machine crash_guard_twin_status(
         !forbidden_finite -> 8u64,
         !safe_signed_zero -> 9u64,
         !forbidden_nonzero -> 10u64,
+        !safe_closed -> 11u64,
+        !forbidden_closed -> 12u64,
+        !uncovered_closed -> 13u64,
         _ -> 0u64
     }
 }
