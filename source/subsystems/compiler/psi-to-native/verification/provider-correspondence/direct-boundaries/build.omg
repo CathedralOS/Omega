@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use direct_boundaries_test.omg as dbt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_direct_boundaries" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|dbt|::DirectBoundariesTests::run, |dbt|::with_direct_boundaries_bufs>();
+}

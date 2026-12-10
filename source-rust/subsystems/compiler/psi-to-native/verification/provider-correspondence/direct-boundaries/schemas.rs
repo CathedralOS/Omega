@@ -140,8 +140,10 @@ fn requirement_schema(
             .iter()
             .map(|id| service_name(*id).map(str::to_owned))
             .collect::<Result<Vec<_>, _>>()?;
-        names.sort_unstable();
-        names.dedup();
+        if names.len() > 1 {
+            names.sort_unstable();
+            names.dedup();
+        }
         Ok::<_, String>(names)
     };
     let envelope = module
@@ -154,25 +156,24 @@ fn requirement_schema(
         .iter()
         .map(|entry| entry.try_map_service(|id| service_name(*id).map(str::to_owned)))
         .collect::<Result<Vec<_>, String>>()?;
-    synchronous_invocations.sort_unstable();
-    synchronous_invocations.dedup();
+    if synchronous_invocations.len() > 1 {
+        synchronous_invocations.sort_unstable();
+        synchronous_invocations.dedup();
+    }
+    let declared_type_signature = service_surface::declared_type_signature(
+        parameter_type_identities
+            .iter()
+            .map(|&identity| surface.identities.text(identity)),
+        surface.identities.text(result_type_identity),
+    )
+    .map_err(|reason| format!("primitive declared type signature: {reason:?}"))?;
     surface.methods.push(ServiceMethod {
         completion: boundary.completion,
         name: method_name.into(),
         requirement_owner: owner.into(),
         requirement_identity,
         parameter_count: boundary.parameter_order.len(),
-        declared_type_signature: service_surface::declared_type_signature(
-            declaration
-                .source
-                .parameter_types
-                .iter()
-                .map(|&identity| text(identity))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter(),
-            text(declaration.source.result_type)?,
-        )
-        .map_err(|reason| format!("primitive declared type signature: {reason:?}"))?,
+        declared_type_signature,
         parameter_type_identities,
         has_result: !boundary.result.is_unit(),
         result_type_identity,
