@@ -6031,14 +6031,7 @@ public machine lower_simple_atom(
         let d: |ptab|::Decl = prog.decls[cid];
         let start: u64 = d.alias_type_start;
         let extent: u64 = d.alias_type_len;
-        // Avoid lexing initializers that cannot begin with a layout query.
-        let prefix: bool = extent >= 7 && start <= src.length && extent <= src.length - start && (|lcor|::span_eq(src, start, 7, "size_of") || |lcor|::span_eq(
-            src,
-            start,
-            8,
-            "align_of"
-        ));
-        transition prefix && start <= src.length && extent <= src.length - start {
+        transition extent >= 7 && start <= src.length && extent <= src.length - start {
             true -> lower_layout_initializer(src, prog, mono, prov, d, start, extent, i, pos, len, expected_ty, ir),
             _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
         }
@@ -6063,13 +6056,9 @@ public machine lower_simple_atom(
     {
         mutable tokens: |lex|::TokenStream;
         let lex_ok: bool = |lex|::lex_slice(@src[start..start + extent], @mutable tokens);
-        let name_start: u64 = |lcor|::tok_abs_start(@tokens, 1, start);
-        let name_len: u64 = |lcor|::tok_len(@tokens, 1);
-        let shadow: u64 = |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_MACHINE, false, name_start, name_len);
-        let query: bool = lex_ok && shadow == 0 && |lcor|::tok_kind(@tokens, 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(@tokens, 3) == |lex|::TOK_LT
-            && (|lcor|::span_eq(src, name_start, name_len, "size_of") || |lcor|::span_eq(src, name_start, name_len, "align_of"));
-        transition query {
-            true -> {
+        transition {
+            !lex_ok -> |lcor|::err_expr_d(ir, 164, pos),
+            has_layout_query(src, prog, d.file_id, @tokens, start, 1) -> {
                 let saved: u64 = prog.mods.active_fid;
                 prog.mods.active_fid = d.file_id;
                 let folded: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, @tokens, start, 1, |lex|::TOK_PLUS, 0);
@@ -6084,6 +6073,50 @@ public machine lower_simple_atom(
                 }
             },
             _ -> |llfp|::lower_const_ref(src, prog, mono, i, pos, len, expected_ty, ir)
+        }
+    }
+
+    machine has_layout_query(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i > 0 && i < 4092 && |lcor|::tok_kind(tokens, i) != |lex|::TOK_EOF {
+            true -> inspect_layout_query(src, prog, file, tokens, base, i),
+            _ -> false
+        }
+    }
+
+    machine inspect_layout_query(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        tokens: @|lex|::TokenStream,
+        base: u64,
+        i: u64
+    ) -> bool
+        requires i > 0, i < 4092
+        terminates?
+    {
+        let start: u64 = |lcor|::tok_abs_start(tokens, i, base);
+        let len: u64 = |lcor|::tok_len(tokens, i);
+        let candidate: bool = |lcor|::tok_kind(tokens, i - 1) != |lex|::TOK_COLON2 && |lcor|::tok_kind(tokens, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(
+            tokens,
+            i + 1
+        ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(tokens, i + 2) == |lex|::TOK_LT && (|lcor|::span_eq(src, start, len, "size_of") || |lcor|::span_eq(
+            src,
+            start,
+            len,
+            "align_of"
+        ));
+        transition candidate && |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_MACHINE, false, start, len) == 0 {
+            true -> true,
+            _ -> has_layout_query(src, prog, file, tokens, base, i + 1)
         }
     }
 
