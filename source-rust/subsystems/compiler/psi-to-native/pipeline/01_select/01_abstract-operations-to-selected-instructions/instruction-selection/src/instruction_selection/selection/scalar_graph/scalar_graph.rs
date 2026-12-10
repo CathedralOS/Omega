@@ -381,7 +381,7 @@ pub(crate) fn select_function(
         builder.required_values.contains(&v)
     });
     let proved_ranges = input.plan().proved_value_ranges.machine(source.machine);
-    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_aliases(
+    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_proved_ranges(
         source,
         immediate_capabilities,
         &branch_suffix_starts,
@@ -391,6 +391,7 @@ pub(crate) fn select_function(
         Some(&builder.transport.byte_slice_aliases),
         &absorbed_branch_constants,
         proved_ranges,
+        Some(&input.plan().proved_value_ranges),
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {

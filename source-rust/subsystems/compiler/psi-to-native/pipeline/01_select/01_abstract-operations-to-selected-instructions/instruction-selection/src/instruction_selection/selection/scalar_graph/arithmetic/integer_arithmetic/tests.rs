@@ -1634,3 +1634,786 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         assert!(ranged.folded_constant.is_none());
     }
 }
+
+fn succ(
+    edge: u64,
+    target: u64,
+    bindings: Vec<(ValueId, ValueId)>,
+) -> legalized_operations::LegalizedScalarSuccessor {
+    legalized_operations::LegalizedScalarSuccessor {
+        edge: EdgeId::new(edge).unwrap(),
+        target: BlockId::new(target).unwrap(),
+        bindings: bindings
+            .into_iter()
+            .map(|(parameter, argument)| operation_operands::values::ValueBinding {
+                parameter,
+                argument,
+                scalar_type: i64_type().into(),
+            })
+            .collect(),
+        structural_bindings: Vec::new(),
+        work: Vec::new(),
+        cleanup_calls: Vec::new(),
+    }
+}
+
+fn function_with_blocks(
+    param_specs: Vec<(ValueId, ClosedScalarType)>,
+    blocks: Vec<LegalizedScalarBlock>,
+) -> LegalizedScalarFunction {
+    let entry_block = blocks[0].id;
+    let call_plan = calling_conventions::evaluate_call_plan(
+        calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
+        &calling_conventions::CallSignature {
+            parameters: vec![calling_conventions::ValueShape::integer(8, 8); param_specs.len()],
+            result: Some(calling_conventions::ValueShape::integer(8, 8)),
+        },
+    )
+    .unwrap();
+    let parameters = param_specs
+        .into_iter()
+        .enumerate()
+        .map(|(index, (value, scalar_type))| legalized_operations::LegalizedScalarParameter {
+            value,
+            scalar_type,
+            definition_site: ValueDefinitionSite::FunctionParameter(index as u32),
+            placement: call_plan.parameters[index].clone(),
+        })
+        .collect();
+    LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        structural: None,
+        parameters,
+        entry_block,
+        blocks,
+    }
+}
+
+#[test]
+fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
+    use legalized_operations::LegalizedExactIntegerOperator;
+
+    let v_x = ValueId::new(1).unwrap();
+    let v_c255 = ValueId::new(2).unwrap();
+    let v_masked = ValueId::new(3).unwrap();
+    let v_c8_pos = ValueId::new(4).unwrap();
+    let v_div_pos = ValueId::new(5).unwrap();
+    let v_c8_rem = ValueId::new(6).unwrap();
+    let v_rem_pos = ValueId::new(7).unwrap();
+    let v_c8_neg = ValueId::new(8).unwrap();
+    let v_div_neg = ValueId::new(9).unwrap();
+
+    let ob = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"scoped-mask-test",
+    );
+
+    // No MachineValueRanges (unconstrained signed `x: i64`).
+    // `y = x & 255` proves `y in [0, 255]` so `y / 8` and `y % 8` strength-reduce,
+    // while unmasked `x / 8` keeps signed negative-dividend lowering.
+    let blocks = vec![LegalizedScalarBlock {
+        id: BlockId::new(1).unwrap(),
+        parameters: Vec::new(),
+        structural_parameters: std::sync::Arc::new([]),
+        instructions: vec![
+            inst(
+                2,
+                Some(def(2, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(255)),
+            ),
+            inst(
+                3,
+                Some(def(3, i64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_x,
+                    right: v_c255,
+                },
+            ),
+            inst(
+                4,
+                Some(def(4, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+            ),
+            inst(
+                5,
+                Some(def(5, i64_type())),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: LegalizedExactIntegerOperator::Divide,
+                    left: v_masked,
+                    right: v_c8_pos,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            inst(
+                6,
+                Some(def(6, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+            ),
+            inst(
+                7,
+                Some(def(7, i64_type())),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: LegalizedExactIntegerOperator::Remainder,
+                    left: v_masked,
+                    right: v_c8_rem,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            inst(
+                8,
+                Some(def(8, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+            ),
+            inst(
+                9,
+                Some(def(9, i64_type())),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: LegalizedExactIntegerOperator::Divide,
+                    left: v_x,
+                    right: v_c8_neg,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+        ],
+        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+            edge: EdgeId::new(1).unwrap(),
+            value: LegalizedScalarReturnValue::Value {
+                value: v_div_pos,
+                scalar_type: i64_type(),
+            },
+            work: Vec::new(),
+            effect: effect(),
+            ownership: Vec::new(),
+        }),
+    }];
+    let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &func,
+        &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
+    );
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+    let analyzed = ImmediateConstants::analyze_with_aliases(
+        &func,
+        caps,
+        &[usize::MAX],
+        &[v_x],
+        &required,
+        None,
+        None,
+        &[],
+        None,
+    );
+
+    let div_pos = analyzed
+        .power_of_two_multiply_or_divide(&func.blocks[0].instructions[3])
+        .unwrap();
+    assert_eq!((div_pos.other, div_pos.shift, div_pos.is_divide), (v_masked, 3, true));
+
+    let rem_pos = analyzed
+        .power_of_two_remainder(&func.blocks[0].instructions[5])
+        .unwrap();
+    assert_eq!((rem_pos.dividend, rem_pos.shift), (v_masked, 3));
+
+    // Negative twin: unmasked `x / 8` must NOT strength-reduce.
+    assert!(
+        analyzed
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[7])
+            .is_none()
+    );
+}
+
+#[test]
+fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
+    let bool_type = ClosedScalarType::Boolean;
+    let v_x = ValueId::new(1).unwrap();
+    let v_c0_b1 = ValueId::new(2).unwrap();
+    let v_cond_ge0 = ValueId::new(3).unwrap();
+    let v_c255_b2 = ValueId::new(4).unwrap();
+    let v_cond_le255 = ValueId::new(5).unwrap();
+
+    // B3 (then: x in [0, 255]): check `x < 0` (false) and `255 < x` (false)
+    let v_c0_b3 = ValueId::new(6).unwrap();
+    let v_then_lt0 = ValueId::new(7).unwrap();
+    let v_c255_b3 = ValueId::new(8).unwrap();
+    let v_then_gt255 = ValueId::new(9).unwrap();
+
+    // B4 (else: x < 0 OR x > 255 -> union is full i64): `x < 0` must NOT fold
+    let v_c0_b4 = ValueId::new(10).unwrap();
+    let v_else_lt0 = ValueId::new(11).unwrap();
+
+    // B5 (join of B3 and B4): `x < 0` must NOT fold
+    let v_c0_b5 = ValueId::new(12).unwrap();
+    let v_join_lt0 = ValueId::new(13).unwrap();
+
+    let blocks = vec![
+        LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    2,
+                    Some(def(2, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+                ),
+                inst(
+                    3,
+                    Some(def(3, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_c0_b1,
+                        right: v_x,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond_ge0,
+                when_true: succ(1, 2, Vec::new()),
+                when_false: succ(2, 4, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(2).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    4,
+                    Some(def(4, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(255)),
+                ),
+                inst(
+                    5,
+                    Some(def(5, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_x,
+                        right: v_c255_b2,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond_le255,
+                when_true: succ(3, 3, Vec::new()),
+                when_false: succ(4, 4, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(3).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    6,
+                    Some(def(6, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+                ),
+                inst(
+                    7,
+                    Some(def(7, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_x,
+                        right: v_c0_b3,
+                    },
+                ),
+                inst(
+                    8,
+                    Some(def(8, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(255)),
+                ),
+                inst(
+                    9,
+                    Some(def(9, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_c255_b3,
+                        right: v_x,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(5, 5, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(4).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    10,
+                    Some(def(10, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+                ),
+                inst(
+                    11,
+                    Some(def(11, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_x,
+                        right: v_c0_b4,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(6, 5, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(5).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    12,
+                    Some(def(12, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+                ),
+                inst(
+                    13,
+                    Some(def(13, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_x,
+                        right: v_c0_b5,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(7).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: v_x,
+                    scalar_type: i64_type(),
+                },
+                work: Vec::new(),
+                effect: effect(),
+                ownership: Vec::new(),
+            }),
+        },
+    ];
+
+    let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &func,
+        &[v_x, v_cond_ge0, v_cond_le255, v_then_lt0, v_then_gt255, v_else_lt0, v_join_lt0],
+    );
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+    let analyzed = ImmediateConstants::analyze_with_aliases(
+        &func,
+        caps,
+        &[usize::MAX; 5],
+        &[v_x],
+        &required,
+        None,
+        None,
+        &[],
+        None,
+    );
+
+    // Inside `then` arm (B3): both clamp bounds fold away!
+    let then_lt0 = analyzed
+        .static_compare(&func.blocks[2].instructions[1])
+        .unwrap();
+    assert!(!then_lt0.result);
+    let then_gt255 = analyzed
+        .static_compare(&func.blocks[2].instructions[3])
+        .unwrap();
+    assert!(!then_gt255.result);
+
+    // Inside `else` arm (B4) and post-merge join (B5): must stay dynamic!
+    assert!(
+        analyzed
+            .static_compare(&func.blocks[3].instructions[1])
+            .is_none()
+    );
+    assert!(
+        analyzed
+            .static_compare(&func.blocks[4].instructions[1])
+            .is_none()
+    );
+}
+
+#[test]
+fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
+    use legalized_operations::LegalizedExactIntegerOperator;
+
+    let bool_type = ClosedScalarType::Boolean;
+    let v_zero = ValueId::new(1).unwrap();
+    let v_i_phi = ValueId::new(2).unwrap();
+    let v_c64 = ValueId::new(3).unwrap();
+    let v_cond = ValueId::new(4).unwrap();
+    let v_c4_div = ValueId::new(5).unwrap();
+    let v_div = ValueId::new(6).unwrap();
+    let v_c4_rem = ValueId::new(7).unwrap();
+    let v_rem = ValueId::new(8).unwrap();
+    let v_c1 = ValueId::new(9).unwrap();
+    let v_i_next = ValueId::new(10).unwrap();
+
+    let ob = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"scoped-loop-test",
+    );
+
+    // B1 (entry): i0 = 0; jump B2(i_phi = i0)
+    // B2 (header, i_phi): cond = i_phi < 64; if cond -> B3 else -> B4
+    // B3 (body): i_phi / 4, i_phi % 4, i_next = i_phi + 1; jump B2(i_phi = i_next)
+    // B4 (exit): return i_phi
+    let blocks = vec![
+        LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![inst(
+                1,
+                Some(def(1, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0)),
+            )],
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(1, 2, vec![(v_i_phi, v_zero)]),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(2).unwrap(),
+            parameters: vec![def(2, i64_type())],
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    3,
+                    Some(def(3, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(64)),
+                ),
+                inst(
+                    4,
+                    Some(def(4, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessThan,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_i_phi,
+                        right: v_c64,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: succ(2, 3, Vec::new()),
+                when_false: succ(3, 4, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(3).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    5,
+                    Some(def(5, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4)),
+                ),
+                inst(
+                    6,
+                    Some(def(6, i64_type())),
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: LegalizedExactIntegerOperator::Divide,
+                        left: v_i_phi,
+                        right: v_c4_div,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                ),
+                inst(
+                    7,
+                    Some(def(7, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4)),
+                ),
+                inst(
+                    8,
+                    Some(def(8, i64_type())),
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: LegalizedExactIntegerOperator::Remainder,
+                        left: v_i_phi,
+                        right: v_c4_rem,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                ),
+                inst(
+                    9,
+                    Some(def(9, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(1)),
+                ),
+                inst(
+                    10,
+                    Some(def(10, i64_type())),
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: LegalizedExactIntegerOperator::Add,
+                        left: v_i_phi,
+                        right: v_c1,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(4, 2, vec![(v_i_phi, v_i_next)]),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(4).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: Vec::new(),
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(5).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: v_i_phi,
+                    scalar_type: i64_type(),
+                },
+                work: Vec::new(),
+                effect: effect(),
+                ownership: Vec::new(),
+            }),
+        },
+    ];
+
+    let func = function_with_blocks(Vec::new(), blocks);
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &func,
+        &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
+    );
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+    let analyzed = ImmediateConstants::analyze_with_aliases(
+        &func,
+        caps,
+        &[usize::MAX; 4],
+        &[],
+        &required,
+        None,
+        None,
+        &[],
+        None,
+    );
+
+    // Header compare `i_phi < 64` must NOT be statically folded (i_phi in [0, 64]).
+    assert!(
+        analyzed
+            .static_compare(&func.blocks[1].instructions[1])
+            .is_none()
+    );
+
+    // Body `i_phi / 4` and `i_phi % 4` MUST strength-reduce (i_phi in [0, 63]).
+    let div = analyzed
+        .power_of_two_multiply_or_divide(&func.blocks[2].instructions[1])
+        .unwrap();
+    assert_eq!((div.other, div.shift, div.is_divide), (v_i_phi, 2, true));
+    let rem = analyzed
+        .power_of_two_remainder(&func.blocks[2].instructions[3])
+        .unwrap();
+    assert_eq!((rem.dividend, rem.shift), (v_i_phi, 2));
+}
+
+#[test]
+fn scoped_ranges_cfg_join_uses_union_not_intersection() {
+    use legalized_operations::LegalizedExactIntegerOperator;
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+
+    let bool_type = ClosedScalarType::Boolean;
+    let v_cond = ValueId::new(1).unwrap();
+    let v_x = ValueId::new(2).unwrap();
+    let v_y = ValueId::new(3).unwrap();
+    let v_joined = ValueId::new(4).unwrap();
+    let v_c8 = ValueId::new(5).unwrap();
+    let v_div = ValueId::new(6).unwrap();
+    let v_c20 = ValueId::new(7).unwrap();
+    let v_le20 = ValueId::new(8).unwrap();
+
+    let ob = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"scoped-join-union-test",
+    );
+
+    // B1 branches on `v_cond` to B2 (passes `v_x in [-5, 10]`) or B3 (passes `v_y in [0, 20]`).
+    // B4 joins `v_joined` -> MUST be `[-5, 20]` (union), NEVER `[0, 10]` (intersection)!
+    // Therefore `v_joined / 8` in B4 must NOT strength-reduce (negative values possible!),
+    // while `v_joined <= 20` DOES fold to `true`.
+    let blocks = vec![
+        LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: Vec::new(),
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: succ(1, 2, Vec::new()),
+                when_false: succ(2, 3, Vec::new()),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(2).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: Vec::new(),
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(3, 4, vec![(v_joined, v_x)]),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(3).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: Vec::new(),
+            terminator: LegalizedScalarTerminator::Jump {
+                successor: succ(4, 4, vec![(v_joined, v_y)]),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        },
+        LegalizedScalarBlock {
+            id: BlockId::new(4).unwrap(),
+            parameters: vec![def(4, i64_type())],
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    5,
+                    Some(def(5, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+                ),
+                inst(
+                    6,
+                    Some(def(6, i64_type())),
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: LegalizedExactIntegerOperator::Divide,
+                        left: v_joined,
+                        right: v_c8,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                ),
+                inst(
+                    7,
+                    Some(def(7, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(20)),
+                ),
+                inst(
+                    8,
+                    Some(def(8, bool_type)),
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                        operand_type: i64_type(),
+                        right_operand_type: i64_type(),
+                        left: v_joined,
+                        right: v_c20,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(5).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: v_div,
+                    scalar_type: i64_type(),
+                },
+                work: Vec::new(),
+                effect: effect(),
+                ownership: Vec::new(),
+            }),
+        },
+    ];
+
+    let func = function_with_blocks(
+        vec![(v_cond, bool_type), (v_x, i64_type()), (v_y, i64_type())],
+        blocks,
+    );
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &func,
+        &[v_cond, v_x, v_y, v_joined, v_div, v_le20],
+    );
+    let ranges = MachineValueRanges {
+        parameters: vec![
+            (v_x, ValueRange::new(-5, 10).unwrap()),
+            (v_y, ValueRange::new(0, 20).unwrap()),
+        ],
+        return_range: None,
+    };
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+    let analyzed = ImmediateConstants::analyze_with_aliases(
+        &func,
+        caps,
+        &[usize::MAX; 4],
+        &[v_cond, v_x, v_y],
+        &required,
+        None,
+        None,
+        &[],
+        Some(&ranges),
+    );
+
+    // Soundness negative twin: `[-5, 10] U [0, 20] = [-5, 20]` contains negative
+    // values, so signed `/ 8` must NOT strength-reduce to unsigned shift.
+    assert!(
+        analyzed
+            .power_of_two_multiply_or_divide(&func.blocks[3].instructions[1])
+            .is_none()
+    );
+    // Upper bound 20 IS preserved across the union.
+    let le20 = analyzed
+        .static_compare(&func.blocks[3].instructions[3])
+        .unwrap();
+    assert!(le20.result);
+}

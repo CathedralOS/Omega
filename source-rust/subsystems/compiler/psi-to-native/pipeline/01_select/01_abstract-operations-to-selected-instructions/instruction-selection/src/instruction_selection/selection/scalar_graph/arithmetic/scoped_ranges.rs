@@ -1,0 +1,1101 @@
+/*
+  Dominance-scoped closed-interval (`ValueRange`) propagation over SSA
+  `LegalizedScalarFunction` blocks.
+
+  Seeds entry parameters from Stage 03's `ProvedValueRanges` (and internal call
+  results from callee `ensures` return ranges), then runs a forward abstract
+  interpretation in reverse post-order (RPO) with:
+  - Sound transfer functions for pure SSA constants, bitwise masks, shifts,
+    checked/wrapping/saturating arithmetic, casts/widens, bit-counts, and
+    non-negative length queries.
+  - Edge-scoped branch-guard refinement from `Conditional` terminators
+    (`Compare`, `BooleanNot`, Boolean `BitwiseAnd`/`BitwiseOr`).
+  - Sound convex-hull (`ValueRange::union`) joins at CFG merges and block
+    parameters — never intersecting across incoming edges.
+  - Loop-header widening (`ValueRange::widen`) followed by bounded narrowing
+    so induction variables (e.g. `i = 0; while i < 64 { ...; i += 1 }`)
+    converge in a few iterations to tight, proved body intervals (`[0, 63]`).
+
+  Soundness (Invariant-Window & Mutable-Place Rule):
+  - Only immutable SSA `ValueId`s are tracked. Mutable place reads
+    (`PrimitiveScalarRead`, `StructuralScalarFieldRead`, memory/atomic reads)
+    always produce a fresh `ValueId` bounded strictly by its declared scalar
+    carrier type — never narrowed across stores or invariant windows.
+*/
+
+use legalized_operations::{
+    LegalizedExactIntegerOperator, LegalizedSaturatingOperator, LegalizedScalarComparison,
+    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    LegalizedScalarTerminator,
+};
+use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
+use semantic_vocabulary::{
+    ClosedScalarType, IntegerSign, OperationId, ScalarBitOperation, ValueId,
+};
+use target_vocabulary::arithmetic::fixed_integer_word;
+
+const MAX_WIDEN_ITERS: usize = 16;
+const MAX_NARROW_ITERS: usize = 2;
+
+#[derive(Clone, Copy)]
+enum ConditionDef {
+    Compare {
+        predicate: LegalizedScalarComparison,
+        left: ValueId,
+        right: ValueId,
+    },
+    Not(ValueId),
+    And(ValueId, ValueId),
+    Or(ValueId, ValueId),
+}
+
+#[derive(Clone, Copy)]
+enum EdgeGuard {
+    None,
+    Bool(ValueId, bool),
+}
+
+/// Dominance- and branch-scoped proved integer intervals for one
+/// `LegalizedScalarFunction`.
+#[derive(Default, Debug, Clone)]
+pub(crate) struct ScopedValueRanges {
+    /// Definition-site range for each immutable SSA `ValueId` (sorted).
+    def_ranges: Vec<(ValueId, ValueRange)>,
+    /// Per-block strictly narrower branch-guard refinements (indexed by block
+    /// position in `source.blocks`, each inner slice sorted by `ValueId`).
+    block_refinements: Vec<Vec<(ValueId, ValueRange)>>,
+    /// Sorted map from `OperationId` to its owning block index in `source.blocks`.
+    op_blocks: Vec<(OperationId, usize)>,
+}
+
+impl ScopedValueRanges {
+    pub(crate) fn analyze(
+        source: &LegalizedScalarFunction,
+        machine_ranges: Option<&MachineValueRanges>,
+        all_proved_ranges: Option<&ProvedValueRanges>,
+    ) -> Self {
+        let num_blocks = source.blocks.len();
+        if num_blocks == 0 {
+            return Self::default();
+        }
+        let Some(entry_idx) = source.block_index(source.entry_block) else {
+            return Self::default();
+        };
+
+        // Map every operation to its owning block index.
+        let mut op_blocks = Vec::new();
+        for (block_idx, block) in source.blocks.iter().enumerate() {
+            for inst in &block.instructions {
+                op_blocks.push((inst.operation, block_idx));
+            }
+        }
+        op_blocks.sort_unstable_by_key(|(op, _)| *op);
+
+        // Compute RPO, reachability, and loop headers via DFS from `entry_idx`.
+        let (rpo, reachable, is_loop_header) = compute_cfg_order(source, entry_idx);
+
+        // Collect all reachable condition definitions (`Compare`, `BooleanNot`,
+        // Boolean `And`/`Or`) for branch-guard edge refinement.
+        let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
+        for &b_idx in &rpo {
+            for inst in &source.blocks[b_idx].instructions {
+                let Some(result) = inst.result else {
+                    continue;
+                };
+                if result.scalar_type != ClosedScalarType::Boolean {
+                    continue;
+                }
+                match inst.kind {
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate,
+                        operand_type,
+                        right_operand_type,
+                        left,
+                        right,
+                    } if is_ranged_scalar(operand_type) && is_ranged_scalar(right_operand_type) => {
+                        cond_defs.push((
+                            result.value,
+                            ConditionDef::Compare {
+                                predicate,
+                                left,
+                                right,
+                            },
+                        ));
+                    }
+                    LegalizedScalarInstructionKind::BooleanNot { operand } => {
+                        cond_defs.push((result.value, ConditionDef::Not(operand)));
+                    }
+                    LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
+                        cond_defs.push((result.value, ConditionDef::And(left, right)));
+                    }
+                    LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
+                        cond_defs.push((result.value, ConditionDef::Or(left, right)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cond_defs.sort_unstable_by_key(|(id, _)| *id);
+
+        // Build flat sorted table of all ranged SSA values and their carrier ranges.
+        let mut value_carriers: Vec<(ValueId, ValueRange)> = Vec::new();
+        for param in &source.parameters {
+            if let Some(carrier) = carrier_range(param.scalar_type) {
+                value_carriers.push((param.value, carrier));
+            }
+        }
+        if let Some(ranges) = machine_ranges {
+            for &(value, range) in &ranges.parameters {
+                value_carriers.push((value, range));
+            }
+        }
+        for &b_idx in &rpo {
+            let block = &source.blocks[b_idx];
+            for param in &block.parameters {
+                if let Some(carrier) = carrier_range(param.scalar_type) {
+                    value_carriers.push((param.value, carrier));
+                }
+            }
+            for inst in &block.instructions {
+                if let Some(res) = inst.result
+                    && let Some(carrier) = carrier_range(res.scalar_type)
+                {
+                    value_carriers.push((res.value, carrier));
+                }
+            }
+            if let LegalizedScalarTerminator::StructuralCase { cases, .. } = &block.terminator {
+                for case in cases {
+                    for payload in &case.payloads {
+                        if let Some(carrier) = carrier_range(payload.parameter.scalar_type) {
+                            value_carriers.push((payload.parameter.value, carrier));
+                        }
+                    }
+                }
+            }
+        }
+        value_carriers.sort_unstable_by_key(|(id, _)| *id);
+        value_carriers.dedup_by_key(|(id, _)| *id);
+
+        // `def_ranges[slot]` holds `Option<ValueRange>` (None = bottom / not yet
+        // visited, Some = current sound interval).
+        let mut def_slots: Vec<Option<ValueRange>> = vec![None; value_carriers.len()];
+
+        // Seed entry parameters from Stage 03 `MachineValueRanges` intersected with carrier.
+        for param in &source.parameters {
+            if let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) {
+                let carrier = value_carriers[slot].1;
+                let seeded = machine_ranges
+                    .and_then(|ranges| ranges.parameter(param.value))
+                    .and_then(|proved| carrier.intersect(proved))
+                    .unwrap_or(carrier);
+                def_slots[slot] = Some(seeded);
+            }
+        }
+        if let Some(ranges) = machine_ranges {
+            for &(value, range) in &ranges.parameters {
+                if let Ok(slot) = value_carriers.binary_search_by_key(&value, |(id, _)| *id)
+                    && def_slots[slot].is_none()
+                {
+                    def_slots[slot] = Some(range);
+                }
+            }
+        }
+        // Entry block parameters (if any) and StructuralCase payloads start at carrier.
+        for param in &source.blocks[entry_idx].parameters {
+            if let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) {
+                def_slots[slot] = Some(value_carriers[slot].1);
+            }
+        }
+        for &b_idx in &rpo {
+            if let LegalizedScalarTerminator::StructuralCase { cases, .. } =
+                &source.blocks[b_idx].terminator
+            {
+                for case in cases {
+                    for payload in &case.payloads {
+                        if let Ok(slot) = value_carriers
+                            .binary_search_by_key(&payload.parameter.value, |(id, _)| *id)
+                        {
+                            def_slots[slot] = Some(value_carriers[slot].1);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Precompute incoming edges for each block: `(pred_idx, edge_idx_in_pred)`.
+        let mut block_outgoing: Vec<Vec<(usize, Vec<(ValueId, ValueId)>, EdgeGuard)>> =
+            vec![Vec::new(); num_blocks];
+        let mut block_incoming: Vec<Vec<(usize, usize)>> = vec![Vec::new(); num_blocks];
+        for &b_idx in &rpo {
+            let block = &source.blocks[b_idx];
+            match &block.terminator {
+                LegalizedScalarTerminator::Jump { successor, .. } => {
+                    if let Some(target) = source.block_index(successor.target) {
+                        let bindings = successor
+                            .bindings
+                            .iter()
+                            .map(|b| (b.parameter, b.argument))
+                            .collect();
+                        let edge_idx = block_outgoing[b_idx].len();
+                        block_outgoing[b_idx].push((target, bindings, EdgeGuard::None));
+                        block_incoming[target].push((b_idx, edge_idx));
+                    }
+                }
+                LegalizedScalarTerminator::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    for (succ, expected) in [(when_true, true), (when_false, false)] {
+                        if let Some(target) = source.block_index(succ.target) {
+                            let bindings = succ
+                                .bindings
+                                .iter()
+                                .map(|b| (b.parameter, b.argument))
+                                .collect();
+                            let edge_idx = block_outgoing[b_idx].len();
+                            block_outgoing[b_idx].push((
+                                target,
+                                bindings,
+                                EdgeGuard::Bool(*condition, expected),
+                            ));
+                            block_incoming[target].push((b_idx, edge_idx));
+                        }
+                    }
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        if let Some(target) = source.block_index(case.target) {
+                            let edge_idx = block_outgoing[b_idx].len();
+                            block_outgoing[b_idx].push((target, Vec::new(), EdgeGuard::None));
+                            block_incoming[target].push((b_idx, edge_idx));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Per-edge refinement state computed when the predecessor block finishes:
+        // `edge_refinements[pred][edge_idx]` = sorted `Vec<(ValueId, ValueRange)>`.
+        let mut edge_refinements: Vec<Vec<Vec<(ValueId, ValueRange)>>> = block_outgoing
+            .iter()
+            .map(|edges| vec![Vec::new(); edges.len()])
+            .collect();
+        // Per-edge bound parameter values:
+        // `edge_param_ranges[pred][edge_idx]` = `Vec<(ValueId, ValueRange)>` (param -> arg range).
+        let mut edge_param_ranges: Vec<Vec<Vec<(ValueId, ValueRange)>>> = block_outgoing
+            .iter()
+            .map(|edges| vec![Vec::new(); edges.len()])
+            .collect();
+
+        let mut block_refinements: Vec<Vec<(ValueId, ValueRange)>> = vec![Vec::new(); num_blocks];
+        let mut visited_block = vec![false; num_blocks];
+
+        // Phase 1: Forward fixpoint with widening on loop headers.
+        let mut converged = false;
+        for iter in 0..MAX_WIDEN_ITERS {
+            let mut changed = false;
+            for &b_idx in &rpo {
+                let block = &source.blocks[b_idx];
+                if b_idx != entry_idx {
+                    // Join incoming edges from all visited predecessors.
+                    let widen_here = is_loop_header[b_idx] && iter > 0;
+                    if join_block_entry(
+                        b_idx,
+                        block,
+                        &block_incoming[b_idx],
+                        &visited_block,
+                        &edge_refinements,
+                        &edge_param_ranges,
+                        &value_carriers,
+                        &mut def_slots,
+                        &mut block_refinements[b_idx],
+                        widen_here,
+                        false,
+                    ) {
+                        changed = true;
+                    }
+                }
+
+                // Transfer instructions in block `b_idx`.
+                for inst in &block.instructions {
+                    if transfer_instruction(
+                        inst,
+                        &block_refinements[b_idx],
+                        &value_carriers,
+                        &mut def_slots,
+                        all_proved_ranges,
+                    ) {
+                        changed = true;
+                    }
+                }
+
+                // Compute outgoing edge refinements and block-parameter bindings.
+                for (edge_idx, (_target, bindings, guard)) in
+                    block_outgoing[b_idx].iter().enumerate()
+                {
+                    let mut refined = block_refinements[b_idx].clone();
+                    if let EdgeGuard::Bool(cond_val, expected) = *guard {
+                        apply_edge_guard(
+                            cond_val,
+                            expected,
+                            &cond_defs,
+                            &value_carriers,
+                            &def_slots,
+                            &mut refined,
+                            0,
+                        );
+                    }
+                    // Drop any refinement that is no longer strictly narrower than `def_slots`.
+                    refined.retain(|(val, r)| {
+                        lookup_def(&value_carriers, &def_slots, *val)
+                            .is_none_or(|base| r.min > base.min || r.max < base.max)
+                    });
+                    if edge_refinements[b_idx][edge_idx] != refined {
+                        edge_refinements[b_idx][edge_idx] = refined;
+                        changed = true;
+                    }
+                    let mut param_vals = Vec::with_capacity(bindings.len());
+                    for &(param, arg) in bindings {
+                        if let Some(arg_range) = lookup_effective(
+                            arg,
+                            &edge_refinements[b_idx][edge_idx],
+                            &value_carriers,
+                            &def_slots,
+                        ) {
+                            param_vals.push((param, arg_range));
+                        }
+                    }
+                    if edge_param_ranges[b_idx][edge_idx] != param_vals {
+                        edge_param_ranges[b_idx][edge_idx] = param_vals;
+                        changed = true;
+                    }
+                }
+
+                if !visited_block[b_idx] {
+                    visited_block[b_idx] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                converged = true;
+                break;
+            }
+        }
+
+        // Defensive fallback if an unusual CFG did not reach fixpoint in
+        // `MAX_WIDEN_ITERS`: widen all loop-header parameters to full carrier
+        // and clear loop-header refinements, then do one final sound pass.
+        if !converged {
+            for &b_idx in &rpo {
+                if is_loop_header[b_idx] {
+                    block_refinements[b_idx].clear();
+                    for param in &source.blocks[b_idx].parameters {
+                        if let Ok(slot) =
+                            value_carriers.binary_search_by_key(&param.value, |(id, _)| *id)
+                        {
+                            def_slots[slot] = Some(value_carriers[slot].1);
+                        }
+                    }
+                }
+            }
+            for &b_idx in &rpo {
+                let block = &source.blocks[b_idx];
+                if b_idx != entry_idx && !is_loop_header[b_idx] {
+                    join_block_entry(
+                        b_idx,
+                        block,
+                        &block_incoming[b_idx],
+                        &visited_block,
+                        &edge_refinements,
+                        &edge_param_ranges,
+                        &value_carriers,
+                        &mut def_slots,
+                        &mut block_refinements[b_idx],
+                        false,
+                        false,
+                    );
+                }
+                for inst in &block.instructions {
+                    transfer_instruction(
+                        inst,
+                        &block_refinements[b_idx],
+                        &value_carriers,
+                        &mut def_slots,
+                        all_proved_ranges,
+                    );
+                }
+            }
+        } else {
+            // Phase 2: Bounded narrowing pass (only tightens within the
+            // converged post-fixpoint, recovering exact upper bounds like
+            // `i in [0, 64]` at loop headers from `i < 64` + `i + 1`).
+            for _ in 0..MAX_NARROW_ITERS {
+                let mut changed = false;
+                for &b_idx in &rpo {
+                    let block = &source.blocks[b_idx];
+                    if b_idx != entry_idx
+                        && join_block_entry(
+                            b_idx,
+                            block,
+                            &block_incoming[b_idx],
+                            &visited_block,
+                            &edge_refinements,
+                            &edge_param_ranges,
+                            &value_carriers,
+                            &mut def_slots,
+                            &mut block_refinements[b_idx],
+                            false,
+                            true,
+                        )
+                    {
+                        changed = true;
+                    }
+                    for inst in &block.instructions {
+                        if transfer_instruction(
+                            inst,
+                            &block_refinements[b_idx],
+                            &value_carriers,
+                            &mut def_slots,
+                            all_proved_ranges,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                    for (edge_idx, (_target, bindings, guard)) in
+                        block_outgoing[b_idx].iter().enumerate()
+                    {
+                        let mut refined = block_refinements[b_idx].clone();
+                        if let EdgeGuard::Bool(cond_val, expected) = *guard {
+                            apply_edge_guard(
+                                cond_val,
+                                expected,
+                                &cond_defs,
+                                &value_carriers,
+                                &def_slots,
+                                &mut refined,
+                                0,
+                            );
+                        }
+                        refined.retain(|(val, r)| {
+                            lookup_def(&value_carriers, &def_slots, *val)
+                                .is_none_or(|base| r.min > base.min || r.max < base.max)
+                        });
+                        if edge_refinements[b_idx][edge_idx] != refined {
+                            edge_refinements[b_idx][edge_idx] = refined;
+                            changed = true;
+                        }
+                        let mut param_vals = Vec::with_capacity(bindings.len());
+                        for &(param, arg) in bindings {
+                            if let Some(arg_range) = lookup_effective(
+                                arg,
+                                &edge_refinements[b_idx][edge_idx],
+                                &value_carriers,
+                                &def_slots,
+                            ) {
+                                param_vals.push((param, arg_range));
+                            }
+                        }
+                        if edge_param_ranges[b_idx][edge_idx] != param_vals {
+                            edge_param_ranges[b_idx][edge_idx] = param_vals;
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
+
+        // Clear refinements on unreachable blocks (already empty, defensive).
+        for (b_idx, is_reach) in reachable.iter().enumerate() {
+            if !is_reach {
+                block_refinements[b_idx].clear();
+            }
+        }
+
+        let def_ranges = value_carriers
+            .into_iter()
+            .zip(def_slots)
+            .filter_map(|((id, _), range)| range.map(|r| (id, r)))
+            .collect();
+
+        Self {
+            def_ranges,
+            block_refinements,
+            op_blocks,
+        }
+    }
+
+    pub(crate) fn range_at_block(&self, block_idx: usize, value: ValueId) -> Option<ValueRange> {
+        if let Some(refined) = self.block_refinements.get(block_idx)
+            && let Ok(idx) = refined.binary_search_by_key(&value, |(id, _)| *id)
+        {
+            return Some(refined[idx].1);
+        }
+        self.def_range(value)
+    }
+
+    pub(crate) fn range_at_operation(
+        &self,
+        operation: OperationId,
+        value: ValueId,
+    ) -> Option<ValueRange> {
+        if let Ok(idx) = self.op_blocks.binary_search_by_key(&operation, |(op, _)| *op) {
+            self.range_at_block(self.op_blocks[idx].1, value)
+        } else {
+            self.def_range(value)
+        }
+    }
+
+    pub(crate) fn def_range(&self, value: ValueId) -> Option<ValueRange> {
+        self.def_ranges
+            .binary_search_by_key(&value, |(id, _)| *id)
+            .ok()
+            .map(|idx| self.def_ranges[idx].1)
+    }
+}
+
+fn is_ranged_scalar(ty: ClosedScalarType) -> bool {
+    ty == ClosedScalarType::Boolean || fixed_integer_word(ty).is_some()
+}
+
+fn carrier_range(ty: ClosedScalarType) -> Option<ValueRange> {
+    if !is_ranged_scalar(ty) {
+        return None;
+    }
+    ValueRange::from_scalar_type(ty.as_checking())
+}
+
+fn lookup_def(
+    value_carriers: &[(ValueId, ValueRange)],
+    def_slots: &[Option<ValueRange>],
+    value: ValueId,
+) -> Option<ValueRange> {
+    value_carriers
+        .binary_search_by_key(&value, |(id, _)| *id)
+        .ok()
+        .and_then(|slot| def_slots[slot])
+}
+
+fn lookup_effective(
+    value: ValueId,
+    refinements: &[(ValueId, ValueRange)],
+    value_carriers: &[(ValueId, ValueRange)],
+    def_slots: &[Option<ValueRange>],
+) -> Option<ValueRange> {
+    if let Ok(idx) = refinements.binary_search_by_key(&value, |(id, _)| *id) {
+        return Some(refinements[idx].1);
+    }
+    lookup_def(value_carriers, def_slots, value)
+}
+
+fn compute_cfg_order(
+    source: &LegalizedScalarFunction,
+    entry_idx: usize,
+) -> (Vec<usize>, Vec<bool>, Vec<bool>) {
+    let n = source.blocks.len();
+    let mut state = vec![0u8; n]; // 0 = unvisited, 1 = on stack, 2 = finished
+    let mut postorder = Vec::with_capacity(n);
+    let mut is_loop_header = vec![false; n];
+    let mut stack: Vec<(usize, Vec<usize>, usize)> = Vec::new();
+
+    let succs_of = |b_idx: usize| -> Vec<usize> {
+        let mut out = Vec::new();
+        match &source.blocks[b_idx].terminator {
+            LegalizedScalarTerminator::Jump { successor, .. } => {
+                if let Some(t) = source.block_index(successor.target) {
+                    out.push(t);
+                }
+            }
+            LegalizedScalarTerminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                if let Some(t) = source.block_index(when_true.target) {
+                    out.push(t);
+                }
+                if let Some(t) = source.block_index(when_false.target) {
+                    out.push(t);
+                }
+            }
+            LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    if let Some(t) = source.block_index(case.target) {
+                        out.push(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    };
+
+    state[entry_idx] = 1;
+    stack.push((entry_idx, succs_of(entry_idx), 0));
+    while let Some((node, succs, next_i)) = stack.last_mut() {
+        if *next_i < succs.len() {
+            let target = succs[*next_i];
+            *next_i += 1;
+            match state[target] {
+                0 => {
+                    state[target] = 1;
+                    stack.push((target, succs_of(target), 0));
+                }
+                1 => {
+                    is_loop_header[target] = true;
+                }
+                _ => {}
+            }
+        } else {
+            let finished = *node;
+            state[finished] = 2;
+            postorder.push(finished);
+            stack.pop();
+        }
+    }
+
+    let reachable = state.into_iter().map(|s| s != 0).collect();
+    postorder.reverse();
+    (postorder, reachable, is_loop_header)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_block_entry(
+    _b_idx: usize,
+    block: &legalized_operations::LegalizedScalarBlock,
+    incoming: &[(usize, usize)],
+    visited_block: &[bool],
+    edge_refinements: &[Vec<Vec<(ValueId, ValueRange)>>],
+    edge_param_ranges: &[Vec<Vec<(ValueId, ValueRange)>>],
+    value_carriers: &[(ValueId, ValueRange)],
+    def_slots: &mut [Option<ValueRange>],
+    current_refinements: &mut Vec<(ValueId, ValueRange)>,
+    widen_here: bool,
+    narrow_only: bool,
+) -> bool {
+    let mut changed = false;
+
+    // 1. Join block parameters (SSA phis) across all visited incoming edges
+    //    using sound convex hull (`ValueRange::union`).
+    for param in &block.parameters {
+        let Ok(slot) = value_carriers.binary_search_by_key(&param.value, |(id, _)| *id) else {
+            continue;
+        };
+        let carrier = value_carriers[slot].1;
+        let mut joined: Option<ValueRange> = None;
+        let mut missing_edge_arg = false;
+        let mut saw_visited_edge = false;
+        for &(pred_idx, edge_idx) in incoming {
+            if !visited_block[pred_idx] {
+                continue;
+            }
+            saw_visited_edge = true;
+            if let Some(&(_, arg_range)) = edge_param_ranges[pred_idx][edge_idx]
+                .iter()
+                .find(|(p, _)| *p == param.value)
+            {
+                joined = Some(match joined {
+                    Some(acc) => acc.union(arg_range),
+                    None => arg_range,
+                });
+            } else {
+                missing_edge_arg = true;
+            }
+        }
+        if !saw_visited_edge {
+            continue;
+        }
+        let next = if missing_edge_arg {
+            carrier
+        } else {
+            joined
+                .and_then(|r| r.intersect(carrier))
+                .unwrap_or(carrier)
+        };
+        let updated = match def_slots[slot] {
+            None => next,
+            Some(prev) if widen_here => ValueRange::widen(prev, prev.union(next), carrier),
+            Some(prev) if narrow_only => {
+                // Only accept strictly tighter intervals within the converged post-fixpoint.
+                if next.min >= prev.min && next.max <= prev.max {
+                    next
+                } else {
+                    prev
+                }
+            }
+            Some(prev) => prev.union(next),
+        };
+        if def_slots[slot] != Some(updated) {
+            def_slots[slot] = Some(updated);
+            changed = true;
+        }
+    }
+
+    // 2. Join branch-guard refinements across all visited incoming edges:
+    //    a value remains refined only if EVERY visited incoming edge refines
+    //    it, and its joined range is the convex hull (`union`) of those edges.
+    let mut first_edge: Option<&[(ValueId, ValueRange)]> = None;
+    let mut other_edges: Vec<&[(ValueId, ValueRange)]> = Vec::new();
+    for &(pred_idx, edge_idx) in incoming {
+        if !visited_block[pred_idx] {
+            continue;
+        }
+        let edge_ref = edge_refinements[pred_idx][edge_idx].as_slice();
+        if first_edge.is_none() {
+            first_edge = Some(edge_ref);
+        } else {
+            other_edges.push(edge_ref);
+        }
+    }
+
+    let mut next_refinements: Vec<(ValueId, ValueRange)> = Vec::new();
+    if let Some(first) = first_edge {
+        for &(val, r0) in first {
+            let mut joined = r0;
+            let mut present_on_all = true;
+            for other in &other_edges {
+                if let Ok(idx) = other.binary_search_by_key(&val, |(id, _)| *id) {
+                    joined = joined.union(other[idx].1);
+                } else {
+                    present_on_all = false;
+                    break;
+                }
+            }
+            if !present_on_all {
+                continue;
+            }
+            if let Some(base) = lookup_def(value_carriers, def_slots, val)
+                && joined.min <= base.min
+                && joined.max >= base.max
+            {
+                continue;
+            }
+            if widen_here
+                && let Ok(prev_idx) = current_refinements.binary_search_by_key(&val, |(id, _)| *id)
+            {
+                let prev = current_refinements[prev_idx].1;
+                if joined.min < prev.min || joined.max > prev.max {
+                    // Growing refinement on a loop header: widen immediately
+                    // to `def_slots` (drop the refinement).
+                    continue;
+                }
+            }
+            next_refinements.push((val, joined));
+        }
+    }
+
+    if *current_refinements != next_refinements {
+        *current_refinements = next_refinements;
+        changed = true;
+    }
+
+    changed
+}
+
+fn transfer_instruction(
+    inst: &LegalizedScalarInstruction,
+    refinements: &[(ValueId, ValueRange)],
+    value_carriers: &[(ValueId, ValueRange)],
+    def_slots: &mut [Option<ValueRange>],
+    all_proved_ranges: Option<&ProvedValueRanges>,
+) -> bool {
+    let Some(result) = inst.result else {
+        return false;
+    };
+    let Ok(slot) = value_carriers.binary_search_by_key(&result.value, |(id, _)| *id) else {
+        return false;
+    };
+    let carrier = value_carriers[slot].1;
+    let get = |v: ValueId| lookup_effective(v, refinements, value_carriers, def_slots);
+
+    let computed = match &inst.kind {
+        LegalizedScalarInstructionKind::Constant(constant) => {
+            ValueRange::from_constant(*constant)
+                .and_then(|r| r.intersect(carrier))
+                .unwrap_or(carrier)
+        }
+        LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
+        | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. } => get(*operand)
+            .and_then(|r| r.intersect(carrier))
+            .unwrap_or(carrier),
+        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => match (get(*left), get(*right))
+        {
+            (Some(l), Some(r)) => l.bitwise_and(r, carrier),
+            (Some(l), None) if l.is_non_negative() => {
+                ValueRange { min: 0, max: l.max }.intersect(carrier).unwrap_or(carrier)
+            }
+            (None, Some(r)) if r.is_non_negative() => {
+                ValueRange { min: 0, max: r.max }.intersect(carrier).unwrap_or(carrier)
+            }
+            _ => carrier,
+        },
+        LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.bitwise_or(r, carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.bitwise_xor(r, carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. }
+        | LegalizedScalarInstructionKind::WrappingShiftRight { value, count } => {
+            let word = fixed_integer_word(result.scalar_type);
+            match (get(*value), get(*count), word) {
+                (Some(v), Some(c), Some(int)) => v
+                    .shift_right(c, int.bits() as u8, int.sign() == IntegerSign::Signed)
+                    .and_then(|r| r.intersect(carrier))
+                    .unwrap_or(carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::ExactShiftLeft { value, count, .. }
+        | LegalizedScalarInstructionKind::WrappingShiftLeft { value, count } => {
+            let word = fixed_integer_word(result.scalar_type);
+            match (get(*value), get(*count), word) {
+                (Some(v), Some(c), Some(int)) => {
+                    v.shift_left_checked(c, carrier, int.bits() as u8)
+                }
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::ExactBinary {
+            operator,
+            left,
+            right,
+            ..
+        } => match (get(*left), get(*right)) {
+            (Some(l), Some(r)) => match operator {
+                LegalizedExactIntegerOperator::Add => l.add_exact(r, carrier).unwrap_or(carrier),
+                LegalizedExactIntegerOperator::Subtract => {
+                    l.sub_exact(r, carrier).unwrap_or(carrier)
+                }
+                LegalizedExactIntegerOperator::Multiply => {
+                    l.mul_exact(r, carrier).unwrap_or(carrier)
+                }
+                LegalizedExactIntegerOperator::Divide => {
+                    l.div_by_positive(r, carrier).unwrap_or(carrier)
+                }
+                LegalizedExactIntegerOperator::Remainder => {
+                    l.rem_by_positive(r, carrier).unwrap_or(carrier)
+                }
+            },
+            _ => carrier,
+        },
+        LegalizedScalarInstructionKind::WrappingAdd { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.add_wrapping(r, carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::WrappingSubtract { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.sub_wrapping(r, carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.mul_wrapping(r, carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::WrappingDivide { left, right, .. } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.div_by_positive(r, carrier).unwrap_or(carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => {
+            match (get(*left), get(*right)) {
+                (Some(l), Some(r)) => l.rem_by_positive(r, carrier).unwrap_or(carrier),
+                _ => carrier,
+            }
+        }
+        LegalizedScalarInstructionKind::SaturatingBinary {
+            operator,
+            left,
+            right,
+        } => match (get(*left), get(*right)) {
+            (Some(l), Some(r)) => match operator {
+                LegalizedSaturatingOperator::Add => l.saturating_add(r, carrier),
+                LegalizedSaturatingOperator::Subtract => l.saturating_sub(r, carrier),
+                LegalizedSaturatingOperator::Multiply
+                | LegalizedSaturatingOperator::Divide { .. }
+                | LegalizedSaturatingOperator::Remainder { .. } => carrier,
+            },
+            _ => carrier,
+        },
+        LegalizedScalarInstructionKind::BitOp { operation, .. } => match operation {
+            ScalarBitOperation::LeadingZeros | ScalarBitOperation::TrailingZeros => {
+                fixed_integer_word(result.scalar_type)
+                    .and_then(|int| {
+                        ValueRange::new(0, i128::from(int.bits()))
+                            .and_then(|r| r.intersect(carrier))
+                    })
+                    .unwrap_or(carrier)
+            }
+            ScalarBitOperation::SwapBytes => carrier,
+        },
+        LegalizedScalarInstructionKind::ByteSequenceLength { .. }
+        | LegalizedScalarInstructionKind::ElementViewLength { .. }
+        | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. } => {
+            ValueRange {
+                min: 0,
+                max: carrier.max,
+            }
+            .intersect(carrier)
+            .unwrap_or(carrier)
+        }
+        LegalizedScalarInstructionKind::Call(call) => match call.target {
+            target_vocabulary::NativeCallTarget::Machine(callee) => all_proved_ranges
+                .and_then(|all| all.machine(callee))
+                .and_then(|ranges| ranges.return_range)
+                .and_then(|r| r.intersect(carrier))
+                .unwrap_or(carrier),
+            _ => carrier,
+        },
+        LegalizedScalarInstructionKind::Compare {
+            predicate,
+            left,
+            right,
+            ..
+        } => match (get(*left), get(*right)) {
+            (Some(l), Some(r)) => {
+                let decided = match predicate {
+                    LegalizedScalarComparison::Equal => l.compare_equal(r),
+                    LegalizedScalarComparison::LessThan => l.compare_less_than(r),
+                    LegalizedScalarComparison::LessOrEqual => l.compare_less_or_equal(r),
+                };
+                match decided {
+                    Some(true) => ValueRange { min: 1, max: 1 },
+                    Some(false) => ValueRange { min: 0, max: 0 },
+                    None => carrier,
+                }
+            }
+            _ => carrier,
+        },
+        LegalizedScalarInstructionKind::BooleanNot { operand } => match get(*operand) {
+            Some(r) if r.min == 0 && r.max == 0 => ValueRange { min: 1, max: 1 },
+            Some(r) if r.min == 1 && r.max == 1 => ValueRange { min: 0, max: 0 },
+            _ => carrier,
+        },
+        // Mutable place reads, structural/memory/atomic loads, and opaque ops
+        // never inherit a narrower interval than their declared scalar carrier.
+        _ => carrier,
+    };
+
+    if def_slots[slot] != Some(computed) {
+        def_slots[slot] = Some(computed);
+        true
+    } else {
+        false
+    }
+}
+
+fn apply_edge_guard(
+    cond_val: ValueId,
+    expected: bool,
+    cond_defs: &[(ValueId, ConditionDef)],
+    value_carriers: &[(ValueId, ValueRange)],
+    def_slots: &[Option<ValueRange>],
+    refined: &mut Vec<(ValueId, ValueRange)>,
+    depth: u8,
+) {
+    if depth >= 8 {
+        return;
+    }
+    let Ok(idx) = cond_defs.binary_search_by_key(&cond_val, |(id, _)| *id) else {
+        return;
+    };
+    match cond_defs[idx].1 {
+        ConditionDef::Not(inner) => {
+            apply_edge_guard(
+                inner,
+                !expected,
+                cond_defs,
+                value_carriers,
+                def_slots,
+                refined,
+                depth + 1,
+            );
+        }
+        ConditionDef::And(a, b) if expected => {
+            apply_edge_guard(a, true, cond_defs, value_carriers, def_slots, refined, depth + 1);
+            apply_edge_guard(b, true, cond_defs, value_carriers, def_slots, refined, depth + 1);
+        }
+        ConditionDef::Or(a, b) if !expected => {
+            apply_edge_guard(
+                a,
+                false,
+                cond_defs,
+                value_carriers,
+                def_slots,
+                refined,
+                depth + 1,
+            );
+            apply_edge_guard(
+                b,
+                false,
+                cond_defs,
+                value_carriers,
+                def_slots,
+                refined,
+                depth + 1,
+            );
+        }
+        ConditionDef::Compare {
+            predicate,
+            left,
+            right,
+        } => {
+            let Some(l_range) = lookup_effective(left, refined, value_carriers, def_slots) else {
+                return;
+            };
+            let Some(r_range) = lookup_effective(right, refined, value_carriers, def_slots) else {
+                return;
+            };
+            let (new_l, new_r) = match predicate {
+                LegalizedScalarComparison::Equal => l_range.refine_equal(r_range, expected),
+                LegalizedScalarComparison::LessThan => l_range.refine_less_than(r_range, expected),
+                LegalizedScalarComparison::LessOrEqual => {
+                    l_range.refine_less_or_equal(r_range, expected)
+                }
+            };
+            // If a refinement yields an empty interval (`None`), do not drop
+            // the edge or corrupt the state during fixpoint iteration.
+            if let Some(nl) = new_l
+                && nl != l_range
+            {
+                upsert_refinement(refined, left, nl);
+            }
+            if let Some(nr) = new_r
+                && nr != r_range
+            {
+                upsert_refinement(refined, right, nr);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn upsert_refinement(refined: &mut Vec<(ValueId, ValueRange)>, value: ValueId, range: ValueRange) {
+    match refined.binary_search_by_key(&value, |(id, _)| *id) {
+        Ok(idx) => {
+            if let Some(tight) = refined[idx].1.intersect(range) {
+                refined[idx].1 = tight;
+            }
+        }
+        Err(idx) => {
+            refined.insert(idx, (value, range));
+        }
+    }
+}

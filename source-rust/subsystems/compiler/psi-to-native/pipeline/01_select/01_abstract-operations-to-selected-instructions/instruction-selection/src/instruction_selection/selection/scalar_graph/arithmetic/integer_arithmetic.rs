@@ -66,7 +66,7 @@ pub(crate) struct ImmediateConstants<'a> {
     entries: Vec<ConstantEntry<'a>>,
     folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
     add_i64_immediate: bool,
-    proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: super::scoped_ranges::ScopedValueRanges,
 }
 
 pub(crate) struct FoldedByteSubsliceIndex<'a> {
@@ -159,6 +159,7 @@ impl<'a> ImmediateConstants<'a> {
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn analyze_with_aliases(
         source: &'a legalized_operations::LegalizedScalarFunction,
@@ -173,6 +174,40 @@ impl<'a> ImmediateConstants<'a> {
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
         proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
     ) -> Self {
+        Self::analyze_with_proved_ranges(
+            source,
+            capabilities,
+            branch_suffix_starts,
+            pinned_values,
+            required_values,
+            publication,
+            byte_slice_aliases,
+            absorbed_branch_constants,
+            proved_ranges,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn analyze_with_proved_ranges(
+        source: &'a legalized_operations::LegalizedScalarFunction,
+        capabilities: ImmediateCapabilities,
+        branch_suffix_starts: &[usize],
+        pinned_values: &[semantic_vocabulary::ValueId],
+        required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
+        publication: Option<&target_vocabulary::NativeFunctionPublication>,
+        byte_slice_aliases: Option<
+            &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+        >,
+        absorbed_branch_constants: &[semantic_vocabulary::OperationId],
+        proved_ranges: Option<&'a operation_evidence::value_ranges::MachineValueRanges>,
+        all_proved_ranges: Option<&'a operation_evidence::value_ranges::ProvedValueRanges>,
+    ) -> Self {
+        let scoped_ranges = super::scoped_ranges::ScopedValueRanges::analyze(
+            source,
+            proved_ranges,
+            all_proved_ranges,
+        );
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
         for block in &source.blocks {
@@ -212,7 +247,7 @@ impl<'a> ImmediateConstants<'a> {
         }
         if entries.is_empty() {
             return Self {
-                proved_ranges,
+                scoped_ranges,
                 ..Self::default()
             };
         }
@@ -313,7 +348,7 @@ impl<'a> ImmediateConstants<'a> {
                     is_branch_compare,
                     allow_static_compare,
                     &subslice_byte_places,
-                    proved_ranges,
+                    &scoped_ranges,
                 ) else {
                     continue;
                 };
@@ -337,7 +372,7 @@ impl<'a> ImmediateConstants<'a> {
             entries,
             folded_constant_ops,
             add_i64_immediate: capabilities.add_i64_immediate,
-            proved_ranges,
+            scoped_ranges,
         }
     }
 
@@ -509,8 +544,11 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoShift<'a>> {
-        let (other, constant, entry, shift, is_divide) =
-            match_power_of_two_multiply_or_divide(operation, &self.entries, self.proved_ranges)?;
+        let (other, constant, entry, shift, is_divide) = match_power_of_two_multiply_or_divide(
+            operation,
+            &self.entries,
+            &self.scoped_ranges,
+        )?;
         Some(FoldedPowerOfTwoShift {
             other,
             constant,
@@ -526,7 +564,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
         let (dividend, constant, entry, shift) =
-            match_power_of_two_remainder(operation, &self.entries, self.proved_ranges)?;
+            match_power_of_two_remainder(operation, &self.entries, &self.scoped_ranges)?;
         Some(FoldedPowerOfTwoRemainder {
             dividend,
             constant,
@@ -541,7 +579,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedStaticCompare<'a>> {
         let (result, folded_entry) =
-            match_static_compare(operation, &self.entries, self.proved_ranges)?;
+            match_static_compare(operation, &self.entries, &self.scoped_ranges)?;
         let (folded_constant_value, folded_constant) = match folded_entry {
             Some(entry) => (
                 Some(entry.value),
@@ -844,21 +882,22 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
 }
 
 fn value_range_of(
+    operation: semantic_vocabulary::OperationId,
     value: semantic_vocabulary::ValueId,
     entries: &[ConstantEntry<'_>],
-    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<operation_evidence::value_ranges::ValueRange> {
     if let Some(entry) = lookup_constant_entry(entries, value) {
         return operation_evidence::value_ranges::ValueRange::from_constant(entry.constant);
     }
-    proved_ranges.and_then(|ranges| ranges.parameter(value))
+    scoped_ranges.range_at_operation(operation, value)
 }
 
 #[allow(clippy::type_complexity)]
 fn match_power_of_two_multiply_or_divide<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &'b [ConstantEntry<'a>],
-    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(
     semantic_vocabulary::ValueId,
     semantic_vocabulary::ValueId,
@@ -887,8 +926,8 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
         }
         | LegalizedScalarInstructionKind::WrappingDivide { left, right, .. }
             if value_integer.sign() == IntegerSign::Unsigned
-                || proved_ranges
-                    .and_then(|ranges| ranges.parameter(left))
+                || scoped_ranges
+                    .range_at_operation(instruction.operation, left)
                     .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative) =>
         {
             (true, [(right, left), (right, left)])
@@ -919,7 +958,7 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
 fn match_power_of_two_remainder<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &'b [ConstantEntry<'a>],
-    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(
     semantic_vocabulary::ValueId,
     semantic_vocabulary::ValueId,
@@ -941,8 +980,8 @@ fn match_power_of_two_remainder<'b, 'a>(
         | LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => (left, right),
         _ => return None,
     };
-    if !proved_ranges
-        .and_then(|ranges| ranges.parameter(left))
+    if !scoped_ranges
+        .range_at_operation(instruction.operation, left)
         .is_some_and(operation_evidence::value_ranges::ValueRange::is_non_negative)
     {
         return None;
@@ -958,7 +997,7 @@ fn match_power_of_two_remainder<'b, 'a>(
 fn match_static_compare<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &'b [ConstantEntry<'a>],
-    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(bool, Option<&'b ConstantEntry<'a>>)> {
     let LegalizedScalarInstructionKind::Compare {
         predicate,
@@ -980,14 +1019,13 @@ fn match_static_compare<'b, 'a>(
     if !supported_operand(operand_type) || !supported_operand(right_operand_type) {
         return None;
     }
-    let proved_ranges = proved_ranges?;
-    let left_proved = proved_ranges.parameter(left);
-    let right_proved = proved_ranges.parameter(right);
-    if left_proved.is_none() && right_proved.is_none() {
+    if lookup_constant_entry(entries, left).is_some()
+        && lookup_constant_entry(entries, right).is_some()
+    {
         return None;
     }
-    let left_range = value_range_of(left, entries, Some(proved_ranges))?;
-    let right_range = value_range_of(right, entries, Some(proved_ranges))?;
+    let left_range = value_range_of(instruction.operation, left, entries, scoped_ranges)?;
+    let right_range = value_range_of(instruction.operation, right, entries, scoped_ranges)?;
     let decided = match predicate {
         legalized_operations::LegalizedScalarComparison::Equal => {
             left_range.compare_equal(right_range)?
@@ -1011,7 +1049,7 @@ fn selected_constant_for(
     is_branch_compare: bool,
     allow_static_compare: bool,
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
-    proved_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some((_, constant, _, _, _, _)) =
         match_exact_add_subtract_immediate(instruction, entries, capabilities)
@@ -1019,17 +1057,17 @@ fn selected_constant_for(
         return Some(constant);
     }
     if let Some((_, constant, _, _, _)) =
-        match_power_of_two_multiply_or_divide(instruction, entries, proved_ranges)
+        match_power_of_two_multiply_or_divide(instruction, entries, scoped_ranges)
     {
         return Some(constant);
     }
     if let Some((_, constant, _, _)) =
-        match_power_of_two_remainder(instruction, entries, proved_ranges)
+        match_power_of_two_remainder(instruction, entries, scoped_ranges)
     {
         return Some(constant);
     }
     if allow_static_compare
-        && let Some((_, folded_entry)) = match_static_compare(instruction, entries, proved_ranges)
+        && let Some((_, folded_entry)) = match_static_compare(instruction, entries, scoped_ranges)
     {
         return folded_entry.map(|entry| entry.value);
     }
