@@ -1,0 +1,402 @@
+// Structural parameter input checks, stack/indirect pointer layout predicates,
+// runtime index matching, storage reach bounds, and primitive array shape rules.
+// Mirrors `structural_unit_input.rs`, `structural_reference_input.rs`, and `primitive_geometry.rs` 1:1.
+
+use {target_vocabulary}/arithmetic.omg as arith;
+use {target_vocabulary}/operations.omg as ops;
+use {target_vocabulary}/calling.omg as callv;
+
+// StructuralTypeShape kind tags (relevant to storage & primitive array queries).
+public const SHAPE_COMPOSITE: u8 = 0u8;
+public const SHAPE_BOUNDED_OWNED_BYTES: u8 = 1u8;
+public const SHAPE_ELEMENT_VIEW_OWNED: u8 = 2u8;
+public const SHAPE_ELEMENT_VIEW_BORROWED: u8 = 3u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 4u8;
+public const SHAPE_FIXED_ARRAY_LITERAL: u8 = 5u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 6u8;
+public const SHAPE_OTHER: u8 = 7u8;
+
+// StructuralScalarStoreDestination tags.
+public const STORE_DEST_PARAM: u8 = 0u8;
+public const STORE_DEST_OWNED_RESULT: u8 = 1u8;
+public const STORE_DEST_OWNED_BLOCK_PARAM: u8 = 2u8;
+
+// StructuralAccess extended tags (matching `terminal_psi::StructuralAccess`).
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public data OptU32 [copy] {
+    some: bool;
+    value: u32;
+}
+
+public data RuntimeElement [copy] {
+    index: u64;
+    obligation: u64;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+}
+
+public data RuntimeIndexOperand [copy] {
+    value: u64;
+    obligation: u64;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+}
+
+public data RuntimeReachResult [copy] {
+    valid: bool;
+    is_empty: bool;
+    last: u64;
+}
+
+public data StructuralDeclNode [copy] {
+    id: u64;
+    shape_kind: u8;
+    element_id: u64;
+    scalar_kind: u8;
+    scalar_int: |arith|::ClosedIntegerDesc;
+}
+
+// Mirrors `align(value: u32, alignment: u16) -> Option<u32>`.
+public machine align_u32(
+    value: u32,
+    alignment: u16
+) -> OptU32 {
+    let a: u32 = alignment as u32;
+    transition a == 0u32 {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let rem: u32 = value % a;
+            transition rem == 0u32 {
+                true -> OptU32 { some: true, value: value },
+                _ -> {
+                    let pad: u32 = a - rem;
+                    transition value > 4294967295u32 - pad {
+                        true -> OptU32 { some: false, value: 0u32 },
+                        _ -> OptU32 { some: true, value: value + pad }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `stack_pointer_offset(placement: &ValuePlacement) -> Option<u32>`.
+public machine stack_pointer_offset(
+    p: |callv|::ValuePlacementDesc,
+    locs: @[|callv|::ValueLocationDesc]
+) -> OptU32 {
+    transition p.loc_len != 1u64 || p.loc_start >= locs.length {
+        true -> OptU32 { some: false, value: 0u32 },
+        _ -> {
+            let loc: |callv|::ValueLocationDesc = locs[p.loc_start];
+            transition loc.kind == |callv|::VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16 {
+                true -> OptU32 { some: true, value: loc.stack_byte_offset },
+                _ -> {
+                    transition loc.kind == |callv|::VLOC_INDIRECT_STACK && !loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size && loc.alignment == p.shape.alignment {
+                        true -> OptU32 { some: true, value: loc.stack_byte_offset },
+                        _ -> OptU32 { some: false, value: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owned_indirect_pointer` in `structural_unit_input.rs`.
+public machine owned_indirect_pointer_valid(
+    access: u8,
+    p: |callv|::ValuePlacementDesc,
+    locs: @[|callv|::ValueLocationDesc]
+) -> bool {
+    transition access != |ops|::ACCESS_OWNED || p.shape.class != |callv|::VCLASS_INTEGER || p.shape.byte_size == 0u32 || p.loc_len != 1u64 || p.loc_start >= locs.length {
+        true -> false,
+        _ -> {
+            let loc: |callv|::ValueLocationDesc = locs[p.loc_start];
+            (loc.kind == |callv|::VLOC_INDIRECT_REG || loc.kind == |callv|::VLOC_INDIRECT_STACK) && loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size
+                && loc.alignment == p.shape.alignment
+        }
+    }
+}
+
+// Mirrors `runtime_indices_match`.
+public machine runtime_indices_match(
+    indices: @[RuntimeIndexOperand],
+    elements: @[RuntimeElement]
+) -> bool
+    terminates?
+{
+    transition indices.length != elements.length {
+        true -> false,
+        _ -> scan(indices, elements, 0u64)
+    }
+
+    machine scan(
+        indices: @[RuntimeIndexOperand],
+        elements: @[RuntimeElement],
+        i: u64
+    ) -> bool
+        requires i <= indices.length && indices.length == elements.length
+        terminates?
+    {
+        transition i < indices.length {
+            true -> {
+                let idx: RuntimeIndexOperand = indices[i];
+                let el: RuntimeElement = elements[i];
+                let ext_ok: bool = idx.has_extent == el.has_extent && (!idx.has_extent || idx.extent == el.extent);
+                transition idx.value != el.index || idx.obligation != el.obligation || idx.stride != el.stride || !ext_ok {
+                    true -> false,
+                    _ -> scan(indices, elements, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `runtime_reach(elements: &[RuntimeElement]) -> Option<RuntimeReach>`.
+data MulU64Res [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> MulU64Res
+    terminates?
+{
+    loop (a, b, 0u64)
+
+    machine loop(
+        cur_a: u64,
+        cur_b: u64,
+        acc: u64
+    ) -> MulU64Res
+        terminates?
+    {
+        transition cur_b == 0u64 {
+            true -> MulU64Res { ok: true, value: acc },
+            _ -> {
+                let odd: bool = (cur_b & 1u64) != 0u64;
+                transition odd {
+                    true -> {
+                        transition cur_a > 18446744073709551615u64 - acc {
+                            true -> MulU64Res { ok: false, value: 0u64 },
+                            _ -> step_next(cur_a, cur_b, acc + cur_a)
+                        }
+                    },
+                    _ -> step_next(cur_a, cur_b, acc)
+                }
+            }
+        }
+    }
+
+    machine step_next(
+        cur_a: u64,
+        cur_b: u64,
+        next_acc: u64
+    ) -> MulU64Res
+        terminates?
+    {
+        let next_b: u64 = cur_b >> 1u64;
+        transition next_b == 0u64 {
+            true -> MulU64Res { ok: true, value: next_acc },
+            _ -> {
+                transition cur_a > 9223372036854775807u64 {
+                    true -> MulU64Res { ok: false, value: 0u64 },
+                    _ -> loop (cur_a + cur_a, next_b, next_acc)
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_reach(
+    elements: @[RuntimeElement]
+) -> RuntimeReachResult
+    terminates?
+{
+    transition has_zero_extent(elements, 0u64) {
+        true -> RuntimeReachResult { valid: true, is_empty: true, last: 0u64 },
+        _ -> fold_reach(elements, 0u64, 0u64)
+    }
+
+    machine has_zero_extent(
+        elements: @[RuntimeElement],
+        i: u64
+    ) -> bool
+        requires i <= elements.length
+        terminates?
+    {
+        transition i < elements.length {
+            true -> {
+                transition elements[i].has_extent && elements[i].extent == 0u64 {
+                    true -> true,
+                    _ -> has_zero_extent(elements, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine fold_reach(
+        elements: @[RuntimeElement],
+        i: u64,
+        acc: u64
+    ) -> RuntimeReachResult
+        requires i <= elements.length
+        terminates?
+    {
+        transition i < elements.length {
+            true -> {
+                let el: RuntimeElement = elements[i];
+                transition el.has_extent {
+                    false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
+                    _ -> {
+                        transition el.extent == 0u64 {
+                            true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
+                            _ -> {
+                                let span_count: u64 = el.extent - 1u64;
+                                let prod: MulU64Res = checked_mul_u64(span_count, el.stride as u64);
+                                transition prod.ok {
+                                    false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
+                                    _ -> {
+                                        transition prod.value > 18446744073709551615u64 - acc {
+                                            true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
+                                            _ -> fold_reach(elements, i + 1u64, acc + prod.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> RuntimeReachResult { valid: true, is_empty: false, last: acc }
+        }
+    }
+}
+
+// Mirrors `runtime_span_within_storage`.
+public machine runtime_span_within_storage(
+    offset: u64,
+    bytes: u64,
+    elements: @[RuntimeElement],
+    storage_bytes: u64
+) -> bool
+    terminates?
+{
+    let reach: RuntimeReachResult = runtime_reach(elements);
+    transition !reach.valid {
+        true -> false,
+        _ -> {
+            transition reach.is_empty {
+                true -> true,
+                _ -> {
+                    transition reach.last > 18446744073709551615u64 - offset {
+                        true -> false,
+                        _ -> {
+                            let end0: u64 = offset + reach.last;
+                            transition bytes > 18446744073709551615u64 - end0 {
+                                true -> false,
+                                _ -> {
+                                    end0 + bytes <= storage_bytes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `owned_storage_shape` eligibility predicate in `primitive_geometry.rs`.
+public machine owned_storage_shape_eligible(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_COMPOSITE || shape_kind == SHAPE_BOUNDED_OWNED_BYTES || shape_kind == SHAPE_ELEMENT_VIEW_OWNED || shape_kind == SHAPE_BORROWING_OPAQUE
+}
+
+// Mirrors `primitive_store` destination access check in `primitive_geometry.rs`.
+public machine primitive_store_destination_admissible(
+    dest_kind: u8,
+    access: u8
+) -> bool {
+    match dest_kind {
+        0u8 -> access == |ops|::ACCESS_OWNED || access == |ops|::ACCESS_EXCLUSIVE || access == ACCESS_WRITE_ONLY_BORROW,
+        1u8 -> true,
+        2u8 -> access == |ops|::ACCESS_OWNED,
+        _ -> false
+    }
+}
+
+// Mirrors `primitive_array_shape` fixed-array unwrapping in `primitive_geometry.rs`.
+// Walks at most `decls.length` steps so cyclic declarations terminate and return false.
+public machine is_primitive_array_shape(
+    root_id: u64,
+    decls: @[StructuralDeclNode]
+) -> bool
+    terminates?
+{
+    walk(root_id, decls, false, 0u64)
+
+    machine find_decl(
+        decls: @[StructuralDeclNode],
+        id: u64,
+        i: u64
+    ) -> u64
+        requires i <= decls.length
+        terminates?
+    {
+        transition i < decls.length {
+            true -> {
+                transition decls[i].id == id {
+                    true -> i,
+                    _ -> find_decl(decls, id, i + 1u64)
+                }
+            },
+            _ -> decls.length
+        }
+    }
+
+    machine walk(
+        cur_id: u64,
+        decls: @[StructuralDeclNode],
+        saw_array: bool,
+        steps: u64
+    ) -> bool
+        requires steps <= decls.length
+        terminates?
+    {
+        transition steps < decls.length {
+            true -> {
+                let idx: u64 = find_decl(decls, cur_id, 0u64);
+                transition idx >= decls.length {
+                    true -> false,
+                    _ -> {
+                        let node: StructuralDeclNode = decls[idx];
+                        transition node.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                            true -> walk(node.element_id, decls, true, steps + 1u64),
+                            _ -> {
+                                transition node.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array {
+                                    true ->
+                                        match node.scalar_kind == |ops|::SCALAR_INTEGER {
+                                            true ->
+                                                |arith|::is_fixed_integer_word(node.scalar_int) && |ops|::is_atomic_supported_integer_bits(node.scalar_int.bits),
+                                            _ -> true
+                                        },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}

@@ -5,6 +5,9 @@ use {target_vocabulary}/execution_facts.omg as ef;
 use legalized_plan.omg as lp;
 use native_geometry.omg as ng;
 use interrupt_geometry.omg as ig;
+use structural_inputs.omg as si;
+use {target_vocabulary}/operations.omg as ops;
+use {target_vocabulary}/calling.omg as callv;
 
 public trait LegalizedOperationsTests {
     machine run()
@@ -276,4 +279,168 @@ public machine test_native_and_interrupt_geometry()
         frame_tag_byte_size: 4u32
     };
     require_true(|ig|::derive_installed_interrupt_layout(bad_tss).error == |ig|::INT_GEOM_ERR_EXTENT);
+}
+
+public machine test_structural_inputs_and_reach()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Ceiling alignment checks including zero and overflow rejection.
+    let al1: |si|::OptU32 = |si|::align_u32(17u32, 8u16);
+    require_true(al1.some && al1.value == 24u32);
+    require_true(!|si|::align_u32(10u32, 0u16).some);
+    require_true(!|si|::align_u32(4294967295u32, 8u16).some);
+
+    // Stack pointer offset and owned indirect pointer checks.
+    let locs: [|callv|::ValueLocationDesc; 3] = [
+        |callv|::ValueLocationDesc {
+            kind: |callv|::VLOC_STACK,
+            register_id: 0u32,
+            stack_byte_offset: 32u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            alignment: 8u16,
+            has_copy_stack_offset: false
+        },
+        |callv|::ValueLocationDesc {
+            kind: |callv|::VLOC_INDIRECT_STACK,
+            register_id: 0u32,
+            stack_byte_offset: 48u32,
+            value_byte_offset: 0u32,
+            byte_size: 24u32,
+            alignment: 8u16,
+            has_copy_stack_offset: false
+        },
+        |callv|::ValueLocationDesc {
+            kind: |callv|::VLOC_INDIRECT_REG,
+            register_id: 0u32,
+            stack_byte_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 24u32,
+            alignment: 8u16,
+            has_copy_stack_offset: true
+        }
+    ];
+    let p_stack: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
+        shape: |callv|::AbiValueShape {
+            class: |callv|::VCLASS_INTEGER,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        loc_start: 0u64,
+        loc_len: 1u64
+    };
+    let sp0: |si|::OptU32 = |si|::stack_pointer_offset(p_stack, @locs[..]);
+    require_true(sp0.some && sp0.value == 32u32);
+
+    let p_ind: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
+        shape: |callv|::AbiValueShape {
+            class: |callv|::VCLASS_INTEGER,
+            byte_size: 24u32,
+            alignment: 8u16
+        },
+        loc_start: 1u64,
+        loc_len: 1u64
+    };
+    let sp1: |si|::OptU32 = |si|::stack_pointer_offset(p_ind, @locs[..]);
+    require_true(sp1.some && sp1.value == 48u32);
+
+    let p_owned: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
+        shape: |callv|::AbiValueShape {
+            class: |callv|::VCLASS_INTEGER,
+            byte_size: 24u32,
+            alignment: 8u16
+        },
+        loc_start: 2u64,
+        loc_len: 1u64
+    };
+    require_true(|si|::owned_indirect_pointer_valid(|ops|::ACCESS_OWNED, p_owned, @locs[..]));
+    require_true(!|si|::owned_indirect_pointer_valid(|ops|::ACCESS_SHARED, p_owned, @locs[..]));
+
+    // Runtime index matching & storage span reach checks.
+    let elems: [|si|::RuntimeElement; 2] = [
+        |si|::RuntimeElement {
+            index: 1u64,
+            obligation: 10u64,
+            stride: 16u32,
+            has_extent: true,
+            extent: 4u64
+        },
+        |si|::RuntimeElement {
+            index: 2u64,
+            obligation: 11u64,
+            stride: 4u32,
+            has_extent: true,
+            extent: 4u64
+        }
+    ];
+    let ops_idx: [|si|::RuntimeIndexOperand; 2] = [
+        |si|::RuntimeIndexOperand {
+            value: 1u64,
+            obligation: 10u64,
+            stride: 16u32,
+            has_extent: true,
+            extent: 4u64
+        },
+        |si|::RuntimeIndexOperand {
+            value: 2u64,
+            obligation: 11u64,
+            stride: 4u32,
+            has_extent: true,
+            extent: 4u64
+        }
+    ];
+    require_true(|si|::runtime_indices_match(@ops_idx[..], @elems[..]));
+    // max offset = 3*16 + 3*4 = 60; + 4 bytes = 64 <= 64 fits, <= 63 fails.
+    require_true(|si|::runtime_span_within_storage(0u64, 4u64, @elems[..], 64u64));
+    require_true(!|si|::runtime_span_within_storage(0u64, 4u64, @elems[..], 63u64));
+
+    // Zero-extent dimension is vacuously within storage.
+    let empty_elems: [|si|::RuntimeElement; 1] = [|si|::RuntimeElement { index: 1u64, obligation: 10u64, stride: 16u32, has_extent: true, extent: 0u64 }];
+    require_true(|si|::runtime_span_within_storage(1000u64, 4u64, @empty_elems[..], 0u64));
+
+    // Primitive array shape unwrapping: [[u32; 4]; 2] succeeds; bare u32 fails; cycle fails.
+    let u32_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 32u16
+    };
+    let decls: [|si|::StructuralDeclNode; 4] = [
+        |si|::StructuralDeclNode {
+            id: 1u64,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 2u64,
+            scalar_kind: 0u8,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 2u64,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 3u64,
+            scalar_kind: 0u8,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 3u64,
+            shape_kind: |si|::SHAPE_PRIMITIVE_SCALAR,
+            element_id: 0u64,
+            scalar_kind: |ops|::SCALAR_INTEGER,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 4u64,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 4u64,
+            scalar_kind: 0u8,
+            scalar_int: u32_d
+        }
+    ];
+    require_true(|si|::is_primitive_array_shape(1u64, @decls[..]));
+    require_true(!|si|::is_primitive_array_shape(3u64, @decls[..]));
+    require_true(!|si|::is_primitive_array_shape(4u64, @decls[..]));
+    require_true(|si|::owned_storage_shape_eligible(|si|::SHAPE_COMPOSITE));
+    require_true(!|si|::owned_storage_shape_eligible(|si|::SHAPE_ELEMENT_VIEW_BORROWED));
+    require_true(|si|::primitive_store_destination_admissible(|si|::STORE_DEST_PARAM, |si|::ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|si|::primitive_store_destination_admissible(|si|::STORE_DEST_PARAM, |ops|::ACCESS_SHARED));
 }
