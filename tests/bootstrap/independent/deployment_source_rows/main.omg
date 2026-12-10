@@ -17,12 +17,12 @@ reaches |process|::StandardInput + |process|::StandardOutput + |process|::Standa
     blocks? |stream|::skip(12u32);
     let size: u32 = blocks? |stream|::word();
     let builds: u32 = blocks? |stream|::word();
-    transition zero == 0u32 && version == 2u32 && packages > 0u32 && packages <= 64u32 && edges <= 256u32 && units > 0u32 && units <= 512u32 && builds > 0u32 && builds <= 512u32 {
+    transition zero == 0u32 && version == 2u32 && packages > 0u32 && packages <= 64u32 && edges <= 256u32 && units > 0u32 && builds > 0u32 && builds <= 512u32 && units <= 1024u32 - builds {
         true -> blocks? read(packages, edges, units, builds, size),
         _ -> |stream|::reject("unsupported deployment header")
     }
     machine read(packages: u32, edges: u32, units: u32, builds: u32, size: u32) blocks? terminates?
-    requires packages <= 64u32, edges <= 256u32, units <= 512u32, builds <= 512u32 {
+    requires packages <= 64u32, edges <= 256u32, builds <= 512u32, units <= 1024u32 - builds {
         mutable tables: Tables;
         let rows: u32 = units + builds;
         blocks? |stream|::skip(packages * 12u32 + edges * 16u32);
