@@ -1,0 +1,128 @@
+// Service contract commitment digests (`declared_type_signature` and v9 contract encoder helpers).
+// Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/commitment.rs` 1:1.
+
+use {wire}/digest_encoder.omg as dde;
+
+const DOMAIN_DECLARED_TYPES: [u8; 32] = "omega.service-declared-types.v1\0";
+const DOMAIN_SERVICE_SCHEMA_V9: [u8; 31] = "omega.service-schema.blake3.v9\0";
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data DeclaredTypeSignatureResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+// Computes the exact BLAKE3 `declared_type_signature` (`omega.service-declared-types.v1\0`),
+// rejecting an empty result or any empty parameter identity.
+public machine declared_type_signature(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    parameters: @[TextSpan],
+    param_pool: @[u8],
+    result_type: @[u8]
+) -> DeclaredTypeSignatureResult
+    terminates?
+{
+    mutable zero: [u8; 32];
+    match result_type.length == 0u64 {
+        true -> DeclaredTypeSignatureResult { ok: false, digest: zero },
+        _ -> {
+            |dde|::dde_init(enc, @DOMAIN_DECLARED_TYPES[..]);
+            |dde|::dde_u64(enc, parameters.length);
+            match hash_params(enc, parameters, param_pool, 0u64) {
+                false -> DeclaredTypeSignatureResult { ok: false, digest: zero },
+                true -> {
+                    |dde|::dde_u64(enc, result_type.length);
+                    |dde|::dde_raw(enc, result_type);
+                    DeclaredTypeSignatureResult { ok: true, digest: |dde|::dde_finish(enc) }
+                }
+            }
+        }
+    }
+
+    machine hash_params(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        parameters: @[TextSpan],
+        pool: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= parameters.length
+        terminates?
+    {
+        transition i < parameters.length {
+            true -> hash_one(enc, parameters, pool, i),
+            _ -> true
+        }
+    }
+
+    machine hash_one(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        parameters: @[TextSpan],
+        pool: @[u8],
+        i: u64
+    ) -> bool
+        requires i < parameters.length
+        terminates?
+    {
+        let span: TextSpan = parameters[i];
+        match span.len > 0u64 && span.start <= pool.length && span.len <= pool.length - span.start {
+            false -> false,
+            true -> {
+                |dde|::dde_u64(enc, span.len);
+                |dde|::dde_raw(enc, @pool[span.start..(span.start + span.len)]);
+                hash_params(enc, parameters, pool, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine service_schema_v9_init(
+    enc: @mutable |dde|::DomainDigestEncoder
+)
+    terminates?
+{
+    |dde|::dde_init(enc, @DOMAIN_SERVICE_SCHEMA_V9[..]);
+}
+
+public machine service_contract_write_package_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    present: bool,
+    digest: [u8; 32]
+)
+    terminates?
+{
+    match present {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_raw(enc, @digest[..]);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+}
+
+machine flag_byte(
+    b: bool
+) -> u8 {
+    match b {
+        true -> 1u8,
+        _ -> 0u8
+    }
+}
+
+public machine service_contract_write_carry_policy(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    suspension_allowed: bool,
+    cpu_any: bool,
+    host_thread_any: bool,
+    address_movable: bool
+)
+    terminates?
+{
+    |dde|::dde_byte(enc, flag_byte(suspension_allowed));
+    |dde|::dde_byte(enc, flag_byte(cpu_any));
+    |dde|::dde_byte(enc, flag_byte(host_thread_any));
+    |dde|::dde_byte(enc, flag_byte(address_movable));
+}
