@@ -46,13 +46,22 @@ pub(crate) fn bind_affine_frontier_types(
     Ok(frontier)
 }
 
+pub(super) fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
+    StructuralAffineDiscard {
+        place,
+        path: Vec::new(),
+        structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
+    }
+}
+
 pub(crate) fn remove_affine_root(
     frontier: &mut BTreeSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
     let Some(root) = frontier
-        .iter()
-        .find(|entry| entry.place == place && entry.path.is_empty())
+        .range(frontier_place_start(place)..)
+        .next()
+        .filter(|entry| entry.place == place && entry.path.is_empty())
         .cloned()
     else {
         return false;
@@ -97,6 +106,9 @@ pub(crate) fn exclude_linear_regions<'a>(
     claims: impl IntoIterator<Item = (PlaceId, &'a [StructuralPathSegment])>,
     case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
 ) -> Result<(), TerminalInterpretError> {
+    if frontier.is_empty() {
+        return Ok(());
+    }
     let mut claims = claims.into_iter();
     let Some(first_claim) = claims.next() else {
         return Ok(());
@@ -110,8 +122,9 @@ pub(crate) fn exclude_linear_regions<'a>(
             continue;
         }
         let containing = frontier
-            .iter()
-            .find(|entry| entry.place == place && path.starts_with(&entry.path))
+            .range(frontier_place_start(place)..)
+            .take_while(|entry| entry.place == place)
+            .find(|entry| path.starts_with(&entry.path))
             .cloned()
             .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
         frontier.remove(&containing);
@@ -154,12 +167,15 @@ pub(crate) fn exclude_uninitialized_fields(
         if cleanup_field_type(types, declaration)?.is_none() {
             continue;
         }
-        let mut path = owner.path.clone();
+        let mut path =
+            Vec::with_capacity(owner.path.len() + 1 + usize::from(member_case.is_some()));
+        path.extend_from_slice(&owner.path);
         path.extend(member_case.map(StructuralPathSegment::Case));
         path.push(StructuralPathSegment::Field(declaration.identity));
         if let Some(containing) = frontier
-            .iter()
-            .find(|entry| entry.place == owner.place && path.starts_with(&entry.path))
+            .range(frontier_place_start(owner.place)..)
+            .take_while(|entry| entry.place == owner.place)
+            .find(|entry| path.starts_with(&entry.path))
             .cloned()
         {
             frontier.remove(&containing);
@@ -505,7 +521,8 @@ pub(crate) fn split_affine_frontier_at_projection(
                     continue;
                 };
                 let segment = StructuralPathSegment::Field(field.identity);
-                let mut path = current.path.clone();
+                let mut path = Vec::with_capacity(current.path.len() + 1);
+                path.extend_from_slice(&current.path);
                 path.push(segment.clone());
                 let child = StructuralAffineDiscard {
                     place: current.place,
@@ -529,7 +546,8 @@ pub(crate) fn split_affine_frontier_at_projection(
             };
             let mut selected = None;
             for index in 0..*length {
-                let mut path = current.path.clone();
+                let mut path = Vec::with_capacity(current.path.len() + 1);
+                path.extend_from_slice(&current.path);
                 path.push(StructuralPathSegment::FixedIndex(index));
                 let child = StructuralAffineDiscard {
                     place: current.place,
@@ -563,7 +581,9 @@ pub(crate) fn split_affine_frontier_at_projection(
                         continue;
                     };
                     let segment = StructuralPathSegment::Field(field.identity);
-                    let mut path = current.path.clone();
+                    let mut path =
+                        Vec::with_capacity(current.path.len() + 1 + usize::from(case.is_some()));
+                    path.extend_from_slice(&current.path);
                     if let Some(case) = case {
                         path.push(StructuralPathSegment::Case(case));
                     }

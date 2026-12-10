@@ -1,0 +1,156 @@
+// Unit tests for interpreter/memory-custody: affine frontier root removal and
+// projected claims, store frontier restoration and sibling collapse, and
+// complete-value component prefix resolution.
+
+use affine_frontier.omg as af;
+use complete_values.omg as cv;
+use field_stores.omg as fs;
+
+public trait InterpreterMemoryCustodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_affine_frontier_root_and_projected_claims()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_empty: |af|::PathKey = |af|::empty_path();
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
+    let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+
+    let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: p_f1, structural_type: 10u64 };
+    let e1: |af|::FrontierEntry = |af|::FrontierEntry { place: 3u64, path: p_empty, structural_type: 20u64 };
+    let e2: |af|::FrontierEntry = |af|::FrontierEntry { place: 5u64, path: p_f2, structural_type: 30u64 };
+    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
+    let table: |af|::FrontierTable = |af|::FrontierTable { count: 3u64, entries: [e0, e1, e2, z, z, z, z, z] };
+
+    let r_miss: |af|::RemoveRootResult = |af|::remove_affine_root(table, 1u64);
+    let r_hit: |af|::RemoveRootResult = |af|::remove_affine_root(table, 3u64);
+    assert_true(!r_miss.removed && r_miss.table.count == 3u64);
+    assert_true(r_hit.removed && r_hit.table.count == 2u64 && r_hit.table.entries[1u64].place == 5u64);
+
+    let c0: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 1u64,
+        has_place: true,
+        place: 3u64,
+        path: p_f1_0,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let c1: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 2u64,
+        has_place: true,
+        place: 3u64,
+        path: p_f2,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let ec: |af|::ClaimEntry = |af|::empty_claim_entry();
+    let claims: [|af|::ClaimEntry; 8] = [c0, c1, ec, ec, ec, ec, ec, ec];
+
+    let proj_ok: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(claims, 2u64, 3u64, p_f1);
+    assert_true(proj_ok.ok && proj_ok.matched_count == 1u64);
+
+    let c_anc: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 3u64,
+        has_place: true,
+        place: 3u64,
+        path: p_f1,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let bad_claims: [|af|::ClaimEntry; 8] = [c_anc, ec, ec, ec, ec, ec, ec, ec];
+    let proj_bad: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(bad_claims, 1u64, 3u64, p_f1_0);
+    assert_true(!proj_bad.ok);
+}
+
+machine test_restore_store_frontier_overlap_and_collapse()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f0_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 0u64, seg1: 0u64 };
+    let p_empty: |af|::PathKey = |af|::empty_path();
+
+    let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: p_f0, structural_type: 10u64 };
+    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
+    let table: |af|::FrontierTable = |af|::FrontierTable { count: 1u64, entries: [e0, z, z, z, z, z, z, z] };
+
+    // Ancestor already present -> skip
+    let r_anc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f0_0, 2u64);
+    assert_true(r_anc.outcome == |fs|::STORE_RESTORE_SKIP && r_anc.resulting_count == 1u64);
+
+    // Descendant already present -> mismatch
+    let r_desc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_empty, 2u64);
+    assert_true(r_desc.outcome == |fs|::STORE_RESTORE_MISMATCH);
+
+    // Sibling completes 2-field parent -> collapses back to 1 entry
+    let r_col: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f1, 2u64);
+    assert_true(r_col.outcome == |fs|::STORE_RESTORE_COLLAPSED && r_col.resulting_count == 1u64);
+
+    // Sibling of 3-field parent -> inserted (2 entries)
+    let r_ins: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, false, true, p_f1, 3u64);
+    assert_true(r_ins.outcome == |fs|::STORE_RESTORE_INSERTED && r_ins.resulting_count == 2u64);
+
+    // Referent in path -> skip
+    let r_ref: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(table, 2u64, true, true, p_f1, 2u64);
+    assert_true(r_ref.outcome == |fs|::STORE_RESTORE_SKIP);
+}
+
+machine test_complete_value_component_prefix()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_empty: |af|::PathKey = |af|::empty_path();
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
+
+    let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f1, structural_type: 10u64 };
+    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
+    let frontier: |af|::FrontierTable = |af|::FrontierTable { count: 1u64, entries: [e0, z, z, z, z, z, z, z] };
+
+    let c_sub: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 1u64,
+        has_place: true,
+        place: 4u64,
+        path: p_f1_0,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let c_root: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 2u64,
+        has_place: true,
+        place: 4u64,
+        path: p_empty,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let ec: |af|::ClaimEntry = |af|::empty_claim_entry();
+
+    let sub_claims: [|af|::ClaimEntry; 8] = [c_sub, ec, ec, ec, ec, ec, ec, ec];
+    let root_claims: [|af|::ClaimEntry; 8] = [c_root, c_sub, ec, ec, ec, ec, ec, ec];
+
+    let ok_res: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(frontier, sub_claims, 1u64, 4u64, p_f1_0);
+    assert_true(ok_res.has_component && ok_res.prefix.len == 1u64 && ok_res.linear_claims_under_prefix == 1u64);
+
+    // Strict ancestor claim at empty path blocks selecting the component prefix
+    let blk_res: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(frontier, root_claims, 2u64, 4u64, p_f1_0);
+    assert_true(!blk_res.has_component && blk_res.prefix.len == 0u64 && blk_res.linear_claims_under_prefix == 2u64);
+}

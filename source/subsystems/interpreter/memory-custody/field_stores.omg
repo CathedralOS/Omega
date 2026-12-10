@@ -1,0 +1,126 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/custody/field_stores.rs.
+// Mirrors `restore_store_frontier`: referent skip, owned-affine check,
+// single-pass place-scoped ancestor/descendant check, and sibling collapse.
+
+use affine_frontier.omg as af;
+
+public const STORE_RESTORE_SKIP: u8 = 0u8;
+public const STORE_RESTORE_INSERTED: u8 = 1u8;
+public const STORE_RESTORE_COLLAPSED: u8 = 2u8;
+public const STORE_RESTORE_MISMATCH: u8 = 3u8;
+
+public data RestoreStoreResult [copy] {
+    outcome: u8;
+    resulting_count: u64;
+}
+
+data PlaceOverlapScan [copy] {
+    has_ancestor: bool;
+    has_descendant: bool;
+}
+
+// Single-pass place-scoped scan mirroring our fused BTreeSet::range scan in `field_stores.rs`.
+machine scan_place_overlap_loop(
+    entries: [|af|::FrontierEntry; 8],
+    count: u64,
+    idx: u64,
+    place: u64,
+    selected_path: |af|::PathKey,
+    has_desc: bool
+) -> PlaceOverlapScan
+    requires count <= |af|::MAX_FRONTIER && idx <= count
+    terminates?
+{
+    transition (idx == count) {
+        true -> PlaceOverlapScan { has_ancestor: false, has_descendant: has_desc },
+        false -> {
+            let e: |af|::FrontierEntry = entries[idx];
+            transition (e.place != place) {
+                true -> PlaceOverlapScan { has_ancestor: false, has_descendant: has_desc },
+                false -> {
+                    transition (|af|::path_starts_with(selected_path, e.path)) {
+                        true -> PlaceOverlapScan { has_ancestor: true, has_descendant: has_desc },
+                        false -> {
+                            let desc: bool = has_desc || |af|::path_starts_with(e.path, selected_path);
+                            scan_place_overlap_loop(entries, count, idx + 1u64, place, selected_path, desc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_place_siblings_loop(
+    entries: [|af|::FrontierEntry; 8],
+    count: u64,
+    idx: u64,
+    place: u64,
+    acc: u64
+) -> u64
+    requires count <= |af|::MAX_FRONTIER && idx <= count && acc <= idx
+    terminates?
+{
+    transition (idx == count) {
+        true -> acc,
+        false -> {
+            let e: |af|::FrontierEntry = entries[idx];
+            transition (e.place != place) {
+                true -> acc,
+                false -> {
+                    transition (e.path.len == 1u64) {
+                        true -> count_place_siblings_loop(entries, count, idx + 1u64, place, acc + 1u64),
+                        false -> count_place_siblings_loop(entries, count, idx + 1u64, place, acc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `restore_store_frontier`: checks referent skip, owned-affine eligibility,
+// single-pass place-scoped ancestor/descendant overlap, and whole-parent sibling collapse.
+public machine restore_store_frontier(
+    table: |af|::FrontierTable,
+    destination: u64,
+    has_referent_in_path: bool,
+    is_owned_affine: bool,
+    selected_path: |af|::PathKey,
+    parent_expected_children: u64
+) -> RestoreStoreResult
+    terminates?
+{
+    let cnt: u64 = table.count;
+    transition (has_referent_in_path || !is_owned_affine || cnt > |af|::MAX_FRONTIER) {
+        true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: cnt },
+        false -> {
+            let start: u64 = |af|::lower_bound_place_loop(table.entries, 0u64, cnt, destination);
+            transition (start > cnt) {
+                true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: cnt },
+                false -> {
+                    let scan: PlaceOverlapScan = scan_place_overlap_loop(table.entries, cnt, start, destination, selected_path, false);
+                    transition (scan.has_ancestor) {
+                        true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: cnt },
+                        false -> {
+                            transition (scan.has_descendant) {
+                                true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: cnt },
+                                false -> {
+                                    let existing_sibs: u64 = count_place_siblings_loop(table.entries, cnt, start, destination, 0u64);
+                                    transition (selected_path.len == 1u64 && existing_sibs <= |af|::MAX_FRONTIER && parent_expected_children > 0u64
+                                            && existing_sibs + 1u64 == parent_expected_children && cnt >= existing_sibs) {
+                                        true -> RestoreStoreResult {
+                                                outcome: STORE_RESTORE_COLLAPSED,
+                                                resulting_count: cnt - existing_sibs + 1u64
+                                            },
+                                        false -> RestoreStoreResult { outcome: STORE_RESTORE_INSERTED, resulting_count: cnt + 1u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
