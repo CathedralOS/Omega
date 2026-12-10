@@ -8,9 +8,16 @@ use crate::source_state::types::TypeReferenceNode;
 /// literal spelling. Replace the family at its existing occurrence so fields,
 /// operands and contracts all observe the same type.
 pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
+    prepare_from(program, 0)
+}
+
+pub(crate) fn prepare_from(program: &mut TypedTrees, start: usize) -> Result<(), &'static str> {
     let table = &program.type_reference_table;
+    if start >= table.type_reference_count() {
+        return Ok(());
+    }
     let mut families = Vec::new();
-    for (site, node) in table.type_reference_rows() {
+    for (site, node) in table.type_reference_rows_from(start) {
         if let TypeReferenceNode::Generic {
             base_symbol,
             arguments,

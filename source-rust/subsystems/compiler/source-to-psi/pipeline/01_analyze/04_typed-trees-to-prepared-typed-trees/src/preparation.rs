@@ -147,6 +147,7 @@ pub fn prepare_typed_trees<'a>(
     })?;
     let original_machines = program.machines().len();
     let original_conformances = program.conformances().len();
+    let first_specialized_type = program.type_reference_table.type_reference_count();
     let entries = passes::specialization::prepare_selected(&mut program, selected, demanded)?;
     let first_requirement_type = program.type_reference_table.type_reference_count();
     passes::conformance_headers::prepare(
@@ -207,12 +208,14 @@ pub fn prepare_typed_trees<'a>(
             passes::domain_applications::prepare_pending(&mut program);
         }
     }
-    passes::integer_families::prepare(&mut program).map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(PreparationRefusalKind::IntegerFamilyPreparationFailed),
-        ]
-    })?;
+    passes::integer_families::prepare_from(&mut program, first_specialized_type).map_err(
+        |reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::IntegerFamilyPreparationFailed),
+            ]
+        },
+    )?;
     // Applying a domain substitutes its carrier and the types used by its predicates.
     // Retain the data members at those new occurrences while the typed trees are mutable.
     typed_trees::data_applications::prepare_from(&mut program, first_domain_type).map_err(

@@ -321,6 +321,15 @@ pub(crate) fn boundary_envelope_or_generated(
         })
 }
 
+/// Pre-build and kernel-verify the static integer proof prefix (`Core` through
+/// `Div`) on an idle worker so parallel discharge workers do not block on first
+/// demand.
+pub fn warm_integer_proof_prefix() {
+    let _ = mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(
+        mathematical_kernel::arithmetic::IntegerTheoryTier::Div,
+    );
+}
+
 #[cfg(test)]
 pub(crate) use prove::has_rules_for;
 
