@@ -843,7 +843,13 @@ fn final_view_reborrow(
     cutoff: Option<&DeadTailCutoff>,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> Option<LocationsByPosition> {
-    let formation = steps.get(&birth)?;
+    let formation = predecessors
+        .and_then(|index| {
+            index
+                .position_index(birth)
+                .map(|idx| index.steps[idx as usize])
+        })
+        .or_else(|| steps.get(&birth))?;
     let [(source, child)] = formation.derivations.as_slice() else {
         return None;
     };
@@ -915,7 +921,9 @@ fn returns_with_previous_authority(
                 }
             }
         }
-        reachable.sort_unstable();
+        if reachable.len() > 1 {
+            reachable.sort_unstable();
+        }
         let mut remap = vec![u32::MAX; total];
         for (local_idx, &global_idx) in reachable.iter().enumerate() {
             remap[global_idx] = local_idx as u32;
@@ -1021,7 +1029,7 @@ fn returns_with_previous_authority(
     let exact = arrivals.iter().all(|&(from_idx, edge)| {
         let from = returns.positions[from_idx as usize];
         let before = permissions.get(&from).unwrap_or(&empty);
-        let mut after = steps[&from].transport_authority(before, false);
+        let mut after = returns.steps[from_idx as usize].transport_authority(before, false);
         if from == birth {
             after.insert(result.clone());
         }

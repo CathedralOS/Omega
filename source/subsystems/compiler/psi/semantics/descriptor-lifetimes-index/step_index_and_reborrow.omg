@@ -1,0 +1,205 @@
+// 1:1 port of StepIndex sorted prefix/descendant lookup, borrowed_successor,
+// is_fresh_definition, and final_view_reborrow eligibility from
+// descriptors/descriptor_lifetimes/lifetimes.rs
+// Sorted 2-segment location key: (root, path_len, seg0).
+// path_len == 0 means whole place; path_len == 1 means single field/index seg0.
+public data SortedLocKey [copy] {
+    root: u64;
+    path_len: u64;
+    seg0: u64;
+}
+
+public data SortedLocTable4 [copy] {
+    len: u64;
+    k0: SortedLocKey;
+    k1: SortedLocKey;
+    k2: SortedLocKey;
+    k3: SortedLocKey;
+}
+
+machine key_at(
+    tbl: SortedLocTable4,
+    idx: u64
+) -> SortedLocKey
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> tbl.k0,
+        1u64 -> tbl.k1,
+        2u64 -> tbl.k2,
+        _ -> tbl.k3
+    }
+}
+
+public machine key_eq(
+    a: SortedLocKey,
+    b: SortedLocKey
+) -> bool {
+    a.root == b.root && a.path_len == b.path_len && (a.path_len == 0u64 || a.seg0 == b.seg0)
+}
+
+public machine key_lt(
+    a: SortedLocKey,
+    b: SortedLocKey
+) -> bool {
+    transition (a.root != b.root) {
+        true -> {
+            a.root < b.root
+        },
+        false -> {
+            transition (a.path_len == 0u64 && b.path_len > 0u64) {
+                true -> true,
+                false -> {
+                    transition (a.path_len > 0u64 && b.path_len == 0u64) {
+                        true -> false,
+                        false -> {
+                            a.path_len > 0u64 && a.seg0 < b.seg0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine key_contains(
+    container: SortedLocKey,
+    target: SortedLocKey
+) -> bool {
+    container.root == target.root && (container.path_len == 0u64 || (target.path_len > 0u64 && container.seg0 == target.seg0))
+}
+
+machine bsearch_key_loop(
+    tbl: SortedLocTable4,
+    lo: u64,
+    hi: u64,
+    target: SortedLocKey,
+    fuel: u64
+) -> bool
+    requires tbl.len <= 4u64
+    requires lo <= hi
+    requires hi <= tbl.len
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: SortedLocKey = key_at(tbl, mid);
+            transition (key_eq(cur, target)) {
+                true -> true,
+                false -> {
+                    transition (key_lt(cur, target)) {
+                        true -> bsearch_key_loop(tbl, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> bsearch_key_loop(tbl, lo, mid, target, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors any_sorted_contains: checks prefix_len 0 (whole) and full target.
+public machine any_sorted_contains(
+    tbl: SortedLocTable4,
+    target: SortedLocKey
+) -> bool
+    requires tbl.len <= 4u64
+{
+    let whole: SortedLocKey = SortedLocKey { root: target.root, path_len: 0u64, seg0: 0u64 };
+    transition (bsearch_key_loop(tbl, 0u64, tbl.len, whole, 4u64)) {
+        true -> true,
+        false -> {
+            transition (target.path_len == 0u64) {
+                true -> false,
+                false -> bsearch_key_loop(tbl, 0u64, tbl.len, target, 4u64)
+            }
+        }
+    }
+}
+
+machine partition_point_loop(
+    tbl: SortedLocTable4,
+    lo: u64,
+    hi: u64,
+    target: SortedLocKey,
+    fuel: u64
+) -> u64
+    requires tbl.len <= 4u64
+    requires lo <= hi
+    requires hi <= tbl.len
+    terminates by fuel
+{
+    transition (lo >= hi || fuel == 0u64) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: SortedLocKey = key_at(tbl, mid);
+            transition (key_lt(cur, target)) {
+                true -> partition_point_loop(tbl, mid + 1u64, hi, target, fuel - 1u64),
+                false -> partition_point_loop(tbl, lo, mid, target, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors any_sorted_contained_by: checks the first entry >= target.
+public machine any_sorted_contained_by(
+    tbl: SortedLocTable4,
+    target: SortedLocKey
+) -> bool
+    requires tbl.len <= 4u64
+{
+    let pos: u64 = partition_point_loop(tbl, 0u64, tbl.len, target, 4u64);
+    transition (pos >= tbl.len) {
+        true -> false,
+        false -> key_contains(target, key_at(tbl, pos))
+    }
+}
+
+// Mirrors StepIndex::build threshold (STEP_INDEX_THRESHOLD = 8).
+public machine should_build_step_index(
+    obs_count: u64,
+    defs_count: u64,
+    derivs_count: u64,
+    auth_count: u64
+) -> bool {
+    obs_count >= 8u64 || defs_count >= 8u64 || derivs_count >= 8u64 || auth_count >= 8u64
+}
+
+// Mirrors borrowed_successor: exactly one matching edge to target, binding
+// descriptor with non-Owned access (access != 0).
+public machine borrowed_successor_valid(
+    matching_edge_count: u64,
+    binds_descriptor: bool,
+    binding_access: u64
+) -> bool {
+    matching_edge_count == 1u64 && binds_descriptor && binding_access != 0u64
+}
+
+// Mirrors is_fresh_definition.
+public machine is_fresh_definition(
+    birth_is_live: bool,
+    def_contains_descriptor: bool
+) -> bool {
+    !birth_is_live && def_contains_descriptor
+}
+
+// Mirrors final_view_reborrow eligibility checks (lifetimes.rs lines 846-880).
+// view_reborrow_access: 0 = None, 1 = SharedBorrow, 2 = MutableBorrow
+public machine final_view_reborrow_eligible(
+    derivation_count: u64,
+    view_reborrow_access: u64,
+    child_matches_result: bool,
+    source_overlaps_result: bool,
+    defs_contains_result: bool,
+    birth_demanded_only_source: bool,
+    previous_escaped: bool,
+    previous_live_at_birth: bool,
+    previous_live_is_empty: bool
+) -> bool {
+    let shape_ok: bool = derivation_count == 1u64 && view_reborrow_access != 0u64 && child_matches_result && !source_overlaps_result && defs_contains_result
+        && birth_demanded_only_source;
+    let prev_ok: bool = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
+    shape_ok && prev_ok
+}
