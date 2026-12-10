@@ -28,7 +28,7 @@ pub(crate) struct CodeToken<'a> {
     pub inline_start: u32,
     pub inline_len: u32,
     /// 1-based index into `TokenModel::comments` for a trailing same-line comment (`0` = none).
-    pub trailing_idx: u32,
+    pub trailing_comment_index: u32,
 }
 
 impl<'a> CodeToken<'a> {
@@ -59,7 +59,7 @@ impl<'a> CodeToken<'a> {
 
     #[inline]
     pub(crate) fn has_trailing_comment(&self) -> bool {
-        self.trailing_idx != 0
+        self.trailing_comment_index != 0
     }
 }
 
@@ -76,26 +76,26 @@ pub(crate) struct TokenModel<'a> {
 
 impl<'a> TokenModel<'a> {
     #[inline]
-    pub(crate) fn leading_comments(&self, idx: usize) -> &[Comment<'a>] {
-        let tok = &self.tokens[idx];
-        let start = tok.leading_start as usize;
-        &self.comments[start..start + tok.leading_len as usize]
+    pub(crate) fn leading_comments(&self, token_index: usize) -> &[Comment<'a>] {
+        let token = &self.tokens[token_index];
+        let start = token.leading_start as usize;
+        &self.comments[start..start + token.leading_len as usize]
     }
 
     #[inline]
-    pub(crate) fn inline_comments_before(&self, idx: usize) -> &[Comment<'a>] {
-        let tok = &self.tokens[idx];
-        let start = tok.inline_start as usize;
-        &self.comments[start..start + tok.inline_len as usize]
+    pub(crate) fn inline_comments_before(&self, token_index: usize) -> &[Comment<'a>] {
+        let token = &self.tokens[token_index];
+        let start = token.inline_start as usize;
+        &self.comments[start..start + token.inline_len as usize]
     }
 
     #[inline]
-    pub(crate) fn trailing_comment(&self, idx: usize) -> Option<Comment<'a>> {
-        let raw = self.tokens[idx].trailing_idx;
-        if raw == 0 {
+    pub(crate) fn trailing_comment(&self, token_index: usize) -> Option<Comment<'a>> {
+        let encoded_comment_index = self.tokens[token_index].trailing_comment_index;
+        if encoded_comment_index == 0 {
             None
         } else {
-            Some(self.comments[(raw - 1) as usize])
+            Some(self.comments[(encoded_comment_index - 1) as usize])
         }
     }
 
@@ -122,13 +122,13 @@ impl<'a> TokenModel<'a> {
         let mut newlines_since_last_trivia: usize = 0;
         let mut saw_any_trivia_since_prev_code = false;
 
-        for raw in stream.iter() {
-            let text = &source[raw.span.start..raw.span.end];
-            match raw.kind {
+        for source_token in stream.iter() {
+            let text = &source[source_token.span.start..source_token.span.end];
+            match source_token.kind {
                 TokenKind::Whitespace => {
-                    let nl = text.bytes().filter(|&b| b == b'\n').count();
-                    newlines_since_prev_code += nl;
-                    newlines_since_last_trivia += nl;
+                    let newline_count = text.bytes().filter(|&b| b == b'\n').count();
+                    newlines_since_prev_code += newline_count;
+                    newlines_since_last_trivia += newline_count;
                     saw_any_trivia_since_prev_code = true;
                 }
                 TokenKind::Comment(kind) => {
@@ -137,17 +137,17 @@ impl<'a> TokenModel<'a> {
                     // sits on the same line and the previous token does not yet
                     // have a trailing comment (for line comments).
                     if newlines_since_prev_code == 0
-                        && let Some(prev) = tokens.last_mut()
-                        && prev.trailing_idx == 0
+                        && let Some(previous_token) = tokens.last_mut()
+                        && previous_token.trailing_comment_index == 0
                         && kind == CommentKind::Line
                     {
-                        let c_idx = comments.len() as u32;
+                        let comment_index = comments.len() as u32;
                         comments.push(Comment {
                             kind,
                             text,
                             blank_line_before: false,
                         });
-                        prev.trailing_idx = c_idx + 1;
+                        previous_token.trailing_comment_index = comment_index + 1;
                         newlines_since_last_trivia = 0;
                         continue;
                     }
@@ -192,13 +192,13 @@ impl<'a> TokenModel<'a> {
                     tokens.push(CodeToken {
                         kind: other,
                         text,
-                        span: raw.span,
+                        span: source_token.span,
                         flags,
                         leading_start: pending_leading_start,
                         leading_len: pending_leading_len,
                         inline_start: pending_inline_start,
                         inline_len: pending_inline_len,
-                        trailing_idx: 0,
+                        trailing_comment_index: 0,
                     });
                     pending_leading_start = 0;
                     pending_leading_len = 0;
@@ -228,19 +228,20 @@ impl<'a> TokenModel<'a> {
 
 fn mark_pipe_aliases(tokens: &mut [CodeToken<'_>]) {
     use source_syntax::tokens::PunctuationKind;
-    let mut i = 0usize;
-    while i + 3 < tokens.len() {
-        if tokens[i].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[i + 1].kind == TokenKind::Identifier
-            && tokens[i + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
-            && tokens[i + 3].kind == TokenKind::Punctuation(PunctuationKind::ColonColon)
+    let mut alias_start_index = 0usize;
+    while alias_start_index + 3 < tokens.len() {
+        if tokens[alias_start_index].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[alias_start_index + 1].kind == TokenKind::Identifier
+            && tokens[alias_start_index + 2].kind == TokenKind::Punctuation(PunctuationKind::Pipe)
+            && tokens[alias_start_index + 3].kind
+                == TokenKind::Punctuation(PunctuationKind::ColonColon)
         {
-            tokens[i].flags |= FLAG_PIPE_ALIAS;
-            tokens[i + 1].flags |= FLAG_PIPE_ALIAS;
-            tokens[i + 2].flags |= FLAG_PIPE_ALIAS;
-            i += 3;
+            tokens[alias_start_index].flags |= FLAG_PIPE_ALIAS;
+            tokens[alias_start_index + 1].flags |= FLAG_PIPE_ALIAS;
+            tokens[alias_start_index + 2].flags |= FLAG_PIPE_ALIAS;
+            alias_start_index += 3;
             continue;
         }
-        i += 1;
+        alias_start_index += 1;
     }
 }
