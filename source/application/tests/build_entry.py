@@ -51,6 +51,11 @@ data BuildProduct<'storage> { case Package(name: @'storage [u8]); }
                          + entry.replace("plan: @mutable BuildPlan", "plan: Receiver"),
             "types.omg": "public data Plan = BuildPlan;",
         }, None),
+        ("qualified_alias_same_leaf", {
+            "build.omg": "use types.omg as types;\ndata Other { marker: u64; }\n"
+                         + entry.replace("@mutable BuildPlan", "@mutable |types|::Other"),
+            "types.omg": "public data Other = BuildPlan;",
+        }, None),
         ("nested_field_plan", {
             "build.omg": "data Item { plan: data BuildPlan { marker: u64; }; }\n" + entry,
         }, None),
