@@ -1,0 +1,340 @@
+use provider_demand.omg as pd;
+
+public data Trap [copy] {}
+
+public data ProviderDemandTestBufs {
+    contracts: [|pd|::ProgramEntryContract; 4];
+    schemas: [|pd|::ServiceSchemaRecord; 4];
+    methods: [|pd|::ServiceMethodRecord; 8];
+    selections: [|pd|::ProviderSelectionRecord; 4];
+    candidates: [|pd|::ProviderCandidateRecord; 8];
+    boundary_machines: [|pd|::BoundaryMachineRecord; 8];
+    requested_boundaries: [u32; 16];
+    out_labels: [|pd|::BoundaryLabel; 16];
+}
+
+public trait ProviderDemandTests {
+    machine run(
+        bufs: @mutable ProviderDemandTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ProviderDemandTestFn = machine(bufs: @mutable ProviderDemandTestBufs) crashes? Trap terminates?;
+
+public machine with_provider_demand_bufs<const Test: ProviderDemandTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ProviderDemandTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_artifact(
+    has_pub: bool,
+    has_bound_apps: bool
+) -> |pd|::ArtifactPublicationHeader {
+    let id: |pd|::ArtifactIdentity = |pd|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
+    |pd|::ArtifactPublicationHeader {
+        manifest_identity: id,
+        semantic_identity: id,
+        has_publication_metadata: has_pub,
+        has_bound_applications: has_bound_apps
+    }
+}
+
+machine test_from_publication_scopes_and_metadata(
+    bufs: @mutable ProviderDemandTestBufs
+)
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.requested_boundaries[0u64] = 0u32;
+    let art_ok: |pd|::ArtifactPublicationHeader = sample_artifact(true, true);
+    let art_no_pub: |pd|::ArtifactPublicationHeader = sample_artifact(false, false);
+
+    let unscoped_src: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
+        kind: |pd|::DEMAND_KIND_UNSCOPED,
+        roots_start: 0u64,
+        roots_len: 2u64,
+        logical_digest: 0u64,
+        bodies_start: 0u64,
+        bodies_len: 0u64,
+        labels_start: 0u64,
+        labels_len: 0u64,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_review: false,
+        review_digest: 0u64
+    };
+    let target_src: |pd|::SourceProviderDemand = |pd|::SourceProviderDemand {
+        kind: |pd|::DEMAND_KIND_TARGET,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        logical_digest: 42u64,
+        bodies_start: 1u64,
+        bodies_len: 3u64,
+        labels_start: 0u64,
+        labels_len: 2u64,
+        bindings_start: 0u64,
+        bindings_len: 1u64,
+        has_review: true,
+        review_digest: 99u64
+    };
+
+    // Unscoped succeeds even without publication metadata.
+    let r1: |pd|::IssuedDemandOutcome = |pd|::from_publication(5u32, art_no_pub, false, 0u32, unscoped_src, false, 0u64, 0u64);
+    require_true(r1.status == |pd|::DEMAND_OK);
+    require_true(r1.demand.inputs.kind == |pd|::DEMAND_KIND_UNSCOPED);
+    require_true(r1.demand.inputs.roots_len == 2u64);
+    require_true(r1.demand.publisher.publisher_id == 5u32);
+
+    // Target succeeds when publication metadata is present.
+    let r2: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_ok, true, 1u32, target_src, true, 0u64, 4u64);
+    require_true(r2.status == |pd|::DEMAND_OK);
+    require_true(r2.demand.inputs.kind == |pd|::DEMAND_KIND_TARGET);
+    require_true(r2.demand.inputs.has_bound_applications);
+    require_true(r2.demand.inputs.installation.has_package_permissions);
+    require_true(r2.demand.inputs.has_review);
+
+    // Target fails if publication metadata was lost.
+    let r3: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_no_pub, true, 1u32, target_src, false, 0u64, 0u64);
+    require_true(r3.status == |pd|::DEMAND_ERR_LOST_PUBLICATION_METADATA);
+
+    // Mismatched deployment scope fails in both directions.
+    let r4: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_ok, false, 0u32, target_src, false, 0u64, 0u64);
+    require_true(r4.status == |pd|::DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE);
+
+    let r5: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_ok, true, 1u32, unscoped_src, false, 0u64, 0u64);
+    require_true(r5.status == |pd|::DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE)
+}
+
+machine test_from_saved_program_arrival_and_dedup(
+    bufs: @mutable ProviderDemandTestBufs
+)
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    let art: |pd|::ArtifactPublicationHeader = sample_artifact(true, true);
+    let profile: u32 = 1u32;
+    let inst: |pd|::ProviderInstallationHandle = |pd|::ProviderInstallationHandle {
+        artifact: art.manifest_identity,
+        profile: profile,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_package_permissions: true,
+        semantic_bindings_start: 0u64,
+        semantic_bindings_len: 0u64
+    };
+
+    // Entry contract for target 1 points to schema (10, 20).
+    bufs.contracts[0u64] = |pd|::ProgramEntryContract {
+        target_id: profile,
+        entry_machine_id: 100u32,
+        schema_declaration: 10u32,
+        schema_application: 20u32
+    };
+    // Schema (10, 20) has arrival method 77 -> requirement_identity 500.
+    bufs.schemas[0u64] = |pd|::ServiceSchemaRecord {
+        schema_declaration: 10u32,
+        schema_application: 20u32,
+        trait_name_id: 1u32,
+        methods_start: 0u64,
+        methods_len: 1u64
+    };
+    bufs.methods[0u64] = |pd|::ServiceMethodRecord { arrival_id: 77u32, requirement_identity: 500u32 };
+    // Selection on target 1 matches schema (10, 20) with provider (300, 301).
+    bufs.selections[0u64] = |pd|::ProviderSelectionRecord {
+        target_id: profile,
+        schema_declaration: 10u32,
+        schema_application: 20u32,
+        provider_identity: 300u32,
+        provider_declaration: 301u32
+    };
+    // Two matching candidates (boundary 12 and duplicate boundary 5) plus one non-matching candidate.
+    bufs.candidates[0u64] = |pd|::ProviderCandidateRecord {
+        provider_identity: 300u32,
+        provider_declaration: 301u32,
+        source_requirement_identity: 500u32,
+        boundary_id: 12u32
+    };
+    bufs.candidates[1u64] = |pd|::ProviderCandidateRecord {
+        provider_identity: 300u32,
+        provider_declaration: 301u32,
+        source_requirement_identity: 500u32,
+        boundary_id: 5u32
+    };
+    bufs.candidates[2u64] = |pd|::ProviderCandidateRecord {
+        provider_identity: 999u32,
+        provider_declaration: 301u32,
+        source_requirement_identity: 500u32,
+        boundary_id: 99u32
+    };
+    bufs.boundary_machines[0u64] = |pd|::BoundaryMachineRecord {
+        boundary_id: 5u32,
+        identity_id: 50u32,
+        has_identity_text: true
+    };
+    bufs.boundary_machines[1u64] = |pd|::BoundaryMachineRecord {
+        boundary_id: 12u32,
+        identity_id: 120u32,
+        has_identity_text: true
+    };
+
+    // Initial requested boundaries contain [20, 5].
+    bufs.requested_boundaries[0u64] = 20u32;
+    bufs.requested_boundaries[1u64] = 5u32;
+
+    let slot: |pd|::BoundEntrySlot = |pd|::BoundEntrySlot {
+        schema_kind: |pd|::ENTRY_SCHEMA_ORDINARY,
+        has_physical_arrival: true,
+        physical_arrival_id: 77u32
+    };
+
+    let res: |pd|::IssuedDemandOutcome = |pd|::from_saved_program(
+        art,
+        profile,
+        slot,
+        inst,
+        @bufs.contracts[0u64..1u64],
+        @bufs.schemas[0u64..1u64],
+        @bufs.methods[0u64..1u64],
+        @bufs.selections[0u64..1u64],
+        @bufs.candidates[0u64..3u64],
+        @bufs.boundary_machines[0u64..2u64],
+        @mutable bufs.requested_boundaries[..],
+        2u64,
+        777u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(res.status == |pd|::DEMAND_OK);
+    // Expanded boundaries: [20, 5, 12, 5] -> sorted & deduped: [5, 12, 20].
+    require_true(res.requested_boundaries_len == 3u64);
+    require_true(bufs.requested_boundaries[0u64] == 5u32);
+    require_true(bufs.requested_boundaries[1u64] == 12u32);
+    require_true(bufs.requested_boundaries[2u64] == 20u32);
+    // Labels collected for 5 and 12 (20 has no boundary machine record).
+    require_true(res.labels_written == 2u64);
+    require_true(bufs.out_labels[0u64].boundary_id == 5u32);
+    require_true(bufs.out_labels[0u64].identity_id == 50u32);
+    require_true(bufs.out_labels[1u64].boundary_id == 12u32);
+    require_true(bufs.out_labels[1u64].identity_id == 120u32);
+
+    // UEFI physical image skips arrival expansion.
+    bufs.requested_boundaries[0u64] = 20u32;
+    let uefi_slot: |pd|::BoundEntrySlot = |pd|::BoundEntrySlot {
+        schema_kind: |pd|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE,
+        has_physical_arrival: true,
+        physical_arrival_id: 77u32
+    };
+    let uefi_res: |pd|::IssuedDemandOutcome = |pd|::from_saved_program(
+        art,
+        profile,
+        uefi_slot,
+        inst,
+        @bufs.contracts[0u64..1u64],
+        @bufs.schemas[0u64..1u64],
+        @bufs.methods[0u64..1u64],
+        @bufs.selections[0u64..1u64],
+        @bufs.candidates[0u64..3u64],
+        @bufs.boundary_machines[0u64..2u64],
+        @mutable bufs.requested_boundaries[..],
+        1u64,
+        777u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(uefi_res.status == |pd|::DEMAND_OK);
+    require_true(uefi_res.requested_boundaries_len == 1u64);
+    require_true(bufs.requested_boundaries[0u64] == 20u32)
+}
+
+machine test_from_saved_shared_library_validation(
+    bufs: @mutable ProviderDemandTestBufs
+)
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+    terminates?
+{
+    let art: |pd|::ArtifactPublicationHeader = sample_artifact(true, false);
+    let inst: |pd|::ProviderInstallationHandle = |pd|::ProviderInstallationHandle {
+        artifact: art.manifest_identity,
+        profile: 2u32,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_package_permissions: true,
+        semantic_bindings_start: 0u64,
+        semantic_bindings_len: 0u64
+    };
+
+    // Empty entry roots rejected immediately.
+    let empty_err: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
+        art,
+        2u32,
+        0u64,
+        inst,
+        @bufs.boundary_machines[0u64..0u64],
+        @mutable bufs.requested_boundaries[..],
+        0u64,
+        11u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(empty_err.status == |pd|::DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS);
+
+    // Wrong target profile rejected.
+    let target_err: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
+        art,
+        3u32,
+        2u64,
+        inst,
+        @bufs.boundary_machines[0u64..0u64],
+        @mutable bufs.requested_boundaries[..],
+        0u64,
+        11u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(target_err.status == |pd|::DEMAND_ERR_DIFFERENT_TARGET);
+
+    // Non-empty roots with duplicate boundaries succeeds and deduplicates.
+    bufs.requested_boundaries[0u64] = 8u32;
+    bufs.requested_boundaries[1u64] = 3u32;
+    bufs.requested_boundaries[2u64] = 8u32;
+    bufs.boundary_machines[0u64] = |pd|::BoundaryMachineRecord {
+        boundary_id: 3u32,
+        identity_id: 30u32,
+        has_identity_text: true
+    };
+    let ok: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
+        art,
+        2u32,
+        2u64,
+        inst,
+        @bufs.boundary_machines[0u64..1u64],
+        @mutable bufs.requested_boundaries[..],
+        3u64,
+        11u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(ok.status == |pd|::DEMAND_OK);
+    require_true(ok.requested_boundaries_len == 2u64);
+    require_true(bufs.requested_boundaries[0u64] == 3u32);
+    require_true(bufs.requested_boundaries[1u64] == 8u32);
+    require_true(ok.labels_written == 1u64);
+    require_true(bufs.out_labels[0u64].boundary_id == 3u32)
+}

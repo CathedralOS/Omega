@@ -1,0 +1,304 @@
+// Receiving-host provider inputs for one authorized portable artifact and target.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/host-providers/src/lib.rs` 1:1.
+
+public const HOST_PROVIDER_OK: u32 = 0u32;
+public const HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT: u32 = 1u32;
+public const HOST_PROVIDER_ERR_DIFFERENT_TARGET: u32 = 2u32;
+public const HOST_PROVIDER_ERR_CAPACITY: u32 = 3u32;
+
+public const BINDING_RESULT_OK: u8 = 0u8;
+public const BINDING_RESULT_ERR: u8 = 1u8;
+
+public data TerminalArtifactIdentity [copy] {
+    w0: u64;
+    w1: u64;
+    w2: u64;
+    w3: u64;
+}
+
+public machine artifact_identity_eq(
+    left: TerminalArtifactIdentity,
+    right: TerminalArtifactIdentity
+) -> bool {
+    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
+}
+
+public data CanonicalArtifactHeader [copy] {
+    manifest_identity: TerminalArtifactIdentity;
+    semantic_identity: TerminalArtifactIdentity;
+    has_publication_metadata: bool;
+    has_bound_applications: bool;
+}
+
+public data NativeBindingMaterialization [copy] {
+    callable_id: u32;
+    target_profile: u32;
+    producer_package_id: u32;
+}
+
+public data NativeBindingMaterializationResult [copy] {
+    status: u8;
+    binding: NativeBindingMaterialization;
+    error_code: u32;
+}
+
+public data AcceptedSemanticBinding [copy] {
+    role: u32;
+    authority_class: u32;
+    disposition: u32;
+    callable_id: u32;
+}
+
+public data ProductDeclarationScope [copy] {
+    direct_dependency_count: u64;
+    scope_digest: u64;
+}
+
+/// Completed Build bindings name their full callable, including static arguments.
+/// Package grants are supplied independently by the receiving host.
+public data ProviderInstallationInputs [copy] {
+    bindings_start: u64;
+    bindings_len: u64;
+    has_package_permissions: bool;
+    package_permissions: ProductDeclarationScope;
+    semantic_bindings_start: u64;
+    semantic_bindings_len: u64;
+}
+
+/// A receiving host can use its reviewed packages for several programs. The
+/// package installer owns these bindings and grants before any program arrives.
+public data InstalledPackageProviders [copy] {
+    profile: u32;
+    bindings_start: u64;
+    bindings_len: u64;
+    package_permissions: ProductDeclarationScope;
+    semantic_bindings_start: u64;
+    semantic_bindings_len: u64;
+}
+
+/// This installation may outlive the producing compiler and its in-memory
+/// artifact. A receiver checks the manifest and target before using its grants.
+public data TargetProviderInstallation [copy] {
+    artifact: TerminalArtifactIdentity;
+    profile: u32;
+    inputs: ProviderInstallationInputs;
+}
+
+public data ProviderExecutionOrigins [copy] {
+    artifact: CanonicalArtifactHeader;
+    installation: TargetProviderInstallation;
+}
+
+public data AttachOutcome [copy] {
+    status: u32;
+    origins: ProviderExecutionOrigins;
+}
+
+public data IntoInputsOutcome [copy] {
+    status: u32;
+    artifact: CanonicalArtifactHeader;
+    inputs: ProviderInstallationInputs;
+}
+
+public data ForProgramOutcome [copy] {
+    status: u32;
+    installation: TargetProviderInstallation;
+    written_bindings: u64;
+}
+
+public machine zero_artifact_identity(
+) -> TerminalArtifactIdentity {
+    TerminalArtifactIdentity { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+}
+
+public machine empty_artifact_header(
+) -> CanonicalArtifactHeader {
+    let z: TerminalArtifactIdentity = zero_artifact_identity();
+    CanonicalArtifactHeader {
+        manifest_identity: z,
+        semantic_identity: z,
+        has_publication_metadata: false,
+        has_bound_applications: false
+    }
+}
+
+public machine empty_scope(
+) -> ProductDeclarationScope {
+    ProductDeclarationScope { direct_dependency_count: 0u64, scope_digest: 0u64 }
+}
+
+public machine empty_inputs(
+) -> ProviderInstallationInputs {
+    ProviderInstallationInputs {
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_package_permissions: false,
+        package_permissions: empty_scope(),
+        semantic_bindings_start: 0u64,
+        semantic_bindings_len: 0u64
+    }
+}
+
+public machine empty_installation(
+) -> TargetProviderInstallation {
+    TargetProviderInstallation {
+        artifact: zero_artifact_identity(),
+        profile: 0u32,
+        inputs: empty_inputs()
+    }
+}
+
+public machine empty_origins(
+) -> ProviderExecutionOrigins {
+    ProviderExecutionOrigins {
+        artifact: empty_artifact_header(),
+        installation: empty_installation()
+    }
+}
+
+public machine installed_package_providers_new(
+    profile: u32,
+    bindings_start: u64,
+    bindings_len: u64,
+    package_permissions: ProductDeclarationScope,
+    semantic_bindings_start: u64,
+    semantic_bindings_len: u64
+) -> InstalledPackageProviders {
+    InstalledPackageProviders {
+        profile: profile,
+        bindings_start: bindings_start,
+        bindings_len: bindings_len,
+        package_permissions: package_permissions,
+        semantic_bindings_start: semantic_bindings_start,
+        semantic_bindings_len: semantic_bindings_len
+    }
+}
+
+machine copy_ok_bindings_iter(
+    src: @[NativeBindingMaterialization],
+    src_start: u64,
+    dst: @mutable [NativeBindingMaterializationResult],
+    dst_start: u64,
+    count: u64,
+    idx: u64
+)
+    requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst.length && count <= dst.length - dst_start && idx <= count
+    terminates?
+{
+    transition (idx >= count) {
+        true -> {
+        },
+        false -> {
+            let item: NativeBindingMaterialization = src[src_start + idx];
+            dst[dst_start + idx] = NativeBindingMaterializationResult { status: BINDING_RESULT_OK, binding: item, error_code: 0u32 };
+            copy_ok_bindings_iter(src, src_start, dst, dst_start, count, idx + 1u64)
+        }
+    }
+}
+
+public machine installed_package_providers_for_program(
+    packages: InstalledPackageProviders,
+    authorization_identity: TerminalArtifactIdentity,
+    src_bindings: @[NativeBindingMaterialization],
+    out_results: @mutable [NativeBindingMaterializationResult],
+    out_start: u64
+) -> ForProgramOutcome
+    terminates?
+{
+    let b_start: u64 = packages.bindings_start;
+    let b_len: u64 = packages.bindings_len;
+    transition (b_start > src_bindings.length || out_start > out_results.length) {
+        true -> ForProgramOutcome {
+                status: HOST_PROVIDER_ERR_CAPACITY,
+                installation: empty_installation(),
+                written_bindings: 0u64
+            },
+        false -> {
+            transition (b_len > src_bindings.length - b_start || b_len > out_results.length - out_start) {
+                true -> ForProgramOutcome {
+                        status: HOST_PROVIDER_ERR_CAPACITY,
+                        installation: empty_installation(),
+                        written_bindings: 0u64
+                    },
+                false -> {
+                    copy_ok_bindings_iter(src_bindings, b_start, out_results, out_start, b_len, 0u64);
+                    let inputs: ProviderInstallationInputs = ProviderInstallationInputs {
+                        bindings_start: out_start,
+                        bindings_len: b_len,
+                        has_package_permissions: true,
+                        package_permissions: packages.package_permissions,
+                        semantic_bindings_start: packages.semantic_bindings_start,
+                        semantic_bindings_len: packages.semantic_bindings_len
+                    };
+                    let inst: TargetProviderInstallation = target_provider_installation_new(authorization_identity, packages.profile, inputs);
+                    ForProgramOutcome {
+                        status: HOST_PROVIDER_OK,
+                        installation: inst,
+                        written_bindings: b_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine target_provider_installation_new(
+    artifact: TerminalArtifactIdentity,
+    profile: u32,
+    inputs: ProviderInstallationInputs
+) -> TargetProviderInstallation {
+    TargetProviderInstallation { artifact: artifact, profile: profile, inputs: inputs }
+}
+
+public machine target_provider_installation_attach(
+    installation: TargetProviderInstallation,
+    artifact: CanonicalArtifactHeader,
+    profile: u32
+) -> AttachOutcome {
+    let same_artifact: bool = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
+    transition (!same_artifact) {
+        true -> AttachOutcome {
+                status: HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT,
+                origins: empty_origins()
+            },
+        false -> {
+            transition (installation.profile != profile) {
+                true -> AttachOutcome {
+                        status: HOST_PROVIDER_ERR_DIFFERENT_TARGET,
+                        origins: empty_origins()
+                    },
+                false -> AttachOutcome {
+                        status: HOST_PROVIDER_OK,
+                        origins: ProviderExecutionOrigins { artifact: artifact, installation: installation }
+                    }
+            }
+        }
+    }
+}
+
+public machine provider_execution_origins_from_inputs(
+    artifact: CanonicalArtifactHeader,
+    profile: u32,
+    inputs: ProviderInstallationInputs
+) -> ProviderExecutionOrigins {
+    let inst: TargetProviderInstallation = target_provider_installation_new(artifact.manifest_identity, profile, inputs);
+    ProviderExecutionOrigins { artifact: artifact, installation: inst }
+}
+
+public machine provider_execution_origins_into_inputs(
+    origins: ProviderExecutionOrigins,
+    profile: u32
+) -> IntoInputsOutcome {
+    transition (origins.installation.profile != profile) {
+        true -> IntoInputsOutcome {
+                status: HOST_PROVIDER_ERR_DIFFERENT_TARGET,
+                artifact: empty_artifact_header(),
+                inputs: empty_inputs()
+            },
+        false -> IntoInputsOutcome {
+                status: HOST_PROVIDER_OK,
+                artifact: origins.artifact,
+                inputs: origins.installation.inputs
+            }
+    }
+}

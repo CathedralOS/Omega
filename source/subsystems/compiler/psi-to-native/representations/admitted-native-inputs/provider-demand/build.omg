@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use provider_demand_test.omg as pdt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_provider_demand" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = builder.tests.group::<|pdt|::ProviderDemandTests::run, |pdt|::with_provider_demand_bufs>();
+}

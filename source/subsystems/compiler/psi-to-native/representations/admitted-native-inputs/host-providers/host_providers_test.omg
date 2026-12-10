@@ -1,0 +1,141 @@
+use host_providers.omg as hp;
+
+public data Trap [copy] {}
+
+public data HostProvidersTestBufs {
+    src_bindings: [|hp|::NativeBindingMaterialization; 8];
+    out_results: [|hp|::NativeBindingMaterializationResult; 8];
+}
+
+public trait HostProvidersTests {
+    machine run(
+        bufs: @mutable HostProvidersTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data HostProvidersTestFn = machine(bufs: @mutable HostProvidersTestBufs) crashes? Trap terminates?;
+
+public machine with_host_providers_bufs<const Test: HostProvidersTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: HostProvidersTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_installation_requires_manifest_and_target(
+    bufs: @mutable HostProvidersTestBufs
+)
+    satisfies HostProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 11u64, w1: 22u64, w2: 33u64, w3: 44u64 };
+    let semantic_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 101u64, w1: 202u64, w2: 303u64, w3: 404u64 };
+    let program: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
+        manifest_identity: manifest_a,
+        semantic_identity: semantic_a,
+        has_publication_metadata: true,
+        has_bound_applications: false
+    };
+    let profile_x86: u32 = 1u32;
+    let profile_arm: u32 = 2u32;
+
+    bufs.src_bindings[0u64] = |hp|::NativeBindingMaterialization {
+        callable_id: 77u32,
+        target_profile: profile_x86,
+        producer_package_id: 9u32
+    };
+    let scope: |hp|::ProductDeclarationScope = |hp|::ProductDeclarationScope { direct_dependency_count: 1u64, scope_digest: 555u64 };
+    let packages: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(profile_x86, 0u64, 1u64, scope, 0u64, 0u64);
+    let fp: |hp|::ForProgramOutcome = |hp|::installed_package_providers_for_program(
+        packages,
+        program.manifest_identity,
+        @bufs.src_bindings[..],
+        @mutable bufs.out_results[..],
+        0u64
+    );
+    require_true(fp.status == |hp|::HOST_PROVIDER_OK);
+    require_true(fp.written_bindings == 1u64);
+    require_true(bufs.out_results[0u64].status == |hp|::BINDING_RESULT_OK);
+    require_true(bufs.out_results[0u64].binding.callable_id == 77u32);
+
+    // Reopened bytes keep the exact manifest identity and attach cleanly.
+    let reopened: |hp|::CanonicalArtifactHeader = program;
+    let attached: |hp|::AttachOutcome = |hp|::target_provider_installation_attach(fp.installation, reopened, profile_x86);
+    require_true(attached.status == |hp|::HOST_PROVIDER_OK);
+    require_true(attached.origins.installation.inputs.has_package_permissions);
+    require_true(attached.origins.installation.inputs.bindings_len == 1u64);
+
+    // into_inputs rejects another target, accepts matching target.
+    let wrong_into: |hp|::IntoInputsOutcome = |hp|::provider_execution_origins_into_inputs(attached.origins, profile_arm);
+    require_true(wrong_into.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_TARGET);
+    let ok_into: |hp|::IntoInputsOutcome = |hp|::provider_execution_origins_into_inputs(attached.origins, profile_x86);
+    require_true(ok_into.status == |hp|::HOST_PROVIDER_OK);
+    require_true(ok_into.inputs.has_package_permissions);
+
+    // attach rejects another target.
+    let wrong_target: |hp|::AttachOutcome = |hp|::target_provider_installation_attach(fp.installation, program, profile_arm);
+    require_true(wrong_target.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_TARGET);
+
+    // Changed debug map keeps the same semantic identity but changes manifest identity: must fail.
+    let manifest_b: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 11u64, w1: 22u64, w2: 33u64, w3: 99u64 };
+    let changed: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
+        manifest_identity: manifest_b,
+        semantic_identity: semantic_a,
+        has_publication_metadata: true,
+        has_bound_applications: false
+    };
+    let same_sem: bool = |hp|::artifact_identity_eq(program.semantic_identity, changed.semantic_identity);
+    require_true(same_sem);
+    let wrong_artifact: |hp|::AttachOutcome = |hp|::target_provider_installation_attach(fp.installation, changed, profile_x86);
+    require_true(wrong_artifact.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT)
+}
+
+machine test_from_inputs_and_capacity_guard(
+    bufs: @mutable HostProvidersTestBufs
+)
+    satisfies HostProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
+    let header: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
+        manifest_identity: manifest_a,
+        semantic_identity: manifest_a,
+        has_publication_metadata: false,
+        has_bound_applications: false
+    };
+    let origins: |hp|::ProviderExecutionOrigins = |hp|::provider_execution_origins_from_inputs(header, 3u32, |hp|::empty_inputs());
+    let ok: |hp|::IntoInputsOutcome = |hp|::provider_execution_origins_into_inputs(origins, 3u32);
+    require_true(ok.status == |hp|::HOST_PROVIDER_OK);
+    let same_id: bool = |hp|::artifact_identity_eq(ok.artifact.manifest_identity, manifest_a);
+    require_true(same_id);
+
+    // Capacity guard when out_start exceeds output buffer.
+    let packages: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(3u32, 0u64, 2u64, |hp|::empty_scope(), 0u64, 0u64);
+    let bad: |hp|::ForProgramOutcome = |hp|::installed_package_providers_for_program(
+        packages,
+        manifest_a,
+        @bufs.src_bindings[..],
+        @mutable bufs.out_results[..],
+        7u64
+    );
+    require_true(bad.status == |hp|::HOST_PROVIDER_ERR_CAPACITY)
+}

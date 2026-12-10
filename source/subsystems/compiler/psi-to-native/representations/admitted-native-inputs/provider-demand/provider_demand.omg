@@ -1,0 +1,948 @@
+// Closed logical choices a publisher issues for one portable program.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/provider-demand/src/lib.rs` 1:1.
+
+public const DEMAND_KIND_UNSCOPED: u8 = 0u8;
+public const DEMAND_KIND_TARGET: u8 = 1u8;
+
+public const ENTRY_SCHEMA_ORDINARY: u8 = 0u8;
+public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 1u8;
+
+public const DEMAND_OK: u32 = 0u32;
+public const DEMAND_ERR_LOST_PUBLICATION_METADATA: u32 = 1u32;
+public const DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE: u32 = 2u32;
+public const DEMAND_ERR_DIFFERENT_ARTIFACT: u32 = 3u32;
+public const DEMAND_ERR_DIFFERENT_TARGET: u32 = 4u32;
+public const DEMAND_ERR_MISSING_ENTRY_CONTRACT: u32 = 5u32;
+public const DEMAND_ERR_MISSING_ENTRY_SCHEMA: u32 = 6u32;
+public const DEMAND_ERR_MISSING_ARRIVAL_REQUIREMENT: u32 = 7u32;
+public const DEMAND_ERR_MISSING_CHOICE_SCHEMA: u32 = 8u32;
+public const DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS: u32 = 9u32;
+public const DEMAND_ERR_CAPACITY: u32 = 10u32;
+
+public data ArtifactIdentity [copy] {
+    w0: u64;
+    w1: u64;
+    w2: u64;
+    w3: u64;
+}
+
+public machine artifact_identity_eq(
+    left: ArtifactIdentity,
+    right: ArtifactIdentity
+) -> bool {
+    left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
+}
+
+public data ArtifactPublicationHeader [copy] {
+    manifest_identity: ArtifactIdentity;
+    semantic_identity: ArtifactIdentity;
+    has_publication_metadata: bool;
+    has_bound_applications: bool;
+}
+
+public data ProviderInstallationHandle [copy] {
+    artifact: ArtifactIdentity;
+    profile: u32;
+    bindings_start: u64;
+    bindings_len: u64;
+    has_package_permissions: bool;
+    semantic_bindings_start: u64;
+    semantic_bindings_len: u64;
+}
+
+public data SourceProviderDemand [copy] {
+    kind: u8;
+    roots_start: u64;
+    roots_len: u64;
+    logical_digest: u64;
+    bodies_start: u64;
+    bodies_len: u64;
+    labels_start: u64;
+    labels_len: u64;
+    bindings_start: u64;
+    bindings_len: u64;
+    has_review: bool;
+    review_digest: u64;
+}
+
+/// An issuer hands over a complete request. Taking its facts consumes the
+/// request and never yields the issuer needed to authorize another set.
+public data ProviderDemandAuthority [copy] {
+    publisher_id: u32;
+}
+
+public data ProviderDemandInputs [copy] {
+    kind: u8;
+    artifact: ArtifactPublicationHeader;
+    profile: u32;
+    roots_start: u64;
+    roots_len: u64;
+    logical_digest: u64;
+    has_bound_applications: bool;
+    bodies_start: u64;
+    bodies_len: u64;
+    labels_start: u64;
+    labels_len: u64;
+    installation: ProviderInstallationHandle;
+    has_review: bool;
+    review_digest: u64;
+}
+
+public data IssuedProviderDemand [copy] {
+    inputs: ProviderDemandInputs;
+    publisher: ProviderDemandAuthority;
+}
+
+public data IssuedDemandOutcome [copy] {
+    status: u32;
+    demand: IssuedProviderDemand;
+    requested_boundaries_len: u64;
+    labels_written: u64;
+}
+
+public data BoundEntrySlot [copy] {
+    schema_kind: u8;
+    has_physical_arrival: bool;
+    physical_arrival_id: u32;
+}
+
+public data ProgramEntryContract [copy] {
+    target_id: u32;
+    entry_machine_id: u32;
+    schema_declaration: u32;
+    schema_application: u32;
+}
+
+public data ServiceMethodRecord [copy] {
+    arrival_id: u32;
+    requirement_identity: u32;
+}
+
+public data ServiceSchemaRecord [copy] {
+    schema_declaration: u32;
+    schema_application: u32;
+    trait_name_id: u32;
+    methods_start: u64;
+    methods_len: u64;
+}
+
+public data ProviderSelectionRecord [copy] {
+    target_id: u32;
+    schema_declaration: u32;
+    schema_application: u32;
+    provider_identity: u32;
+    provider_declaration: u32;
+}
+
+public data ProviderCandidateRecord [copy] {
+    provider_identity: u32;
+    provider_declaration: u32;
+    source_requirement_identity: u32;
+    boundary_id: u32;
+}
+
+public data BoundaryMachineRecord [copy] {
+    boundary_id: u32;
+    identity_id: u32;
+    has_identity_text: bool;
+}
+
+public data BoundaryLabel [copy] {
+    boundary_id: u32;
+    identity_id: u32;
+}
+
+public machine zero_artifact_identity(
+) -> ArtifactIdentity {
+    ArtifactIdentity { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+}
+
+public machine empty_artifact_header(
+) -> ArtifactPublicationHeader {
+    let z: ArtifactIdentity = zero_artifact_identity();
+    ArtifactPublicationHeader {
+        manifest_identity: z,
+        semantic_identity: z,
+        has_publication_metadata: false,
+        has_bound_applications: false
+    }
+}
+
+public machine empty_installation(
+) -> ProviderInstallationHandle {
+    ProviderInstallationHandle {
+        artifact: zero_artifact_identity(),
+        profile: 0u32,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_package_permissions: false,
+        semantic_bindings_start: 0u64,
+        semantic_bindings_len: 0u64
+    }
+}
+
+public machine empty_demand_inputs(
+) -> ProviderDemandInputs {
+    ProviderDemandInputs {
+        kind: DEMAND_KIND_UNSCOPED,
+        artifact: empty_artifact_header(),
+        profile: 0u32,
+        roots_start: 0u64,
+        roots_len: 0u64,
+        logical_digest: 0u64,
+        has_bound_applications: false,
+        bodies_start: 0u64,
+        bodies_len: 0u64,
+        labels_start: 0u64,
+        labels_len: 0u64,
+        installation: empty_installation(),
+        has_review: false,
+        review_digest: 0u64
+    }
+}
+
+public machine issue_provider_demand(
+    publisher_id: u32,
+    inputs: ProviderDemandInputs
+) -> IssuedProviderDemand {
+    IssuedProviderDemand {
+        inputs: inputs,
+        publisher: ProviderDemandAuthority { publisher_id: publisher_id }
+    }
+}
+
+machine fail_outcome(
+    status: u32
+) -> IssuedDemandOutcome {
+    IssuedDemandOutcome {
+        status: status,
+        demand: issue_provider_demand(0u32, empty_demand_inputs()),
+        requested_boundaries_len: 0u64,
+        labels_written: 0u64
+    }
+}
+
+/// Project the publisher's checked choices onto the corresponding portable artifact.
+public machine from_publication(
+    publisher_id: u32,
+    artifact: ArtifactPublicationHeader,
+    has_profile: bool,
+    profile: u32,
+    demand: SourceProviderDemand,
+    has_package_permissions: bool,
+    semantic_bindings_start: u64,
+    semantic_bindings_len: u64
+) -> IssuedDemandOutcome {
+    transition (!has_profile && demand.kind == DEMAND_KIND_UNSCOPED) {
+        true -> {
+            let inputs: ProviderDemandInputs = ProviderDemandInputs {
+                kind: DEMAND_KIND_UNSCOPED,
+                artifact: artifact,
+                profile: 0u32,
+                roots_start: demand.roots_start,
+                roots_len: demand.roots_len,
+                logical_digest: 0u64,
+                has_bound_applications: false,
+                bodies_start: 0u64,
+                bodies_len: 0u64,
+                labels_start: 0u64,
+                labels_len: 0u64,
+                installation: empty_installation(),
+                has_review: false,
+                review_digest: 0u64
+            };
+            IssuedDemandOutcome {
+                status: DEMAND_OK,
+                demand: issue_provider_demand(publisher_id, inputs),
+                requested_boundaries_len: 0u64,
+                labels_written: 0u64
+            }
+        },
+        false -> {
+            transition (has_profile && demand.kind == DEMAND_KIND_TARGET) {
+                false -> fail_outcome(DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE),
+                true -> {
+                    transition (!artifact.has_publication_metadata) {
+                        true -> fail_outcome(DEMAND_ERR_LOST_PUBLICATION_METADATA),
+                        false -> {
+                            let inst: ProviderInstallationHandle = ProviderInstallationHandle {
+                                artifact: artifact.manifest_identity,
+                                profile: profile,
+                                bindings_start: demand.bindings_start,
+                                bindings_len: demand.bindings_len,
+                                has_package_permissions: has_package_permissions,
+                                semantic_bindings_start: semantic_bindings_start,
+                                semantic_bindings_len: semantic_bindings_len
+                            };
+                            let inputs: ProviderDemandInputs = ProviderDemandInputs {
+                                kind: DEMAND_KIND_TARGET,
+                                artifact: artifact,
+                                profile: profile,
+                                roots_start: 0u64,
+                                roots_len: 0u64,
+                                logical_digest: demand.logical_digest,
+                                has_bound_applications: artifact.has_bound_applications,
+                                bodies_start: demand.bodies_start,
+                                bodies_len: demand.bodies_len,
+                                labels_start: demand.labels_start,
+                                labels_len: demand.labels_len,
+                                installation: inst,
+                                has_review: demand.has_review,
+                                review_digest: demand.review_digest
+                            };
+                            IssuedDemandOutcome {
+                                status: DEMAND_OK,
+                                demand: issue_provider_demand(publisher_id, inputs),
+                                requested_boundaries_len: 0u64,
+                                labels_written: 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Saved-program helpers ---
+
+machine check_installation_attach(
+    installation: ProviderInstallationHandle,
+    artifact: ArtifactPublicationHeader,
+    profile: u32
+) -> u32 {
+    let same_artifact: bool = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
+    transition (!same_artifact) {
+        true -> DEMAND_ERR_DIFFERENT_ARTIFACT,
+        false -> {
+            transition (installation.profile != profile) {
+                true -> DEMAND_ERR_DIFFERENT_TARGET,
+                false -> DEMAND_OK
+            }
+        }
+    }
+}
+
+machine find_entry_contract_iter(
+    contracts: @[ProgramEntryContract],
+    target_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= contracts.length
+    terminates?
+{
+    transition (idx >= contracts.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let c: ProgramEntryContract = contracts[idx];
+            transition (c.target_id == target_id) {
+                true -> idx,
+                false -> find_entry_contract_iter(contracts, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_service_schema_iter(
+    schemas: @[ServiceSchemaRecord],
+    schema_decl: u32,
+    schema_app: u32,
+    idx: u64
+) -> u64
+    requires idx <= schemas.length
+    terminates?
+{
+    transition (idx >= schemas.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let s: ServiceSchemaRecord = schemas[idx];
+            transition (s.schema_declaration == schema_decl && s.schema_application == schema_app) {
+                true -> idx,
+                false -> find_service_schema_iter(schemas, schema_decl, schema_app, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_arrival_requirement_iter(
+    methods: @[ServiceMethodRecord],
+    start: u64,
+    len: u64,
+    arrival_id: u32,
+    off: u64
+) -> u64
+    requires start <= methods.length && len <= methods.length - start && off <= len
+    terminates?
+{
+    transition (off >= len) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let m: ServiceMethodRecord = methods[start + off];
+            transition (m.arrival_id == arrival_id) {
+                true -> {
+                    start + off
+                },
+                false -> find_arrival_requirement_iter(methods, start, len, arrival_id, off + 1u64)
+            }
+        }
+    }
+}
+
+machine schema_has_requirement_iter(
+    methods: @[ServiceMethodRecord],
+    start: u64,
+    len: u64,
+    requirement_identity: u32,
+    off: u64
+) -> bool
+    requires start <= methods.length && len <= methods.length - start && off <= len
+    terminates?
+{
+    transition (off >= len) {
+        true -> false,
+        false -> {
+            let m: ServiceMethodRecord = methods[start + off];
+            transition (m.requirement_identity == requirement_identity) {
+                true -> true,
+                false -> schema_has_requirement_iter(methods, start, len, requirement_identity, off + 1u64)
+            }
+        }
+    }
+}
+
+data AppendOutcome [copy] {
+    status: u32;
+    new_len: u64;
+}
+
+machine append_matching_candidates_iter(
+    candidates: @[ProviderCandidateRecord],
+    provider_identity: u32,
+    provider_declaration: u32,
+    requirement_identity: u32,
+    idx: u64,
+    out_boundaries: @mutable [u32],
+    out_len: u64
+) -> AppendOutcome
+    requires idx <= candidates.length && out_len <= out_boundaries.length
+    terminates?
+{
+    transition (idx >= candidates.length) {
+        true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
+        false -> {
+            let cand: ProviderCandidateRecord = candidates[idx];
+            let matched: bool = cand.provider_identity == provider_identity && cand.provider_declaration == provider_declaration && cand.source_requirement_identity == requirement_identity;
+            transition (!matched) {
+                true ->
+                    append_matching_candidates_iter(
+                        candidates,
+                        provider_identity,
+                        provider_declaration,
+                        requirement_identity,
+                        idx + 1u64,
+                        out_boundaries,
+                        out_len
+                    ),
+                false -> {
+                    transition (out_len >= out_boundaries.length) {
+                        true -> AppendOutcome { status: DEMAND_ERR_CAPACITY, new_len: out_len },
+                        false -> {
+                            out_boundaries[out_len] = cand.boundary_id;
+                            append_matching_candidates_iter(
+                                candidates,
+                                provider_identity,
+                                provider_declaration,
+                                requirement_identity,
+                                idx + 1u64,
+                                out_boundaries,
+                                out_len + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_physical_arrival_iter(
+    target_id: u32,
+    requirement_identity: u32,
+    selections: @[ProviderSelectionRecord],
+    schemas: @[ServiceSchemaRecord],
+    methods: @[ServiceMethodRecord],
+    candidates: @[ProviderCandidateRecord],
+    sel_idx: u64,
+    out_boundaries: @mutable [u32],
+    out_len: u64
+) -> AppendOutcome
+    requires sel_idx <= selections.length && out_len <= out_boundaries.length
+    terminates?
+{
+    transition (sel_idx >= selections.length) {
+        true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
+        false -> {
+            let choice: ProviderSelectionRecord = selections[sel_idx];
+            transition (choice.target_id != target_id) {
+                true ->
+                    expand_physical_arrival_iter(
+                        target_id,
+                        requirement_identity,
+                        selections,
+                        schemas,
+                        methods,
+                        candidates,
+                        sel_idx + 1u64,
+                        out_boundaries,
+                        out_len
+                    ),
+                false -> {
+                    let s_idx: u64 = find_service_schema_iter(schemas, choice.schema_declaration, choice.schema_application, 0u64);
+                    transition (s_idx >= schemas.length) {
+                        true -> AppendOutcome { status: DEMAND_ERR_MISSING_CHOICE_SCHEMA, new_len: out_len },
+                        false -> {
+                            transition (candidates.length == 0u64) {
+                                true ->
+                                    expand_physical_arrival_iter(
+                                        target_id,
+                                        requirement_identity,
+                                        selections,
+                                        schemas,
+                                        methods,
+                                        candidates,
+                                        sel_idx + 1u64,
+                                        out_boundaries,
+                                        out_len
+                                    ),
+                                false -> {
+                                    let chosen: ServiceSchemaRecord = schemas[s_idx];
+                                    let m_start: u64 = chosen.methods_start;
+                                    let m_len: u64 = chosen.methods_len;
+                                    transition (m_start > methods.length) {
+                                        true -> AppendOutcome { status: DEMAND_ERR_MISSING_CHOICE_SCHEMA, new_len: out_len },
+                                        false -> {
+                                            transition (m_len > methods.length - m_start) {
+                                                true -> AppendOutcome { status: DEMAND_ERR_MISSING_CHOICE_SCHEMA, new_len: out_len },
+                                                false -> {
+                                                    let has_req: bool = schema_has_requirement_iter(methods, m_start, m_len, requirement_identity, 0u64);
+                                                    transition (!has_req) {
+                                                        true ->
+                                                            expand_physical_arrival_iter(
+                                                                target_id,
+                                                                requirement_identity,
+                                                                selections,
+                                                                schemas,
+                                                                methods,
+                                                                candidates,
+                                                                sel_idx + 1u64,
+                                                                out_boundaries,
+                                                                out_len
+                                                            ),
+                                                        false -> {
+                                                            let appended: AppendOutcome = append_matching_candidates_iter(
+                                                                candidates,
+                                                                choice.provider_identity,
+                                                                choice.provider_declaration,
+                                                                requirement_identity,
+                                                                0u64,
+                                                                out_boundaries,
+                                                                out_len
+                                                            );
+                                                            transition (appended.status != DEMAND_OK) {
+                                                                true -> appended,
+                                                                false -> {
+                                                                    transition (appended.new_len > out_boundaries.length) {
+                                                                        true -> AppendOutcome { status: DEMAND_ERR_CAPACITY, new_len: out_len },
+                                                                        false ->
+                                                                            expand_physical_arrival_iter(
+                                                                                target_id,
+                                                                                requirement_identity,
+                                                                                selections,
+                                                                                schemas,
+                                                                                methods,
+                                                                                candidates,
+                                                                                sel_idx + 1u64,
+                                                                                out_boundaries,
+                                                                                appended.new_len
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion sort + in-place dedup for u32 boundary IDs (skips when len <= 1).
+machine insert_u32_iter(
+    buf: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < buf.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: u32 = buf[pos - 1u64];
+            transition (prev <= key) {
+                true -> {
+                    buf[pos] = key;
+                },
+                false -> {
+                    buf[pos] = prev;
+                    insert_u32_iter(buf, pos - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_iter(
+    buf: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            let key: u32 = buf[idx];
+            insert_u32_iter(buf, idx, key);
+            sort_u32_iter(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u32_iter(
+    buf: @mutable [u32],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
+    terminates?
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let val: u32 = buf[read_idx];
+            let last: u32 = buf[write_idx - 1u64];
+            transition (val == last) {
+                true -> dedup_sorted_u32_iter(buf, len, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = val;
+                    dedup_sorted_u32_iter(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine sort_and_dedup_boundaries(
+    buf: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    terminates?
+{
+    transition (len <= 1u64) {
+        true -> len,
+        false -> {
+            sort_u32_iter(buf, len, 1u64);
+            dedup_sorted_u32_iter(buf, len, 1u64, 1u64)
+        }
+    }
+}
+
+machine find_boundary_machine_iter(
+    machines: @[BoundaryMachineRecord],
+    boundary_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= machines.length
+    terminates?
+{
+    transition (idx >= machines.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let m: BoundaryMachineRecord = machines[idx];
+            transition (m.boundary_id == boundary_id) {
+                true -> idx,
+                false -> find_boundary_machine_iter(machines, boundary_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_labels_iter(
+    req_boundaries: @[u32],
+    req_len: u64,
+    boundary_machines: @[BoundaryMachineRecord],
+    idx: u64,
+    out_labels: @mutable [BoundaryLabel],
+    written: u64
+) -> AppendOutcome
+    requires req_len <= req_boundaries.length && idx <= req_len && written <= out_labels.length
+    terminates?
+{
+    transition (idx >= req_len) {
+        true -> AppendOutcome { status: DEMAND_OK, new_len: written },
+        false -> {
+            let bid: u32 = req_boundaries[idx];
+            let m_idx: u64 = find_boundary_machine_iter(boundary_machines, bid, 0u64);
+            transition (m_idx >= boundary_machines.length) {
+                true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written),
+                false -> {
+                    let rec: BoundaryMachineRecord = boundary_machines[m_idx];
+                    transition (!rec.has_identity_text) {
+                        true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written),
+                        false -> {
+                            transition (written >= out_labels.length) {
+                                true -> AppendOutcome { status: DEMAND_ERR_CAPACITY, new_len: written },
+                                false -> {
+                                    out_labels[written] = BoundaryLabel { boundary_id: bid, identity_id: rec.identity_id };
+                                    collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_saved_roots(
+    artifact: ArtifactPublicationHeader,
+    profile: u32,
+    roots_start: u64,
+    roots_len: u64,
+    installation: ProviderInstallationHandle,
+    logical_digest: u64,
+    requested_boundaries: @mutable [u32],
+    requested_len: u64,
+    boundary_machines: @[BoundaryMachineRecord],
+    out_labels: @mutable [BoundaryLabel]
+) -> IssuedDemandOutcome
+    requires requested_len <= requested_boundaries.length
+    terminates?
+{
+    let dedup_len: u64 = sort_and_dedup_boundaries(requested_boundaries, requested_len);
+    transition (dedup_len > requested_boundaries.length) {
+        true -> fail_outcome(DEMAND_ERR_CAPACITY),
+        false -> {
+            let collected: AppendOutcome = collect_labels_iter(requested_boundaries, dedup_len, boundary_machines, 0u64, out_labels, 0u64);
+            transition (collected.status != DEMAND_OK) {
+                true -> fail_outcome(collected.status),
+                false -> {
+                    let inputs: ProviderDemandInputs = ProviderDemandInputs {
+                        kind: DEMAND_KIND_TARGET,
+                        artifact: artifact,
+                        profile: profile,
+                        roots_start: roots_start,
+                        roots_len: roots_len,
+                        logical_digest: logical_digest,
+                        has_bound_applications: artifact.has_bound_applications,
+                        bodies_start: 0u64,
+                        bodies_len: 0u64,
+                        labels_start: 0u64,
+                        labels_len: collected.new_len,
+                        installation: installation,
+                        has_review: false,
+                        review_digest: 0u64
+                    };
+                    IssuedDemandOutcome {
+                        status: DEMAND_OK,
+                        demand: issue_provider_demand(0u32, inputs),
+                        requested_boundaries_len: dedup_len,
+                        labels_written: collected.new_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Close the saved program's logical entry and explicit host boundaries on this target.
+public machine from_saved_program(
+    artifact: ArtifactPublicationHeader,
+    profile: u32,
+    bound_slot: BoundEntrySlot,
+    installation: ProviderInstallationHandle,
+    contracts: @[ProgramEntryContract],
+    schemas: @[ServiceSchemaRecord],
+    methods: @[ServiceMethodRecord],
+    selections: @[ProviderSelectionRecord],
+    candidates: @[ProviderCandidateRecord],
+    boundary_machines: @[BoundaryMachineRecord],
+    requested_boundaries: @mutable [u32],
+    initial_requested_len: u64,
+    logical_digest: u64,
+    out_labels: @mutable [BoundaryLabel]
+) -> IssuedDemandOutcome
+    requires initial_requested_len <= requested_boundaries.length
+    terminates?
+{
+    let attach_status: u32 = check_installation_attach(installation, artifact, profile);
+    transition (attach_status != DEMAND_OK) {
+        true -> fail_outcome(attach_status),
+        false -> {
+            transition (!artifact.has_publication_metadata) {
+                true -> fail_outcome(DEMAND_ERR_LOST_PUBLICATION_METADATA),
+                false -> {
+                    let c_idx: u64 = find_entry_contract_iter(contracts, profile, 0u64);
+                    transition (c_idx >= contracts.length) {
+                        true -> fail_outcome(DEMAND_ERR_MISSING_ENTRY_CONTRACT),
+                        false -> {
+                            let contract: ProgramEntryContract = contracts[c_idx];
+                            let s_idx: u64 = find_service_schema_iter(schemas, contract.schema_declaration, contract.schema_application, 0u64);
+                            transition (s_idx >= schemas.length) {
+                                true -> fail_outcome(DEMAND_ERR_MISSING_ENTRY_SCHEMA),
+                                false -> {
+                                    let entry_schema: ServiceSchemaRecord = schemas[s_idx];
+                                    let expand_arrival: bool = bound_slot.schema_kind != ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && bound_slot.has_physical_arrival;
+                                    transition (!expand_arrival) {
+                                        true ->
+                                            finish_saved_roots(
+                                                artifact,
+                                                profile,
+                                                0u64,
+                                                1u64,
+                                                installation,
+                                                logical_digest,
+                                                requested_boundaries,
+                                                initial_requested_len,
+                                                boundary_machines,
+                                                out_labels
+                                            ),
+                                        false -> {
+                                            let em_start: u64 = entry_schema.methods_start;
+                                            let em_len: u64 = entry_schema.methods_len;
+                                            transition (em_start > methods.length) {
+                                                true -> fail_outcome(DEMAND_ERR_MISSING_ARRIVAL_REQUIREMENT),
+                                                false -> {
+                                                    transition (em_len > methods.length - em_start) {
+                                                        true -> fail_outcome(DEMAND_ERR_MISSING_ARRIVAL_REQUIREMENT),
+                                                        false -> {
+                                                            let m_idx: u64 = find_arrival_requirement_iter(
+                                                                methods,
+                                                                em_start,
+                                                                em_len,
+                                                                bound_slot.physical_arrival_id,
+                                                                0u64
+                                                            );
+                                                            transition (m_idx >= methods.length) {
+                                                                true -> fail_outcome(DEMAND_ERR_MISSING_ARRIVAL_REQUIREMENT),
+                                                                false -> {
+                                                                    let arrival_req: u32 = methods[m_idx].requirement_identity;
+                                                                    let expanded: AppendOutcome = expand_physical_arrival_iter(
+                                                                        profile,
+                                                                        arrival_req,
+                                                                        selections,
+                                                                        schemas,
+                                                                        methods,
+                                                                        candidates,
+                                                                        0u64,
+                                                                        requested_boundaries,
+                                                                        initial_requested_len
+                                                                    );
+                                                                    transition (expanded.status != DEMAND_OK) {
+                                                                        true -> fail_outcome(expanded.status),
+                                                                        false -> {
+                                                                            transition (expanded.new_len > requested_boundaries.length) {
+                                                                                true -> fail_outcome(DEMAND_ERR_CAPACITY),
+                                                                                false ->
+                                                                                    finish_saved_roots(
+                                                                                        artifact,
+                                                                                        profile,
+                                                                                        0u64,
+                                                                                        1u64,
+                                                                                        installation,
+                                                                                        logical_digest,
+                                                                                        requested_boundaries,
+                                                                                        expanded.new_len,
+                                                                                        boundary_machines,
+                                                                                        out_labels
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Close a saved `BuildProduct::SharedLibrary`'s exported roots and explicit host boundaries.
+public machine from_saved_shared_library(
+    artifact: ArtifactPublicationHeader,
+    profile: u32,
+    entry_roots_len: u64,
+    installation: ProviderInstallationHandle,
+    boundary_machines: @[BoundaryMachineRecord],
+    requested_boundaries: @mutable [u32],
+    initial_requested_len: u64,
+    logical_digest: u64,
+    out_labels: @mutable [BoundaryLabel]
+) -> IssuedDemandOutcome
+    requires initial_requested_len <= requested_boundaries.length
+    terminates?
+{
+    transition (entry_roots_len == 0u64) {
+        true -> fail_outcome(DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS),
+        false -> {
+            let attach_status: u32 = check_installation_attach(installation, artifact, profile);
+            transition (attach_status != DEMAND_OK) {
+                true -> fail_outcome(attach_status),
+                false -> {
+                    transition (!artifact.has_publication_metadata) {
+                        true -> fail_outcome(DEMAND_ERR_LOST_PUBLICATION_METADATA),
+                        false ->
+                            finish_saved_roots(
+                                artifact,
+                                profile,
+                                0u64,
+                                entry_roots_len,
+                                installation,
+                                logical_digest,
+                                requested_boundaries,
+                                initial_requested_len,
+                                boundary_machines,
+                                out_labels
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
