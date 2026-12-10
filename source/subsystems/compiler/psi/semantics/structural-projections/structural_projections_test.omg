@@ -1,5 +1,6 @@
 use static_path.omg as sp;
 use structural_window.omg as sw;
+use record_field_and_storage.omg as rfs;
 
 public trait PsiSemanticsStructuralProjectionsTests {
     machine run()
@@ -179,4 +180,63 @@ machine structural_window_child_origins_and_policy_test()
     expect(!|sw|::structural_window_step_admitted(|sp|::SP_SEG_FIXED_INDEX, |sp|::SP_SHAPE_ELEMENT_VIEW, false));
     expect(|sw|::structural_window_step_admitted(|sp|::SP_SEG_RUNTIME_INDEX, |sp|::SP_SHAPE_ELEMENT_VIEW, false));
     expect(!|sw|::structural_window_step_admitted(|sp|::SP_SEG_ALL_ELEMENTS, |sp|::SP_SHAPE_FIXED_ARRAY, true));
+}
+
+machine primitive_place_and_record_field_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Custody preservation: Referent always preserves; Linear(2) without Referent never does;
+    // Affine(1) preserves only on non-empty path without claims.
+    mutable ref_path: [|sp|::PathSegment; 2];
+    ref_path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    ref_path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
+    expect(|rfs|::primitive_store_preserves_custody(2u64, true, @ref_path[..], 2u64));
+    expect(!|rfs|::primitive_store_preserves_custody(2u64, false, @ref_path[..], 1u64));
+    expect(|rfs|::primitive_store_preserves_custody(1u64, false, @ref_path[..], 1u64));
+    expect(!|rfs|::primitive_store_preserves_custody(1u64, false, @ref_path[..], 0u64));
+    expect(!|rfs|::primitive_store_preserves_custody(0u64, true, @ref_path[..], 1u64));
+
+    // Byte carrier geometry matching
+    let bv_shared: |rfs|::ByteCarrierSpec = |rfs|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 1u64 };
+    let bv_any: |rfs|::ByteCarrierSpec = |rfs|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 0u64 };
+    let bv_mut: |rfs|::ByteCarrierSpec = |rfs|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 2u64 };
+    expect(|rfs|::byte_carrier_geometry_matches(bv_shared, bv_any));
+    expect(|rfs|::byte_carrier_geometry_matches(bv_shared, bv_shared));
+    expect(!|rfs|::byte_carrier_geometry_matches(bv_shared, bv_mut));
+
+    // Sequence field observation & backing access downgrade across views
+    expect(|rfs|::sequence_field_allows_observation(true, 3u64, 0u64));
+    expect(!|rfs|::sequence_field_allows_observation(true, 3u64, 1u64));
+    expect(|rfs|::sequence_field_allows_observation(true, 2u64, 1u64));
+    expect(|rfs|::observed_field_backing_access(true, 0u64) == 1u64);
+    expect(|rfs|::observed_field_backing_access(true, 2u64) == 1u64);
+    expect(|rfs|::observed_field_backing_access(true, 3u64) == 3u64);
+    expect(|rfs|::observed_field_backing_access(false, 2u64) == 2u64);
+
+    // StructuralStorageSelection::relative_path & stored_descriptor_paths expansion
+    mutable sel: [|sp|::PathSegment; 2];
+    sel[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    sel[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 0u64 };
+
+    mutable stored: [|sp|::PathSegment; 3];
+    stored[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    stored[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 2u64, b: 0u64 };
+    stored[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 5u64, b: 0u64 };
+
+    expect(|rfs|::storage_selection_relative_len(@sel[..], 2u64, @stored[..], 3u64) == 1u64);
+    stored[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 99u64, b: 0u64 };
+    expect(|rfs|::storage_selection_relative_len(@sel[..], 2u64, @stored[..], 3u64) == 999u64);
+
+    mutable rt_path: [|sp|::PathSegment; 3];
+    rt_path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
+    rt_path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 1u64, b: 0u64 };
+    rt_path[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 2u64, b: 0u64 };
+    mutable exts: [u64; 3];
+    exts[0u64] = 0u64;
+    exts[1u64] = 4u64;
+    exts[2u64] = 5u64;
+    expect(|rfs|::stored_descriptor_expansion_count(@rt_path[..], @exts[..], 3u64, 32u64) == 20u64);
+    expect(|rfs|::stored_descriptor_expansion_count(@rt_path[..], @exts[..], 3u64, 16u64) == 0u64);
 }

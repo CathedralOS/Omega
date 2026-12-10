@@ -714,7 +714,7 @@ pub fn stored_descriptor_paths<'a>(
         return None;
     }
     runtime_structural_path_tip(declarations.clone(), root, path)?;
-    let mut candidates = vec![Vec::new()];
+    let mut candidates = vec![Vec::with_capacity(path.len())];
     for (position, segment) in path.iter().enumerate() {
         if matches!(segment, StructuralPathSegment::RuntimeIndex { .. }) {
             let current =
@@ -732,14 +732,19 @@ pub fn stored_descriptor_paths<'a>(
                 return None;
             }
             let mut expanded = Vec::with_capacity(count);
-            for candidate in candidates {
-                for index in 0..length {
-                    let mut selected = candidate.clone();
+            for mut candidate in candidates {
+                for index in 0..length - 1 {
+                    let mut selected = Vec::with_capacity(path.len());
+                    selected.extend_from_slice(&candidate);
                     selected.push(StructuralPathSegment::FixedIndex(
                         u64::try_from(index).ok()?,
                     ));
                     expanded.push(selected);
                 }
+                candidate.push(StructuralPathSegment::FixedIndex(
+                    u64::try_from(length - 1).ok()?,
+                ));
+                expanded.push(candidate);
             }
             candidates = expanded;
         } else {

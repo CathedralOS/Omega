@@ -1,0 +1,194 @@
+// 1:1 port of record_field.rs and primitive_place.rs custody/carrier/storage-selection rules,
+// reusing static_path.omg's PathSegment vocabulary.
+
+use static_path.omg as sp;
+
+// Multiplicity: 0 = Unrestricted, 1 = Affine, 2 = Linear
+machine path_has_referent_loop(
+    segs: @[|sp|::PathSegment],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= segs.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (segs[idx].kind == |sp|::SP_SEG_REFERENT) {
+                true -> true,
+                false -> path_has_referent_loop(segs, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine primitive_store_preserves_custody(
+    multiplicity: u64,
+    has_claims: bool,
+    segs: @[|sp|::PathSegment],
+    len: u64
+) -> bool
+    requires len <= segs.length
+{
+    path_has_referent_loop(segs, len, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && len > 0u64)))
+}
+
+// ByteSequenceCarrierKind: 1 = BoundedOwned, 2 = BorrowedView, 3 = BoundedView
+// access: 0 = None, 1 = Shared, 2 = Mutable, 3 = WriteOnly
+public data ByteCarrierSpec [copy] {
+    kind: u64;
+    capacity: u64;
+    access: u64;
+}
+
+public machine byte_carrier_geometry_matches(
+    field: ByteCarrierSpec,
+    declared: ByteCarrierSpec
+) -> bool {
+    transition (field.kind != declared.kind) {
+        true -> false,
+        false -> {
+            transition (field.kind) {
+                1u64 -> {
+                    field.capacity == declared.capacity
+                },
+                2u64 -> {
+                    declared.access == 0u64 || declared.access == field.access
+                },
+                3u64 -> {
+                    field.capacity == declared.capacity && (declared.access == 0u64 || declared.access == field.access)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow
+// Observation: 0 = Length, 1 = Contents
+public machine sequence_field_allows_observation(
+    is_sequence_or_view: bool,
+    access: u64,
+    observation: u64
+) -> bool {
+    is_sequence_or_view && (observation == 0u64 || access != 3u64)
+}
+
+// Crossing a reference or element view downgrades non-WriteOnly access to SharedBorrow.
+public machine observed_field_backing_access(
+    crosses_view: bool,
+    access: u64
+) -> u64 {
+    transition (crosses_view && access != 3u64) {
+        true -> 1u64,
+        false -> access
+    }
+}
+
+// Mirrors StructuralStorageSelection::relative_path:
+// Returns `stored_len - selected_len` when `stored` begins with `selected`
+// (RuntimeIndex in `selected` matches FixedIndex in `stored`), else 999.
+machine relative_prefix_loop(
+    selected: @[|sp|::PathSegment],
+    selected_len: u64,
+    stored: @[|sp|::PathSegment],
+    idx: u64
+) -> bool
+    requires selected_len <= selected.length
+    requires selected_len <= stored.length
+    requires idx <= selected_len
+    terminates by selected_len - idx
+{
+    transition (idx >= selected_len) {
+        true -> true,
+        false -> {
+            let sel: |sp|::PathSegment = selected[idx];
+            let res: |sp|::PathSegment = stored[idx];
+            let exact: bool = sel.kind == res.kind && sel.a == res.a && sel.b == res.b;
+            let wildcard: bool = sel.kind == |sp|::SP_SEG_RUNTIME_INDEX && res.kind == |sp|::SP_SEG_FIXED_INDEX;
+            transition (exact || wildcard) {
+                true -> relative_prefix_loop(selected, selected_len, stored, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine storage_selection_relative_len(
+    selected: @[|sp|::PathSegment],
+    selected_len: u64,
+    stored: @[|sp|::PathSegment],
+    stored_len: u64
+) -> u64
+    requires selected_len <= selected.length
+    requires stored_len <= stored.length
+{
+    transition (stored_len < selected_len) {
+        true -> 999u64,
+        false -> {
+            transition (relative_prefix_loop(selected, selected_len, stored, 0u64)) {
+                true -> {
+                    stored_len - selected_len
+                },
+                false -> 999u64
+            }
+        }
+    }
+}
+
+// Mirrors stored_descriptor_paths expansion budget check.
+machine expansion_count_loop(
+    segs: @[|sp|::PathSegment],
+    extents: @[u64],
+    len: u64,
+    idx: u64,
+    maximum: u64,
+    count: u64
+) -> u64
+    requires len <= segs.length
+    requires len <= extents.length
+    requires idx <= len
+    requires maximum <= 10000u64
+    requires count <= maximum
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> count,
+        false -> {
+            transition (segs[idx].kind == |sp|::SP_SEG_RUNTIME_INDEX) {
+                true -> {
+                    let ext: u64 = extents[idx];
+                    transition (ext == 0u64 || ext > maximum) {
+                        true -> 0u64,
+                        false -> {
+                            let next: u64 = count * ext;
+                            transition (next == 0u64 || next > maximum) {
+                                true -> 0u64,
+                                false -> expansion_count_loop(segs, extents, len, idx + 1u64, maximum, next)
+                            }
+                        }
+                    }
+                },
+                false -> expansion_count_loop(segs, extents, len, idx + 1u64, maximum, count)
+            }
+        }
+    }
+}
+
+public machine stored_descriptor_expansion_count(
+    segs: @[|sp|::PathSegment],
+    extents: @[u64],
+    len: u64,
+    maximum: u64
+) -> u64
+    requires len <= segs.length
+    requires len <= extents.length
+    requires maximum <= 10000u64
+{
+    transition (maximum == 0u64) {
+        true -> 0u64,
+        false -> expansion_count_loop(segs, extents, len, 0u64, maximum, 1u64)
+    }
+}
