@@ -1,0 +1,211 @@
+// Integer policy forms shared by prepared and physical instructions.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/operations/arithmetic.rs` 1:1.
+// IntegerCarrier tags.
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_ADDRESS: u8 = 1u8;
+public const CARRIER_UNBOUNDED: u8 = 2u8;
+
+// IntegerSign tags.
+public const SIGN_SIGNED: u8 = 0u8;
+public const SIGN_UNSIGNED: u8 = 1u8;
+
+// SaturatingCarrier tags (dense ordinals 0..=7).
+public const SAT_I8: u8 = 0u8;
+public const SAT_I16: u8 = 1u8;
+public const SAT_I32: u8 = 2u8;
+public const SAT_I64: u8 = 3u8;
+public const SAT_U8: u8 = 4u8;
+public const SAT_U16: u8 = 5u8;
+public const SAT_U32: u8 = 6u8;
+public const SAT_U64: u8 = 7u8;
+public const SAT_CARRIER_COUNT: u8 = 8u8;
+
+// SaturatingOperation tags.
+public const SAT_OP_ADD: u8 = 0u8;
+public const SAT_OP_SUBTRACT: u8 = 1u8;
+public const SAT_OP_DIVIDE: u8 = 2u8;
+public const SAT_OP_REMAINDER: u8 = 3u8;
+public const SAT_OP_MULTIPLY: u8 = 4u8;
+
+// TrappingOperation tags (dense ordinals 0..=8).
+public const TRAP_OP_ADD: u8 = 0u8;
+public const TRAP_OP_SUBTRACT: u8 = 1u8;
+public const TRAP_OP_MULTIPLY: u8 = 2u8;
+public const TRAP_OP_DIVIDE: u8 = 3u8;
+public const TRAP_OP_REMAINDER: u8 = 4u8;
+public const TRAP_OP_SHIFT_LEFT: u8 = 5u8;
+public const TRAP_OP_SHIFT_RIGHT: u8 = 6u8;
+public const TRAP_OP_CONVERT_SIGNED: u8 = 7u8;
+public const TRAP_OP_CONVERT_UNSIGNED: u8 = 8u8;
+public const TRAP_OP_COUNT: u8 = 9u8;
+
+public const TRAPPING_FORM_COUNT: u8 = 72u8;
+
+public data ClosedIntegerDesc [copy] {
+    carrier: u8;
+    sign: u8;
+    bits: u16;
+}
+
+public data OptSaturatingCarrier [copy] {
+    some: bool;
+    carrier: u8;
+}
+
+public data TrappingForm [copy] {
+    operation: u8;
+    carrier: u8;
+}
+
+public data OptTrappingForm [copy] {
+    some: bool;
+    form: TrappingForm;
+}
+
+// Fixed integer whose complete bit pattern fits in a 64-bit register.
+public machine is_fixed_integer_word(
+    desc: ClosedIntegerDesc
+) -> bool {
+    desc.carrier == CARRIER_FIXED && desc.bits >= 1u16 && desc.bits <= 64u16
+}
+
+// Any closed fixed-width integer carrier (`1..=4096` bits).
+public machine is_fixed_integer_carrier(
+    desc: ClosedIntegerDesc
+) -> bool {
+    desc.carrier == CARRIER_FIXED && desc.bits >= 1u16 && desc.bits <= 4096u16
+}
+
+// Multiword fixed-width integer carrier (`65..=4096` bits).
+public machine is_wide_fixed_integer(
+    desc: ClosedIntegerDesc
+) -> bool {
+    desc.carrier == CARRIER_FIXED && desc.bits > 64u16 && desc.bits <= 4096u16
+}
+
+public machine saturating_carrier_from_integer(
+    desc: ClosedIntegerDesc
+) -> OptSaturatingCarrier {
+    transition desc.carrier != CARRIER_FIXED {
+        true -> OptSaturatingCarrier { some: false, carrier: 0u8 },
+        _ -> {
+            transition desc.sign == SIGN_SIGNED {
+                true ->
+                    match desc.bits {
+                        8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I8 },
+                        16u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I16 },
+                        32u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I32 },
+                        64u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I64 },
+                        _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
+                    },
+                _ ->
+                    match desc.bits {
+                        8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U8 },
+                        16u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U16 },
+                        32u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U32 },
+                        64u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U64 },
+                        _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
+                    }
+            }
+        }
+    }
+}
+
+public machine saturating_carrier_is_signed(
+    carrier: u8
+) -> bool {
+    carrier <= SAT_I64
+}
+
+public machine saturating_carrier_sign(
+    carrier: u8
+) -> u8 {
+    match saturating_carrier_is_signed(carrier) {
+        true -> SIGN_SIGNED,
+        _ -> SIGN_UNSIGNED
+    }
+}
+
+public machine saturating_carrier_bits(
+    carrier: u8
+) -> u16 {
+    match carrier {
+        0u8 -> 8u16,
+        4u8 -> 8u16,
+        1u8 -> 16u16,
+        5u8 -> 16u16,
+        2u8 -> 32u16,
+        6u8 -> 32u16,
+        _ -> 64u16
+    }
+}
+
+public machine saturating_carrier_is_narrow(
+    carrier: u8
+) -> bool {
+    saturating_carrier_bits(carrier) < 64u16
+}
+
+// Sign-extended 64-bit two's-complement bit pattern of each carrier's minimum value.
+public machine saturating_carrier_minimum_bits(
+    carrier: u8
+) -> u64 {
+    match carrier {
+        0u8 -> 18446744073709551488u64, // i8::MIN as i64 as u64 (-128)
+        1u8 -> 18446744073709518848u64, // i16::MIN as i64 as u64 (-32768)
+        2u8 -> 18446744071562067968u64, // i32::MIN as i64 as u64 (-2147483648)
+        3u8 -> 9223372036854775808u64, // i64::MIN as u64
+        _ -> 0u64
+    }
+}
+
+// Maximum representable value bit pattern for each carrier.
+public machine saturating_carrier_maximum_bits(
+    carrier: u8
+) -> u64 {
+    match carrier {
+        0u8 -> 127u64,
+        1u8 -> 32767u64,
+        2u8 -> 2147483647u64,
+        3u8 -> 9223372036854775807u64,
+        4u8 -> 255u64,
+        5u8 -> 65535u64,
+        6u8 -> 4294967295u64,
+        _ -> 18446744073709551615u64
+    }
+}
+
+public machine trapping_form_ordinal(
+    form: TrappingForm
+) -> u8
+    requires form.operation < TRAP_OP_COUNT && form.carrier < SAT_CARRIER_COUNT
+{
+    form.operation * SAT_CARRIER_COUNT + form.carrier
+}
+
+public machine trapping_form_from_ordinal(
+    ordinal: u8
+) -> OptTrappingForm {
+    transition ordinal < TRAPPING_FORM_COUNT {
+        true -> OptTrappingForm {
+                some: true,
+                form: TrappingForm {
+                    operation: ordinal / SAT_CARRIER_COUNT,
+                    carrier: ordinal % SAT_CARRIER_COUNT
+                }
+            },
+        _ -> OptTrappingForm {
+                some: false,
+                form: TrappingForm { operation: 0u8, carrier: 0u8 }
+            }
+    }
+}
+
+public machine trapping_form_source_count(
+    form: TrappingForm
+) -> u64 {
+    match form.operation == TRAP_OP_CONVERT_SIGNED || form.operation == TRAP_OP_CONVERT_UNSIGNED {
+        true -> 1u64,
+        _ -> 2u64
+    }
+}

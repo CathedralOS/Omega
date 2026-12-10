@@ -1,0 +1,239 @@
+// Operation leaf records, atomic storage width closure, legalized operands,
+// and structural/scalar home requirements.
+// Mirrors `operation_records.rs`, `scalar_operands.rs`, and `storage.rs` 1:1.
+
+use arithmetic.omg as arith;
+
+// TargetFloatResultPolicy tags.
+public const FLOAT_POLICY_TRAPPING: u8 = 0u8;
+public const FLOAT_POLICY_SATURATING: u8 = 1u8;
+
+// AtomicAccessEvent kinds.
+public const ATOMIC_LOAD: u8 = 0u8;
+public const ATOMIC_STORE: u8 = 1u8;
+public const ATOMIC_RMW: u8 = 2u8;
+
+// Atomic memory orderings.
+public const ORDER_RELAXED: u8 = 0u8;
+public const ORDER_ACQUIRE: u8 = 1u8;
+public const ORDER_RELEASE: u8 = 2u8;
+public const ORDER_ACQ_REL: u8 = 3u8;
+public const ORDER_SEQ_CST: u8 = 4u8;
+
+// ClosedScalarType tags.
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+
+// LegalizedScalarArgument tags.
+public const ARG_SCALAR: u8 = 0u8;
+public const ARG_STRUCTURAL: u8 = 1u8;
+
+// TargetStructuralHomeLayout tags.
+public const HOME_AGGREGATE: u8 = 0u8;
+public const HOME_SUM: u8 = 1u8;
+
+// TargetStructuralHomeOrigin tags.
+public const HOME_ORIGIN_OP_RESULT: u8 = 0u8;
+public const HOME_ORIGIN_BLOCK_PARAM: u8 = 1u8;
+
+// StructuralAccess tags.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_EXCLUSIVE: u8 = 2u8;
+
+// ScalarParameterLocation tags.
+public const PARAM_LOC_REGISTER: u8 = 0u8;
+public const PARAM_LOC_INCOMING_STACK: u8 = 1u8;
+public const PARAM_LOC_MULTIWORD: u8 = 2u8;
+
+public data ValueShape [copy] {
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data TargetFloatResultPolicy [copy] {
+    kind: u8;
+    raw_result_value: u64;
+    eligible_value: u64;
+}
+
+public data AtomicStorageResult [copy] {
+    valid: bool;
+    integer: |arith|::ClosedIntegerDesc;
+}
+
+public data RuntimeIndexKey [copy] {
+    source_value: u64;
+    scalar_tag: u8;
+    scalar_bits: u16;
+    stride: u32;
+    has_extent: bool;
+    extent: u64;
+    obligation: u64;
+}
+
+public data TargetStructuralHomeLayout [copy] {
+    kind: u8;
+    shape: ValueShape;
+    sum_layout_digest: u64;
+}
+
+public data CheckedShapeResult [copy] {
+    valid: bool;
+    shape: ValueShape;
+}
+
+public data TargetStructuralHomeRequirement [copy] {
+    origin_kind: u8;
+    operation_or_block_id: u64;
+    place_id: u64;
+    structural_type_id: u64;
+    multiplicity: u8;
+    block_param_access: u8;
+    claim_count: u32;
+    layout: TargetStructuralHomeLayout;
+}
+
+public data ScalarParameterLocation [copy] {
+    kind: u8;
+    reg_or_offset: u32;
+}
+
+public machine float_policy_operand_count(
+    policy: TargetFloatResultPolicy
+) -> u64 {
+    match policy.kind == FLOAT_POLICY_SATURATING {
+        true -> 2u64,
+        _ -> 1u64
+    }
+}
+
+// Mirrors `AtomicAccessEvent::ordering_is_legal`:
+// Load forbids Release/AcqRel; Store forbids Acquire/AcqRel; RMW allows all 5 orderings.
+public machine atomic_ordering_is_legal(
+    event_kind: u8,
+    ordering: u8
+) -> bool {
+    transition ordering > ORDER_SEQ_CST {
+        true -> false,
+        _ ->
+            match event_kind {
+                0u8 -> ordering == ORDER_RELAXED || ordering == ORDER_ACQUIRE || ordering == ORDER_SEQ_CST,
+                1u8 -> ordering == ORDER_RELAXED || ordering == ORDER_RELEASE || ordering == ORDER_SEQ_CST,
+                2u8 -> true,
+                _ -> false
+            }
+    }
+}
+
+// Standard 1/2/4/8-byte fixed integer shapes supported by `ValueShape::for_closed_integer`.
+public machine is_atomic_supported_integer_bits(
+    bits: u16
+) -> bool {
+    bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16
+}
+
+// Mirrors `atomic_storage_integer_type_closed`.
+public machine atomic_storage_integer_type_closed(
+    event_kind: u8,
+    ordering: u8,
+    scalar_kind: u8,
+    integer: |arith|::ClosedIntegerDesc
+) -> AtomicStorageResult {
+    let zero_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    transition !atomic_ordering_is_legal(event_kind, ordering) {
+        true -> AtomicStorageResult { valid: false, integer: zero_int },
+        _ -> {
+            transition scalar_kind == SCALAR_BOOL {
+                true ->
+                    match event_kind != ATOMIC_RMW {
+                        true ->
+                            AtomicStorageResult {
+                                valid: true,
+                                integer: |arith|::ClosedIntegerDesc {
+                                    carrier: |arith|::CARRIER_FIXED,
+                                    sign: |arith|::SIGN_UNSIGNED,
+                                    bits: 8u16
+                                }
+                            },
+                        _ -> AtomicStorageResult { valid: false, integer: zero_int }
+                    },
+                _ -> {
+                    transition scalar_kind == SCALAR_INTEGER && integer.carrier != |arith|::CARRIER_ADDRESS && integer.carrier == |arith|::CARRIER_FIXED
+                            && is_atomic_supported_integer_bits(integer.bits) {
+                        true -> AtomicStorageResult { valid: true, integer: integer },
+                        _ -> AtomicStorageResult { valid: false, integer: zero_int }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LegalizedRuntimeIndexOperand::matches_target`.
+public machine runtime_index_matches_target(
+    legalized: RuntimeIndexKey,
+    target: RuntimeIndexKey
+) -> bool {
+    let ext_eq: bool = legalized.has_extent == target.has_extent && (!legalized.has_extent || legalized.extent == target.extent);
+    legalized.source_value == target.source_value && legalized.scalar_tag == target.scalar_tag && legalized.scalar_bits == target.scalar_bits
+        && legalized.stride == target.stride && ext_eq && legalized.obligation == target.obligation
+}
+
+public machine value_shape_eq(
+    a: ValueShape,
+    b: ValueShape
+) -> bool {
+    a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+// Mirrors `TargetStructuralHomeLayout::checked_shape` with early variant-mismatch exit.
+public machine home_layout_checked_shape(
+    layout: TargetStructuralHomeLayout,
+    decl_is_sum: bool,
+    expected_shape: ValueShape,
+    expected_sum_digest: u64
+) -> CheckedShapeResult {
+    transition layout.kind == HOME_SUM && decl_is_sum {
+        true ->
+            match value_shape_eq(layout.shape, expected_shape) && layout.sum_layout_digest == expected_sum_digest {
+                true -> CheckedShapeResult { valid: true, shape: expected_shape },
+                _ -> CheckedShapeResult {
+                        valid: false,
+                        shape: ValueShape { byte_size: 0u32, alignment: 0u16 }
+                    }
+            },
+        _ -> {
+            transition layout.kind == HOME_AGGREGATE && !decl_is_sum {
+                true ->
+                    match value_shape_eq(layout.shape, expected_shape) {
+                        true -> CheckedShapeResult { valid: true, shape: expected_shape },
+                        _ -> CheckedShapeResult {
+                                valid: false,
+                                shape: ValueShape { byte_size: 0u32, alignment: 0u16 }
+                            }
+                    },
+                _ -> CheckedShapeResult {
+                        valid: false,
+                        shape: ValueShape { byte_size: 0u32, alignment: 0u16 }
+                    }
+            }
+        }
+    }
+}
+
+public machine home_req_access(
+    req: TargetStructuralHomeRequirement
+) -> u8 {
+    match req.origin_kind == HOME_ORIGIN_OP_RESULT {
+        true -> ACCESS_OWNED,
+        _ -> req.block_param_access
+    }
+}
+
+public machine home_req_has_claims(
+    req: TargetStructuralHomeRequirement
+) -> bool {
+    req.origin_kind == HOME_ORIGIN_OP_RESULT && req.claim_count > 0u32
+}

@@ -93,13 +93,13 @@ impl From<&crate::TargetUnitScalarCallArgument> for LegalizedScalarArgument {
 }
 
 impl LegalizedScalarArgument {
-    pub fn scalar_source(&self) -> Option<ValueId> {
+    pub const fn scalar_source(&self) -> Option<ValueId> {
         match self {
             Self::Scalar { source, .. } => Some(source.value),
             Self::Structural { .. } => None,
         }
     }
-    pub fn placement(&self) -> &ValuePlacement {
+    pub const fn placement(&self) -> &ValuePlacement {
         match self {
             Self::Scalar { placement, .. } => placement,
             Self::Structural { target, .. } => &target.destination,
