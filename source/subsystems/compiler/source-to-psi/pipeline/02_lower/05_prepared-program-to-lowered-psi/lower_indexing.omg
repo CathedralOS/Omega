@@ -1405,7 +1405,7 @@ public machine lower_contract_leaf_sub(
         && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN
         && !|lcor|::span_eq(src, pos, len, @kw_old[..]);
     transition {
-        qc_lp > 0 && qc_lp < 4094 -> try_qual_call(src, prog, ts, i, qc_lp + 1, expected_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+        qc_lp > 0 && qc_lp < 4094 && i < 4088 -> try_qual_call(src, prog, ts, i, qc_lp + 1, expected_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_uc -> try_unqual_call(src, prog, ts, i, expected_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         _ -> lower_contract_plain_leaf(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
     }

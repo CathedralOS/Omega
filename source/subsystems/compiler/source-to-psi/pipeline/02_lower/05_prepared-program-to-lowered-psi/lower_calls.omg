@@ -994,7 +994,7 @@ requires v_i < 4094 terminates? {
                 is_sl_at_arg -> |lidx|::lower_slice_arg(src, prog, ts, expr_i, elem_ty, expr_i + 1 < 4094 && |lcor|::tok_kind(ts, expr_i + 1) == |lex|::TOK_MUTABLE, base, ir),
                 is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, expr_i, elem_ty, false, base, ir),
                 is_at -> |lcst|::lower_borrow_expr(src, prog, ts, expr_i, base, fty, ir),
-                is_rec -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, expr_i, base, fty, ir),
+                is_rec && expr_i < 4092 -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, expr_i, base, fty, ir),
                 sum_ok && sum_vi_tok < 4094 -> emit_case(src, prog, mono, sum_did, sum_ty, sum_vi.tag, sum_next0, ep, ir),
                 is_c -> |lcac|::lower_acyclic_call(src, prog, mono, ts, expr_i, base, fty, ir),
                 _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, expr_i, base, fty, ir)
@@ -1288,7 +1288,7 @@ requires v_i < 4094 terminates? {
                 is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, expr_i, elem_ty, false, base, ir),
                 is_at -> |lcst|::lower_borrow_expr(src, prog, ts, expr_i, base, fty, ir),
                 (is_q_tf || is_u_tf) && expr_i < 4091 -> eval_tf_sum_field(src, prog, mono, prov, ts, expr_i, is_q_tf, fty, base, ir),
-                is_rec -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, expr_i, base, fty, ir),
+                is_rec && expr_i < 4092 -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, expr_i, base, fty, ir),
                 sum_ok && sum_vi.field_count == 0 && (fty == |fir|::TY_NONE || bty == sum_ty) && sum_vi_tok < 4094
                     -> emit_case(src, prog, mono, sum_did, sum_ty, sum_vi.tag, sum_next0, ep, ir),
                 sum_ok && sum_vi_tok < 4094
