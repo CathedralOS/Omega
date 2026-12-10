@@ -35,8 +35,16 @@ Gamma source or a DCOUT failure frame on the Beta-authored Gamma evaluator.
 packed `support/` bytes (including the profile-1 prefix), and evaluator tape
 under `GammaComposedV2`.
 
-Pinned hashes checked by `tools/bootstrap/delta/compiler_env.sh` and
-`tests/bootstrap/interpreted/delta-identity.sh`:
+To verify the pinned hashes from the checkout root, build the repository's
+xtask first. The helper uses `target/debug/xtask` by default, or the executable
+named by `OMEGA_XTASK_BIN` for a separate build directory.
+
+```sh
+OMEGA_REPO_ROOT=$PWD
+. tools/bootstrap/paths.sh
+. tools/bootstrap/delta/compiler_env.sh
+require_gamma_evaluator_identity && require_delta_compiler_identity
+```
 
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |

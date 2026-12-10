@@ -61,8 +61,8 @@ On Linux x86-64, build the native Gamma compiler in a fresh output directory:
 tests/bootstrap/linux_x86_64/bootstrap . /tmp/omega-gamma-native
 ```
 
-The checked-in driver reads the five source inputs described in the
-[Linux construction guide](../../../tests/bootstrap/linux_x86_64/README.md).
+The native run reads the Beta compiler, Gamma evaluator, shared Gamma lowering
+and frontend, native backend and selected pair policy. [Linux construction guide](../../../tests/bootstrap/linux_x86_64/README.md)
 
 ## Host checks
 
