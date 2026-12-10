@@ -1,0 +1,1449 @@
+// Declarative physical-register model (`PhysicalRegisterModel`), preservation
+// conventions, structural validator (`validate_physical_register_model`), and
+// domain-separated BLAKE3 identity (`PhysicalRegisterModelIdentity`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-model/src/register_model.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/aarch64_features.omg as af;
+use register_vocabulary.omg as rv;
+use identities.omg as id;
+
+// RegisterModelValidationError codes.
+public const REG_MODEL_OK: u8 = 0u8;
+public const REG_MODEL_ERR_NON_CANONICAL_UNIT_IDS: u8 = 1u8;
+public const REG_MODEL_ERR_NON_CANONICAL_VIEW_IDS: u8 = 2u8;
+public const REG_MODEL_ERR_NON_CANONICAL_CLASS_IDS: u8 = 3u8;
+public const REG_MODEL_ERR_DUPLICATE_NAME: u8 = 4u8;
+public const REG_MODEL_ERR_ZERO_WIDTH_UNIT: u8 = 5u8;
+public const REG_MODEL_ERR_ZERO_WIDTH_VIEW: u8 = 6u8;
+public const REG_MODEL_ERR_VIEW_WIDTH_EXCEEDS_UNITS: u8 = 7u8;
+public const REG_MODEL_ERR_EMPTY_VIEW_UNITS: u8 = 8u8;
+public const REG_MODEL_ERR_UNKNOWN_UNIT: u8 = 9u8;
+public const REG_MODEL_ERR_UNKNOWN_VIEW: u8 = 10u8;
+public const REG_MODEL_ERR_UNKNOWN_CLASS: u8 = 11u8;
+public const REG_MODEL_ERR_NON_CANONICAL_UNIT_SET: u8 = 12u8;
+public const REG_MODEL_ERR_NON_CANONICAL_VIEW_SET: u8 = 13u8;
+public const REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH: u8 = 14u8;
+public const REG_MODEL_ERR_UNIT_NOT_COVERED: u8 = 15u8;
+public const REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH: u8 = 16u8;
+public const REG_MODEL_ERR_EMPTY_CONVENTION: u8 = 17u8;
+public const REG_MODEL_ERR_INVALID_STACK_ALIGNMENT: u8 = 18u8;
+public const REG_MODEL_ERR_CONVENTION_PARTITION_OVERLAP: u8 = 19u8;
+public const REG_MODEL_ERR_CONVENTION_PARTITION_OMISSION: u8 = 20u8;
+public const REG_MODEL_ERR_EMPTY_RESERVATION: u8 = 21u8;
+public const REG_MODEL_ERR_BUFFER_TOO_SMALL: u8 = 22u8;
+
+public data PreservationConvention [copy] {
+    name: |rv|::SliceRange;
+    argument_views: |rv|::SliceRange;
+    result_views: |rv|::SliceRange;
+    caller_saved: |rv|::SliceRange;
+    callee_saved: |rv|::SliceRange;
+    fixed: |rv|::SliceRange;
+    stack_alignment: u16;
+    red_zone_bytes: u16;
+}
+
+public data RegisterReservationOverlay [copy] {
+    name: |rv|::SliceRange;
+    reason: u8;
+    units: |rv|::SliceRange;
+}
+
+public data PhysicalModelValidationResult [copy] {
+    error: u8;
+    bad_id: u16;
+    identity: [u8; 32];
+}
+
+machine fail_model(
+    err: u8,
+    bad_id: u16
+) -> PhysicalModelValidationResult {
+    PhysicalModelValidationResult { error: err, bad_id: bad_id, identity: |af|::digest32_zero() }
+}
+
+machine check_unit_ids_sequential(
+    units: @[|rv|::RegisterUnit],
+    i: u64
+) -> bool
+    requires i <= units.length
+    terminates?
+{
+    transition i < units.length {
+        true -> {
+            transition (units[i].id as u64) == i {
+                true -> check_unit_ids_sequential(units, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_view_ids_sequential(
+    views: @[|rv|::RegisterView],
+    i: u64
+) -> bool
+    requires i <= views.length
+    terminates?
+{
+    transition i < views.length {
+        true -> {
+            transition (views[i].id as u64) == i {
+                true -> check_view_ids_sequential(views, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_class_ids_sequential(
+    classes: @[|rv|::RegisterClass],
+    i: u64
+) -> bool
+    requires i <= classes.length
+    terminates?
+{
+    transition i < classes.length {
+        true -> {
+            transition (classes[i].id as u64) == i {
+                true -> check_class_ids_sequential(classes, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine name_slice_eq(
+    a: |rv|::SliceRange,
+    b: |rv|::SliceRange,
+    pool: @[u8]
+) -> bool
+    terminates?
+{
+    transition a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
+        true -> |rv|::bytes_eq(pool[a.start..a.end], pool[b.start..b.end]),
+        _ -> false
+    }
+}
+
+machine unique_unit_names(
+    units: @[|rv|::RegisterUnit],
+    pool: @[u8],
+    i: u64
+) -> bool
+    requires i <= units.length
+    terminates?
+{
+    transition i < units.length {
+        true -> {
+            transition has_dup(units, pool, i, i + 1u64) {
+                true -> false,
+                _ -> unique_unit_names(units, pool, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+
+    machine has_dup(
+        units: @[|rv|::RegisterUnit],
+        pool: @[u8],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < units.length && j <= units.length
+        terminates?
+    {
+        transition j < units.length {
+            true -> {
+                transition name_slice_eq(units[i].name, units[j].name, pool) {
+                    true -> true,
+                    _ -> has_dup(units, pool, i, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unique_view_names(
+    views: @[|rv|::RegisterView],
+    pool: @[u8],
+    i: u64
+) -> bool
+    requires i <= views.length
+    terminates?
+{
+    transition i < views.length {
+        true -> {
+            transition has_dup(views, pool, i, i + 1u64) {
+                true -> false,
+                _ -> unique_view_names(views, pool, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+
+    machine has_dup(
+        views: @[|rv|::RegisterView],
+        pool: @[u8],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < views.length && j <= views.length
+        terminates?
+    {
+        transition j < views.length {
+            true -> {
+                transition name_slice_eq(views[i].name, views[j].name, pool) {
+                    true -> true,
+                    _ -> has_dup(views, pool, i, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unique_class_names(
+    classes: @[|rv|::RegisterClass],
+    pool: @[u8],
+    i: u64
+) -> bool
+    requires i <= classes.length
+    terminates?
+{
+    transition i < classes.length {
+        true -> {
+            transition has_dup(classes, pool, i, i + 1u64) {
+                true -> false,
+                _ -> unique_class_names(classes, pool, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+
+    machine has_dup(
+        classes: @[|rv|::RegisterClass],
+        pool: @[u8],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < classes.length && j <= classes.length
+        terminates?
+    {
+        transition j < classes.length {
+            true -> {
+                transition name_slice_eq(classes[i].name, classes[j].name, pool) {
+                    true -> true,
+                    _ -> has_dup(classes, pool, i, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unique_conv_names(
+    convs: @[PreservationConvention],
+    pool: @[u8],
+    i: u64
+) -> bool
+    requires i <= convs.length
+    terminates?
+{
+    transition i < convs.length {
+        true -> {
+            transition has_dup(convs, pool, i, i + 1u64) {
+                true -> false,
+                _ -> unique_conv_names(convs, pool, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+
+    machine has_dup(
+        convs: @[PreservationConvention],
+        pool: @[u8],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < convs.length && j <= convs.length
+        terminates?
+    {
+        transition j < convs.length {
+            true -> {
+                transition name_slice_eq(convs[i].name, convs[j].name, pool) {
+                    true -> true,
+                    _ -> has_dup(convs, pool, i, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine unique_res_names(
+    res: @[RegisterReservationOverlay],
+    pool: @[u8],
+    i: u64
+) -> bool
+    requires i <= res.length
+    terminates?
+{
+    transition i < res.length {
+        true -> {
+            transition has_dup(res, pool, i, i + 1u64) {
+                true -> false,
+                _ -> unique_res_names(res, pool, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+
+    machine has_dup(
+        res: @[RegisterReservationOverlay],
+        pool: @[u8],
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < res.length && j <= res.length
+        terminates?
+    {
+        transition j < res.length {
+            true -> {
+                transition name_slice_eq(res[i].name, res[j].name, pool) {
+                    true -> true,
+                    _ -> has_dup(res, pool, i, j + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine any_zero_width_unit(
+    units: @[|rv|::RegisterUnit],
+    i: u64
+) -> bool
+    requires i <= units.length
+    terminates?
+{
+    transition i < units.length {
+        true -> {
+            transition units[i].bits == 0u16 {
+                true -> true,
+                _ -> any_zero_width_unit(units, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_unit_set(
+    set: @[u16],
+    unit_count: u64
+) -> PhysicalModelValidationResult
+    terminates?
+{
+    transition !|rv|::u16_slice_is_strictly_sorted(set) {
+        true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_UNIT_SET, 0u16),
+        _ -> walk(set, unit_count, 0u64)
+    }
+
+    machine walk(
+        set: @[u16],
+        unit_count: u64,
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= set.length
+        terminates?
+    {
+        transition i < set.length {
+            true -> {
+                let u: u16 = set[i];
+                transition (u as u64) >= unit_count {
+                    true -> fail_model(REG_MODEL_ERR_UNKNOWN_UNIT, u),
+                    _ -> walk(set, unit_count, i + 1u64)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+}
+
+machine check_view_set(
+    set: @[u16],
+    view_count: u64
+) -> PhysicalModelValidationResult
+    terminates?
+{
+    transition !|rv|::u16_slice_is_strictly_sorted(set) {
+        true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, 0u16),
+        _ -> walk(set, view_count, 0u64)
+    }
+
+    machine walk(
+        set: @[u16],
+        view_count: u64,
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= set.length
+        terminates?
+    {
+        transition i < set.length {
+            true -> {
+                let v: u16 = set[i];
+                transition (v as u64) >= view_count {
+                    true -> fail_model(REG_MODEL_ERR_UNKNOWN_VIEW, v),
+                    _ -> walk(set, view_count, i + 1u64)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+}
+
+machine check_ordered_views(
+    ordered: @[u16],
+    view_count: u64
+) -> PhysicalModelValidationResult
+    terminates?
+{
+    transition has_dup(ordered, 0u64) {
+        true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, 0u16),
+        _ -> check_known(ordered, view_count, 0u64)
+    }
+
+    machine has_dup(
+        vals: @[u16],
+        i: u64
+    ) -> bool
+        requires i <= vals.length
+        terminates?
+    {
+        transition i < vals.length {
+            true -> {
+                transition |rv|::u16_slice_contains_linear(vals[i + 1u64..vals.length], vals[i]) {
+                    true -> true,
+                    _ -> has_dup(vals, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_known(
+        vals: @[u16],
+        view_count: u64,
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= vals.length
+        terminates?
+    {
+        transition i < vals.length {
+            true -> {
+                let v: u16 = vals[i];
+                transition (v as u64) >= view_count {
+                    true -> fail_model(REG_MODEL_ERR_UNKNOWN_VIEW, v),
+                    _ -> check_known(vals, view_count, i + 1u64)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+}
+
+machine clear_flags(
+    flags: @mutable [bool],
+    count: u64,
+    i: u64
+)
+    requires count <= flags.length && i <= count
+    terminates?
+{
+    transition i < count {
+        true -> {
+            flags[i] = false;
+            clear_flags(flags, count, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mark_flags(
+    flags: @mutable [bool],
+    set: @[u16],
+    i: u64
+)
+    requires i <= set.length
+    terminates?
+{
+    transition i < set.length {
+        true -> {
+            let idx: u64 = set[i] as u64;
+            set_if_in_bounds(flags, idx);
+            mark_flags(flags, set, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine set_if_in_bounds(
+        flags: @mutable [bool],
+        idx: u64
+    ) {
+        transition idx < flags.length {
+            true -> {
+                flags[idx] = true;
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine sum_unit_bits(
+    set: @[u16],
+    units: @[|rv|::RegisterUnit],
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= set.length && acc <= 1000000000000u64
+    terminates?
+{
+    transition i < set.length && acc <= 999999000000u64 {
+        true -> {
+            let idx: u64 = set[i] as u64;
+            let add: u64 = match idx < units.length {
+                true -> units[idx].bits as u64,
+                _ -> 0u64
+            };
+            sum_unit_bits(set, units, i + 1u64, acc + add)
+        },
+        _ -> acc
+    }
+}
+
+machine all_units_in_sorted(
+    sub: @[u16],
+    sup: @[u16],
+    i: u64
+) -> bool
+    requires i <= sub.length
+    terminates?
+{
+    transition i < sub.length {
+        true -> {
+            transition |rv|::u16_slice_contains_sorted(sup, sub[i]) {
+                true -> all_units_in_sorted(sub, sup, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine any_non_zero_unit(
+    set: @[u16],
+    units: @[|rv|::RegisterUnit],
+    i: u64
+) -> bool
+    requires i <= set.length
+    terminates?
+{
+    transition i < set.length {
+        true -> {
+            let idx: u64 = set[i] as u64;
+            let is_zero: bool = match idx < units.length {
+                true -> units[idx].kind == |rv|::UNIT_KIND_ZERO,
+                _ -> false
+            };
+            transition !is_zero {
+                true -> true,
+                _ -> any_non_zero_unit(set, units, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine mark_partition_checked(
+    flags: @mutable [bool],
+    set: @[u16],
+    i: u64
+) -> PhysicalModelValidationResult
+    requires i <= set.length
+    terminates?
+{
+    transition i < set.length {
+        true -> {
+            let u: u16 = set[i];
+            let idx: u64 = u as u64;
+            transition idx < flags.length {
+                true -> {
+                    transition flags[idx] {
+                        true -> fail_model(REG_MODEL_ERR_CONVENTION_PARTITION_OVERLAP, u),
+                        _ -> {
+                            flags[idx] = true;
+                            mark_partition_checked(flags, set, i + 1u64)
+                        }
+                    }
+                },
+                _ -> fail_model(REG_MODEL_ERR_UNKNOWN_UNIT, u)
+            }
+        },
+        _ -> fail_model(REG_MODEL_OK, 0u16)
+    }
+}
+
+machine first_unset_flag(
+    flags: @[bool],
+    count: u64,
+    i: u64
+) -> u64
+    requires count <= flags.length && i <= count
+    terminates?
+{
+    transition i < count {
+        true -> {
+            transition !flags[i] {
+                true -> i,
+                _ -> first_unset_flag(flags, count, i + 1u64)
+            }
+        },
+        _ -> count
+    }
+}
+
+// Encodes canonical bytes of `PhysicalRegisterModel` into `scratch` and computes
+// `PhysicalRegisterModelIdentity` (`"omega.physical-register-model-identity.v1\0"`).
+public machine compute_physical_register_model_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    architecture: u8,
+    units: @[|rv|::RegisterUnit],
+    views: @[|rv|::RegisterView],
+    classes: @[|rv|::RegisterClass],
+    conventions: @[PreservationConvention],
+    reservations: @[RegisterReservationOverlay],
+    name_pool: @[u8],
+    unit_pool: @[u16],
+    view_pool: @[u16]
+) -> PhysicalModelValidationResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_byte(scratch, 0u64, architecture);
+    let w1: |cb|::WriteResult = encode_units(scratch, w0, units, name_pool);
+    let w2: |cb|::WriteResult = encode_views(scratch, w1, views, name_pool, unit_pool);
+    let w3: |cb|::WriteResult = encode_classes(scratch, w2, classes, name_pool, view_pool);
+    let w4: |cb|::WriteResult = encode_conventions(scratch, w3, conventions, name_pool, unit_pool, view_pool);
+    let w5: |cb|::WriteResult = encode_reservations(scratch, w4, reservations, name_pool, unit_pool);
+    transition !w5.ok || w5.next_pos > scratch.length {
+        true -> fail_model(REG_MODEL_ERR_BUFFER_TOO_SMALL, 0u16),
+        _ -> {
+            let domain: [u8; 42] = "omega.physical-register-model-identity.v1\0";
+            let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+            PhysicalModelValidationResult { error: REG_MODEL_OK, bad_id: 0u16, identity: dig }
+        }
+    }
+
+    machine encode_units(
+        out: @mutable [u8],
+        prev: |cb|::WriteResult,
+        units: @[|rv|::RegisterUnit],
+        name_pool: @[u8]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition !prev.ok {
+            true -> prev,
+            _ -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, units.length);
+                loop_u(out, w, units, name_pool, 0u64)
+            }
+        }
+
+        machine loop_u(
+            out: @mutable [u8],
+            cur: |cb|::WriteResult,
+            units: @[|rv|::RegisterUnit],
+            name_pool: @[u8],
+            i: u64
+        ) -> |cb|::WriteResult
+            requires i <= units.length
+            terminates?
+        {
+            transition !cur.ok || i >= units.length {
+                true -> cur,
+                _ -> {
+                    let u: |rv|::RegisterUnit = units[i];
+                    let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, u.id);
+                    transition !a.ok {
+                        true -> a,
+                        _ -> {
+                            let b: |cb|::WriteResult = |id|::encode_string_range(out, a.next_pos, u.name, name_pool);
+                            transition !b.ok {
+                                true -> b,
+                                _ -> {
+                                    let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, u.bits);
+                                    transition !c.ok {
+                                        true -> c,
+                                        _ -> {
+                                            let d: |cb|::WriteResult = |cb|::write_byte(out, c.next_pos, u.kind);
+                                            loop_u(out, d, units, name_pool, i + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_views(
+        out: @mutable [u8],
+        prev: |cb|::WriteResult,
+        views: @[|rv|::RegisterView],
+        name_pool: @[u8],
+        unit_pool: @[u16]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition !prev.ok {
+            true -> prev,
+            _ -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, views.length);
+                loop_v(out, w, views, name_pool, unit_pool, 0u64)
+            }
+        }
+
+        machine loop_v(
+            out: @mutable [u8],
+            cur: |cb|::WriteResult,
+            views: @[|rv|::RegisterView],
+            name_pool: @[u8],
+            unit_pool: @[u16],
+            i: u64
+        ) -> |cb|::WriteResult
+            requires i <= views.length
+            terminates?
+        {
+            transition !cur.ok || i >= views.length {
+                true -> cur,
+                _ -> {
+                    let v: |rv|::RegisterView = views[i];
+                    let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, v.id);
+                    transition !a.ok {
+                        true -> a,
+                        _ -> {
+                            let b: |cb|::WriteResult = |id|::encode_string_range(out, a.next_pos, v.name, name_pool);
+                            transition !b.ok {
+                                true -> b,
+                                _ -> {
+                                    let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, v.class_id);
+                                    transition !c.ok {
+                                        true -> c,
+                                        _ -> {
+                                            let d: |cb|::WriteResult = |id|::encode_u16_range(out, c.next_pos, v.units, unit_pool);
+                                            transition !d.ok {
+                                                true -> d,
+                                                _ -> {
+                                                    let e: |cb|::WriteResult = |id|::encode_u16_range(out, d.next_pos, v.write_units, unit_pool);
+                                                    transition !e.ok {
+                                                        true -> e,
+                                                        _ -> {
+                                                            let f: |cb|::WriteResult = |cb|::write_u16(out, e.next_pos, v.bits);
+                                                            transition !f.ok {
+                                                                true -> f,
+                                                                _ -> {
+                                                                    let g: |cb|::WriteResult = |cb|::write_byte(out, f.next_pos, v.write_semantics);
+                                                                    transition !g.ok {
+                                                                        true -> g,
+                                                                        _ -> {
+                                                                            let alloc_b: u8 = match v.allocatable {
+                                                                                true -> 1u8,
+                                                                                _ -> 0u8
+                                                                            };
+                                                                            let h: |cb|::WriteResult = |cb|::write_byte(out, g.next_pos, alloc_b);
+                                                                            loop_v(out, h, views, name_pool, unit_pool, i + 1u64)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_classes(
+        out: @mutable [u8],
+        prev: |cb|::WriteResult,
+        classes: @[|rv|::RegisterClass],
+        name_pool: @[u8],
+        view_pool: @[u16]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition !prev.ok {
+            true -> prev,
+            _ -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, classes.length);
+                loop_c(out, w, classes, name_pool, view_pool, 0u64)
+            }
+        }
+
+        machine loop_c(
+            out: @mutable [u8],
+            cur: |cb|::WriteResult,
+            classes: @[|rv|::RegisterClass],
+            name_pool: @[u8],
+            view_pool: @[u16],
+            i: u64
+        ) -> |cb|::WriteResult
+            requires i <= classes.length
+            terminates?
+        {
+            transition !cur.ok || i >= classes.length {
+                true -> cur,
+                _ -> {
+                    let cl: |rv|::RegisterClass = classes[i];
+                    let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, cl.id);
+                    transition !a.ok {
+                        true -> a,
+                        _ -> {
+                            let b: |cb|::WriteResult = |id|::encode_string_range(out, a.next_pos, cl.name, name_pool);
+                            transition !b.ok {
+                                true -> b,
+                                _ -> {
+                                    let c: |cb|::WriteResult = |id|::encode_u16_range(out, b.next_pos, cl.views, view_pool);
+                                    loop_c(out, c, classes, name_pool, view_pool, i + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_conventions(
+        out: @mutable [u8],
+        prev: |cb|::WriteResult,
+        convs: @[PreservationConvention],
+        name_pool: @[u8],
+        unit_pool: @[u16],
+        view_pool: @[u16]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition !prev.ok {
+            true -> prev,
+            _ -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, convs.length);
+                loop_cv(out, w, convs, name_pool, unit_pool, view_pool, 0u64)
+            }
+        }
+
+        machine loop_cv(
+            out: @mutable [u8],
+            cur: |cb|::WriteResult,
+            convs: @[PreservationConvention],
+            name_pool: @[u8],
+            unit_pool: @[u16],
+            view_pool: @[u16],
+            i: u64
+        ) -> |cb|::WriteResult
+            requires i <= convs.length
+            terminates?
+        {
+            transition !cur.ok || i >= convs.length {
+                true -> cur,
+                _ -> {
+                    let cv: PreservationConvention = convs[i];
+                    let a: |cb|::WriteResult = |id|::encode_string_range(out, cur.next_pos, cv.name, name_pool);
+                    transition !a.ok {
+                        true -> a,
+                        _ -> {
+                            let b: |cb|::WriteResult = |id|::encode_u16_range(out, a.next_pos, cv.argument_views, view_pool);
+                            transition !b.ok {
+                                true -> b,
+                                _ -> {
+                                    let c: |cb|::WriteResult = |id|::encode_u16_range(out, b.next_pos, cv.result_views, view_pool);
+                                    transition !c.ok {
+                                        true -> c,
+                                        _ -> {
+                                            let d: |cb|::WriteResult = |id|::encode_u16_range(out, c.next_pos, cv.caller_saved, unit_pool);
+                                            transition !d.ok {
+                                                true -> d,
+                                                _ -> {
+                                                    let e: |cb|::WriteResult = |id|::encode_u16_range(out, d.next_pos, cv.callee_saved, unit_pool);
+                                                    transition !e.ok {
+                                                        true -> e,
+                                                        _ -> {
+                                                            let f: |cb|::WriteResult = |id|::encode_u16_range(out, e.next_pos, cv.fixed, unit_pool);
+                                                            transition !f.ok {
+                                                                true -> f,
+                                                                _ -> {
+                                                                    let g: |cb|::WriteResult = |cb|::write_u16(out, f.next_pos, cv.stack_alignment);
+                                                                    transition !g.ok {
+                                                                        true -> g,
+                                                                        _ -> {
+                                                                            let h: |cb|::WriteResult = |cb|::write_u16(out, g.next_pos, cv.red_zone_bytes);
+                                                                            loop_cv(out, h, convs, name_pool, unit_pool, view_pool, i + 1u64)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_reservations(
+        out: @mutable [u8],
+        prev: |cb|::WriteResult,
+        res: @[RegisterReservationOverlay],
+        name_pool: @[u8],
+        unit_pool: @[u16]
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition !prev.ok {
+            true -> prev,
+            _ -> {
+                let w: |cb|::WriteResult = |cb|::write_u64(out, prev.next_pos, res.length);
+                loop_r(out, w, res, name_pool, unit_pool, 0u64)
+            }
+        }
+
+        machine loop_r(
+            out: @mutable [u8],
+            cur: |cb|::WriteResult,
+            res: @[RegisterReservationOverlay],
+            name_pool: @[u8],
+            unit_pool: @[u16],
+            i: u64
+        ) -> |cb|::WriteResult
+            requires i <= res.length
+            terminates?
+        {
+            transition !cur.ok || i >= res.length {
+                true -> cur,
+                _ -> {
+                    let r: RegisterReservationOverlay = res[i];
+                    let a: |cb|::WriteResult = |id|::encode_string_range(out, cur.next_pos, r.name, name_pool);
+                    transition !a.ok {
+                        true -> a,
+                        _ -> {
+                            let b: |cb|::WriteResult = |cb|::write_byte(out, a.next_pos, r.reason);
+                            transition !b.ok {
+                                true -> b,
+                                _ -> {
+                                    let c: |cb|::WriteResult = |id|::encode_u16_range(out, b.next_pos, r.units, unit_pool);
+                                    loop_r(out, c, res, name_pool, unit_pool, i + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_physical_register_model(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    flags_scratch: @mutable [bool],
+    architecture: u8,
+    units: @[|rv|::RegisterUnit],
+    views: @[|rv|::RegisterView],
+    classes: @[|rv|::RegisterClass],
+    conventions: @[PreservationConvention],
+    reservations: @[RegisterReservationOverlay],
+    name_pool: @[u8],
+    unit_pool: @[u16],
+    view_pool: @[u16]
+) -> PhysicalModelValidationResult
+    terminates?
+{
+    transition units.length > flags_scratch.length {
+        true -> fail_model(REG_MODEL_ERR_BUFFER_TOO_SMALL, 0u16),
+        _ -> {
+            transition !check_unit_ids_sequential(units, 0u64) {
+                true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_UNIT_IDS, 0u16),
+                _ -> {
+                    transition !check_view_ids_sequential(views, 0u64) {
+                        true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_IDS, 0u16),
+                        _ -> {
+                            transition !check_class_ids_sequential(classes, 0u64) {
+                                true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_CLASS_IDS, 0u16),
+                                _ ->
+                                    check_names_and_body(
+                                        enc,
+                                        scratch,
+                                        flags_scratch,
+                                        architecture,
+                                        units,
+                                        views,
+                                        classes,
+                                        conventions,
+                                        reservations,
+                                        name_pool,
+                                        unit_pool,
+                                        view_pool
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_names_and_body(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        scratch: @mutable [u8],
+        flags: @mutable [bool],
+        architecture: u8,
+        units: @[|rv|::RegisterUnit],
+        views: @[|rv|::RegisterView],
+        classes: @[|rv|::RegisterClass],
+        conventions: @[PreservationConvention],
+        reservations: @[RegisterReservationOverlay],
+        name_pool: @[u8],
+        unit_pool: @[u16],
+        view_pool: @[u16]
+    ) -> PhysicalModelValidationResult
+        requires units.length <= flags.length
+        terminates?
+    {
+        let names_ok: bool = unique_unit_names(units, name_pool, 0u64) && unique_view_names(views, name_pool, 0u64) && unique_class_names(
+            classes,
+            name_pool,
+            0u64
+        ) && unique_conv_names(conventions, name_pool, 0u64) && unique_res_names(reservations, name_pool, 0u64);
+        transition !names_ok {
+            true -> fail_model(REG_MODEL_ERR_DUPLICATE_NAME, 0u16),
+            _ -> {
+                transition any_zero_width_unit(units, 0u64) {
+                    true -> fail_model(REG_MODEL_ERR_ZERO_WIDTH_UNIT, 0u16),
+                    _ -> {
+                        clear_flags(flags, units.length, 0u64);
+                        let vr: PhysicalModelValidationResult = check_views(flags, units, views, classes.length, unit_pool, 0u64);
+                        transition vr.error != REG_MODEL_OK {
+                            true -> vr,
+                            _ -> {
+                                let cr: PhysicalModelValidationResult = check_classes(views, classes, view_pool, 0u64);
+                                transition cr.error != REG_MODEL_OK {
+                                    true -> cr,
+                                    _ -> {
+                                        let br: PhysicalModelValidationResult = check_view_class_backrefs(views, classes, view_pool, 0u64);
+                                        transition br.error != REG_MODEL_OK {
+                                            true -> br,
+                                            _ -> {
+                                                let uncov: u64 = first_unset_flag(@flags[..], units.length, 0u64);
+                                                transition uncov < units.length {
+                                                    true -> fail_model(REG_MODEL_ERR_UNIT_NOT_COVERED, units[uncov].id),
+                                                    _ -> {
+                                                        let cvr: PhysicalModelValidationResult = check_conventions(
+                                                            flags,
+                                                            units,
+                                                            views.length,
+                                                            conventions,
+                                                            unit_pool,
+                                                            view_pool,
+                                                            0u64
+                                                        );
+                                                        transition cvr.error != REG_MODEL_OK {
+                                                            true -> cvr,
+                                                            _ -> {
+                                                                let rr: PhysicalModelValidationResult = check_reservations(
+                                                                    units.length,
+                                                                    reservations,
+                                                                    unit_pool,
+                                                                    0u64
+                                                                );
+                                                                transition rr.error != REG_MODEL_OK {
+                                                                    true -> rr,
+                                                                    _ ->
+                                                                        compute_physical_register_model_identity(
+                                                                            enc,
+                                                                            scratch,
+                                                                            architecture,
+                                                                            units,
+                                                                            views,
+                                                                            classes,
+                                                                            conventions,
+                                                                            reservations,
+                                                                            name_pool,
+                                                                            unit_pool,
+                                                                            view_pool
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_views(
+        flags: @mutable [bool],
+        units: @[|rv|::RegisterUnit],
+        views: @[|rv|::RegisterView],
+        class_count: u64,
+        unit_pool: @[u16],
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= views.length
+        terminates?
+    {
+        transition i < views.length {
+            true -> {
+                let v: |rv|::RegisterView = views[i];
+                transition v.bits == 0u16 {
+                    true -> fail_model(REG_MODEL_ERR_ZERO_WIDTH_VIEW, v.id),
+                    _ -> {
+                        transition v.units.start < v.units.end && v.units.end <= unit_pool.length && v.write_units.start <= v.write_units.end
+                                && v.write_units.end <= unit_pool.length {
+                            true -> {
+                                let vu: @[u16] = unit_pool[v.units.start..v.units.end];
+                                let vw: @[u16] = unit_pool[v.write_units.start..v.write_units.end];
+                                let r1: PhysicalModelValidationResult = check_unit_set(vu, units.length);
+                                transition r1.error != REG_MODEL_OK {
+                                    true -> r1,
+                                    _ -> {
+                                        let r2: PhysicalModelValidationResult = check_unit_set(vw, units.length);
+                                        transition r2.error != REG_MODEL_OK {
+                                            true -> r2,
+                                            _ -> {
+                                                let sbits: u64 = sum_unit_bits(vu, units, 0u64, 0u64);
+                                                transition (v.bits as u64) > sbits {
+                                                    true -> fail_model(REG_MODEL_ERR_VIEW_WIDTH_EXCEEDS_UNITS, v.id),
+                                                    _ -> {
+                                                        transition (v.class_id as u64) >= class_count {
+                                                            true -> fail_model(REG_MODEL_ERR_UNKNOWN_CLASS, v.class_id),
+                                                            _ -> {
+                                                                transition !all_units_in_sorted(vu, vw, 0u64) {
+                                                                    true -> fail_model(REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH, v.id),
+                                                                    _ -> {
+                                                                        let same: bool = |rv|::u16_slices_eq(vu, vw);
+                                                                        let bad_sem: bool = (v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW && !same)
+                                                                            || (v.write_semantics == |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT && same)
+                                                                            || (v.write_semantics == |rv|::WRITE_SEM_DISCARDS && any_non_zero_unit(
+                                                                            vu,
+                                                                            units,
+                                                                            0u64
+                                                                        ));
+                                                                        transition bad_sem {
+                                                                            true -> fail_model(REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH, v.id),
+                                                                            _ -> {
+                                                                                mark_flags(flags, vu, 0u64);
+                                                                                mark_flags(flags, vw, 0u64);
+                                                                                check_views(flags, units, views, class_count, unit_pool, i + 1u64)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> fail_model(REG_MODEL_ERR_EMPTY_VIEW_UNITS, v.id)
+                        }
+                    }
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+
+    machine check_classes(
+        views: @[|rv|::RegisterView],
+        classes: @[|rv|::RegisterClass],
+        view_pool: @[u16],
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= classes.length
+        terminates?
+    {
+        transition i < classes.length {
+            true -> {
+                let cl: |rv|::RegisterClass = classes[i];
+                transition cl.views.start <= cl.views.end && cl.views.end <= view_pool.length {
+                    true -> {
+                        let cv: @[u16] = view_pool[cl.views.start..cl.views.end];
+                        let r: PhysicalModelValidationResult = check_view_set(cv, views.length);
+                        transition r.error != REG_MODEL_OK {
+                            true -> r,
+                            _ -> {
+                                transition !all_views_in_class(cv, views, cl.id, 0u64) {
+                                    true -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, cl.id),
+                                    _ -> check_classes(views, classes, view_pool, i + 1u64)
+                                }
+                            }
+                        }
+                    },
+                    _ -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, cl.id)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+
+        machine all_views_in_class(
+            cv: @[u16],
+            views: @[|rv|::RegisterView],
+            cid: u16,
+            j: u64
+        ) -> bool
+            requires j <= cv.length
+            terminates?
+        {
+            transition j < cv.length {
+                true -> {
+                    let idx: u64 = cv[j] as u64;
+                    transition idx < views.length && views[idx].class_id == cid {
+                        true -> all_views_in_class(cv, views, cid, j + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine check_view_class_backrefs(
+        views: @[|rv|::RegisterView],
+        classes: @[|rv|::RegisterClass],
+        view_pool: @[u16],
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= views.length
+        terminates?
+    {
+        transition i < views.length {
+            true -> {
+                let v: |rv|::RegisterView = views[i];
+                let cidx: u64 = v.class_id as u64;
+                transition cidx < classes.length {
+                    true -> {
+                        let r: |rv|::SliceRange = classes[cidx].views;
+                        transition r.start <= r.end && r.end <= view_pool.length {
+                            true -> {
+                                let cv: @[u16] = view_pool[r.start..r.end];
+                                transition |rv|::u16_slice_contains_sorted(cv, v.id) {
+                                    true -> check_view_class_backrefs(views, classes, view_pool, i + 1u64),
+                                    _ -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, v.id)
+                                }
+                            },
+                            _ -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, v.id)
+                        }
+                    },
+                    _ -> fail_model(REG_MODEL_ERR_CLASS_MEMBERSHIP_MISMATCH, v.id)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+
+    machine check_conventions(
+        flags: @mutable [bool],
+        units: @[|rv|::RegisterUnit],
+        view_count: u64,
+        conventions: @[PreservationConvention],
+        unit_pool: @[u16],
+        view_pool: @[u16],
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires units.length <= flags.length && i <= conventions.length
+        terminates?
+    {
+        transition i < conventions.length {
+            true -> {
+                let cv: PreservationConvention = conventions[i];
+                transition cv.argument_views.start >= cv.argument_views.end || cv.result_views.start >= cv.result_views.end {
+                    true -> fail_model(REG_MODEL_ERR_EMPTY_CONVENTION, 0u16),
+                    _ -> {
+                        let sa: u16 = cv.stack_alignment;
+                        transition sa == 0u16 || (sa & (sa - 1u16)) != 0u16 {
+                            true -> fail_model(REG_MODEL_ERR_INVALID_STACK_ALIGNMENT, sa),
+                            _ -> {
+                                transition cv.argument_views.start <= cv.argument_views.end && cv.argument_views.end <= view_pool.length && cv.result_views.start <= cv.result_views.end
+                                        && cv.result_views.end <= view_pool.length && cv.caller_saved.start <= cv.caller_saved.end && cv.caller_saved.end <= unit_pool.length
+                                        && cv.callee_saved.start <= cv.callee_saved.end && cv.callee_saved.end <= unit_pool.length && cv.fixed.start <= cv.fixed.end
+                                        && cv.fixed.end <= unit_pool.length {
+                                    true -> {
+                                        let ra: PhysicalModelValidationResult = check_ordered_views(
+                                            view_pool[cv.argument_views.start..cv.argument_views.end],
+                                            view_count
+                                        );
+                                        transition ra.error != REG_MODEL_OK {
+                                            true -> ra,
+                                            _ -> {
+                                                let rr: PhysicalModelValidationResult = check_ordered_views(
+                                                    view_pool[cv.result_views.start..cv.result_views.end],
+                                                    view_count
+                                                );
+                                                transition rr.error != REG_MODEL_OK {
+                                                    true -> rr,
+                                                    _ -> {
+                                                        let caller: @[u16] = unit_pool[cv.caller_saved.start..cv.caller_saved.end];
+                                                        let callee: @[u16] = unit_pool[cv.callee_saved.start..cv.callee_saved.end];
+                                                        let fixed: @[u16] = unit_pool[cv.fixed.start..cv.fixed.end];
+                                                        let r1: PhysicalModelValidationResult = check_unit_set(caller, units.length);
+                                                        transition r1.error != REG_MODEL_OK {
+                                                            true -> r1,
+                                                            _ -> {
+                                                                let r2: PhysicalModelValidationResult = check_unit_set(callee, units.length);
+                                                                transition r2.error != REG_MODEL_OK {
+                                                                    true -> r2,
+                                                                    _ -> {
+                                                                        let r3: PhysicalModelValidationResult = check_unit_set(fixed, units.length);
+                                                                        transition r3.error != REG_MODEL_OK {
+                                                                            true -> r3,
+                                                                            _ -> {
+                                                                                clear_flags(flags, units.length, 0u64);
+                                                                                let p1: PhysicalModelValidationResult = mark_partition_checked(
+                                                                                    flags,
+                                                                                    caller,
+                                                                                    0u64
+                                                                                );
+                                                                                transition p1.error != REG_MODEL_OK {
+                                                                                    true -> p1,
+                                                                                    _ -> {
+                                                                                        let p2: PhysicalModelValidationResult = mark_partition_checked(
+                                                                                            flags,
+                                                                                            callee,
+                                                                                            0u64
+                                                                                        );
+                                                                                        transition p2.error != REG_MODEL_OK {
+                                                                                            true -> p2,
+                                                                                            _ -> {
+                                                                                                let p3: PhysicalModelValidationResult = mark_partition_checked(
+                                                                                                    flags,
+                                                                                                    fixed,
+                                                                                                    0u64
+                                                                                                );
+                                                                                                transition p3.error != REG_MODEL_OK {
+                                                                                                    true -> p3,
+                                                                                                    _ -> {
+                                                                                                        let miss: u64 = first_unset_flag(
+                                                                                                            @flags[..],
+                                                                                                            units.length,
+                                                                                                            0u64
+                                                                                                        );
+                                                                                                        transition miss < units.length {
+                                                                                                            true ->
+                                                                                                                fail_model(
+                                                                                                                    REG_MODEL_ERR_CONVENTION_PARTITION_OMISSION,
+                                                                                                                    units[miss].id
+                                                                                                                ),
+                                                                                                            _ ->
+                                                                                                                check_conventions(
+                                                                                                                    flags,
+                                                                                                                    units,
+                                                                                                                    view_count,
+                                                                                                                    conventions,
+                                                                                                                    unit_pool,
+                                                                                                                    view_pool,
+                                                                                                                    i + 1u64
+                                                                                                                )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> fail_model(REG_MODEL_ERR_NON_CANONICAL_UNIT_SET, 0u16)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+
+    machine check_reservations(
+        unit_count: u64,
+        reservations: @[RegisterReservationOverlay],
+        unit_pool: @[u16],
+        i: u64
+    ) -> PhysicalModelValidationResult
+        requires i <= reservations.length
+        terminates?
+    {
+        transition i < reservations.length {
+            true -> {
+                let r: RegisterReservationOverlay = reservations[i];
+                transition r.units.start < r.units.end && r.units.end <= unit_pool.length {
+                    true -> {
+                        let res: PhysicalModelValidationResult = check_unit_set(unit_pool[r.units.start..r.units.end], unit_count);
+                        transition res.error != REG_MODEL_OK {
+                            true -> res,
+                            _ -> check_reservations(unit_count, reservations, unit_pool, i + 1u64)
+                        }
+                    },
+                    _ -> fail_model(REG_MODEL_ERR_EMPTY_RESERVATION, 0u16)
+                }
+            },
+            _ -> fail_model(REG_MODEL_OK, 0u16)
+        }
+    }
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use register_model_test.omg as rmt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_register_model" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = builder.tests.group::<|rmt|::RegisterModelTests::run, |rmt|::with_reg_model_bufs>();
+}

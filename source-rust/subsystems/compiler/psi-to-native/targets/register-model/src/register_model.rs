@@ -87,7 +87,7 @@ pub use reservation_profiles::{
     validate_register_reservation_profile,
 };
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use target::Architecture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,7 +337,7 @@ pub fn validate_physical_register_model(
     if model.units.iter().any(|unit| unit.bits == 0) {
         return Err(RegisterModelValidationError::ZeroWidthUnit);
     }
-    let mut covered = BTreeSet::new();
+    let mut covered = vec![false; model.units.len()];
     for view in &model.views {
         if view.bits == 0 {
             return Err(RegisterModelValidationError::ZeroWidthView);
@@ -390,8 +390,9 @@ pub fn validate_physical_register_model(
             }
             _ => {}
         }
-        covered.extend(view.units.iter().copied());
-        covered.extend(view.write_units.iter().copied());
+        for unit in view.units.iter().chain(&view.write_units) {
+            covered[usize::from(unit.0)] = true;
+        }
     }
     for class in &model.classes {
         validate_view_set(&class.views, &model)?;
@@ -402,22 +403,27 @@ pub fn validate_physical_register_model(
         }
     }
     for view in &model.views {
-        if !model
+        if model
             .class(view.class)
             .expect("view class validated above")
             .views
             .binary_search(&view.id)
-            .is_ok()
+            .is_err()
         {
             return Err(RegisterModelValidationError::ClassMembershipMismatch);
         }
     }
-    if let Some(unit) = model.units.iter().find(|unit| !covered.contains(&unit.id)) {
+    if let Some(unit) = model
+        .units
+        .iter()
+        .find(|unit| !covered[usize::from(unit.id.0)])
+    {
         return Err(RegisterModelValidationError::UnitNotCovered(unit.id));
     }
 
+    let mut partition = vec![false; model.units.len()];
     for convention in &model.conventions {
-        validate_convention(convention, &model)?;
+        validate_convention(convention, &model, &mut partition)?;
     }
     for reservation in &model.reservations {
         if reservation.units.is_empty() {
@@ -441,8 +447,13 @@ fn validate_sequential_ids(
     Ok(())
 }
 
-fn unique_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> bool {
-    names.clone().collect::<BTreeSet<_>>().len() == names.count()
+fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> bool {
+    let mut sorted: Vec<&'a str> = names.collect();
+    if sorted.len() <= 1 {
+        return true;
+    }
+    sorted.sort_unstable();
+    !sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 fn validate_unit_set(
@@ -474,6 +485,7 @@ fn validate_view_set(
 fn validate_convention(
     convention: &PreservationConvention,
     model: &PhysicalRegisterModel,
+    partition: &mut [bool],
 ) -> Result<(), RegisterModelValidationError> {
     if convention.argument_views.is_empty() || convention.result_views.is_empty() {
         return Err(RegisterModelValidationError::EmptyConvention);
@@ -486,24 +498,26 @@ fn validate_convention(
     validate_unit_set(&convention.caller_saved, model)?;
     validate_unit_set(&convention.callee_saved, model)?;
     validate_unit_set(&convention.fixed, model)?;
-    let mut partition = BTreeSet::new();
+    partition.fill(false);
     for unit in convention
         .caller_saved
         .iter()
         .chain(&convention.callee_saved)
         .chain(&convention.fixed)
     {
-        if !partition.insert(*unit) {
+        let slot = &mut partition[usize::from(unit.0)];
+        if *slot {
             return Err(RegisterModelValidationError::ConventionPartitionOverlap(
                 *unit,
             ));
         }
+        *slot = true;
     }
     if let Some(unit) = model
         .units
         .iter()
         .map(|unit| unit.id)
-        .find(|unit| !partition.contains(unit))
+        .find(|unit| !partition[usize::from(unit.0)])
     {
         return Err(RegisterModelValidationError::ConventionPartitionOmission(
             unit,
@@ -516,7 +530,17 @@ fn validate_ordered_views(
     ordered: &[RegisterViewId],
     model: &PhysicalRegisterModel,
 ) -> Result<(), RegisterModelValidationError> {
-    if ordered.iter().copied().collect::<BTreeSet<_>>().len() != ordered.len() {
+    let has_duplicate = if ordered.len() <= 32 {
+        ordered
+            .iter()
+            .enumerate()
+            .any(|(idx, view)| ordered[idx + 1..].contains(view))
+    } else {
+        let mut sorted = ordered.to_vec();
+        sorted.sort_unstable();
+        sorted.windows(2).any(|pair| pair[0] == pair[1])
+    };
+    if has_duplicate {
         return Err(RegisterModelValidationError::NonCanonicalViewSet);
     }
     if let Some(view) = ordered.iter().find(|view| model.view(**view).is_none()) {

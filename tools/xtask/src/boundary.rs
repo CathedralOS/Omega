@@ -1538,6 +1538,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_diagnostics",
             "compiler_foundation",
             "compiler_psi",
+            "backend_target",
         ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
@@ -1596,6 +1597,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/targets/target",
         "backend_target",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/targets/register-model",
+        "backend_register_model",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
     ("source/subsystems/package-manager", "omega_package_manager"),

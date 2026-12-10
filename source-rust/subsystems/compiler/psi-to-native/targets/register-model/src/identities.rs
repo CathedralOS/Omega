@@ -71,7 +71,13 @@ identity!(
 pub(crate) fn physical_register_model_identity(
     model: &PhysicalRegisterModel,
 ) -> PhysicalRegisterModelIdentity {
-    let mut bytes = Vec::new();
+    let estimated = 64
+        + model.units.len() * 24
+        + model.views.len() * 48
+        + model.classes.len() * 32
+        + model.conventions.len() * 96
+        + model.reservations.len() * 32;
+    let mut bytes = Vec::with_capacity(estimated);
     architecture(&mut bytes, model.architecture);
     length(&mut bytes, model.units.len());
     for unit in &model.units {
@@ -117,7 +123,8 @@ pub(crate) fn register_constraint_catalog_identity(
     physical: PhysicalRegisterModelIdentity,
     catalog: &RegisterConstraintCatalog,
 ) -> RegisterConstraintCatalogIdentity {
-    let mut bytes = Vec::new();
+    let estimated = 64 + catalog.required.len() * 5 + catalog.constraints.len() * 64;
+    let mut bytes = Vec::with_capacity(estimated);
     bytes.extend_from_slice(&physical.bytes());
     architecture(&mut bytes, catalog.architecture);
     length(&mut bytes, catalog.required.len());
@@ -137,7 +144,9 @@ pub(crate) fn register_reservation_profile_identity(
     profile: &RegisterReservationProfile,
     reserved_units: &[RegisterUnitId],
 ) -> RegisterReservationProfileIdentity {
-    let mut bytes = Vec::new();
+    let estimated =
+        64 + profile.name.len() + profile.active_overlays.len() * 24 + reserved_units.len() * 2;
+    let mut bytes = Vec::with_capacity(estimated);
     native_target(&mut bytes, target);
     bytes.extend_from_slice(&physical.bytes());
     string(&mut bytes, &profile.name);
@@ -176,7 +185,7 @@ pub fn target_register_environment_identity(
     reservations: &ValidatedRegisterReservationProfile,
     selected_keys: &crate::TargetRegisterEnvironmentConstraintKeys,
 ) -> TargetRegisterEnvironmentIdentity {
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(4096);
     native_target(&mut bytes, target);
     bytes.extend_from_slice(&physical.identity().bytes());
     bytes.extend_from_slice(&constraints.identity().bytes());

@@ -1,0 +1,521 @@
+// Target-owned preservation-storage catalogs (`PreservationStorageCatalog`),
+// validation partitioning callee-saved units into byte-sized storage carrier
+// views, and canonical BLAKE3 identity (`PreservationStorageCatalogIdentity`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-model/src/preservation_storage.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/aarch64_features.omg as af;
+use register_vocabulary.omg as rv;
+use register_model.omg as rm;
+use identities.omg as id;
+
+// FrameAbiPreservationConvention tags.
+public const FRAME_ABI_SYSTEMV_AMD64: u8 = 0u8;
+public const FRAME_ABI_MICROSOFT_X64: u8 = 1u8;
+public const FRAME_ABI_AAPCS64: u8 = 2u8;
+public const FRAME_ABI_DARWIN_AAPCS64: u8 = 3u8;
+
+// PreservationStorageCatalogValidationError codes.
+public const PRES_STOR_OK: u8 = 0u8;
+public const PRES_STOR_ERR_PHYSICAL_MODEL_MISMATCH: u8 = 1u8;
+public const PRES_STOR_ERR_UNKNOWN_CONVENTION: u8 = 2u8;
+public const PRES_STOR_ERR_NON_CANONICAL_GROUP_IDS: u8 = 3u8;
+public const PRES_STOR_ERR_EMPTY_GROUP_NAME: u8 = 4u8;
+public const PRES_STOR_ERR_DUPLICATE_GROUP_NAME: u8 = 5u8;
+public const PRES_STOR_ERR_EMPTY_GROUP: u8 = 6u8;
+public const PRES_STOR_ERR_NON_CANONICAL_PRESERVED_UNITS: u8 = 7u8;
+public const PRES_STOR_ERR_UNKNOWN_PRESERVED_UNIT: u8 = 8u8;
+public const PRES_STOR_ERR_UNKNOWN_STORAGE_VIEW: u8 = 9u8;
+public const PRES_STOR_ERR_STORAGE_VIEW_UNIT_MISMATCH: u8 = 10u8;
+public const PRES_STOR_ERR_NON_BYTE_SIZED_STORAGE_VIEW: u8 = 11u8;
+public const PRES_STOR_ERR_STORAGE_SIZE_MISMATCH: u8 = 12u8;
+public const PRES_STOR_ERR_INVALID_STORAGE_ALIGNMENT: u8 = 13u8;
+public const PRES_STOR_ERR_OVERLAPPING_PRESERVED_UNIT: u8 = 14u8;
+public const PRES_STOR_ERR_UNEXPECTED_PRESERVED_UNIT: u8 = 15u8;
+public const PRES_STOR_ERR_MISSING_PRESERVED_UNIT: u8 = 16u8;
+public const PRES_STOR_ERR_NON_CANONICAL_COVERAGE: u8 = 17u8;
+public const PRES_STOR_ERR_BUFFER_TOO_SMALL: u8 = 18u8;
+
+public data PreservationStorageGroup [copy] {
+    id: u16;
+    name: |rv|::SliceRange;
+    storage_view: u16;
+    preserved_units: |rv|::SliceRange;
+    size_bytes: u64;
+    alignment_bytes: u64;
+}
+
+public data PreservationStorageResult [copy] {
+    error: u8;
+    bad_group: u16;
+    bad_unit_or_view: u16;
+    identity: [u8; 32];
+}
+
+machine fail_ps(
+    err: u8,
+    grp: u16,
+    uv: u16
+) -> PreservationStorageResult {
+    PreservationStorageResult {
+        error: err,
+        bad_group: grp,
+        bad_unit_or_view: uv,
+        identity: |af|::digest32_zero()
+    }
+}
+
+machine find_convention(
+    name: @[u8],
+    convs: @[|rm|::PreservationConvention],
+    model_name_pool: @[u8],
+    i: u64
+) -> u64
+    requires i <= convs.length
+    terminates?
+{
+    transition i < convs.length {
+        true -> {
+            let r: |rv|::SliceRange = convs[i].name;
+            transition r.start <= r.end && r.end <= model_name_pool.length {
+                true -> {
+                    transition |rv|::bytes_eq(name, model_name_pool[r.start..r.end]) {
+                        true -> i,
+                        _ -> find_convention(name, convs, model_name_pool, i + 1u64)
+                    }
+                },
+                _ -> find_convention(name, convs, model_name_pool, i + 1u64)
+            }
+        },
+        _ -> convs.length
+    }
+}
+
+machine groups_ids_sequential(
+    groups: @[PreservationStorageGroup],
+    i: u64
+) -> bool
+    requires i <= groups.length
+    terminates?
+{
+    transition i < groups.length {
+        true -> {
+            transition (groups[i].id as u64) == i {
+                true -> groups_ids_sequential(groups, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine group_name_seen_before(
+    groups: @[PreservationStorageGroup],
+    name_pool: @[u8],
+    cur_idx: u64,
+    j: u64
+) -> bool
+    requires cur_idx < groups.length && j <= cur_idx
+    terminates?
+{
+    transition j < cur_idx {
+        true -> {
+            let ra: |rv|::SliceRange = groups[j].name;
+            let rb: |rv|::SliceRange = groups[cur_idx].name;
+            transition ra.start <= ra.end && ra.end <= name_pool.length && rb.start <= rb.end && rb.end <= name_pool.length {
+                true -> {
+                    transition |rv|::bytes_eq(name_pool[ra.start..ra.end], name_pool[rb.start..rb.end]) {
+                        true -> true,
+                        _ -> group_name_seen_before(groups, name_pool, cur_idx, j + 1u64)
+                    }
+                },
+                _ -> group_name_seen_before(groups, name_pool, cur_idx, j + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine clear_covered(
+    flags: @mutable [bool],
+    count: u64,
+    i: u64
+)
+    requires count <= flags.length && i <= count
+    terminates?
+{
+    transition i < count {
+        true -> {
+            flags[i] = false;
+            clear_covered(flags, count, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine compute_preservation_storage_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    catalog_model_identity: @[u8; 32],
+    convention_name: @[u8],
+    groups: @[PreservationStorageGroup],
+    group_name_pool: @[u8],
+    group_unit_pool: @[u16]
+) -> PreservationStorageResult
+    terminates?
+{
+    let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @catalog_model_identity[..]);
+    transition !w0.ok {
+        true -> fail_ps(PRES_STOR_ERR_BUFFER_TOO_SMALL, 0u16, 0u16),
+        _ -> {
+            let w1: |cb|::WriteResult = |id|::encode_string(scratch, w0.next_pos, convention_name);
+            transition !w1.ok {
+                true -> fail_ps(PRES_STOR_ERR_BUFFER_TOO_SMALL, 0u16, 0u16),
+                _ -> {
+                    let w2: |cb|::WriteResult = |cb|::write_u64(scratch, w1.next_pos, groups.length);
+                    let w3: |cb|::WriteResult = encode_groups(scratch, w2, groups, group_name_pool, group_unit_pool, 0u64);
+                    transition !w3.ok || w3.next_pos > scratch.length {
+                        true -> fail_ps(PRES_STOR_ERR_BUFFER_TOO_SMALL, 0u16, 0u16),
+                        _ -> {
+                            let domain: [u8; 47] = "omega.preservation-storage-catalog-identity.v1\0";
+                            let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w3.next_pos]);
+                            PreservationStorageResult {
+                                error: PRES_STOR_OK,
+                                bad_group: 0u16,
+                                bad_unit_or_view: 0u16,
+                                identity: dig
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_groups(
+        out: @mutable [u8],
+        cur: |cb|::WriteResult,
+        groups: @[PreservationStorageGroup],
+        name_pool: @[u8],
+        unit_pool: @[u16],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= groups.length
+        terminates?
+    {
+        transition !cur.ok || i >= groups.length {
+            true -> cur,
+            _ -> {
+                let g: PreservationStorageGroup = groups[i];
+                let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, g.id);
+                transition !a.ok {
+                    true -> a,
+                    _ -> {
+                        let b: |cb|::WriteResult = |id|::encode_string_range(out, a.next_pos, g.name, name_pool);
+                        transition !b.ok {
+                            true -> b,
+                            _ -> {
+                                let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, g.storage_view);
+                                transition !c.ok {
+                                    true -> c,
+                                    _ -> {
+                                        let d: |cb|::WriteResult = |id|::encode_u16_range(out, c.next_pos, g.preserved_units, unit_pool);
+                                        transition !d.ok {
+                                            true -> d,
+                                            _ -> {
+                                                let e: |cb|::WriteResult = |cb|::write_u64(out, d.next_pos, g.size_bytes);
+                                                transition !e.ok {
+                                                    true -> e,
+                                                    _ -> {
+                                                        let f: |cb|::WriteResult = |cb|::write_u64(out, e.next_pos, g.alignment_bytes);
+                                                        encode_groups(out, f, groups, name_pool, unit_pool, i + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_preservation_storage_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    covered_scratch: @mutable [bool],
+    catalog_model_identity: @[u8; 32],
+    expected_model_identity: @[u8; 32],
+    convention_name: @[u8],
+    groups: @[PreservationStorageGroup],
+    group_name_pool: @[u8],
+    group_unit_pool: @[u16],
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_conventions: @[|rm|::PreservationConvention],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16]
+) -> PreservationStorageResult
+    terminates?
+{
+    transition model_unit_count > covered_scratch.length {
+        true -> fail_ps(PRES_STOR_ERR_BUFFER_TOO_SMALL, 0u16, 0u16),
+        _ -> {
+            transition !|af|::digest32_eq(catalog_model_identity, expected_model_identity) {
+                true -> fail_ps(PRES_STOR_ERR_PHYSICAL_MODEL_MISMATCH, 0u16, 0u16),
+                _ -> {
+                    let cidx: u64 = find_convention(convention_name, model_conventions, model_name_pool, 0u64);
+                    transition cidx >= model_conventions.length {
+                        true -> fail_ps(PRES_STOR_ERR_UNKNOWN_CONVENTION, 0u16, 0u16),
+                        _ -> {
+                            transition !groups_ids_sequential(groups, 0u64) {
+                                true -> fail_ps(PRES_STOR_ERR_NON_CANONICAL_GROUP_IDS, 0u16, 0u16),
+                                _ -> {
+                                    let cs_r: |rv|::SliceRange = model_conventions[cidx].callee_saved;
+                                    transition cs_r.start <= cs_r.end && cs_r.end <= model_unit_pool.length {
+                                        true -> {
+                                            let callee_saved: @[u16] = model_unit_pool[cs_r.start..cs_r.end];
+                                            clear_covered(covered_scratch, model_unit_count, 0u64);
+                                            let gr: PreservationStorageResult = check_groups(
+                                                covered_scratch,
+                                                groups,
+                                                group_name_pool,
+                                                group_unit_pool,
+                                                model_unit_count,
+                                                model_views,
+                                                model_unit_pool,
+                                                callee_saved,
+                                                0u64,
+                                                0u64,
+                                                true
+                                            );
+                                            transition gr.error != PRES_STOR_OK {
+                                                true -> gr,
+                                                _ ->
+                                                    compute_preservation_storage_identity(
+                                                        enc,
+                                                        scratch,
+                                                        catalog_model_identity,
+                                                        convention_name,
+                                                        groups,
+                                                        group_name_pool,
+                                                        group_unit_pool
+                                                    )
+                                            }
+                                        },
+                                        _ -> fail_ps(PRES_STOR_ERR_BUFFER_TOO_SMALL, 0u16, 0u16)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_groups(
+        covered: @mutable [bool],
+        groups: @[PreservationStorageGroup],
+        group_name_pool: @[u8],
+        group_unit_pool: @[u16],
+        unit_count: u64,
+        model_views: @[|rv|::RegisterView],
+        model_unit_pool: @[u16],
+        callee_saved: @[u16],
+        i: u64,
+        cov_pos: u64,
+        order_matches: bool
+    ) -> PreservationStorageResult
+        requires unit_count <= covered.length && i <= groups.length
+        terminates?
+    {
+        transition i < groups.length {
+            true -> {
+                let g: PreservationStorageGroup = groups[i];
+                transition g.name.start >= g.name.end {
+                    true -> fail_ps(PRES_STOR_ERR_EMPTY_GROUP_NAME, g.id, 0u16),
+                    _ -> {
+                        transition group_name_seen_before(groups, group_name_pool, i, 0u64) {
+                            true -> fail_ps(PRES_STOR_ERR_DUPLICATE_GROUP_NAME, g.id, 0u16),
+                            _ -> {
+                                transition g.preserved_units.start < g.preserved_units.end && g.preserved_units.end <= group_unit_pool.length {
+                                    true -> {
+                                        let pus: @[u16] = group_unit_pool[g.preserved_units.start..g.preserved_units.end];
+                                        transition !|rv|::u16_slice_is_strictly_sorted(pus) {
+                                            true -> fail_ps(PRES_STOR_ERR_NON_CANONICAL_PRESERVED_UNITS, g.id, 0u16),
+                                            _ -> {
+                                                let ur: PreservationStorageResult = check_group_units(covered, g.id, pus, unit_count, callee_saved, 0u64);
+                                                transition ur.error != PRES_STOR_OK {
+                                                    true -> ur,
+                                                    _ -> {
+                                                        let vidx: u64 = g.storage_view as u64;
+                                                        transition vidx >= model_views.length {
+                                                            true -> fail_ps(PRES_STOR_ERR_UNKNOWN_STORAGE_VIEW, g.id, g.storage_view),
+                                                            _ -> {
+                                                                let view: |rv|::RegisterView = model_views[vidx];
+                                                                transition view.units.start <= view.units.end && view.units.end <= model_unit_pool.length {
+                                                                    true -> {
+                                                                        let vu: @[u16] = model_unit_pool[view.units.start..view.units.end];
+                                                                        transition !|rv|::u16_slices_eq(vu, pus) {
+                                                                            true -> fail_ps(PRES_STOR_ERR_STORAGE_VIEW_UNIT_MISMATCH, g.id, g.storage_view),
+                                                                            _ -> {
+                                                                                transition (view.bits % 8u16) != 0u16 {
+                                                                                    true ->
+                                                                                        fail_ps(PRES_STOR_ERR_NON_BYTE_SIZED_STORAGE_VIEW, g.id, g.storage_view),
+                                                                                    _ -> {
+                                                                                        transition g.size_bytes != ((view.bits / 8u16) as u64) {
+                                                                                            true ->
+                                                                                                fail_ps(
+                                                                                                    PRES_STOR_ERR_STORAGE_SIZE_MISMATCH,
+                                                                                                    g.id,
+                                                                                                    g.storage_view
+                                                                                                ),
+                                                                                            _ -> {
+                                                                                                let al: u64 = g.alignment_bytes;
+                                                                                                transition al == 0u64 || (al & (al - 1u64)) != 0u64 {
+                                                                                                    true ->
+                                                                                                        fail_ps(
+                                                                                                            PRES_STOR_ERR_INVALID_STORAGE_ALIGNMENT,
+                                                                                                            g.id,
+                                                                                                            g.storage_view
+                                                                                                        ),
+                                                                                                    _ -> {
+                                                                                                        transition cov_pos <= callee_saved.length
+                                                                                                                && pus.length <= callee_saved.length - cov_pos {
+                                                                                                            true -> {
+                                                                                                                let seg_ok: bool = order_matches
+                                                                                                                    && |rv|::u16_slices_eq(
+                                                                                                                    callee_saved[cov_pos..cov_pos + pus.length],
+                                                                                                                    pus
+                                                                                                                );
+                                                                                                                check_groups(
+                                                                                                                    covered,
+                                                                                                                    groups,
+                                                                                                                    group_name_pool,
+                                                                                                                    group_unit_pool,
+                                                                                                                    unit_count,
+                                                                                                                    model_views,
+                                                                                                                    model_unit_pool,
+                                                                                                                    callee_saved,
+                                                                                                                    i + 1u64,
+                                                                                                                    cov_pos + pus.length,
+                                                                                                                    seg_ok
+                                                                                                                )
+                                                                                                            },
+                                                                                                            _ ->
+                                                                                                                check_groups(
+                                                                                                                    covered,
+                                                                                                                    groups,
+                                                                                                                    group_name_pool,
+                                                                                                                    group_unit_pool,
+                                                                                                                    unit_count,
+                                                                                                                    model_views,
+                                                                                                                    model_unit_pool,
+                                                                                                                    callee_saved,
+                                                                                                                    i + 1u64,
+                                                                                                                    cov_pos,
+                                                                                                                    false
+                                                                                                                )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    _ -> fail_ps(PRES_STOR_ERR_STORAGE_VIEW_UNIT_MISMATCH, g.id, g.storage_view)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> fail_ps(PRES_STOR_ERR_EMPTY_GROUP, g.id, 0u16)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> check_missing_and_order(@covered[..], unit_count, callee_saved, cov_pos, order_matches, 0u64)
+        }
+    }
+
+    machine check_group_units(
+        covered: @mutable [bool],
+        gid: u16,
+        pus: @[u16],
+        unit_count: u64,
+        callee_saved: @[u16],
+        j: u64
+    ) -> PreservationStorageResult
+        requires unit_count <= covered.length && j <= pus.length
+        terminates?
+    {
+        transition j < pus.length {
+            true -> {
+                let u: u16 = pus[j];
+                let idx: u64 = u as u64;
+                transition idx < unit_count && idx < covered.length {
+                    true -> {
+                        transition !|rv|::u16_slice_contains_sorted(callee_saved, u) {
+                            true -> fail_ps(PRES_STOR_ERR_UNEXPECTED_PRESERVED_UNIT, gid, u),
+                            _ -> {
+                                transition covered[idx] {
+                                    true -> fail_ps(PRES_STOR_ERR_OVERLAPPING_PRESERVED_UNIT, gid, u),
+                                    _ -> {
+                                        covered[idx] = true;
+                                        check_group_units(covered, gid, pus, unit_count, callee_saved, j + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> fail_ps(PRES_STOR_ERR_UNKNOWN_PRESERVED_UNIT, gid, u)
+                }
+            },
+            _ -> fail_ps(PRES_STOR_OK, 0u16, 0u16)
+        }
+    }
+
+    machine check_missing_and_order(
+        covered: @[bool],
+        unit_count: u64,
+        callee_saved: @[u16],
+        cov_pos: u64,
+        order_matches: bool,
+        k: u64
+    ) -> PreservationStorageResult
+        requires unit_count <= covered.length && k <= callee_saved.length
+        terminates?
+    {
+        transition k < callee_saved.length {
+            true -> {
+                let u: u16 = callee_saved[k];
+                let idx: u64 = u as u64;
+                transition idx < unit_count && idx < covered.length && covered[idx] {
+                    true -> check_missing_and_order(covered, unit_count, callee_saved, cov_pos, order_matches, k + 1u64),
+                    _ -> fail_ps(PRES_STOR_ERR_MISSING_PRESERVED_UNIT, 0u16, u)
+                }
+            },
+            _ -> {
+                transition order_matches && cov_pos == callee_saved.length {
+                    true -> fail_ps(PRES_STOR_OK, 0u16, 0u16),
+                    _ -> fail_ps(PRES_STOR_ERR_NON_CANONICAL_COVERAGE, 0u16, 0u16)
+                }
+            }
+        }
+    }
+}
