@@ -192,6 +192,7 @@ pub(crate) struct PreparedMachine<'scope, 'analysis> {
 impl PreparedMachine<'_, '_> {
     /// Decides every arrival of this machine's joins into `decided`
     /// (`joins::check`) and returns the weakened joins.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_joins(
         &mut self,
         tables: &mut MachineTables,
@@ -199,11 +200,13 @@ impl PreparedMachine<'_, '_> {
         counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
+        allow_nested_parallel: bool,
         activity: &mut ProofSearchActivity,
-    ) -> Checked<Vec<BlockId>> {
+    ) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
         joins::check(
             &joins::Machine {
                 formed_body_facts: self.formed_body_facts,
+                allow_nested_parallel,
                 plan: self.join_plan,
                 module: self.module,
                 lowered: self.lowered,

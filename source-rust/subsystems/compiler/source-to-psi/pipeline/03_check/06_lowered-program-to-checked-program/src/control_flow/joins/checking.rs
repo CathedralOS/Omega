@@ -7,6 +7,7 @@ use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, Ref
 use worker_budget::prelude::*;
 
 const PARALLEL_JOIN_THRESHOLD: usize = 4;
+const NESTED_PARALLEL_JOIN_THRESHOLD: usize = 32;
 
 use super::inference::prepare;
 use super::scope::predicate_row;
@@ -27,7 +28,7 @@ pub(crate) fn check<'a>(
     mut counterexamples: Option<&mut Vec<(ObligationId, crate::prove::OrderCounterexample)>>,
     activity: &mut crate::ProofSearchActivity,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-) -> Checked<Vec<BlockId>> {
+) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
     // Keep the producer's original predicates separate from inferred facts.
     // An inference can be discarded; a failed declared claim still rejects.
     let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
@@ -79,7 +80,7 @@ pub(crate) fn check<'a>(
     };
     let declared = if let Some((declared, cached_weakened, cached_verdicts)) = restored {
         if decided.is_none() {
-            return Ok(cached_weakened);
+            return Ok((cached_weakened, None));
         }
         if let (Some(verdicts), Some(cached)) = (decided.as_deref_mut(), cached_verdicts) {
             for (index, discharged) in cached {
@@ -94,7 +95,7 @@ pub(crate) fn check<'a>(
                 *slot = Some(Ok(discharged));
             }
             machine.plan.release_caches();
-            return Ok(cached_weakened);
+            return Ok((cached_weakened, None));
         }
         // Final discharge must issue identity verdicts in the final law scope.
         declared
@@ -110,6 +111,7 @@ pub(crate) fn check<'a>(
             &machine.module.proofs.scalar_block_invariants,
             machine.storage,
             references,
+            machine.allow_nested_parallel,
             activity,
         )?
     };
@@ -332,8 +334,13 @@ pub(crate) fn check<'a>(
             Ok(())
         };
 
-        let mut shared_pool: Option<crate::KnowledgeIndexPool<'_>> = None;
-        if worker_budget::current_workers() > 1 && parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
+        let mut shared_pool: Option<crate::KnowledgeIndexPool> = None;
+        let parallel_threshold = if machine.allow_nested_parallel {
+            PARALLEL_JOIN_THRESHOLD
+        } else {
+            NESTED_PARALLEL_JOIN_THRESHOLD
+        };
+        if worker_budget::current_workers() > 1 && parallel_items.len() >= parallel_threshold {
             // Group weakenable arrivals by join target so each target's
             // early-exit on weakening is deterministic regardless of thread
             // scheduling; non-weakenable items stay 1-per-unit for full fan-out.
@@ -457,8 +464,8 @@ pub(crate) fn check<'a>(
             sequential_items.extend(parallel_items);
         }
 
+        let mut sequential_knowledge: Option<crate::KnowledgeIndex> = None;
         if !sequential_items.is_empty() {
-            let mut knowledge = None;
             for item in sequential_items {
                 if will_weaken.contains(&item.target) {
                     continue;
@@ -466,11 +473,11 @@ pub(crate) fn check<'a>(
                 let mut local_activity = item.target_can_weaken.then(|| activity.continuation());
                 let verdict = item.formed.and_then(|goal| {
                     let mut certify = |goal| {
-                        let knowledge = match &mut knowledge {
+                        let knowledge = match &mut sequential_knowledge {
                             Some(index) => index,
                             None => match &shared_pool {
-                                Some(pool) => knowledge.insert(pool.checkout_owned()),
-                                None => knowledge
+                                Some(pool) => sequential_knowledge.insert(pool.checkout_owned()),
+                                None => sequential_knowledge
                                     .insert(crate::KnowledgeIndex::new(machine.graph, tables)?),
                             },
                         };
@@ -665,7 +672,9 @@ pub(crate) fn check<'a>(
             if decided.is_some() {
                 machine.plan.release_caches();
             }
-            return Ok(weakened);
+            let reusable_knowledge = sequential_knowledge
+                .or_else(|| shared_pool.map(crate::KnowledgeIndexPool::into_index));
+            return Ok((weakened, reusable_knowledge));
         }
     }
 }

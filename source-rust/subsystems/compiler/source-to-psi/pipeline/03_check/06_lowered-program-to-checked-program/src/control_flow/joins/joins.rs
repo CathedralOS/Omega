@@ -315,11 +315,16 @@ impl JoinPlan {
     pub(crate) fn has_work(&self) -> bool {
         !self.candidates.is_empty() || !self.obligations.is_empty()
     }
+
+    pub(crate) fn obligation_count(&self) -> usize {
+        self.obligations.len()
+    }
 }
 
 /// The analysis can outlive this check's locally prepared predicates.
 pub(crate) struct Machine<'view, 'analysis> {
     pub(crate) formed_body_facts: bool,
+    pub(crate) allow_nested_parallel: bool,
     pub(crate) plan: &'view JoinPlan,
     pub(crate) module: &'analysis terminal_psi::TerminalModule,
     pub(crate) lowered: &'analysis TerminalMachine,

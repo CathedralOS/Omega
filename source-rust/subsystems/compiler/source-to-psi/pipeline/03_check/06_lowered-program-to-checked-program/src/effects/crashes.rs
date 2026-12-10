@@ -625,7 +625,7 @@ fn narrow_undeclared_machine<'module>(
         |mut machine, scratch| {
             let beyond = unreached.values(lowered, scratch);
             let call_witnesses = unreached.call_witnesses(lowered, scratch);
-            machine.check_joins(
+            let (_, reusable_knowledge) = machine.check_joins(
                 scratch,
                 None,
                 None,
@@ -634,6 +634,7 @@ fn narrow_undeclared_machine<'module>(
                     instances: &[],
                     identities: None,
                 },
+                true,
                 activity,
             )?;
             let mut sites = Vec::new();
@@ -675,7 +676,10 @@ fn narrow_undeclared_machine<'module>(
                     sites.push((obligation, row.created_at, cause, guard));
                 }
             }
-            let mut knowledge = crate::KnowledgeIndex::new(machine.graph, scratch)?;
+            let mut knowledge = match reusable_knowledge {
+                Some(index) => index,
+                None => crate::KnowledgeIndex::new(machine.graph, scratch)?,
+            };
             let mut alternatives: Vec<(CrashCause, CrashRouteGuard)> = Vec::new();
             for bucket in &lowered.contract.crash_routes {
                 if !bucket.alternatives.contains(&CrashRouteGuard::Truth) {

@@ -145,7 +145,7 @@ impl<'machine> Analysis<'machine> {
         &mut self,
         index: usize,
         block: BlockId,
-        knowledge: Option<&mut KnowledgeIndex<'_>>,
+        knowledge: Option<&mut KnowledgeIndex>,
         activity: &mut ProofSearchActivity,
     ) -> Option<&[KnowledgeId]> {
         let PointRefutation {
@@ -177,7 +177,7 @@ impl<'machine> Analysis<'machine> {
     fn refuted_before(
         &mut self,
         index: usize,
-        knowledge: Option<&mut KnowledgeIndex<'_>>,
+        knowledge: Option<&mut KnowledgeIndex>,
         activity: &mut ProofSearchActivity,
     ) -> Option<&[KnowledgeId]> {
         let PointRefutation {
@@ -343,7 +343,7 @@ fn refutation_entry(
     machine: MachineId,
     block: BlockId,
     point: ProgramPoint,
-    knowledge: Option<&mut KnowledgeIndex<'_>>,
+    knowledge: Option<&mut KnowledgeIndex>,
     activity: &mut ProofSearchActivity,
 ) -> (Option<Vec<KnowledgeId>>, bool) {
     let Some(probe) = ObligationId::new(1) else {
@@ -381,7 +381,7 @@ fn refutation_full(
     tables: &MachineTables,
     machine: MachineId,
     point: ProgramPoint,
-    knowledge: Option<&mut KnowledgeIndex<'_>>,
+    knowledge: Option<&mut KnowledgeIndex>,
     activity: &mut ProofSearchActivity,
 ) -> Option<Vec<KnowledgeId>> {
     let probe = ObligationId::new(1)?;
