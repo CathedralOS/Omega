@@ -128,7 +128,7 @@ pub(crate) fn normalize_absolute(path: &Path) -> Result<PathBuf, FilesystemSpons
             path.to_path_buf(),
         ));
     }
-    let mut normalized = PathBuf::new();
+    let mut normalized = PathBuf::with_capacity(path.as_os_str().len());
     for component in path.components() {
         match component {
             Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),

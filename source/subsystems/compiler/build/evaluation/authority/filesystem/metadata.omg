@@ -1,0 +1,313 @@
+// Validated canonical filesystem metadata index.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/metadata.rs` 1:1.
+
+use grants.omg as gr;
+
+public const CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION: u32 = 1;
+public const CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT: u64 = 262145;
+
+public const ROW_DIRECTORY: u8 = 0;
+public const ROW_FILE: u8 = 1;
+public const ROW_SYMLINK: u8 = 2;
+
+public const META_OK: u8 = 0;
+public const META_UNSUPPORTED_POLICY: u8 = 1;
+public const META_ROW_LIMIT_EXCEEDED: u8 = 2;
+public const META_INVALID_PATH: u8 = 3;
+public const META_DUPLICATE_OR_UNSORTED_PATH: u8 = 4;
+public const META_PATH_BYTES_LIMIT_EXCEEDED: u8 = 5;
+public const META_LENGTH_EXCEEDS_I64: u8 = 6;
+public const META_MISSING_ROOT_DIRECTORY: u8 = 7;
+public const META_ROOT_IS_NOT_DIRECTORY: u8 = 8;
+public const META_MISSING_PARENT_DIRECTORY: u8 = 9;
+public const META_PARENT_IS_NOT_DIRECTORY: u8 = 10;
+public const META_INVALID_RANGE: u8 = 11;
+
+const U64_MAX: u64 = 18446744073709551615;
+const I64_MAX_AS_U64: u64 = 9223372036854775807;
+
+public data MetadataRowRef [copy] {
+    path_start: u64;
+    path_len: u64;
+    kind: u8;
+    executable: bool;
+    logical_byte_length: u64;
+}
+
+public data RowLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine row_logical_byte_length(
+    row: MetadataRowRef
+) -> u64
+    terminates?
+{
+    match row.kind {
+        0u8 -> 0,
+        _ -> row.logical_byte_length
+    }
+}
+
+machine has_nul_or_backslash(
+    s: @[u8]
+) -> bool
+    terminates?
+{
+    scan(s, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true ->
+                match bytes[i] == 0u8 || bytes[i] == 92u8 {
+                    true -> true,
+                    _ -> scan(bytes, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine canonical_filesystem_metadata_path_is_canonical(
+    relative: @[u8],
+    allow_empty: bool
+) -> bool
+    terminates?
+{
+    match relative.length > |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
+        true -> false,
+        _ ->
+            match has_nul_or_backslash(relative) {
+                true -> false,
+                _ ->
+                    match relative.length == 0 {
+                        true -> allow_empty,
+                        _ ->
+                            match relative[0] == 47u8 {
+                                true -> false,
+                                _ -> |gr|::canonical_slash_components_valid(relative)
+                            }
+                    }
+            }
+    }
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8
+    terminates?
+{
+    scan(a, b, 0)
+
+    machine scan(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= x.length
+        requires i <= y.length
+        terminates?
+    {
+        transition i < x.length && i < y.length {
+            true ->
+                match x[i] < y[i] {
+                    true -> -1i8,
+                    _ ->
+                        match x[i] > y[i] {
+                            true -> 1i8,
+                            _ -> scan(x, y, i + 1)
+                        }
+                },
+            _ ->
+                match x.length < y.length {
+                    true -> -1i8,
+                    _ ->
+                        match x.length > y.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine rfind_slash(
+    s: @[u8]
+) -> u64
+    terminates?
+{
+    scan(s, 0, s.length)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64,
+        last: u64
+    ) -> u64
+        requires i <= bytes.length
+        requires last <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true -> {
+                let next_last: u64 = match bytes[i] == 47u8 {
+                    true -> i,
+                    _ -> last
+                };
+                scan(bytes, i + 1, next_last)
+            },
+            _ -> last
+        }
+    }
+}
+
+public machine lookup_metadata_row(
+    rows: @[MetadataRowRef],
+    paths: @[u8],
+    relative_path: @[u8]
+) -> RowLookupResult
+    terminates?
+{
+    bsearch(rows, paths, relative_path, 0, rows.length)
+
+    machine bsearch(
+        rs: @[MetadataRowRef],
+        ps: @[u8],
+        target: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> RowLookupResult
+        requires lo <= hi
+        requires hi <= rs.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                let r: MetadataRowRef = rs[mid];
+                match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
+                    true -> {
+                        let cmp: i8 = cmp_bytes(@ps[r.path_start..r.path_start + r.path_len], target);
+                        match cmp == 0i8 {
+                            true -> RowLookupResult { found: true, index: mid },
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(rs, ps, target, mid + 1, hi),
+                                    _ -> bsearch(rs, ps, target, lo, mid)
+                                }
+                        }
+                    },
+                    _ -> RowLookupResult { found: false, index: 0 }
+                }
+            },
+            _ -> RowLookupResult { found: false, index: lo }
+        }
+    }
+}
+
+// Validates a strictly canonical-byte-sorted `CanonicalFilesystemMetadataIndex` row table.
+public machine validate_metadata_index(
+    policy_version: u32,
+    rows: @[MetadataRowRef],
+    paths: @[u8]
+) -> u8
+    terminates?
+{
+    match policy_version != CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION {
+        true -> META_UNSUPPORTED_POLICY,
+        _ ->
+            match rows.length > CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+                true -> META_ROW_LIMIT_EXCEEDED,
+                _ ->
+                    match rows.length == 0 {
+                        true -> META_MISSING_ROOT_DIRECTORY,
+                        _ -> check_rows(rows, paths, 0, 0)
+                    }
+            }
+    }
+
+    machine check_rows(
+        rs: @[MetadataRowRef],
+        ps: @[u8],
+        i: u64,
+        total_path_bytes: u64
+    ) -> u8
+        requires rs.length > 0
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true -> {
+                let r: MetadataRowRef = rs[i];
+                match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
+                    true -> {
+                        let p: @[u8] = @ps[r.path_start..r.path_start + r.path_len];
+                        match canonical_filesystem_metadata_path_is_canonical(p, true) {
+                            true ->
+                                match total_path_bytes <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT && p.length <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT - total_path_bytes {
+                                    true ->
+                                        match row_logical_byte_length(r) <= I64_MAX_AS_U64 {
+                                            true ->
+                                                match i == 0 {
+                                                    true ->
+                                                        match p.length == 0 {
+                                                            true ->
+                                                                match r.kind == ROW_DIRECTORY {
+                                                                    true -> check_rows(rs, ps, 1, total_path_bytes),
+                                                                    _ -> META_ROOT_IS_NOT_DIRECTORY
+                                                                },
+                                                            _ -> META_MISSING_ROOT_DIRECTORY
+                                                        },
+                                                    _ -> {
+                                                        let prev: MetadataRowRef = rs[i - 1];
+                                                        match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
+                                                            true ->
+                                                                match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], p) < 0i8 {
+                                                                    true -> {
+                                                                        let sep: u64 = rfind_slash(p);
+                                                                        let parent_ok: u8 = match sep < p.length {
+                                                                            true -> {
+                                                                                let lk: RowLookupResult = lookup_metadata_row(@rs[0..i], ps, @p[0..sep]);
+                                                                                match lk.found && lk.index < i {
+                                                                                    true ->
+                                                                                        match rs[lk.index].kind == ROW_DIRECTORY {
+                                                                                            true -> META_OK,
+                                                                                            _ -> META_PARENT_IS_NOT_DIRECTORY
+                                                                                        },
+                                                                                    _ -> META_MISSING_PARENT_DIRECTORY
+                                                                                }
+                                                                            },
+                                                                            _ -> META_OK
+                                                                        };
+                                                                        match parent_ok == META_OK {
+                                                                            true -> check_rows(rs, ps, i + 1, total_path_bytes + p.length),
+                                                                            _ -> parent_ok
+                                                                        }
+                                                                    },
+                                                                    _ -> META_DUPLICATE_OR_UNSORTED_PATH
+                                                                },
+                                                            _ -> META_INVALID_RANGE
+                                                        }
+                                                    }
+                                                },
+                                            _ -> META_LENGTH_EXCEEDS_I64
+                                        },
+                                    _ -> META_PATH_BYTES_LIMIT_EXCEEDED
+                                },
+                            _ -> META_INVALID_PATH
+                        }
+                    },
+                    _ -> META_INVALID_RANGE
+                }
+            },
+            _ -> META_OK
+        }
+    }
+}

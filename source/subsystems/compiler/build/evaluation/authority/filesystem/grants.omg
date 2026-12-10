@@ -1,0 +1,613 @@
+// Grant roots, logical handles, canonical root-relative paths, and target
+// filesystem metadata layouts.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/grants.rs` 1:1.
+
+public const FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT: u64 = 16777216;
+
+public const FIELD_DEVICE: u8 = 0;
+public const FIELD_MODE: u8 = 1;
+public const FIELD_LINK_COUNT: u8 = 2;
+public const FIELD_INODE: u8 = 3;
+public const FIELD_USER: u8 = 4;
+public const FIELD_GROUP: u8 = 5;
+public const FIELD_REFERENCED_DEVICE: u8 = 6;
+public const FIELD_ACCESS_TIME: u8 = 7;
+public const FIELD_MODIFICATION_TIME: u8 = 8;
+public const FIELD_CHANGE_TIME: u8 = 9;
+public const FIELD_BIRTH_TIME: u8 = 10;
+public const FIELD_SIZE: u8 = 11;
+public const FIELD_BLOCKS_512: u8 = 12;
+public const FIELD_PREFERRED_BLOCK_SIZE: u8 = 13;
+public const FIELD_COUNT: u64 = 14;
+
+public const LAYOUT_OK: u8 = 0;
+public const LAYOUT_EMPTY_RECORD: u8 = 1;
+public const LAYOUT_MISSING_OR_DUPLICATE_FIELD: u8 = 2;
+public const LAYOUT_INVALID_WIDTH: u8 = 3;
+public const LAYOUT_OUT_OF_BOUNDS: u8 = 4;
+public const LAYOUT_OVERLAPPING_FIELDS: u8 = 5;
+
+public const HOST_LINUX_X86_64: u8 = 0;
+public const HOST_LINUX_AARCH64: u8 = 1;
+public const HOST_MACOS: u8 = 2;
+public const HOST_WINDOWS_X86_64: u8 = 3;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data FilesystemGrantRootIdentity [copy] {
+    value: u32;
+}
+
+public data FilesystemLogicalHandleIdentity [copy] {
+    value: u64;
+}
+
+public data FilesystemMetadataFieldLayout [copy] {
+    field: u8;
+    offset: u64;
+    stored_width_bits: u16;
+}
+
+public machine grant_root_identity_is_valid(
+    value: u32
+) -> bool
+    terminates?
+{
+    value != 0u32
+}
+
+public machine logical_handle_identity_is_valid(
+    value: u64
+) -> bool
+    terminates?
+{
+    value != 0
+}
+
+public machine field_semantic_width_bits(
+    field: u8
+) -> u16
+    terminates?
+{
+    match field {
+        1u8 -> 32u16,
+        4u8 -> 32u16,
+        5u8 -> 32u16,
+        _ -> 64u16
+    }
+}
+
+machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    terminates?
+{
+    scan(bytes)
+
+    machine scan(
+        s: @[u8]
+    ) -> bool
+        terminates?
+    {
+        transition s.length > 0 {
+            true -> {
+                let b0: u8 = s[0];
+                match b0 < 128u8 {
+                    true -> scan(@s[1..s.length]),
+                    _ ->
+                        match b0 >= 194u8 && b0 <= 223u8 {
+                            true ->
+                                match s.length >= 2 {
+                                    true ->
+                                        match (s[1] & 192u8) == 128u8 {
+                                            true -> scan(@s[2..s.length]),
+                                            _ -> false
+                                        },
+                                    _ -> false
+                                },
+                            _ ->
+                                match b0 >= 224u8 && b0 <= 239u8 {
+                                    true ->
+                                        match s.length >= 3 {
+                                            true -> {
+                                                let b1: u8 = s[1];
+                                                let b2: u8 = s[2];
+                                                let b1_ok: bool = match b0 == 224u8 {
+                                                    true -> b1 >= 160u8 && b1 <= 191u8,
+                                                    _ ->
+                                                        match b0 == 237u8 {
+                                                            true -> b1 >= 128u8 && b1 <= 159u8,
+                                                            _ -> (b1 & 192u8) == 128u8
+                                                        }
+                                                };
+                                                match b1_ok && (b2 & 192u8) == 128u8 {
+                                                    true -> scan(@s[3..s.length]),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        },
+                                    _ ->
+                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                            true ->
+                                                match s.length >= 4 {
+                                                    true -> {
+                                                        let b1: u8 = s[1];
+                                                        let b2: u8 = s[2];
+                                                        let b3: u8 = s[3];
+                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                            true -> b1 >= 144u8 && b1 <= 191u8,
+                                                            _ ->
+                                                                match b0 == 244u8 {
+                                                                    true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                    _ -> (b1 & 192u8) == 128u8
+                                                                }
+                                                        };
+                                                        match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
+                                                            true -> scan(@s[4..s.length]),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                },
+                                            _ -> false
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_slash_or_bad(
+    s: @[u8]
+) -> u64
+    terminates?
+{
+    scan(s, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> u64
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true ->
+                match bytes[i] == 47u8 {
+                    true -> i,
+                    _ -> scan(bytes, i + 1)
+                },
+            _ -> bytes.length
+        }
+    }
+}
+
+machine has_nul_or_backslash(
+    s: @[u8]
+) -> bool
+    terminates?
+{
+    scan(s, 0)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates?
+    {
+        transition i < bytes.length {
+            true ->
+                match bytes[i] == 0u8 || bytes[i] == 92u8 {
+                    true -> true,
+                    _ -> scan(bytes, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine component_is_dot_or_dotdot(
+    c: @[u8]
+) -> bool
+    terminates?
+{
+    match c.length {
+        0 -> true,
+        1 -> c[0] == 46u8,
+        2 -> c[0] == 46u8 && c[1] == 46u8,
+        _ -> false
+    }
+}
+
+public machine canonical_slash_components_valid(
+    path: @[u8]
+) -> bool
+    terminates?
+{
+    walk(path)
+
+    machine walk(
+        rem: @[u8]
+    ) -> bool
+        terminates?
+    {
+        let sep: u64 = find_slash_or_bad(rem);
+        match sep <= rem.length {
+            true ->
+                match component_is_dot_or_dotdot(@rem[0..sep]) {
+                    true -> false,
+                    _ ->
+                        match sep == rem.length {
+                            true -> true,
+                            _ -> {
+                                let next_start: u64 = sep + 1;
+                                match next_start < rem.length {
+                                    true -> walk(@rem[next_start..rem.length]),
+                                    _ -> false
+                                }
+                            }
+                        }
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine filesystem_root_relative_path_is_canonical(
+    relative: @[u8],
+    allow_empty: bool
+) -> bool
+    terminates?
+{
+    match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
+        true -> false,
+        _ ->
+            match relative.length == 0 {
+                true -> allow_empty,
+                _ ->
+                    match has_nul_or_backslash(relative) || !is_valid_utf8(relative) {
+                        true -> false,
+                        _ ->
+                            match relative[0] == 47u8 {
+                                true -> false,
+                                _ -> {
+                                    let has_drive_colon: bool = match relative.length >= 2 {
+                                        true -> relative[1] == 58u8,
+                                        _ -> false
+                                    };
+                                    match has_drive_colon {
+                                        true -> false,
+                                        _ -> canonical_slash_components_valid(relative)
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_metadata_layout(
+    record_size: u64,
+    fields: @[FilesystemMetadataFieldLayout]
+) -> u8
+    terminates?
+{
+    match record_size == 0 {
+        true -> LAYOUT_EMPTY_RECORD,
+        _ ->
+            match fields.length != FIELD_COUNT {
+                true -> LAYOUT_MISSING_OR_DUPLICATE_FIELD,
+                _ -> check_fields(record_size, fields, 0, 0u32)
+            }
+    }
+
+    machine check_fields(
+        rec_size: u64,
+        fs: @[FilesystemMetadataFieldLayout],
+        i: u64,
+        seen_mask: u32
+    ) -> u8
+        requires fs.length == FIELD_COUNT
+        requires i <= fs.length
+        terminates?
+    {
+        transition i < fs.length {
+            true -> {
+                let f: FilesystemMetadataFieldLayout = fs[i];
+                match f.field < 14u8 {
+                    true -> {
+                        let bit: u32 = 1u32 << (f.field as u32);
+                        match (seen_mask & bit) != 0u32 {
+                            true -> LAYOUT_MISSING_OR_DUPLICATE_FIELD,
+                            _ -> {
+                                let width_ok: bool = (f.stored_width_bits == 16u16 || f.stored_width_bits == 32u16 || f.stored_width_bits == 64u16)
+                                    && f.stored_width_bits <= field_semantic_width_bits(f.field);
+                                match width_ok {
+                                    true -> {
+                                        let width_bytes: u64 = (f.stored_width_bits / 8u16) as u64;
+                                        match f.offset <= U64_MAX - width_bytes && f.offset + width_bytes <= rec_size {
+                                            true -> check_fields(rec_size, fs, i + 1, seen_mask | bit),
+                                            _ -> LAYOUT_OUT_OF_BOUNDS
+                                        }
+                                    },
+                                    _ -> LAYOUT_INVALID_WIDTH
+                                }
+                            }
+                        }
+                    },
+                    _ -> LAYOUT_MISSING_OR_DUPLICATE_FIELD
+                }
+            },
+            _ ->
+                match seen_mask == 16383u32 {
+                    true -> check_overlaps(fs, 0),
+                    _ -> LAYOUT_MISSING_OR_DUPLICATE_FIELD
+                }
+        }
+    }
+
+    machine check_overlaps(
+        fs: @[FilesystemMetadataFieldLayout],
+        i: u64
+    ) -> u8
+        requires fs.length == FIELD_COUNT
+        requires i <= fs.length
+        terminates?
+    {
+        transition i < fs.length {
+            true -> {
+                let left: FilesystemMetadataFieldLayout = fs[i];
+                let lw: u64 = (left.stored_width_bits / 8u16) as u64;
+                match left.offset <= U64_MAX - lw {
+                    true -> check_pair(fs, i, left.offset, left.offset + lw, i + 1),
+                    _ -> LAYOUT_OUT_OF_BOUNDS
+                }
+            },
+            _ -> LAYOUT_OK
+        }
+    }
+
+    machine check_pair(
+        fs: @[FilesystemMetadataFieldLayout],
+        i: u64,
+        left_start: u64,
+        left_end: u64,
+        j: u64
+    ) -> u8
+        requires fs.length == FIELD_COUNT
+        requires i < fs.length
+        requires j <= fs.length
+        terminates?
+    {
+        transition j < fs.length {
+            true -> {
+                let right: FilesystemMetadataFieldLayout = fs[j];
+                let rw: u64 = (right.stored_width_bits / 8u16) as u64;
+                match right.offset <= U64_MAX - rw {
+                    true -> {
+                        let right_end: u64 = right.offset + rw;
+                        match left_start < right_end && right.offset < left_end {
+                            true -> LAYOUT_OVERLAPPING_FIELDS,
+                            _ -> check_pair(fs, i, left_start, left_end, j + 1)
+                        }
+                    },
+                    _ -> LAYOUT_OUT_OF_BOUNDS
+                }
+            },
+            _ -> check_overlaps(fs, i + 1)
+        }
+    }
+}
+
+public machine host_layout_record_size(
+    host: u8
+) -> u64
+    terminates?
+{
+    match host {
+        1u8 -> 128,
+        _ -> 144
+    }
+}
+
+public machine host_layout_fields(
+    host: u8
+) -> [FilesystemMetadataFieldLayout; 14]
+    terminates?
+{
+    match host {
+        0u8 ->
+            [
+                FilesystemMetadataFieldLayout { field: FIELD_DEVICE, offset: 0, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_MODE, offset: 24, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_LINK_COUNT,
+                    offset: 16,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_INODE, offset: 8, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_USER, offset: 28, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_GROUP, offset: 32, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_REFERENCED_DEVICE,
+                    offset: 40,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_ACCESS_TIME,
+                    offset: 72,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_MODIFICATION_TIME,
+                    offset: 88,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_CHANGE_TIME,
+                    offset: 104,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BIRTH_TIME,
+                    offset: 120,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_SIZE, offset: 48, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BLOCKS_512,
+                    offset: 64,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_PREFERRED_BLOCK_SIZE,
+                    offset: 56,
+                    stored_width_bits: 64u16
+                }
+            ],
+        1u8 ->
+            [
+                FilesystemMetadataFieldLayout { field: FIELD_DEVICE, offset: 0, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_MODE, offset: 16, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_LINK_COUNT,
+                    offset: 20,
+                    stored_width_bits: 32u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_INODE, offset: 8, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_USER, offset: 24, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_GROUP, offset: 28, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_REFERENCED_DEVICE,
+                    offset: 32,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_ACCESS_TIME,
+                    offset: 72,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_MODIFICATION_TIME,
+                    offset: 88,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_CHANGE_TIME,
+                    offset: 104,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BIRTH_TIME,
+                    offset: 120,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_SIZE, offset: 48, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BLOCKS_512,
+                    offset: 64,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_PREFERRED_BLOCK_SIZE,
+                    offset: 56,
+                    stored_width_bits: 32u16
+                }
+            ],
+        2u8 ->
+            [
+                FilesystemMetadataFieldLayout { field: FIELD_DEVICE, offset: 0, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_MODE, offset: 4, stored_width_bits: 16u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_LINK_COUNT, offset: 6, stored_width_bits: 16u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_INODE, offset: 8, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_USER, offset: 16, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_GROUP, offset: 20, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_REFERENCED_DEVICE,
+                    offset: 24,
+                    stored_width_bits: 32u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_ACCESS_TIME,
+                    offset: 32,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_MODIFICATION_TIME,
+                    offset: 48,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_CHANGE_TIME,
+                    offset: 64,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BIRTH_TIME,
+                    offset: 80,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_SIZE, offset: 96, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BLOCKS_512,
+                    offset: 104,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_PREFERRED_BLOCK_SIZE,
+                    offset: 112,
+                    stored_width_bits: 32u16
+                }
+            ],
+        _ ->
+            [
+                FilesystemMetadataFieldLayout { field: FIELD_DEVICE, offset: 0, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_MODE, offset: 6, stored_width_bits: 16u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_LINK_COUNT, offset: 8, stored_width_bits: 16u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_INODE, offset: 64, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_USER, offset: 72, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout { field: FIELD_GROUP, offset: 76, stored_width_bits: 32u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_REFERENCED_DEVICE,
+                    offset: 16,
+                    stored_width_bits: 32u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_ACCESS_TIME,
+                    offset: 32,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_MODIFICATION_TIME,
+                    offset: 40,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_CHANGE_TIME,
+                    offset: 80,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BIRTH_TIME,
+                    offset: 48,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout { field: FIELD_SIZE, offset: 24, stored_width_bits: 64u16 },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_BLOCKS_512,
+                    offset: 88,
+                    stored_width_bits: 64u16
+                },
+                FilesystemMetadataFieldLayout {
+                    field: FIELD_PREFERRED_BLOCK_SIZE,
+                    offset: 96,
+                    stored_width_bits: 32u16
+                }
+            ]
+    }
+}
