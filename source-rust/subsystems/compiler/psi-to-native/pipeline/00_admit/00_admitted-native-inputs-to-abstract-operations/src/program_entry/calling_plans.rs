@@ -164,13 +164,15 @@ impl SelectedProgramEntryCallingPlans {
                 &analysis, policy, target, semantic, physical, providers, admission,
             )?
         };
-        let applications: Vec<&calling_conventions::BoundaryCallingApplication> =
+        let direct_applications = [&physical_calling_application];
+        let paired_applications = [&semantic_calling_application, &physical_calling_application];
+        let applications: &[&calling_conventions::BoundaryCallingApplication] =
             if is_direct_physical {
-                vec![&physical_calling_application]
+                &direct_applications
             } else {
-                vec![&semantic_calling_application, &physical_calling_application]
+                &paired_applications
             };
-        for application in applications {
+        for &application in applications {
             if application.dispatch_only_formal.is_some() {
                 return Err("a program entry cannot omit a table lookup argument".into());
             }

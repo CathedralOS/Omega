@@ -196,12 +196,21 @@ pub(super) fn from_terminal(
     {
         return Err("storage entry has extra or missing parameters or claims".into());
     }
-    let mut places = std::collections::BTreeSet::new();
-    let mut claim_ids = std::collections::BTreeSet::new();
+    let mut places = Vec::with_capacity(machine.entry_claims.len());
+    let mut claim_ids = Vec::with_capacity(machine.entry_claims.len());
     for claim in &machine.entry_claims {
-        if !claim.path.is_empty() || !places.insert(claim.input) || !claim_ids.insert(claim.claim) {
+        if !claim.path.is_empty() {
             return Err("storage entry requires a distinct whole claim for each argument".into());
         }
+        places.push(claim.input);
+        claim_ids.push(claim.claim);
+    }
+    places.sort_unstable();
+    claim_ids.sort_unstable();
+    if places.windows(2).any(|pair| pair[0] == pair[1])
+        || claim_ids.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err("storage entry requires a distinct whole claim for each argument".into());
     }
     let requirement = ids
         .index_of(surface.identity_text(method.requirement_identity))
@@ -212,11 +221,16 @@ pub(super) fn from_terminal(
     )?;
     let geometry = NativeGeometry::new(&module.types.structural_types)
         .map_err(|error| format!("storage entry has invalid type geometry: {error:?}"))?;
+    let mut matched_places = vec![false; places.len()];
     let mut signature = Vec::with_capacity(arguments.len());
     for (ordinal, (argument, parameter)) in arguments.iter().zip(parameters).enumerate() {
-        if !places.remove(&parameter.place) {
+        let Ok(place_slot) = places.binary_search(&parameter.place) else {
+            return Err("storage entry parameter lacks its own whole claim".into());
+        };
+        if matched_places[place_slot] {
             return Err("storage entry parameter lacks its own whole claim".into());
         }
+        matched_places[place_slot] = true;
         let claim = method
             .entry_claims
             .iter()

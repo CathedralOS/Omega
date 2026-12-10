@@ -1,0 +1,8 @@
+use program_entry_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_program_entry" };
+    _ = builder.tests.group::<|test|::ProgramEntryTests::run>();
+}
