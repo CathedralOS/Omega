@@ -1,0 +1,866 @@
+// Occurrence roster derivation, digest-indexed boundary-owner lookup, sorted
+// acceptance-row merge, and source-replacement detection.
+// Mirrors `source-rust/subsystems/package-manager/{lockfile/{occurrences.rs,validation.rs},review/compare/{merge.rs,replacements.rs}}` 1:1.
+
+public const MAX_CLOSURE_PACKAGES: u64 = 64u64;
+
+// Dependency purposes (`DependencyPurpose`).
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const PURPOSE_MASK_PRODUCT: u8 = 1u8;
+public const PURPOSE_MASK_BUILD: u8 = 2u8;
+
+// Occurrence roster status codes.
+public const OCC_OK: u8 = 0u8;
+public const OCC_ERR_CAPACITY: u8 = 1u8;
+public const OCC_ERR_UNKNOWN_PACKAGE: u8 = 2u8;
+public const OCC_ERR_UNREACHABLE_PACKAGE: u8 = 3u8;
+
+// Policy row kinds & change kinds (`PackagePolicyRowKind`, `PackagePolicyChangeKind`).
+public const ROW_KIND_DOMAIN_ISSUANCE: u8 = 28u8;
+
+public const CHANGE_ADDED: u8 = 0u8;
+public const CHANGE_REMOVED: u8 = 1u8;
+public const CHANGE_CHANGED: u8 = 2u8;
+
+public const MERGE_OK: u8 = 0u8;
+public const MERGE_ERR_COUNT_LIMIT: u8 = 1u8;
+public const MERGE_ERR_BYTE_LIMIT: u8 = 2u8;
+public const MERGE_ERR_OUT_CAPACITY: u8 = 3u8;
+
+// Source replacement sites (`PackagePolicyReplacementSite`).
+public const REPLACEMENT_ROOT: u8 = 0u8;
+public const REPLACEMENT_DEPENDENCY: u8 = 1u8;
+
+public data DependencyEdge [copy] {
+    requester_id: u64;
+    purpose: u8;
+    alias_hash: u64;
+    selected_id: u64;
+}
+
+public data OccurrenceWorkspace {
+    purpose_masks: [u8; 64];
+    pending: [u8; 128];
+}
+
+public data OccurrenceDeriveResult [copy] {
+    status: u8;
+    package_count: u64;
+    occurrence_count: u64;
+}
+
+public data BaselineIndexEntry [copy] {
+    package_id: u64;
+    context_id: u64;
+    baseline_idx: u64;
+}
+
+public data AcceptanceRowSummary [copy] {
+    kind: u8;
+    key_hash: u64;
+    text_hash: u64;
+    byte_cost: u64;
+}
+
+public data PolicyRowChangeSummary [copy] {
+    change: u8;
+    has_baseline: bool;
+    baseline_kind: u8;
+    baseline_key: u64;
+    has_candidate: bool;
+    candidate_kind: u8;
+    candidate_key: u64;
+    requires_decision: bool;
+    audit_recommended: bool;
+}
+
+public data MergeRowsResult [copy] {
+    status: u8;
+    change_count: u64;
+    total_bytes: u64;
+}
+
+public data SourceReplacementSummary [copy] {
+    site_kind: u8;
+    requester_id: u64;
+    purpose: u8;
+    alias_hash: u64;
+    baseline_pkg: u64;
+    candidate_pkg: u64;
+}
+
+public machine purpose_mask_bit(
+    purpose: u8
+) -> u8
+    reaches none
+{
+    match purpose == PURPOSE_PRODUCT {
+        true -> PURPOSE_MASK_PRODUCT,
+        false -> PURPOSE_MASK_BUILD
+    }
+}
+
+public machine find_package_index(
+    sorted_pkg_ids: @[u64],
+    pkg_id: u64
+) -> u64
+    reaches none
+{
+    search(sorted_pkg_ids, pkg_id, 0u64, sorted_pkg_ids.length)
+
+    machine search(
+        ids: @[u64],
+        needle: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> ids.length,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> ids.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < ids.length {
+                            false -> ids.length,
+                            true -> {
+                                let v: u64 = ids[mid];
+                                match v == needle {
+                                    true -> mid,
+                                    false ->
+                                        match v < needle {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> ids.length,
+                                                    true -> search(ids, needle, mid + 1u64, rem - 1u64)
+                                                },
+                                            false -> search(ids, needle, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackageOccurrenceRoster::derive`: derives per-package purpose masks
+// (`Product`, `Build`, or both) over a sorted package table and requester-sorted
+// dependency edge list using a bounded stack worklist.
+public machine derive_occurrence_roster(
+    sorted_pkg_ids: @[u64],
+    root_pkg_id: u64,
+    edges_by_requester: @[DependencyEdge],
+    ws: @mutable OccurrenceWorkspace
+) -> OccurrenceDeriveResult
+    reaches none
+{
+    match sorted_pkg_ids.length == 0u64 || sorted_pkg_ids.length > MAX_CLOSURE_PACKAGES {
+        true -> OccurrenceDeriveResult {
+                status: OCC_ERR_CAPACITY,
+                package_count: 0u64,
+                occurrence_count: 0u64
+            },
+        false -> {
+            let root: u64 = find_package_index(sorted_pkg_ids, root_pkg_id);
+            match root >= sorted_pkg_ids.length {
+                true -> OccurrenceDeriveResult {
+                        status: OCC_ERR_UNKNOWN_PACKAGE,
+                        package_count: 0u64,
+                        occurrence_count: 0u64
+                    },
+                false -> {
+                    let _z: u64 = clear_masks(ws, 0u64, sorted_pkg_ids.length);
+                    ws.purpose_masks[root] = PURPOSE_MASK_PRODUCT;
+                    ws.pending[0] = root as u8;
+                    let w_err: u8 = propagate(sorted_pkg_ids, edges_by_requester, ws, 1u64, 512u64);
+                    match w_err != OCC_OK {
+                        true -> OccurrenceDeriveResult { status: w_err, package_count: 0u64, occurrence_count: 0u64 },
+                        false -> count_occurrences(ws, sorted_pkg_ids.length, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_masks(
+        ws: @mutable OccurrenceWorkspace,
+        idx: u64,
+        n: u64
+    ) -> u64
+        requires n <= MAX_CLOSURE_PACKAGES && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> idx,
+            true -> {
+                ws.purpose_masks[idx] = 0u8;
+                clear_masks(ws, idx + 1u64, n)
+            }
+        }
+    }
+
+    machine first_edge_for_requester(
+        edges: @[DependencyEdge],
+        req_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> edges.length,
+            true ->
+                match edges[idx].requester_id < req_id {
+                    true -> first_edge_for_requester(edges, req_id, idx + 1u64),
+                    false -> idx
+                }
+        }
+    }
+
+    machine process_edges(
+        sorted_pkg_ids: @[u64],
+        edges: @[DependencyEdge],
+        ws: @mutable OccurrenceWorkspace,
+        req_id: u64,
+        req_mask: u8,
+        ei: u64,
+        sp: u64
+    ) -> u64
+        requires sorted_pkg_ids.length <= MAX_CLOSURE_PACKAGES && ei <= edges.length && sp <= 128u64
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> sp,
+            true -> {
+                let e: DependencyEdge = edges[ei];
+                match e.requester_id != req_id {
+                    true -> sp,
+                    false -> {
+                        let contrib: u8 = match e.purpose == PURPOSE_PRODUCT {
+                            true -> req_mask,
+                            false -> PURPOSE_MASK_BUILD
+                        };
+                        let sel: u64 = find_package_index(sorted_pkg_ids, e.selected_id);
+                        match sel >= sorted_pkg_ids.length {
+                            true -> 999u64,
+                            false -> {
+                                let cur: u8 = ws.purpose_masks[sel];
+                                match (cur & contrib) != contrib {
+                                    false -> process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, ei + 1u64, sp),
+                                    true -> {
+                                        ws.purpose_masks[sel] = cur | contrib;
+                                        match sp < 128u64 {
+                                            false -> 998u64,
+                                            true -> {
+                                                ws.pending[sp] = sel as u8;
+                                                process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, ei + 1u64, sp + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine propagate(
+        sorted_pkg_ids: @[u64],
+        edges: @[DependencyEdge],
+        ws: @mutable OccurrenceWorkspace,
+        sp: u64,
+        budget: u64
+    ) -> u8
+        requires sorted_pkg_ids.length <= MAX_CLOSURE_PACKAGES && sp <= 128u64
+        terminates by budget
+    {
+        transition sp > 0u64 && budget > 0u64 {
+            false ->
+                match sp == 0u64 {
+                    true -> OCC_OK,
+                    false -> OCC_ERR_CAPACITY
+                },
+            true -> {
+                let top: u64 = sp - 1u64;
+                let req_idx: u64 = ws.pending[top] as u64;
+                match req_idx >= sorted_pkg_ids.length {
+                    true -> OCC_ERR_UNKNOWN_PACKAGE,
+                    false -> {
+                        let req_id: u64 = sorted_pkg_ids[req_idx];
+                        let req_mask: u8 = ws.purpose_masks[req_idx];
+                        let start: u64 = first_edge_for_requester(edges, req_id, 0u64);
+                        match start > edges.length {
+                            true -> OCC_ERR_CAPACITY,
+                            false -> {
+                                let next_sp: u64 = process_edges(sorted_pkg_ids, edges, ws, req_id, req_mask, start, top);
+                                match next_sp == 999u64 {
+                                    true -> OCC_ERR_UNKNOWN_PACKAGE,
+                                    false ->
+                                        match next_sp > 128u64 {
+                                            true -> OCC_ERR_CAPACITY,
+                                            false -> propagate(sorted_pkg_ids, edges, ws, next_sp, budget - 1u64)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_occurrences(
+        ws: @mutable OccurrenceWorkspace,
+        n: u64,
+        idx: u64,
+        total: u64
+    ) -> OccurrenceDeriveResult
+        requires n <= MAX_CLOSURE_PACKAGES && idx <= n && total <= 128u64
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> OccurrenceDeriveResult { status: OCC_OK, package_count: n, occurrence_count: total },
+            true -> {
+                let m: u8 = ws.purpose_masks[idx];
+                match m == 0u8 {
+                    true -> OccurrenceDeriveResult {
+                            status: OCC_ERR_UNREACHABLE_PACKAGE,
+                            package_count: 0u64,
+                            occurrence_count: 0u64
+                        },
+                    false -> {
+                        let inc: u64 = match m == (PURPOSE_MASK_PRODUCT | PURPOSE_MASK_BUILD) {
+                            true -> 2u64,
+                            false -> 1u64
+                        };
+                        match total <= 128u64 - inc {
+                            false -> OccurrenceDeriveResult {
+                                    status: OCC_ERR_CAPACITY,
+                                    package_count: 0u64,
+                                    occurrence_count: 0u64
+                                },
+                            true -> count_occurrences(ws, n, idx + 1u64, total + inc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lockfile/validation.rs`: `O(log B)` lookup of an owner baseline by
+// `(package_id, context_id)` over a package-sorted baseline index.
+public machine lookup_baseline_owner(
+    sorted_index: @[BaselineIndexEntry],
+    package_id: u64,
+    context_id: u64
+) -> u64
+    reaches none
+{
+    let first: u64 = lower_bound(sorted_index, package_id, 0u64, sorted_index.length);
+    match first >= sorted_index.length {
+        true -> sorted_index.length,
+        false -> scan_same_pkg(sorted_index, package_id, context_id, first)
+    }
+
+    machine lower_bound(
+        entries: @[BaselineIndexEntry],
+        pkg_id: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> lo,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < entries.length {
+                            false -> lo,
+                            true ->
+                                match entries[mid].package_id < pkg_id {
+                                    true ->
+                                        match rem >= 1u64 {
+                                            false -> lo,
+                                            true -> lower_bound(entries, pkg_id, mid + 1u64, rem - 1u64)
+                                        },
+                                    false -> lower_bound(entries, pkg_id, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_same_pkg(
+        entries: @[BaselineIndexEntry],
+        pkg_id: u64,
+        ctx_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= entries.length
+        terminates by entries.length - idx
+    {
+        transition idx < entries.length {
+            false -> entries.length,
+            true -> {
+                let e: BaselineIndexEntry = entries[idx];
+                match e.package_id != pkg_id {
+                    true -> entries.length,
+                    false ->
+                        match e.context_id == ctx_id {
+                            true -> e.baseline_idx,
+                            false -> scan_same_pkg(entries, pkg_id, ctx_id, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+data ByteAcc [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine try_add_bytes(
+    cur: u64,
+    delta: u64,
+    limit: u64
+) -> ByteAcc
+    reaches none
+{
+    match cur <= limit && delta <= limit - cur {
+        false -> ByteAcc { ok: false, total: 0u64 },
+        true -> ByteAcc { ok: true, total: cur + delta }
+    }
+}
+
+// Mirrors `review/compare/merge.rs::append_rows`: two-pointer `O(M + N)` merge
+// of sorted baseline and candidate acceptance rows with upfront count/byte
+// budget checks and exact `requires_decision` / `occurrence_changed` semantics.
+public machine merge_acceptance_rows(
+    baseline: @[AcceptanceRowSummary],
+    candidate: @[AcceptanceRowSummary],
+    existing_package: bool,
+    occurrence_changed: bool,
+    max_changes: u64,
+    max_bytes: u64,
+    out: @mutable [PolicyRowChangeSummary]
+) -> MergeRowsResult
+    reaches none
+{
+    match candidate.length > 18446744073709551615u64 - baseline.length {
+        true -> MergeRowsResult {
+                status: MERGE_ERR_COUNT_LIMIT,
+                change_count: 0u64,
+                total_bytes: 0u64
+            },
+        false -> {
+            let total_steps: u64 = baseline.length + candidate.length;
+            let budget_res: MergeRowsResult = count_pass(baseline, candidate, occurrence_changed, max_changes, max_bytes, 0u64, 0u64, 0u64, 0u64, total_steps);
+            match budget_res.status != MERGE_OK {
+                true -> budget_res,
+                false ->
+                    match budget_res.change_count > out.length {
+                        true -> MergeRowsResult {
+                                status: MERGE_ERR_OUT_CAPACITY,
+                                change_count: 0u64,
+                                total_bytes: 0u64
+                            },
+                        false -> {
+                            let written: u64 = emit_pass(baseline, candidate, existing_package, occurrence_changed, out, 0u64, 0u64, 0u64, total_steps);
+                            MergeRowsResult {
+                                status: MERGE_OK,
+                                change_count: written,
+                                total_bytes: budget_res.total_bytes
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    // Returns 0 if a < b, 1 if a == b, 2 if a > b by `(kind, key_hash)`.
+    machine cmp_rows(
+        a: AcceptanceRowSummary,
+        b: AcceptanceRowSummary
+    ) -> u8
+        reaches none
+    {
+        match a.kind < b.kind || (a.kind == b.kind && a.key_hash < b.key_hash) {
+            true -> 0u8,
+            false ->
+                match a.kind == b.kind && a.key_hash == b.key_hash {
+                    true -> 1u8,
+                    false -> 2u8
+                }
+        }
+    }
+
+    machine row_requires_decision(
+        kind: u8
+    ) -> bool
+        reaches none
+    {
+        kind != ROW_KIND_DOMAIN_ISSUANCE
+    }
+
+    machine count_pass(
+        baseline: @[AcceptanceRowSummary],
+        candidate: @[AcceptanceRowSummary],
+        occ_changed: bool,
+        max_changes: u64,
+        max_bytes: u64,
+        li: u64,
+        ri: u64,
+        count: u64,
+        bytes: u64,
+        rem: u64
+    ) -> MergeRowsResult
+        requires li <= baseline.length && ri <= candidate.length
+        terminates by rem
+    {
+        transition (li < baseline.length || ri < candidate.length) && rem > 0u64 {
+            false -> MergeRowsResult { status: MERGE_OK, change_count: count, total_bytes: bytes },
+            true -> {
+                let ord: u8 = match li < baseline.length {
+                    false -> 2u8,
+                    true ->
+                        match ri < candidate.length {
+                            false -> 0u8,
+                            true -> cmp_rows(baseline[li], candidate[ri])
+                        }
+                };
+                match ord == 0u8 && li < baseline.length {
+                    true -> {
+                        let bc: u64 = baseline[li].byte_cost;
+                        match count >= max_changes {
+                            true -> MergeRowsResult {
+                                    status: MERGE_ERR_COUNT_LIMIT,
+                                    change_count: 0u64,
+                                    total_bytes: 0u64
+                                },
+                            false -> {
+                                let acc: ByteAcc = try_add_bytes(bytes, bc, max_bytes);
+                                match acc.ok {
+                                    false -> MergeRowsResult {
+                                            status: MERGE_ERR_BYTE_LIMIT,
+                                            change_count: 0u64,
+                                            total_bytes: 0u64
+                                        },
+                                    true ->
+                                        count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri, count + 1u64, acc.total, rem - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match ord == 2u8 && ri < candidate.length {
+                            true -> {
+                                let bc: u64 = candidate[ri].byte_cost;
+                                match count >= max_changes {
+                                    true -> MergeRowsResult {
+                                            status: MERGE_ERR_COUNT_LIMIT,
+                                            change_count: 0u64,
+                                            total_bytes: 0u64
+                                        },
+                                    false -> {
+                                        let acc: ByteAcc = try_add_bytes(bytes, bc, max_bytes);
+                                        match acc.ok {
+                                            false -> MergeRowsResult {
+                                                    status: MERGE_ERR_BYTE_LIMIT,
+                                                    change_count: 0u64,
+                                                    total_bytes: 0u64
+                                                },
+                                            true ->
+                                                count_pass(
+                                                    baseline,
+                                                    candidate,
+                                                    occ_changed,
+                                                    max_changes,
+                                                    max_bytes,
+                                                    li,
+                                                    ri + 1u64,
+                                                    count + 1u64,
+                                                    acc.total,
+                                                    rem - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let a: AcceptanceRowSummary = baseline[li];
+                                let b: AcceptanceRowSummary = candidate[ri];
+                                let same: bool = a.text_hash == b.text_hash && a.byte_cost == b.byte_cost;
+                                match same && !occ_changed {
+                                    true -> count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri + 1u64, count, bytes, rem - 1u64),
+                                    false ->
+                                        match count >= max_changes {
+                                            true -> MergeRowsResult {
+                                                    status: MERGE_ERR_COUNT_LIMIT,
+                                                    change_count: 0u64,
+                                                    total_bytes: 0u64
+                                                },
+                                            false -> {
+                                                let step1: ByteAcc = try_add_bytes(bytes, a.byte_cost, max_bytes);
+                                                match step1.ok {
+                                                    false -> MergeRowsResult {
+                                                            status: MERGE_ERR_BYTE_LIMIT,
+                                                            change_count: 0u64,
+                                                            total_bytes: 0u64
+                                                        },
+                                                    true -> {
+                                                        let step2: ByteAcc = try_add_bytes(step1.total, b.byte_cost, max_bytes);
+                                                        match step2.ok {
+                                                            false -> MergeRowsResult {
+                                                                    status: MERGE_ERR_BYTE_LIMIT,
+                                                                    change_count: 0u64,
+                                                                    total_bytes: 0u64
+                                                                },
+                                                            true ->
+                                                                count_pass(
+                                                                    baseline,
+                                                                    candidate,
+                                                                    occ_changed,
+                                                                    max_changes,
+                                                                    max_bytes,
+                                                                    li + 1u64,
+                                                                    ri + 1u64,
+                                                                    count + 1u64,
+                                                                    step2.total,
+                                                                    rem - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_pass(
+        baseline: @[AcceptanceRowSummary],
+        candidate: @[AcceptanceRowSummary],
+        existing_pkg: bool,
+        occ_changed: bool,
+        out: @mutable [PolicyRowChangeSummary],
+        li: u64,
+        ri: u64,
+        wi: u64,
+        rem: u64
+    ) -> u64
+        requires li <= baseline.length && ri <= candidate.length && wi <= out.length
+        terminates by rem
+    {
+        transition (li < baseline.length || ri < candidate.length) && rem > 0u64 {
+            false -> wi,
+            true -> {
+                let ord: u8 = match li < baseline.length {
+                    false -> 2u8,
+                    true ->
+                        match ri < candidate.length {
+                            false -> 0u8,
+                            true -> cmp_rows(baseline[li], candidate[ri])
+                        }
+                };
+                match ord == 0u8 && li < baseline.length {
+                    true -> {
+                        let a: AcceptanceRowSummary = baseline[li];
+                        let req_dec: bool = existing_pkg && row_requires_decision(a.kind);
+                        match wi < out.length {
+                            false -> wi,
+                            true -> {
+                                out[wi] = PolicyRowChangeSummary {
+                                    change: CHANGE_REMOVED,
+                                    has_baseline: true,
+                                    baseline_kind: a.kind,
+                                    baseline_key: a.key_hash,
+                                    has_candidate: false,
+                                    candidate_kind: 0u8,
+                                    candidate_key: 0u64,
+                                    requires_decision: req_dec,
+                                    audit_recommended: true
+                                };
+                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri, wi + 1u64, rem - 1u64)
+                            }
+                        }
+                    },
+                    false ->
+                        match ord == 2u8 && ri < candidate.length {
+                            true -> {
+                                let b: AcceptanceRowSummary = candidate[ri];
+                                let req_dec: bool = row_requires_decision(b.kind);
+                                match wi < out.length {
+                                    false -> wi,
+                                    true -> {
+                                        out[wi] = PolicyRowChangeSummary {
+                                            change: CHANGE_ADDED,
+                                            has_baseline: false,
+                                            baseline_kind: 0u8,
+                                            baseline_key: 0u64,
+                                            has_candidate: true,
+                                            candidate_kind: b.kind,
+                                            candidate_key: b.key_hash,
+                                            requires_decision: req_dec,
+                                            audit_recommended: true
+                                        };
+                                        emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li, ri + 1u64, wi + 1u64, rem - 1u64)
+                                    }
+                                }
+                            },
+                            false -> {
+                                let a: AcceptanceRowSummary = baseline[li];
+                                let b: AcceptanceRowSummary = candidate[ri];
+                                let same: bool = a.text_hash == b.text_hash && a.byte_cost == b.byte_cost;
+                                match same && !occ_changed {
+                                    true -> emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi, rem - 1u64),
+                                    false -> {
+                                        let req_dec: bool = match existing_pkg {
+                                            true -> row_requires_decision(a.kind) || row_requires_decision(b.kind),
+                                            false -> row_requires_decision(b.kind)
+                                        };
+                                        match wi < out.length {
+                                            false -> wi,
+                                            true -> {
+                                                out[wi] = PolicyRowChangeSummary {
+                                                    change: CHANGE_CHANGED,
+                                                    has_baseline: true,
+                                                    baseline_kind: a.kind,
+                                                    baseline_key: a.key_hash,
+                                                    has_candidate: true,
+                                                    candidate_kind: b.kind,
+                                                    candidate_key: b.key_hash,
+                                                    requires_decision: req_dec,
+                                                    audit_recommended: true
+                                                };
+                                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi + 1u64, rem - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `review/compare/replacements.rs`: detects root and shared
+// `(requester_id, purpose, alias_hash)` source replacements in canonical order.
+public machine detect_source_replacements(
+    old_root: u64,
+    new_root: u64,
+    old_edges_sorted: @[DependencyEdge],
+    new_edges_sorted: @[DependencyEdge],
+    out: @mutable [SourceReplacementSummary]
+) -> u64
+    ensures result <= out.length
+    reaches none
+{
+    let w0: u64 = match old_root != new_root && out.length > 0u64 {
+        true -> {
+            out[0] = SourceReplacementSummary {
+                site_kind: REPLACEMENT_ROOT,
+                requester_id: 0u64,
+                purpose: PURPOSE_PRODUCT,
+                alias_hash: 0u64,
+                baseline_pkg: old_root,
+                candidate_pkg: new_root
+            };
+            1u64
+        },
+        false -> 0u64
+    };
+    match new_edges_sorted.length > 18446744073709551615u64 - old_edges_sorted.length {
+        true -> w0,
+        false -> walk(old_edges_sorted, new_edges_sorted, out, 0u64, 0u64, w0, old_edges_sorted.length + new_edges_sorted.length)
+    }
+
+    machine cmp_binding(
+        a: DependencyEdge,
+        b: DependencyEdge
+    ) -> u8
+        reaches none
+    {
+        let lt: bool = a.requester_id < b.requester_id || (a.requester_id == b.requester_id && a.purpose < b.purpose) || (a.requester_id == b.requester_id
+            && a.purpose == b.purpose && a.alias_hash < b.alias_hash);
+        match lt {
+            true -> 0u8,
+            false ->
+                match a.requester_id == b.requester_id && a.purpose == b.purpose && a.alias_hash == b.alias_hash {
+                    true -> 1u8,
+                    false -> 2u8
+                }
+        }
+    }
+
+    machine walk(
+        old: @[DependencyEdge],
+        new: @[DependencyEdge],
+        out: @mutable [SourceReplacementSummary],
+        oi: u64,
+        ni: u64,
+        wi: u64,
+        rem: u64
+    ) -> u64
+        requires oi <= old.length && ni <= new.length && wi <= out.length
+        ensures result <= out.length
+        terminates by rem
+    {
+        transition oi < old.length && ni < new.length && rem > 0u64 {
+            false -> wi,
+            true -> {
+                let a: DependencyEdge = old[oi];
+                let b: DependencyEdge = new[ni];
+                let ord: u8 = cmp_binding(a, b);
+                match ord == 0u8 {
+                    true -> walk(old, new, out, oi + 1u64, ni, wi, rem - 1u64),
+                    false ->
+                        match ord == 2u8 {
+                            true -> walk(old, new, out, oi, ni + 1u64, wi, rem - 1u64),
+                            false ->
+                                match a.selected_id != b.selected_id && wi < out.length {
+                                    true -> {
+                                        out[wi] = SourceReplacementSummary {
+                                            site_kind: REPLACEMENT_DEPENDENCY,
+                                            requester_id: a.requester_id,
+                                            purpose: a.purpose,
+                                            alias_hash: a.alias_hash,
+                                            baseline_pkg: a.selected_id,
+                                            candidate_pkg: b.selected_id
+                                        };
+                                        walk(old, new, out, oi + 1u64, ni + 1u64, wi + 1u64, rem - 1u64)
+                                    },
+                                    false -> walk(old, new, out, oi + 1u64, ni + 1u64, wi, rem - 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

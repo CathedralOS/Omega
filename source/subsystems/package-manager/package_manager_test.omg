@@ -1,0 +1,206 @@
+// Unit tests for package-manager occurrence roster derivation, digest-indexed
+// baseline lookup, sorted acceptance-row merge, and source replacement detection.
+
+use occurrences_and_compare.omg as oc;
+
+public data PackageManagerTestBufs {
+    occ_ws: |oc|::OccurrenceWorkspace;
+    changes: [|oc|::PolicyRowChangeSummary; 8];
+    replacements: [|oc|::SourceReplacementSummary; 8];
+}
+
+public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap terminates?;
+
+public machine with_package_manager_bufs<const Test: PackageManagerTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PackageManagerTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait PackageManagerTests {
+    machine run(
+        bufs: @mutable PackageManagerTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_occurrence_roster_derivation_and_baseline_lookup(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond closure:
+    //   10 (root) --Product--> 20
+    //   10 (root) --Build----> 30
+    //   20        --Product--> 30
+    // Expected masks: 10=Product, 20=Product, 30=Product|Build -> 4 total occurrences.
+    let pkgs: [u64; 3] = [10u64, 20u64, 30u64];
+    let edges: [|oc|::DependencyEdge; 3] = [
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            alias_hash: 1u64,
+            selected_id: 20u64
+        },
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            alias_hash: 2u64,
+            selected_id: 30u64
+        },
+        |oc|::DependencyEdge {
+            requester_id: 20u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            alias_hash: 3u64,
+            selected_id: 30u64
+        }
+    ];
+    let res: |oc|::OccurrenceDeriveResult = |oc|::derive_occurrence_roster(@pkgs[..], 10u64, @edges[..], @mutable bufs.occ_ws);
+    assert_true(res.status == |oc|::OCC_OK && res.package_count == 3u64 && res.occurrence_count == 4u64);
+    assert_true(bufs.occ_ws.purpose_masks[0] == |oc|::PURPOSE_MASK_PRODUCT);
+    assert_true(bufs.occ_ws.purpose_masks[1] == |oc|::PURPOSE_MASK_PRODUCT);
+    assert_true(bufs.occ_ws.purpose_masks[2] == (|oc|::PURPOSE_MASK_PRODUCT | |oc|::PURPOSE_MASK_BUILD));
+
+    // Unreachable package 40 -> OCC_ERR_UNREACHABLE_PACKAGE.
+    let pkgs_unreach: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let res_unreach: |oc|::OccurrenceDeriveResult = |oc|::derive_occurrence_roster(@pkgs_unreach[..], 10u64, @edges[..], @mutable bufs.occ_ws);
+    assert_true(res_unreach.status == |oc|::OCC_ERR_UNREACHABLE_PACKAGE);
+
+    // Unknown selected package -> OCC_ERR_UNKNOWN_PACKAGE.
+    let bad_edges: [|oc|::DependencyEdge; 1] = [|oc|::DependencyEdge { requester_id: 10u64, purpose: |oc|::PURPOSE_PRODUCT, alias_hash: 1u64, selected_id: 999u64 }];
+    let res_unk: |oc|::OccurrenceDeriveResult = |oc|::derive_occurrence_roster(@pkgs[..], 10u64, @bad_edges[..], @mutable bufs.occ_ws);
+    assert_true(res_unk.status == |oc|::OCC_ERR_UNKNOWN_PACKAGE);
+
+    // Digest-sorted baseline owner lookup across Product and Build contexts for package 30.
+    let index: [|oc|::BaselineIndexEntry; 4] = [
+        |oc|::BaselineIndexEntry { package_id: 10u64, context_id: 1u64, baseline_idx: 0u64 },
+        |oc|::BaselineIndexEntry { package_id: 20u64, context_id: 1u64, baseline_idx: 1u64 },
+        |oc|::BaselineIndexEntry { package_id: 30u64, context_id: 1u64, baseline_idx: 2u64 },
+        |oc|::BaselineIndexEntry { package_id: 30u64, context_id: 2u64, baseline_idx: 3u64 }
+    ];
+    assert_true(|oc|::lookup_baseline_owner(@index[..], 30u64, 1u64) == 2u64);
+    assert_true(|oc|::lookup_baseline_owner(@index[..], 30u64, 2u64) == 3u64);
+    assert_true(|oc|::lookup_baseline_owner(@index[..], 30u64, 9u64) == 4u64);
+}
+
+public machine test_acceptance_row_merge_and_source_replacements(
+    bufs: @mutable PackageManagerTestBufs
+)
+    satisfies PackageManagerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted baseline vs candidate acceptance rows:
+    //   (11, key 1): identical text -> skipped when occurrence_changed=false, emitted when true
+    //   (11, key 2): removed
+    //   (11, key 3): changed text
+    //   (28, key 4): added DomainIssuance -> requires_decision=false
+    let base: [|oc|::AcceptanceRowSummary; 3] = [
+        |oc|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 1u64,
+            text_hash: 100u64,
+            byte_cost: 10u64
+        },
+        |oc|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 2u64,
+            text_hash: 200u64,
+            byte_cost: 20u64
+        },
+        |oc|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 3u64,
+            text_hash: 300u64,
+            byte_cost: 30u64
+        }
+    ];
+    let cand: [|oc|::AcceptanceRowSummary; 3] = [
+        |oc|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 1u64,
+            text_hash: 100u64,
+            byte_cost: 10u64
+        },
+        |oc|::AcceptanceRowSummary {
+            kind: 11u8,
+            key_hash: 3u64,
+            text_hash: 301u64,
+            byte_cost: 35u64
+        },
+        |oc|::AcceptanceRowSummary {
+            kind: |oc|::ROW_KIND_DOMAIN_ISSUANCE,
+            key_hash: 4u64,
+            text_hash: 400u64,
+            byte_cost: 15u64
+        }
+    ];
+    let r1: |oc|::MergeRowsResult = |oc|::merge_acceptance_rows(@base[..], @cand[..], true, false, 8u64, 1000u64, @mutable bufs.changes[..]);
+    assert_true(r1.status == |oc|::MERGE_OK && r1.change_count == 3u64 && r1.total_bytes == 100u64);
+    assert_true(bufs.changes[0].change == |oc|::CHANGE_REMOVED && bufs.changes[0].requires_decision);
+    assert_true(bufs.changes[1].change == |oc|::CHANGE_CHANGED && bufs.changes[1].requires_decision);
+    assert_true(bufs.changes[2].change == |oc|::CHANGE_ADDED && !bufs.changes[2].requires_decision);
+
+    // When occurrence_changed=true, identical (11, key 1) is also surfaced as CHANGE_CHANGED.
+    let r2: |oc|::MergeRowsResult = |oc|::merge_acceptance_rows(@base[..], @cand[..], true, true, 8u64, 1000u64, @mutable bufs.changes[..]);
+    assert_true(r2.status == |oc|::MERGE_OK && r2.change_count == 4u64 && r2.total_bytes == 120u64);
+
+    // Tight byte budget -> MERGE_ERR_BYTE_LIMIT.
+    let r3: |oc|::MergeRowsResult = |oc|::merge_acceptance_rows(@base[..], @cand[..], true, false, 8u64, 50u64, @mutable bufs.changes[..]);
+    assert_true(r3.status == |oc|::MERGE_ERR_BYTE_LIMIT);
+
+    // Source replacement detection: root changed (10 -> 11) + shared (10, Product, alias 5) changed (20 -> 21).
+    let old_edges: [|oc|::DependencyEdge; 2] = [
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            alias_hash: 5u64,
+            selected_id: 20u64
+        },
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            alias_hash: 6u64,
+            selected_id: 30u64
+        }
+    ];
+    let new_edges: [|oc|::DependencyEdge; 2] = [
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_PRODUCT,
+            alias_hash: 5u64,
+            selected_id: 21u64
+        },
+        |oc|::DependencyEdge {
+            requester_id: 10u64,
+            purpose: |oc|::PURPOSE_BUILD,
+            alias_hash: 6u64,
+            selected_id: 30u64
+        }
+    ];
+    let nrep: u64 = |oc|::detect_source_replacements(10u64, 11u64, @old_edges[..], @new_edges[..], @mutable bufs.replacements[..]);
+    assert_true(nrep == 2u64);
+    assert_true(bufs.replacements[0].site_kind == |oc|::REPLACEMENT_ROOT && bufs.replacements[0].baseline_pkg == 10u64 && bufs.replacements[0].candidate_pkg == 11u64);
+    assert_true(bufs.replacements[1].site_kind == |oc|::REPLACEMENT_DEPENDENCY && bufs.replacements[1].alias_hash == 5u64 && bufs.replacements[1].baseline_pkg == 20u64
+        && bufs.replacements[1].candidate_pkg == 21u64);
+}
