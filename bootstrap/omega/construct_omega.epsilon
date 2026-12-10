@@ -34,6 +34,9 @@ data Main {
     build_units: [ConstructionBuildSource; 512];
     build_entries: [i32; 64];
     build_visited: [i32; 512];
+    build_rows_per_package: [i32; 64];
+    // Default aliases issued by the immediately preceding preparing Build.
+    stage_inputs: [i32; 64];
     package_roots: [OmegaRelativeSpan; 64];
     relative_path: [u8; 4096];
     relative_length: i32;
@@ -497,7 +500,7 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
     machine activation(package: i32, owned: i32) {
         transition package < self.compiler.parser.sources.package_count {
             true -> activated(package, owned, self.build_units[self.build_entries[package]])
-            _ -> stage(self.build_entries[owner], owned)
+            _ -> return (self.run_build_sequence(source, "", owner, 1, owned) == 1) && (self.compiler.build.registration_count == 0)
         }
     }
     machine activated(package: i32, owned: i32, row: ConstructionBuildSource) {
@@ -507,21 +510,31 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
             _ -> return 0
         }
     }
-    machine stage(index: i32, remaining: i32) {
+}
+
+// Execute the package's complete selected chain. Product registrations are
+// checked by the caller after the final stage. Each preparing handoff gets
+// its own set of Build-purpose suppliers.
+machine Main::run_build_sequence(@mutable self, source: @[u8], roots: @[u8], owner: i32, application: i32, count: i32) -> i32 {
+    transition true { true -> stage(self.build_entries[owner], count, 0) }
+    machine stage(index: i32, remaining: i32, prepared: i32) {
         transition (index >= 0) && (remaining > 0) && (self.build_visited[index] == 0) {
-            true -> enter(index, remaining, self.build_units[index])
+            true -> enter(index, remaining, prepared, self.build_units[index])
             _ -> return 0
         }
     }
-    machine enter(index: i32, remaining: i32, row: ConstructionBuildSource) {
+    machine enter(index: i32, remaining: i32, prepared: i32, row: ConstructionBuildSource) {
         self.build_visited[index] = 1;
         transition remaining {
-            1 -> return (self.run_scoped_build(source, row, 1) == 1) && (self.compiler.build.registration_count == 0)
-            _ -> selected(remaining, self.compiler.pure_build_successor(source, row.start, row.end))
+            1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))
+            _ -> selected(remaining, self.prepare_scoped_build(source, row))
         }
     }
+    machine final_stage(row: ConstructionBuildSource, prepared: i32, result: i32) {
+        transition (result == 1) && (prepared == 1) { true -> return self.check_stage_files(source, row) _ -> return result }
+    }
     machine selected(remaining: i32, expression: i32) {
-        transition expression >= 0 {
+        transition (expression >= 0) && (self.collect_stage_inputs(source, roots, owner) == 1) {
             true -> literal(remaining, self.compiler.parser.expressions[expression])
             _ -> return 0
         }
@@ -529,9 +542,96 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
     machine literal(remaining: i32, row: OmegaExpressionSyntax) {
         let path: @[u8] = source[row.payload0 + 1..row.payload1 - 1];
         transition self.valid_build_path(path) {
-            1 -> stage(self.find_build_file(source, self.build_count, owner, path), remaining - 1)
+            1 -> stage(self.find_build_file(source, self.build_count, owner, path), remaining - 1, 1)
             _ -> return 0
         }
+    }
+}
+
+// This profile can activate a preparing supplier when the same physical
+// package is independently present in the final graph. The subsequent Product
+// registration is still required. An unmatched or repeated binding refuses.
+machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], owner: i32) -> i32 {
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < self.compiler.parser.sources.package_count { true -> zero(index) _ -> registration(0) }
+    }
+    machine zero(index: i32) {
+        self.stage_inputs[index] = 0;
+        transition true { true -> clear(index + 1) }
+    }
+    machine registration(index: i32) {
+        transition index < self.compiler.build.registration_count { true -> ceiling(index) _ -> return 1 }
+    }
+    machine ceiling(index: i32) {
+        transition (roots.len > 0) && (self.compiler.build.ceilings[index].count == 0) {
+            true -> edges(index, 0, -1)
+            _ -> return 0
+        }
+    }
+    machine edges(index: i32, edge: i32, found: i32) {
+        transition edge < self.compiler.parser.sources.dependency_count {
+            true -> candidate(index, edge, found, self.compiler.parser.sources.dependencies[edge])
+            _ -> resolved(index, found)
+        }
+    }
+    machine candidate(index: i32, edge: i32, found: i32, row: OmegaSourceDependency) {
+        transition (row.requester == owner) && (self.relative_location(roots, self.package_roots[owner], self.package_roots[row.target]) == 1) &&
+            (self.source_matches_supplier(source, row.target, self.compiler.build.registrations[index]) == 1) {
+            true -> match(index, edge, found, row.target)
+            _ -> edges(index, edge + 1, found)
+        }
+    }
+    machine match(index: i32, edge: i32, found: i32, supplier: i32) {
+        transition found < 0 { true -> edges(index, edge + 1, supplier) _ -> return 0 }
+    }
+    machine resolved(index: i32, found: i32) {
+        transition (found >= 0) && (self.stage_inputs[found] == 0) { true -> retain(index, found) _ -> return 0 }
+    }
+    machine retain(index: i32, supplier: i32) {
+        self.stage_inputs[supplier] = 1;
+        transition true { true -> registration(index + 1) }
+    }
+}
+
+// Validate imports made visible to the final Build by its preparing stage.
+// Product designators keep their independently checked Product lookup.
+machine Main::check_stage_files(@mutable self, source: @[u8], row: ConstructionBuildSource) -> i32 {
+    transition true { true -> imports(0) }
+    machine imports(index: i32) {
+        transition index < self.compiler.parser.use_count {
+            true -> scope(index, self.compiler.parser.uses[index])
+            _ -> return 1
+        }
+    }
+    machine scope(index: i32, item: OmegaUseSyntax) {
+        transition (item.start >= row.start) && (item.start < row.end) && (item.package_root.start < item.package_root.end) {
+            true -> supplier(index, item, 0)
+            _ -> imports(index + 1)
+        }
+    }
+    machine supplier(index: i32, item: OmegaUseSyntax, package: i32) {
+        transition package < self.compiler.parser.sources.package_count {
+            true -> binding(index, item, package)
+            _ -> imports(index + 1)
+        }
+    }
+    machine binding(index: i32, item: OmegaUseSyntax, package: i32) {
+        transition (self.stage_inputs[package] == 1) &&
+            (self.compiler.parser.sources.equal_name(source, self.compiler.parser.sources.packages[package].name, item.package_root) == 1) {
+            true -> resolved(index, self.compiler.package_file(source, package, item.file_path))
+            _ -> supplier(index, item, package + 1)
+        }
+    }
+    machine resolved(index: i32, unit: i32) { transition unit >= 0 { true -> imports(index + 1) _ -> return 0 } }
+}
+
+machine Main::source_matches_supplier(@mutable self, source: @[u8], supplier: i32, selection: GroundSource) -> i32 {
+    transition selection {
+        GroundSource::Path{location} -> return self.compiler.span_equals(source, location.start, location.end,
+            self.relative_path.as_slice[0..self.relative_length])
+        GroundSource::Bundled{name} -> return (self.compiler.parser.sources.packages[supplier].role == 2) &&
+            (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1)
     }
 }
 
@@ -553,7 +653,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
         }
     }
     machine run(expected: i32) {
-        transition (self.run_scoped_build(source, self.build_units[self.build_entries[package]], application) == 1) &&
+        transition (self.run_build_sequence(source, roots, package, application, self.build_rows_per_package[package]) == 1) &&
             (self.compiler.build.registration_count == expected) {
             true -> match_edges(0)
             _ -> return 0
@@ -579,17 +679,8 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     }
     machine find(edge: i32, supplier: i32, index: i32) {
         transition index < self.compiler.build.registration_count {
-            true -> compare(edge, supplier, index, self.compiler.build.registrations[index])
+            true -> matched(edge, supplier, index, self.source_matches_supplier(source, supplier, self.compiler.build.registrations[index]))
             _ -> return 0
-        }
-    }
-    machine compare(edge: i32, supplier: i32, index: i32, selection: GroundSource) {
-        transition selection {
-            GroundSource::Path{location} -> matched(edge, supplier, index,
-                self.compiler.span_equals(source, location.start, location.end, self.relative_path.as_slice[0..self.relative_length]))
-            GroundSource::Bundled{name} -> matched(edge, supplier, index,
-                (self.compiler.parser.sources.packages[supplier].role == 2) &&
-                (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1))
         }
     }
     machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
@@ -641,9 +732,23 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
         _ -> graph()
     }
     machine graph() {
-        transition (self.build_count == self.compiler.parser.sources.package_count) &&
-            (self.compiler.parser.sources.unit_count < 512) && (self.compiler.parser.sources.packages[owner].role == 0) &&
-            (self.read_package_roots(roots) == 1) { true -> edges(0) _ -> return 0 }
+        transition (self.compiler.parser.sources.unit_count < 512) && (self.compiler.parser.sources.packages[owner].role == 0) &&
+            (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
+    }
+    machine clear_count(package: i32) {
+        transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> sources(0) }
+    }
+    machine zero_count(package: i32) {
+        self.build_rows_per_package[package] = 0;
+        transition true { true -> clear_count(package + 1) }
+    }
+    machine sources(index: i32) {
+        transition index < self.build_count { true -> count(index, self.build_units[index].supplier) _ -> edges(0) }
+    }
+    machine count(index: i32, supplier: i32) {
+        self.build_rows_per_package[supplier] = self.build_rows_per_package[supplier] + 1;
+        self.build_visited[index] = 0;
+        transition true { true -> sources(index + 1) }
     }
     machine edges(index: i32) {
         transition index < self.compiler.parser.sources.dependency_count {
@@ -677,7 +782,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
         }
     }
     machine core(index: i32, row: ConstructionBuildSource) {
-        transition (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
+        transition (self.build_rows_per_package[index] == 1) && (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
             (self.compiler.empty_build(source, row.start, row.end) == 1) { true -> files(index + 1) _ -> return 0 }
     }
     machine owned(index: i32, row: ConstructionBuildSource) {
@@ -809,13 +914,25 @@ machine Main::collect_choices(@mutable self) -> i32 {
     }
 }
 
-machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) -> i32 {
+machine Main::enter_build_source(@mutable self, row: ConstructionBuildSource) -> i32 {
     let count: i32 = self.compiler.parser.sources.unit_count;
     self.compiler.parser.sources.units[count].package = row.supplier;
     self.compiler.parser.sources.units[count].path = row.path;
     self.compiler.parser.sources.units[count].start = row.start;
     self.compiler.parser.sources.units[count].end = row.end;
     self.compiler.parser.sources.unit_count = count + 1;
+    return count;
+}
+
+machine Main::prepare_scoped_build(@mutable self, source: @[u8], row: ConstructionBuildSource) -> i32 {
+    let count: i32 = self.enter_build_source(row);
+    let selected: i32 = self.compiler.prepare_current_build(source, row.start, row.end, row.supplier);
+    self.compiler.parser.sources.unit_count = count;
+    return selected;
+}
+
+machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) -> i32 {
+    let count: i32 = self.enter_build_source(row);
     let result: i32 = self.compiler.check_ground_application(source, count, self.entry_unit, self.entry_name, application);
     self.compiler.parser.sources.unit_count = count;
     return result;
