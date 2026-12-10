@@ -133,6 +133,9 @@ pub fn transferred_input_at(
     let mut moves = (0..machine.structural_places.len())
         .map(|_| Vec::new())
         .collect::<Vec<_>>();
+    let types = std::cell::LazyCell::new(|| {
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
+    });
     for block in &machine.blocks {
         for (position, op) in block.operations.iter().enumerate() {
             let OperationKind::MoveStructuralValue { source } = &op.kind else {
@@ -153,11 +156,9 @@ pub fn transferred_input_at(
                 continue;
             }
             let root_type = machine.structural_place_type(source.place)?;
-            let Some((_, ty)) = crate::canonical_static_projection(
-                module.types.structural_types.iter(),
-                root_type,
-                &source.path,
-            ) else {
+            let Some((_, ty)) =
+                crate::canonical_static_projection(&*types, root_type, &source.path)
+            else {
                 continue;
             };
             if ty.id == result.structural_type && !ty.is_copyable() {
@@ -171,6 +172,9 @@ pub fn transferred_input_at(
         }
     }
     for uses in moves {
+        if uses.len() < 2 {
+            continue;
+        }
         for later in &uses {
             if requested.is_some()
                 && !consumer.is_some_and(|op| {

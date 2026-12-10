@@ -1,0 +1,161 @@
+use claims_state_and_bindings.omg as csb;
+use index_relations_and_transfers.omg as irt;
+
+public trait PlainAffineClaimsAndIndicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_claims_bindings_and_transport_state()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable expected: [u64; 2];
+    expected[0u64] = 10u64;
+    expected[1u64] = 20u64;
+
+    mutable sup_ok: [|csb|::BindingRow; 2];
+    sup_ok[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
+    sup_ok[1u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
+    assert_true(|csb|::validate_binding_paths(@expected[..], @sup_ok[..], true));
+
+    // Non-ascending claim IDs are rejected.
+    mutable sup_unsorted: [|csb|::BindingRow; 2];
+    sup_unsorted[0u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
+    sup_unsorted[1u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
+    assert_true(!|csb|::validate_binding_paths(@expected[..], @sup_unsorted[..], true));
+
+    // Partial subset allowed when complete == false, rejected when complete == true.
+    mutable sup_part: [|csb|::BindingRow; 1];
+    sup_part[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 10u64 };
+    assert_true(|csb|::validate_binding_paths(@expected[..], @sup_part[..], false));
+    assert_true(!|csb|::validate_binding_paths(@expected[..], @sup_part[..], true));
+
+    let p_field1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_field1_sub: |csb|::InlinePath = |csb|::InlinePath { len: 2u64, seg0: 1u64, seg1: 9u64 };
+    let p_field2: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+
+    mutable live_claims: [|csb|::LiveClaimRow; 1];
+    live_claims[0u64] = |csb|::LiveClaimRow { live: true, identity: 1u64, place: 5u64, path: p_field1 };
+
+    mutable no_win: [|csb|::VacancyWindowRow; 1];
+    no_win[0u64] = |csb|::VacancyWindowRow { place: 99u64, path: p_whole };
+
+    // Putting a non-overlapping sibling claim succeeds; overlapping path fails (code 3).
+    let put_ok: |csb|::ClaimOpOutcome = |csb|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field2);
+    assert_true(put_ok.ok);
+    let put_ov: |csb|::ClaimOpOutcome = |csb|::check_put_claim(@live_claims[..], @no_win[..], 2u64, 5u64, p_field1_sub);
+    assert_true((!put_ov.ok) && put_ov.code == 3u64);
+
+    // Taking a sub-path of an intrinsic claim splits it and is refused (code 4); taking whole place takes 1 claim.
+    let take_split: |csb|::ClaimOpOutcome = |csb|::check_take_claims(@live_claims[..], @no_win[..], true, true, 5u64, p_field1_sub);
+    assert_true((!take_split.ok) && take_split.code == 4u64);
+    let take_ok: |csb|::ClaimOpOutcome = |csb|::check_take_claims(@live_claims[..], @no_win[..], true, true, 5u64, p_whole);
+    assert_true(take_ok.ok && take_ok.taken_count == 1u64);
+}
+
+public machine test_index_bounds_closure_and_comparison()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    let x: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    let y: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
+    let z: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
+    let lit5: |irt|::Atom = |irt|::Atom { is_literal: true, val: 5u64 };
+    let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+
+    // Empty bounds fast path: distinct variables are Unknown (2), distinct literals are NotEqual (1).
+    let b0: |irt|::BoundsTable = |irt|::close_bounds(|irt|::empty_bounds());
+    assert_true(|irt|::compare_atoms(b0, x, y) == 2u64);
+    assert_true(|irt|::compare_atoms(b0, lit5, lit7) == 1u64);
+
+    // Antisymmetry (x <= y && y <= x => x == y) + literal collapse (y == 5 => x == 5).
+    let b1: |irt|::BoundsTable = |irt|::add_weak(b0, x, y);
+    let b2: |irt|::BoundsTable = |irt|::add_weak(b1, y, x);
+    let b3: |irt|::BoundsTable = |irt|::add_equal(b2, y, lit5);
+    assert_true(|irt|::compare_atoms(b3, x, y) == 0u64);
+    assert_true(|irt|::compare_atoms(b3, x, lit5) == 0u64);
+    assert_true(|irt|::compare_atoms(b3, x, lit7) == 1u64);
+
+    // Strict transitivity: x < y && y <= z => x != z after close_bounds.
+    let s1: |irt|::BoundsTable = |irt|::add_strict(b0, x, y);
+    let s2: |irt|::BoundsTable = |irt|::add_weak(s1, y, z);
+    let s3: |irt|::BoundsTable = |irt|::close_bounds(s2);
+    assert_true(|irt|::compare_atoms(s3, x, z) == 1u64);
+}
+
+public machine test_transferred_input_second_move_detection()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
+    let p_f1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
+
+    mutable doms: [|irt|::DomEdge; 1];
+    doms[0u64] = |irt|::DomEdge { dominator: 1u64, dominated: 2u64 };
+
+    // Single move fast-path skips detection.
+    mutable one_move: [|irt|::MoveSiteRow; 1];
+    one_move[0u64] = |irt|::MoveSiteRow {
+        op_id: 10u64,
+        block_id: 1u64,
+        op_pos: 0u64,
+        place: 1u64,
+        path: p_whole,
+        stays_moved_after: true
+    };
+    let r1: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@one_move[..], @doms[..]);
+    assert_true(!r1.found);
+
+    // Dominating first move on whole place followed by second move on sub-field detects op 20.
+    mutable two_moves: [|irt|::MoveSiteRow; 2];
+    two_moves[0u64] = |irt|::MoveSiteRow {
+        op_id: 10u64,
+        block_id: 1u64,
+        op_pos: 0u64,
+        place: 1u64,
+        path: p_whole,
+        stays_moved_after: true
+    };
+    two_moves[1u64] = |irt|::MoveSiteRow {
+        op_id: 20u64,
+        block_id: 2u64,
+        op_pos: 0u64,
+        place: 1u64,
+        path: p_f1,
+        stays_moved_after: true
+    };
+    let r2: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@two_moves[..], @doms[..]);
+    assert_true(r2.found && r2.failing_op == 20u64 && r2.place == 1u64);
+
+    // If first move does NOT stay moved (re-initialized/borrowed), no false positive.
+    two_moves[0u64] = |irt|::MoveSiteRow {
+        op_id: 10u64,
+        block_id: 1u64,
+        op_pos: 0u64,
+        place: 1u64,
+        path: p_whole,
+        stays_moved_after: false
+    };
+    let r3: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@two_moves[..], @doms[..]);
+    assert_true(!r3.found);
+}

@@ -180,7 +180,7 @@ impl IndexBounds {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) || a == b {
             return;
         }
-        if self.weak.contains(&(b.clone(), a.clone())) {
+        if !self.weak.is_empty() && self.weak.contains(&(b.clone(), a.clone())) {
             self.add_equal(a, b);
             return;
         }
@@ -273,15 +273,22 @@ impl IndexBounds {
 
     /// Close weak/strict order transitivity and antisymmetry within budget.
     fn close(&mut self) {
+        if self.weak.is_empty() && self.strict.is_empty() {
+            return;
+        }
         let mut changed = true;
         let mut steps = 0usize;
+        let mut weak = Vec::new();
+        let mut strict = Vec::new();
         while changed && steps < 16 && self.fact_count() < MAX_BOUND_FACTS {
             changed = false;
             steps += 1;
-            let weak: Vec<_> = self.weak.iter().cloned().collect();
-            let strict: Vec<_> = self.strict.iter().cloned().collect();
+            weak.clear();
+            weak.extend(self.weak.iter().cloned());
+            strict.clear();
+            strict.extend(self.strict.iter().cloned());
             for (a, b) in &weak {
-                if self.weak.contains(&(b.clone(), a.clone())) && is_atom(a) && is_atom(b) {
+                if is_atom(a) && is_atom(b) && self.weak.contains(&(b.clone(), a.clone())) {
                     let before = self.equal.len();
                     self.add_equal(a.clone(), b.clone());
                     changed |= self.equal.len() != before;
@@ -326,6 +333,9 @@ impl IndexBounds {
                 Ordering::Equal => IndexRelation::Equal,
                 Ordering::Less | Ordering::Greater => IndexRelation::NotEqual,
             };
+        }
+        if self.equations.is_empty() && self.not_equal.is_empty() && self.strict.is_empty() {
+            return IndexRelation::Unknown;
         }
         let diff = Term::Subtract(Box::new(na.clone()), Box::new(nb.clone()));
         let diff_ok = within_budget(&diff, &diff);
@@ -615,10 +625,14 @@ impl IndexRelations {
                 }
             }
         }
-        definitions.sort_unstable_by_key(|(id, _)| *id);
-        definitions.dedup_by_key(|(id, _)| *id);
-        scalar_types.sort_unstable_by_key(|(id, _)| *id);
-        scalar_types.dedup_by_key(|(id, _)| *id);
+        if definitions.len() > 1 {
+            definitions.sort_unstable_by_key(|(id, _)| *id);
+            definitions.dedup_by_key(|(id, _)| *id);
+        }
+        if scalar_types.len() > 1 {
+            scalar_types.sort_unstable_by_key(|(id, _)| *id);
+            scalar_types.dedup_by_key(|(id, _)| *id);
+        }
 
         let mut terms: Vec<(ValueId, Term)> = Vec::new();
         for &(id, ty) in &scalar_types {

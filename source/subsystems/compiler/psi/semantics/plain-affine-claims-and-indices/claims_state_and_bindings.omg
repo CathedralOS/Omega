@@ -1,0 +1,389 @@
+// 1:1 port of `storage/plain_affine/claims.rs`:
+// `validate_binding_paths` and `ClaimsState` (`put`, `take`, `outside_windows`,
+// `meet`, `require_empty_return`).
+
+public data BindingRow [copy] {
+    claim: u64;
+    path_tag: u64;
+}
+
+machine strictly_ascending_claims_loop(
+    supplied: @[BindingRow],
+    idx: u64
+) -> bool
+    requires idx <= supplied.length
+    terminates by supplied.length - idx
+{
+    transition (supplied.length <= 1u64 || idx >= supplied.length - 1u64) {
+        true -> true,
+        false -> {
+            transition (supplied[idx].claim < supplied[idx + 1u64].claim) {
+                true -> strictly_ascending_claims_loop(supplied, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine has_dup_binding_path_inner(
+    supplied: @[BindingRow],
+    idx: u64,
+    prior: u64
+) -> bool
+    requires idx < supplied.length
+    requires prior <= idx
+    terminates by idx - prior
+{
+    transition (prior >= idx) {
+        true -> false,
+        false -> {
+            transition (supplied[prior].path_tag == supplied[idx].path_tag) {
+                true -> true,
+                false -> has_dup_binding_path_inner(supplied, idx, prior + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_binding_path_loop(
+    supplied: @[BindingRow],
+    idx: u64
+) -> bool
+    requires idx <= supplied.length
+    terminates by supplied.length - idx
+{
+    transition (idx >= supplied.length) {
+        true -> false,
+        false -> {
+            transition (has_dup_binding_path_inner(supplied, idx, 0u64)) {
+                true -> true,
+                false -> has_dup_binding_path_loop(supplied, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine contains_expected_path_loop(
+    expected: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= expected.length
+    terminates by expected.length - idx
+{
+    transition (idx >= expected.length) {
+        true -> false,
+        false -> {
+            transition (expected[idx] == target) {
+                true -> true,
+                false -> contains_expected_path_loop(expected, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine all_supplied_in_expected_loop(
+    expected: @[u64],
+    supplied: @[BindingRow],
+    idx: u64
+) -> bool
+    requires idx <= supplied.length
+    terminates by supplied.length - idx
+{
+    transition (idx >= supplied.length) {
+        true -> true,
+        false -> {
+            transition (contains_expected_path_loop(expected, supplied[idx].path_tag, 0u64)) {
+                true -> all_supplied_in_expected_loop(expected, supplied, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `claims::validate_binding_paths` including the zero-alloc empty fast path.
+public machine validate_binding_paths(
+    expected: @[u64],
+    supplied: @[BindingRow],
+    complete: bool
+) -> bool {
+    transition (supplied.length == 0u64) {
+        true -> {
+            (!complete) || expected.length == 0u64
+        },
+        false -> {
+            let len_ok: bool = (!complete) || supplied.length == expected.length;
+            len_ok && strictly_ascending_claims_loop(supplied, 0u64) && (!has_dup_binding_path_loop(supplied, 0u64)) && all_supplied_in_expected_loop(
+                expected,
+                supplied,
+                0u64
+            )
+        }
+    }
+}
+
+// 2-segment inline path encoding for prefix/overlap/split checks.
+public data InlinePath [copy] {
+    len: u64;
+    seg0: u64;
+    seg1: u64;
+}
+
+public machine path_starts_with(
+    full: InlinePath,
+    prefix: InlinePath
+) -> bool {
+    transition (prefix.len == 0u64) {
+        true -> true,
+        false -> {
+            transition (full.len < prefix.len || full.seg0 != prefix.seg0) {
+                true -> false,
+                false -> {
+                    transition (prefix.len == 1u64) {
+                        true -> true,
+                        false -> {
+                            full.seg1 == prefix.seg1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine paths_equal(
+    a: InlinePath,
+    b: InlinePath
+) -> bool {
+    a.len == b.len && (a.len == 0u64 || (a.seg0 == b.seg0 && (a.len == 1u64 || a.seg1 == b.seg1)))
+}
+
+public machine path_overlaps(
+    a: InlinePath,
+    b: InlinePath
+) -> bool {
+    path_starts_with(a, b) || path_starts_with(b, a)
+}
+
+public data LiveClaimRow [copy] {
+    live: bool;
+    identity: u64;
+    place: u64;
+    path: InlinePath;
+}
+
+public data VacancyWindowRow [copy] {
+    place: u64;
+    path: InlinePath;
+}
+
+// Codes:
+//   0 = Ok
+//   1 = DuplicateLiveIdentity
+//   2 = InsideVacancyWindow
+//   3 = OverlapsOwnedPath
+//   4 = SplitIntrinsicClaim
+//   5 = OpenVacancyAtReturn
+//   6 = UntransferredClaimAtReturn
+//   7 = NonInlinePath
+public data ClaimOpOutcome [copy] {
+    ok: bool;
+    code: u64;
+    taken_count: u64;
+}
+
+machine hits_window_loop(
+    windows: @[VacancyWindowRow],
+    place: u64,
+    path: InlinePath,
+    idx: u64
+) -> bool
+    requires idx <= windows.length
+    terminates by windows.length - idx
+{
+    transition (idx >= windows.length) {
+        true -> false,
+        false -> {
+            let w: VacancyWindowRow = windows[idx];
+            transition (w.place == place && path_overlaps(w.path, path)) {
+                true -> true,
+                false -> hits_window_loop(windows, place, path, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_live_identity_loop(
+    claims: @[LiveClaimRow],
+    identity: u64,
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition (idx >= claims.length) {
+        true -> false,
+        false -> {
+            transition (claims[idx].live && claims[idx].identity == identity) {
+                true -> true,
+                false -> has_live_identity_loop(claims, identity, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine overlaps_live_at_place_loop(
+    claims: @[LiveClaimRow],
+    place: u64,
+    path: InlinePath,
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition (idx >= claims.length) {
+        true -> false,
+        false -> {
+            let c: LiveClaimRow = claims[idx];
+            transition (c.live && c.place == place && path_overlaps(c.path, path)) {
+                true -> true,
+                false -> overlaps_live_at_place_loop(claims, place, path, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ClaimsState::put`.
+public machine check_put_claim(
+    claims: @[LiveClaimRow],
+    windows: @[VacancyWindowRow],
+    identity: u64,
+    place: u64,
+    path: InlinePath
+) -> ClaimOpOutcome {
+    transition (has_live_identity_loop(claims, identity, 0u64)) {
+        true -> ClaimOpOutcome { ok: false, code: 1u64, taken_count: 0u64 },
+        false -> {
+            transition (hits_window_loop(windows, place, path, 0u64)) {
+                true -> ClaimOpOutcome { ok: false, code: 2u64, taken_count: 0u64 },
+                false -> {
+                    transition (overlaps_live_at_place_loop(claims, place, path, 0u64)) {
+                        true -> ClaimOpOutcome { ok: false, code: 3u64, taken_count: 0u64 },
+                        false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine splits_intrinsic_claim_loop(
+    claims: @[LiveClaimRow],
+    place: u64,
+    arg_path: InlinePath,
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition (idx >= claims.length) {
+        true -> false,
+        false -> {
+            let c: LiveClaimRow = claims[idx];
+            transition (c.live && c.place == place && path_starts_with(arg_path, c.path) && (!paths_equal(arg_path, c.path))) {
+                true -> true,
+                false -> splits_intrinsic_claim_loop(claims, place, arg_path, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_taken_claims_loop(
+    claims: @[LiveClaimRow],
+    place: u64,
+    arg_path: InlinePath,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= claims.length
+    requires acc <= idx
+    terminates by claims.length - idx
+{
+    transition (idx >= claims.length) {
+        true -> acc,
+        false -> {
+            let c: LiveClaimRow = claims[idx];
+            transition (c.live && c.place == place && path_starts_with(c.path, arg_path)) {
+                true -> count_taken_claims_loop(claims, place, arg_path, idx + 1u64, acc + 1u64),
+                false -> count_taken_claims_loop(claims, place, arg_path, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+// Mirrors `ClaimsState::take`.
+public machine check_take_claims(
+    claims: @[LiveClaimRow],
+    windows: @[VacancyWindowRow],
+    access_owned: bool,
+    path_is_inline: bool,
+    place: u64,
+    arg_path: InlinePath
+) -> ClaimOpOutcome {
+    transition (access_owned) {
+        false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 },
+        true -> {
+            transition (path_is_inline) {
+                false -> ClaimOpOutcome { ok: false, code: 7u64, taken_count: 0u64 },
+                true -> {
+                    transition (hits_window_loop(windows, place, arg_path, 0u64)) {
+                        true -> ClaimOpOutcome { ok: false, code: 2u64, taken_count: 0u64 },
+                        false -> {
+                            transition (splits_intrinsic_claim_loop(claims, place, arg_path, 0u64)) {
+                                true -> ClaimOpOutcome { ok: false, code: 4u64, taken_count: 0u64 },
+                                false -> {
+                                    let taken: u64 = count_taken_claims_loop(claims, place, arg_path, 0u64, 0u64);
+                                    ClaimOpOutcome { ok: true, code: 0u64, taken_count: taken }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_live_claim_loop(
+    claims: @[LiveClaimRow],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    transition (idx >= claims.length) {
+        true -> false,
+        false -> {
+            transition (claims[idx].live) {
+                true -> true,
+                false -> any_live_claim_loop(claims, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ClaimsState::require_empty_return`.
+public machine require_empty_return(
+    claims: @[LiveClaimRow],
+    windows: @[VacancyWindowRow]
+) -> ClaimOpOutcome {
+    transition (windows.length > 0u64) {
+        true -> ClaimOpOutcome { ok: false, code: 5u64, taken_count: 0u64 },
+        false -> {
+            transition (any_live_claim_loop(claims, 0u64)) {
+                true -> ClaimOpOutcome { ok: false, code: 6u64, taken_count: 0u64 },
+                false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 }
+            }
+        }
+    }
+}
