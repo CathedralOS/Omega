@@ -1,8 +1,13 @@
 // Tests for `backend_target_x86_64` core, ABI, and instruction/entry decoders.
 
+use {wire}/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
+use {backend_target}/aarch64_features.omg as af;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/preservation_storage.omg as ps;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use {backend_calling_conventions}/plans.omg as pl;
 use hosted_kernel.omg as hk;
@@ -14,12 +19,29 @@ use model_specific_state.omg as msr;
 use float_sizes.omg as fs;
 use instruction_bytes.omg as ib;
 use generated_entry.omg as ge;
+use inspection.omg as insp;
+use physical_model.omg as pm;
+use preservation_storage.omg as xps;
 
 public data TargetX86Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];
     reg_pool: [|na|::MachineRegister; 64];
     reads: [|na|::MachineRegister; 32];
     writes: [|na|::MachineRegister; 32];
+    enc: |dde|::DomainDigestEncoder;
+    digest_scratch: [u8; 16384];
+    flags_scratch: [bool; 128];
+    units: [|rv|::RegisterUnit; 100];
+    views: [|rv|::RegisterView; 105];
+    classes: [|rv|::RegisterClass; 10];
+    conventions: [|rm|::PreservationConvention; 2];
+    reservations: [|rm|::RegisterReservationOverlay; 6];
+    name_pool: [u8; 3072];
+    unit_pool: [u16; 1024];
+    view_pool: [u16; 256];
+    pres_groups: [|ps|::PreservationStorageGroup; 18];
+    pres_names: [u8; 256];
+    pres_units: [u16; 64];
 }
 
 public trait TargetX86Tests {
@@ -298,4 +320,365 @@ machine test_instruction_decoder_and_generated_entry(
         @mutable bufs.writes[..]
     );
     assert_true(dec_hi.error == |ge|::X86_GEN_ERR_HIGH_BYTE_REG);
+}
+
+machine test_inspection_decoders(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Floating-control STMXCSR/LDMXCSR canonical forms (0, disp8, disp32) and non-canonical rejections.
+    let save0: [u8; 4] = [15u8, 174u8, 28u8, 36u8];
+    let rest0: [u8; 4] = [15u8, 174u8, 20u8, 36u8];
+    let fc0: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@save0[..], @rest0[..]);
+    assert_true(fc0.some && fc0.save_slot == 0u32 && fc0.restore_slot == 0u32);
+    // Swapped save/restore must reject.
+    assert_true(!|insp|::floating_control_slots(@rest0[..], @save0[..]).some);
+    // Enlarged zero displacement (mod=1, disp8=0) must reject.
+    let bad_zero: [u8; 5] = [15u8, 174u8, 92u8, 36u8, 0u8];
+    assert_true(!|insp|::floating_control_slots(@bad_zero[..], @rest0[..]).some);
+    // disp8 = 120.
+    let save120: [u8; 5] = [15u8, 174u8, 92u8, 36u8, 120u8];
+    let rest120: [u8; 5] = [15u8, 174u8, 84u8, 36u8, 120u8];
+    let fc120: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@save120[..], @rest120[..]);
+    assert_true(fc120.some && fc120.save_slot == 120u32 && fc120.restore_slot == 120u32);
+    // disp32 = 4096 (0x00, 0x10, 0x00, 0x00), and negative disp32 rejected.
+    let save4k: [u8; 8] = [15u8, 174u8, 156u8, 36u8, 0u8, 16u8, 0u8, 0u8];
+    let rest4k: [u8; 8] = [15u8, 174u8, 148u8, 36u8, 0u8, 16u8, 0u8, 0u8];
+    let fc4k: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@save4k[..], @rest4k[..]);
+    assert_true(fc4k.some && fc4k.save_slot == 4096u32 && fc4k.restore_slot == 4096u32);
+    let bad_neg: [u8; 8] = [15u8, 174u8, 156u8, 36u8, 0u8, 0u8, 0u8, 128u8];
+    assert_true(!|insp|::floating_control_slots(@bad_neg[..], @rest0[..]).some);
+
+    // Immediate port write (port 0x03f8, value 0x41) and port read u8.
+    let pwrite: [u8; 27] = [
+        73u8,
+        186u8,
+        248u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        210u8,
+        73u8,
+        187u8,
+        65u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        216u8,
+        238u8
+    ];
+    let pw: |insp|::PortWriteDecode = |insp|::decode_immediate_port_write(@pwrite[..]);
+    assert_true(pw.some && pw.port == 1016u16 && pw.value == 65u8);
+    let pread: [u8; 16] = [
+        73u8,
+        186u8,
+        248u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        68u8,
+        137u8,
+        210u8,
+        49u8,
+        192u8,
+        236u8
+    ];
+    let pr: |insp|::OptU16 = |insp|::decode_immediate_port_read_u8(@pread[..]);
+    assert_true(pr.some && pr.value == 1016u16);
+
+    // Hosted exit_process Linux (reg = r8: rex=0x44, modrm=0xc7 -> reg=(0<<3|0)|(4<<1)=8; syscall=231).
+    let exit_lin: [u8; 12] = [
+        68u8,
+        137u8,
+        199u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+    let ex: |insp|::OptMachineRegister = |insp|::decode_x86_64_selected_hosted_exit_process_i32(|tp|::target_linux_x64(), @exit_lin[..]);
+    assert_true(ex.some && ex.register.wire_class == |na|::REG_CLASS_X86_GPR && ex.register.index == 8u8);
+    assert_true(!|insp|::decode_x86_64_selected_hosted_exit_process_i32(|tp|::target_macos_x64(), @exit_lin[..]).some);
+
+    // Hosted write_byte Linux (reg = rax = 0, disp = 16).
+    let wb_lin: [u8; 40] = [
+        64u8,
+        136u8,
+        132u8,
+        36u8,
+        16u8,
+        0u8,
+        0u8,
+        0u8,
+        191u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        180u8,
+        36u8,
+        16u8,
+        0u8,
+        0u8,
+        0u8,
+        186u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        72u8,
+        133u8,
+        192u8,
+        127u8,
+        2u8,
+        15u8,
+        11u8
+    ];
+    let wb: |insp|::WriteByteMachineDecode = |insp|::decode_x86_64_selected_hosted_write_byte_i32(|tp|::target_linux_x64(), @wb_lin[..]);
+    assert_true(wb.some && wb.register.index == 0u8 && wb.displacement == 16u32);
+
+    // Hosted read_byte Linux (home = 32, payload = 36).
+    let rb_lin: [u8; 62] = [
+        49u8,
+        192u8,
+        137u8,
+        132u8,
+        36u8,
+        32u8,
+        0u8,
+        0u8,
+        0u8,
+        137u8,
+        132u8,
+        36u8,
+        36u8,
+        0u8,
+        0u8,
+        0u8,
+        49u8,
+        255u8,
+        72u8,
+        141u8,
+        180u8,
+        36u8,
+        36u8,
+        0u8,
+        0u8,
+        0u8,
+        186u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        49u8,
+        192u8,
+        15u8,
+        5u8,
+        72u8,
+        131u8,
+        248u8,
+        0u8,
+        116u8,
+        21u8,
+        72u8,
+        131u8,
+        248u8,
+        1u8,
+        117u8,
+        13u8,
+        199u8,
+        132u8,
+        36u8,
+        32u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        235u8,
+        2u8,
+        15u8,
+        11u8
+    ];
+    let rb: |insp|::OptU32 = |insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_linux_x64(), @rb_lin[..]);
+    assert_true(rb.some && rb.value == 32u32);
+    assert_true(!|insp|::decode_x86_64_selected_hosted_read_byte(|tp|::target_windows_x64(), @rb_lin[..]).some);
+}
+
+machine test_physical_model_and_preservation_storage(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(lay.ok && lay.unit_count == 100u64 && lay.view_count == 105u64 && lay.class_count == 10u64);
+    assert_true(lay.name_pool_len <= 3072u64 && lay.unit_pool_len <= 1024u64 && lay.view_pool_len <= 256u64);
+
+    let val: |rm|::PhysicalModelValidationResult = |pm|::validate_x86_64_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @bufs.units[..],
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.conventions[..],
+        @bufs.reservations[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @bufs.view_pool[0u64..lay.view_pool_len]
+    );
+    assert_true(val.error == |rm|::REG_MODEL_OK);
+
+    // Fixed register view lookup (O(1) canonical table) and forged-identity rejection.
+    let id_ok: [u8; 32] = val.identity;
+    let id_zero: [u8; 32] = |af|::digest32_zero();
+    let v_rax: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_gpr(0u8));
+    let v_r15: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_gpr(15u8));
+    let v_xmm6: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_xmm(6u8));
+    let v_arm: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_aarch64_x(0u8));
+    let v_bad: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_zero, @id_ok, |na|::reg_x86_gpr(0u8));
+    assert_true(v_rax.some && v_rax.view_id == |pm|::VIEW_RAX);
+    assert_true(v_r15.some && v_r15.view_id == |pm|::VIEW_R15);
+    assert_true(v_xmm6.some && v_xmm6.view_id == |pm|::VIEW_XMM0_BASE + 6u16);
+    assert_true(!v_arm.some && !v_bad.some);
+
+    // System V AMD64 preservation-storage catalog (Linux & macOS share identical 6-group, 48-byte catalog).
+    let sysv_lin: |xps|::X86PreservationCatalogResult = |xps|::x86_64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_linux_x64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(sysv_lin.error == |xps|::X86_PRES_OK && sysv_lin.group_count == 6u64 && sysv_lin.total_size_bytes == 48u64);
+
+    let sysv_mac: |xps|::X86PreservationCatalogResult = |xps|::x86_64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_macos_x64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(sysv_mac.error == |xps|::X86_PRES_OK && |af|::digest32_eq(@sysv_lin.identity, @sysv_mac.identity));
+
+    // Microsoft x64 preservation-storage catalog (8 GPR + 10 XMM = 18 groups, 224 bytes, distinct identity).
+    let ms_win: |xps|::X86PreservationCatalogResult = |xps|::x86_64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_windows_x64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(ms_win.error == |xps|::X86_PRES_OK && ms_win.group_count == 18u64 && ms_win.total_size_bytes == 224u64);
+    assert_true(!|af|::digest32_eq(@sysv_lin.identity, @ms_win.identity));
+
+    // Negative cases: unsupported target and mismatched physical-model identity.
+    let bad_tgt: |xps|::X86PreservationCatalogResult = |xps|::x86_64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_ok,
+        @id_ok,
+        |tp|::target_macos_arm64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(bad_tgt.error == |xps|::X86_PRES_ERR_UNSUPPORTED_TARGET);
+
+    let bad_mod: |xps|::X86PreservationCatalogResult = |xps|::x86_64_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @mutable bufs.flags_scratch[..],
+        @id_zero,
+        @id_ok,
+        |tp|::target_linux_x64(),
+        lay.unit_count,
+        @bufs.views[..],
+        @bufs.conventions[..],
+        @bufs.name_pool[0u64..lay.name_pool_len],
+        @bufs.unit_pool[0u64..lay.unit_pool_len],
+        @mutable bufs.pres_groups[..],
+        @mutable bufs.pres_names[..],
+        @mutable bufs.pres_units[..]
+    );
+    assert_true(bad_mod.error == |xps|::X86_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
 }

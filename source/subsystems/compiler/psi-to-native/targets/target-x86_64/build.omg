@@ -9,6 +9,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../register-model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
     _ = builder.tests.group::<|txtest|::TargetX86Tests::run, |txtest|::with_x86_bufs>();
 }
