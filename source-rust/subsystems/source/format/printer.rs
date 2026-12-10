@@ -440,7 +440,7 @@ impl<'a> Printer<'a> {
         let parameter_range = if header_cursor < end_token_index
             && self.tokens[header_cursor].kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
         {
-            self.find_matching_delimiter(header_cursor, end_token_index)
+            self.find_matching_closing_delimiter(header_cursor, end_token_index)
                 .map(|close| (header_cursor, close))
         } else {
             None
@@ -565,7 +565,7 @@ impl<'a> Printer<'a> {
                     == TokenKind::Punctuation(PunctuationKind::LeftBrace) =>
             {
                 let close_brace_index = self
-                    .find_matching_delimiter(open_brace_index, end_token_index)
+                    .find_matching_closing_delimiter(open_brace_index, end_token_index)
                     .unwrap_or(end_token_index - 1);
                 let mut needs_line_break = false;
                 if let Some(header_token_index) = last_header_token_index
@@ -864,7 +864,7 @@ impl<'a> Printer<'a> {
             return transition_end_index;
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, transition_end_index)
+            .find_matching_closing_delimiter(open_brace_index, transition_end_index)
             .unwrap_or(transition_end_index - 1);
 
         // Emit `transition` / `match` + optional scrutinee.
@@ -1042,7 +1042,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) {
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, block_end_index)
+            .find_matching_closing_delimiter(open_brace_index, block_end_index)
             .unwrap_or(block_end_index - 1);
         self.emit_token_text(open_brace_index);
         self.emit_trailing_comment(open_brace_index);
@@ -1093,7 +1093,7 @@ impl<'a> Printer<'a> {
             return self.format_statement(statement_start_index, statement_limit_index, indent);
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, statement_limit_index)
+            .find_matching_closing_delimiter(open_brace_index, statement_limit_index)
             .unwrap_or(statement_limit_index - 1);
         self.format_inline_tokens(statement_start_index, open_brace_index, indent);
         self.emit_token_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
@@ -1277,7 +1277,7 @@ impl<'a> Printer<'a> {
             return self.format_statement(declaration_start_index, item_limit_index, indent);
         };
         let close_brace_index = self
-            .find_matching_delimiter(open_brace_index, item_limit_index)
+            .find_matching_closing_delimiter(open_brace_index, item_limit_index)
             .unwrap_or(item_limit_index - 1);
 
         // Split header before `{` into head + optional clauses (`requires`, `ensures`, `access`).
@@ -1516,7 +1516,7 @@ impl<'a> Printer<'a> {
             // Format structured delimited lists (`[...]`, `{...}`, `(...)`) with width awareness.
             if token.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket)
                 && let Some(close_bracket_index) =
-                    self.find_matching_delimiter(token_index, end_token_index)
+                    self.find_matching_closing_delimiter(token_index, end_token_index)
             {
                 self.emit_token_gap(
                     previous_token_index,
@@ -1532,7 +1532,7 @@ impl<'a> Printer<'a> {
 
             if token.kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
                 && let Some(close_brace_index) =
-                    self.find_matching_delimiter(token_index, end_token_index)
+                    self.find_matching_closing_delimiter(token_index, end_token_index)
             {
                 self.emit_token_gap(
                     previous_token_index,
@@ -1548,7 +1548,7 @@ impl<'a> Printer<'a> {
 
             if token.kind == TokenKind::Punctuation(PunctuationKind::LeftParen)
                 && let Some(close_paren_index) =
-                    self.find_matching_delimiter(token_index, end_token_index)
+                    self.find_matching_closing_delimiter(token_index, end_token_index)
             {
                 self.emit_token_gap(
                     previous_token_index,
@@ -2104,9 +2104,13 @@ impl<'a> Printer<'a> {
     }
 
     #[inline]
-    fn find_matching_delimiter(&self, opening_index: usize, end_index: usize) -> Option<usize> {
+    fn find_matching_closing_delimiter(
+        &self,
+        opening_delimiter_index: usize,
+        end_token_index: usize,
+    ) -> Option<usize> {
         if !matches!(
-            self.tokens[opening_index].kind,
+            self.tokens[opening_delimiter_index].kind,
             TokenKind::Punctuation(
                 PunctuationKind::LeftParen
                     | PunctuationKind::LeftBracket
@@ -2115,11 +2119,11 @@ impl<'a> Printer<'a> {
         ) {
             return None;
         }
-        let encoded_closing_index = self.matching_delimiter_indexes[opening_index];
-        if encoded_closing_index != 0 {
-            let closing_index = (encoded_closing_index - 1) as usize;
-            if closing_index < end_index {
-                return Some(closing_index);
+        let one_based_closing_index = self.matching_delimiter_indexes[opening_delimiter_index];
+        if one_based_closing_index != 0 {
+            let closing_delimiter_index = (one_based_closing_index - 1) as usize;
+            if closing_delimiter_index < end_token_index {
+                return Some(closing_delimiter_index);
             }
         }
         None
@@ -2619,7 +2623,7 @@ impl<'a> Printer<'a> {
                 && self.tokens[arrow_index + 1].kind
                     == TokenKind::Punctuation(PunctuationKind::LeftBrace)
                 && let Some(closing_brace_index) =
-                    self.find_matching_delimiter(arrow_index + 1, end)
+                    self.find_matching_closing_delimiter(arrow_index + 1, end)
             {
                 if closing_brace_index + 1 < end
                     && self.tokens[closing_brace_index + 1].kind
@@ -2805,36 +2809,37 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
 
 /// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N).
 fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> Vec<u32> {
-    let mut matching_indexes = vec![0u32; tokens.len()];
-    let mut opening_delimiters: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
+    let mut delimiter_partner_indexes = vec![0u32; tokens.len()];
+    let mut unmatched_opening_delimiters: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
     for (token_index, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-                opening_delimiters.push((token_index, PunctuationKind::RightParen));
+                unmatched_opening_delimiters.push((token_index, PunctuationKind::RightParen));
             }
             TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
-                opening_delimiters.push((token_index, PunctuationKind::RightBracket));
+                unmatched_opening_delimiters.push((token_index, PunctuationKind::RightBracket));
             }
             TokenKind::Punctuation(PunctuationKind::LeftBrace) => {
-                opening_delimiters.push((token_index, PunctuationKind::RightBrace));
+                unmatched_opening_delimiters.push((token_index, PunctuationKind::RightBrace));
             }
             TokenKind::Punctuation(
-                closing_kind @ (PunctuationKind::RightParen
+                closing_punctuation_kind @ (PunctuationKind::RightParen
                 | PunctuationKind::RightBracket
                 | PunctuationKind::RightBrace),
             ) => {
-                if let Some(&(opening_index, expected_closing_kind)) = opening_delimiters.last()
-                    && expected_closing_kind == closing_kind
+                if let Some(&(opening_delimiter_index, expected_closing_punctuation_kind)) =
+                    unmatched_opening_delimiters.last()
+                    && expected_closing_punctuation_kind == closing_punctuation_kind
                 {
-                    opening_delimiters.pop();
-                    matching_indexes[opening_index] = (token_index + 1) as u32;
-                    matching_indexes[token_index] = (opening_index + 1) as u32;
+                    unmatched_opening_delimiters.pop();
+                    delimiter_partner_indexes[opening_delimiter_index] = (token_index + 1) as u32;
+                    delimiter_partner_indexes[token_index] = (opening_delimiter_index + 1) as u32;
                 }
             }
             _ => {}
         }
     }
-    matching_indexes
+    delimiter_partner_indexes
 }
 
 /// Precompute matching `<` / `>` pairs that represent generic parameter or
