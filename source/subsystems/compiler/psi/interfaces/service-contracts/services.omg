@@ -1,0 +1,73 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/service_contracts/services.rs`.
+
+public data ServiceDeclaration [copy] {
+    id: u64;
+    identity: u32;
+    parents_start: u64;
+    parents_len: u64;
+}
+
+public data InstallationReachDependency [copy] {
+    requirement_identity: u32;
+    upper_bound_start: u64;
+    upper_bound_len: u64;
+}
+
+public data TerminalRootServiceReach [copy] {
+    concrete_start: u64;
+    concrete_len: u64;
+    deps_start: u64;
+    deps_len: u64;
+}
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+machine find_service_step(
+    services: @[ServiceDeclaration],
+    idx: u64,
+    len: u64,
+    id: u64
+) -> u64
+    requires idx <= len
+    requires len <= services.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            transition services[idx].id == id {
+                true -> idx,
+                false -> find_service_step(services, idx + 1u64, len, id)
+            }
+        }
+    }
+}
+
+public machine find_service(
+    services: @[ServiceDeclaration],
+    len: u64,
+    id: u64
+) -> u64
+    requires len <= services.length
+    terminates?
+{
+    find_service_step(services, 0u64, len, id)
+}
+
+public machine service_has_unique_declaration(
+    services: @[ServiceDeclaration],
+    len: u64,
+    id: u64
+) -> bool
+    requires len <= services.length
+    terminates?
+{
+    let first: u64 = find_service_step(services, 0u64, len, id);
+    transition first < len {
+        false -> false,
+        true -> {
+            let second: u64 = find_service_step(services, first + 1u64, len, id);
+            !(second < len)
+        }
+    }
+}

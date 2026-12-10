@@ -1,0 +1,68 @@
+// Port of `source-rust/subsystems/compiler/psi/interfaces/service_contracts/reach_applications.rs`.
+
+public const ARG_TYPE: u8 = 0u8;
+public const ARG_CONST: u8 = 1u8;
+public const ARG_PROPOSITION: u8 = 2u8;
+public const ARG_MACHINE: u8 = 3u8;
+public const ARG_CONFORMANCE: u8 = 4u8;
+
+public data ClosedReachArg [copy] {
+    kind: u8;
+    identity: u32;
+    value_identity: u32;
+    contract_lo: u64;
+    contract_hi: u64;
+}
+
+public data ReachParameterSlot [copy] {
+    in_capture: bool;
+    valid: bool;
+    local_index: u64;
+}
+
+// Mirrors O(1) `ClosedReachApplication::parameter(position)` across optional capture + own telescope.
+public machine resolve_reach_parameter_slot(
+    has_capture: bool,
+    capture_len: u64,
+    telescope_len: u64,
+    position: u64
+) -> ReachParameterSlot {
+    transition has_capture {
+        true -> {
+            transition position < capture_len {
+                true -> ReachParameterSlot { in_capture: true, valid: true, local_index: position },
+                false -> {
+                    let rem: u64 = position - capture_len;
+                    transition rem < telescope_len {
+                        true -> ReachParameterSlot { in_capture: false, valid: true, local_index: rem },
+                        false -> ReachParameterSlot { in_capture: false, valid: false, local_index: 0u64 }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition position < telescope_len {
+                true -> ReachParameterSlot { in_capture: false, valid: true, local_index: position },
+                false -> ReachParameterSlot { in_capture: false, valid: false, local_index: 0u64 }
+            }
+        }
+    }
+}
+
+public machine reach_arg_same_identity(
+    a: ClosedReachArg,
+    b: ClosedReachArg
+) -> bool {
+    match a.kind != b.kind || a.identity == 0u32 || b.identity == 0u32 {
+        true -> false,
+        false ->
+            match a.kind == ARG_MACHINE {
+                true -> a.contract_lo == b.contract_lo && a.contract_hi == b.contract_hi && a.identity == b.identity,
+                false ->
+                    match a.kind == ARG_CONFORMANCE {
+                        true -> a.identity == b.identity && a.value_identity != 0u32 && a.value_identity == b.value_identity,
+                        false -> a.identity == b.identity
+                    }
+            }
+    }
+}

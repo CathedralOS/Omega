@@ -1,6 +1,7 @@
 use super::super::BoundaryMachineDeclaration;
-use crate::{ByteSequenceCarrier, StructuralAccess, StructuralTypeDeclaration};
-use crate::{StructuralTypeShape, structural_children};
+use crate::{
+    ByteSequenceCarrier, StructuralAccess, StructuralTypeDeclaration, StructuralTypeShape,
+};
 use semantic_vocabulary::StructuralTypeId;
 use std::collections::BTreeSet;
 
@@ -9,6 +10,9 @@ impl BoundaryMachineDeclaration {
         &self,
         lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     ) -> bool {
+        if self.structural_parameters.is_empty() {
+            return false;
+        }
         if self
             .structural_parameters
             .iter()
@@ -31,13 +35,15 @@ impl BoundaryMachineDeclaration {
             };
             let mut fields_require = |fields: &[crate::StructuralFieldDeclaration]| {
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-                    pending.extend(structural_children(std::slice::from_ref(field)));
                     if field
                         .field_type
                         .byte_sequence_carrier()
                         .is_some_and(write_only_bytes)
                     {
                         return true;
+                    }
+                    if let Some(child) = field.field_type.as_structural() {
+                        pending.push(child);
                     }
                 }
                 false
@@ -84,7 +90,7 @@ impl BoundaryMachineDeclaration {
     }
 }
 
-fn write_only_bytes(carrier: ByteSequenceCarrier) -> bool {
+const fn write_only_bytes(carrier: ByteSequenceCarrier) -> bool {
     matches!(
         carrier,
         ByteSequenceCarrier::BorrowedView {

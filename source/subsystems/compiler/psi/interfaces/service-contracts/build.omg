@@ -1,0 +1,8 @@
+use service_contracts_test.omg as sctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_interfaces_service_contracts" };
+    _ = builder.tests.group::<|sctest|::PsiInterfacesServiceContractsTests::run>();
+}
