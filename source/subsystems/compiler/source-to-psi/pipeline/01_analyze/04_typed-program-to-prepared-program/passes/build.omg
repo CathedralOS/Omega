@@ -1,0 +1,8 @@
+use passes_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_preparation_passes" };
+    _ = builder.tests.group::<|ptest|::Stage04PreparationPassesTests::run>();
+}

@@ -1,0 +1,533 @@
+use integer_families.omg as ifam;
+use domain_applications.omg as dom;
+use quotients_and_propositions.omg as qp;
+
+public trait Stage04PreparationPassesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_integer_family_settlement_and_refusals()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Symbols: 1 = signed `i<W>`, 2 = unsigned `u<W>`, 3 = open param `N`.
+    let sym_families: [u8; 4] = [
+        |ifam|::INT_FAMILY_NONE,
+        |ifam|::INT_FAMILY_SIGNED,
+        |ifam|::INT_FAMILY_UNSIGNED,
+        |ifam|::INT_FAMILY_NONE
+    ];
+
+    // TypeRefs:
+    // 0: const 32
+    // 1: const 64
+    // 2: named param N (open)
+    // 3: generic i<32> -> settles to SCALAR_I32
+    // 4: generic u<64> -> settles to SCALAR_U64
+    // 5: generic u<N> -> stays TY_GENERIC (open)
+    // 6: const 24 (invalid width)
+    // 7: generic u<24> -> refused with PREP_ERR_INVALID_WIDTH
+    mutable refs: [|ifam|::TypeRefNode; 8] = [
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONST_INT,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 32u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONST_INT,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 64u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_NAMED,
+            symbol: 3u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 1u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 2u32,
+            arg_start: 1u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 2u32,
+            arg_start: 2u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONST_INT,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 24u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_GENERIC,
+            symbol: 2u32,
+            arg_start: 3u32,
+            arg_len: 1u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        }
+    ];
+    let arg_pool: [u32; 4] = [0u32, 1u32, 2u32, 6u32];
+    mutable retained: [|ifam|::RetainedFamilyArgument; 8] = [
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty(),
+        |ifam|::retained_family_empty()
+    ];
+
+    // Scan valid prefix 0..6: settles i<32> and u<64>, leaves u<N> open.
+    let res1: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        6u64,
+        @arg_pool[..],
+        @sym_families[..],
+        0u64,
+        @mutable retained[..],
+        0u32
+    );
+    require_true(res1.status == |ifam|::PREP_OK && res1.settled_count == 2u32 && res1.retained_len == 2u32);
+    require_true(refs[3].tag == |ifam|::TY_BUILTIN_SCALAR && refs[3].scalar_kind == |ifam|::SCALAR_I32);
+    require_true(refs[4].tag == |ifam|::TY_BUILTIN_SCALAR && refs[4].scalar_kind == |ifam|::SCALAR_U64);
+    require_true(refs[5].tag == |ifam|::TY_GENERIC);
+    require_true(retained[0].site == 3u32 && retained[0].family_symbol == 1u32 && retained[0].argument_ref == 0u32);
+    require_true(retained[1].site == 4u32 && retained[1].family_symbol == 2u32 && retained[1].argument_ref == 1u32);
+
+    // Scanning from 6..8 catches closed non-builtin width `u<24>`.
+    let res2: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8u64,
+        @arg_pool[..],
+        @sym_families[..],
+        6u64,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(res2.status == |ifam|::PREP_ERR_INVALID_WIDTH && res2.failed_site == 7u32);
+}
+
+public machine test_domain_applications_isolation_and_idempotence()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust test `a_refused_domain_coordinate_does_not_block_a_later_application_or_change_on_retry`:
+    // TypeRefs: 0 = Unit, 1 = Named(param 10), 2 = Named(param 11).
+    let type_refs: [|ifam|::TypeRefNode; 3] = [
+        |ifam|::type_ref_unit(),
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_NAMED,
+            symbol: 10u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_NAMED,
+            symbol: 11u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        }
+    ];
+    let param_symbols: [u32; 2] = [10u32, 11u32];
+    let arg_pool: [u32; 2] = [0u32, 2u32];
+
+    // Decl 0 (`MissingIndex`): has_direct_index_telescope = false -> refused.
+    // Decl 1 (`GenericCarrier`): param 10, target_type = Named(10) -> substitutes to Unit (ref 0), fresh subject generated.
+    // Decl 2 (`OwnBinders`): param 11, target_type = Named(11), applied to own binder Named(11) -> preserves original subject 55!
+    let decls: [|dom|::DomainDecl; 3] = [
+        |dom|::DomainDecl {
+            symbol: 1u32,
+            target_type: 0u32,
+            subject_symbol: 50u32,
+            param_start: 0u32,
+            param_len: 1u32,
+            has_direct_index_telescope: false,
+            has_predicate_or_facts: true,
+            semantic_id: 100u32,
+            has_arithmetic_policy: false,
+            arithmetic_policy: 0u32,
+            facts_signature: 0u32
+        },
+        |dom|::DomainDecl {
+            symbol: 2u32,
+            target_type: 1u32,
+            subject_symbol: 51u32,
+            param_start: 0u32,
+            param_len: 1u32,
+            has_direct_index_telescope: true,
+            has_predicate_or_facts: true,
+            semantic_id: 101u32,
+            has_arithmetic_policy: true,
+            arithmetic_policy: 101u32,
+            facts_signature: 0u32
+        },
+        |dom|::DomainDecl {
+            symbol: 3u32,
+            target_type: 2u32,
+            subject_symbol: 55u32,
+            param_start: 1u32,
+            param_len: 1u32,
+            has_direct_index_telescope: true,
+            has_predicate_or_facts: true,
+            semantic_id: 102u32,
+            has_arithmetic_policy: false,
+            arithmetic_policy: 0u32,
+            facts_signature: 0u32
+        }
+    ];
+
+    require_true(!|dom|::domain_needs_self_schema(decls[0], 0u64, false));
+    require_true(|dom|::domain_needs_self_schema(decls[1], 1u64 << 2u64, true));
+    require_true(!|dom|::domain_needs_self_schema(decls[2], 1u64 << 2u64, true));
+
+    mutable rows: [|dom|::AppliedDomainRow; 3] = [
+        |dom|::AppliedDomainRow {
+            declaration: 1u32,
+            identity: 200u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            state: |dom|::DOMAIN_STATE_PENDING,
+            err_kind: 0u8,
+            theory_target_type: 0u32,
+            theory_subject_symbol: 0u32,
+            theory_semantic_id: 0u32,
+            theory_arithmetic_policy: 0u32,
+            theory_param_len: 1u32,
+            preserved_own_binders: false
+        },
+        |dom|::AppliedDomainRow {
+            declaration: 2u32,
+            identity: 201u32,
+            arg_start: 0u32,
+            arg_len: 1u32,
+            state: |dom|::DOMAIN_STATE_PENDING,
+            err_kind: 0u8,
+            theory_target_type: 0u32,
+            theory_subject_symbol: 0u32,
+            theory_semantic_id: 0u32,
+            theory_arithmetic_policy: 0u32,
+            theory_param_len: 1u32,
+            preserved_own_binders: false
+        },
+        |dom|::AppliedDomainRow {
+            declaration: 3u32,
+            identity: 202u32,
+            arg_start: 1u32,
+            arg_len: 1u32,
+            state: |dom|::DOMAIN_STATE_PENDING,
+            err_kind: 0u8,
+            theory_target_type: 0u32,
+            theory_subject_symbol: 0u32,
+            theory_semantic_id: 0u32,
+            theory_arithmetic_policy: 0u32,
+            theory_param_len: 1u32,
+            preserved_own_binders: false
+        }
+    ];
+
+    let r1: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
+        @decls[..],
+        @type_refs[..],
+        @param_symbols[..],
+        @arg_pool[..],
+        @mutable rows[..],
+        3u64,
+        500u32
+    );
+    require_true(r1.prepared_count == 2u32 && r1.refused_count == 1u32 && r1.next_generated_symbol == 501u32);
+    require_true(rows[0].state == |dom|::DOMAIN_STATE_REFUSED && rows[0].err_kind == |dom|::DOMAIN_ERR_NOT_DIRECT_TELESCOPE);
+    require_true(rows[1].state == |dom|::DOMAIN_STATE_READY && rows[1].theory_target_type == 0u32 && rows[1].theory_subject_symbol == 500u32 && rows[1].theory_semantic_id == 201u32
+        && rows[1].theory_arithmetic_policy == 201u32 && !rows[1].preserved_own_binders);
+    require_true(rows[2].state == |dom|::DOMAIN_STATE_READY && rows[2].theory_target_type == 2u32 && rows[2].theory_subject_symbol == 55u32 && rows[2].preserved_own_binders);
+
+    // Retry is idempotent: 0 newly prepared, 0 newly refused, generated symbol unchanged.
+    let r2: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
+        @decls[..],
+        @type_refs[..],
+        @param_symbols[..],
+        @arg_pool[..],
+        @mutable rows[..],
+        3u64,
+        r1.next_generated_symbol
+    );
+    require_true(r2.prepared_count == 0u32 && r2.refused_count == 0u32 && r2.next_generated_symbol == 501u32);
+}
+
+public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+    terminates?
+{
+    // TypeRefs: 0 = Named(u8 = 10), 1 = Unit (non-named!), 2 = Callable(contract 77), 3 = Constrained(ref 2).
+    let type_refs: [|ifam|::TypeRefNode; 4] = [
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_NAMED,
+            symbol: 10u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::type_ref_unit(),
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CALLABLE,
+            symbol: 77u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 0u32
+        },
+        |ifam|::TypeRefNode {
+            tag: |ifam|::TY_CONSTRAINED,
+            symbol: 0u32,
+            arg_start: 0u32,
+            arg_len: 0u32,
+            lifetime_len: 0u32,
+            width_value: 0u64,
+            scalar_kind: 0u8,
+            inner_ref: 2u32
+        }
+    ];
+    let arg_pool: [u32; 2] = [0u32, 1u32];
+
+    let prop_templates: [|qp|::GenericTemplate; 1] = [|qp|::GenericTemplate { symbol: 20u32, binder_count: 1u32, all_binders_are_type: true, lifetime_count: 0u32, has_body: true, formula_expr: 900u32 }];
+    let conf_templates: [|qp|::GenericTemplate; 1] = [|qp|::GenericTemplate { symbol: 30u32, binder_count: 1u32, all_binders_are_type: true, lifetime_count: 0u32, has_body: false, formula_expr: 0u32 }];
+
+    // Quotient rows:
+    // 0: valid closed quotient `Seq<u8> % same_len<u8>` with equivalence `SameLen<u8>` -> closes relation + equiv relation (deduped!) + conformance.
+    // 1: invalid quotient applied to `Unit` (not a closed named type) -> left unserved, keeps its arguments!
+    // 2: open template quotient (`type_param_count == 1`) -> skipped untouched.
+    mutable qrows: [|qp|::QuotientDataRow; 3] = [
+        |qp|::QuotientDataRow {
+            symbol: 1u32,
+            has_quotient: true,
+            type_param_count: 0u32,
+            relation_symbol: 20u32,
+            relation_arg_start: 0u32,
+            relation_arg_len: 1u32,
+            has_equivalence: true,
+            equiv_relation_symbol: 20u32,
+            equiv_rel_arg_start: 0u32,
+            equiv_rel_arg_len: 1u32,
+            equiv_conformance_symbol: 30u32,
+            equiv_conf_arg_start: 0u32,
+            equiv_conf_arg_len: 1u32
+        },
+        |qp|::QuotientDataRow {
+            symbol: 2u32,
+            has_quotient: true,
+            type_param_count: 0u32,
+            relation_symbol: 20u32,
+            relation_arg_start: 1u32,
+            relation_arg_len: 1u32,
+            has_equivalence: false,
+            equiv_relation_symbol: 0u32,
+            equiv_rel_arg_start: 0u32,
+            equiv_rel_arg_len: 0u32,
+            equiv_conformance_symbol: 0u32,
+            equiv_conf_arg_start: 0u32,
+            equiv_conf_arg_len: 0u32
+        },
+        |qp|::QuotientDataRow {
+            symbol: 3u32,
+            has_quotient: true,
+            type_param_count: 1u32,
+            relation_symbol: 20u32,
+            relation_arg_start: 0u32,
+            relation_arg_len: 1u32,
+            has_equivalence: false,
+            equiv_relation_symbol: 0u32,
+            equiv_rel_arg_start: 0u32,
+            equiv_rel_arg_len: 0u32,
+            equiv_conformance_symbol: 0u32,
+            equiv_conf_arg_start: 0u32,
+            equiv_conf_arg_len: 0u32
+        }
+    ];
+    mutable prop_table: [|qp|::GeneratedSpecEntry; 8] = [
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty()
+    ];
+    mutable conf_table: [|qp|::GeneratedSpecEntry; 8] = [
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty(),
+        |qp|::generated_spec_empty()
+    ];
+
+    let cres: |qp|::CloseQuotientsResult = |qp|::close_quotients(
+        @prop_templates[..],
+        @conf_templates[..],
+        @type_refs[..],
+        @arg_pool[..],
+        @mutable qrows[..],
+        3u64,
+        @mutable prop_table[..],
+        0u64,
+        @mutable conf_table[..],
+        0u64,
+        1000u32
+    );
+    require_true(cres.closed_count == 1u32 && cres.left_unserved_count == 1u32);
+    // Relation & equiv relation deduplicated to the SAME generated instance `1000`, conformance got `1001`.
+    require_true(qrows[0].relation_symbol == 1000u32 && qrows[0].equiv_relation_symbol == 1000u32 && qrows[0].equiv_conformance_symbol == 1001u32);
+    require_true(qrows[0].relation_arg_len == 0u32 && qrows[0].equiv_conf_arg_len == 0u32);
+    // Unserved row keeps its arguments for named lowering refusal.
+    require_true(qrows[1].relation_symbol == 20u32 && qrows[1].relation_arg_len == 1u32);
+    // First non-deferred selection of `same_len<u8>` takes the deferred formula 900 once; second selection gets none.
+    let take1: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
+        @prop_templates[..],
+        @type_refs[..],
+        @arg_pool[..],
+        20u32,
+        0u32,
+        1u32,
+        false,
+        @mutable prop_table[..],
+        cres.next_prop_len,
+        cres.next_gen_sym
+    );
+    require_true(take1.status == |qp|::SPEC_OK && take1.instance == 1000u32 && take1.returned_formula && take1.formula_expr == 900u32);
+    let take2: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
+        @prop_templates[..],
+        @type_refs[..],
+        @arg_pool[..],
+        20u32,
+        0u32,
+        1u32,
+        false,
+        @mutable prop_table[..],
+        take1.next_table_len,
+        take1.next_gen_sym
+    );
+    require_true(take2.status == |qp|::SPEC_OK && take2.instance == 1000u32 && !take2.returned_formula);
+
+    // Default-argument owner resolution & ambiguity refusal:
+    // sym 1: TraitDefault for trait 7, req 40
+    // sym 2: child of sym 1
+    // sym 3: TraitDefault for trait 7, req 41
+    let parents: [|qp|::DefaultParentEdge; 4] = [
+        |qp|::DefaultParentEdge {
+            parent_symbol: 0u32,
+            is_trait_default: false,
+            declaring_trait: 0u32,
+            requirement: 0u32
+        },
+        |qp|::DefaultParentEdge {
+            parent_symbol: 0u32,
+            is_trait_default: true,
+            declaring_trait: 7u32,
+            requirement: 40u32
+        },
+        |qp|::DefaultParentEdge {
+            parent_symbol: 1u32,
+            is_trait_default: false,
+            declaring_trait: 0u32,
+            requirement: 0u32
+        },
+        |qp|::DefaultParentEdge {
+            parent_symbol: 0u32,
+            is_trait_default: true,
+            declaring_trait: 7u32,
+            requirement: 41u32
+        }
+    ];
+    let single_owner: [u32; 1] = [2u32];
+    let d_ok: |qp|::DefaultOwnerResult = |qp|::resolve_default_owner(@parents[..], @single_owner[..], 7u32, 0u64, false);
+    require_true(d_ok.status == |qp|::SPEC_OK && d_ok.found && d_ok.machine_symbol == 1u32 && d_ok.requirement == 40u32);
+
+    let two_owners: [u32; 2] = [2u32, 3u32];
+    let d_ambig: |qp|::DefaultOwnerResult = |qp|::resolve_default_owner(@parents[..], @two_owners[..], 7u32, 0u64, false);
+    require_true(d_ambig.status == |qp|::SPEC_ERR_AMBIGUOUS_DEFAULT);
+
+    // Callable contract peeling through `Constrained(Callable(77))`:
+    let peel_ok: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@type_refs[..], 3u32);
+    require_true(peel_ok.found && peel_ok.contract_handle == 77u32);
+    let peel_no: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@type_refs[..], 1u32);
+    require_true(!peel_no.found);
+}

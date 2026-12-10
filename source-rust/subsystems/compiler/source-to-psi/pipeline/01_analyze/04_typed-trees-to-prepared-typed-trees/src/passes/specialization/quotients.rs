@@ -34,26 +34,30 @@ use typed_trees::static_operand_binding::{Operand, Served, unserved};
 /// reader refuses it by name.
 pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedMachines) {
     // Every declaration, the applications resolution made among them.
+    // Filter before collecting so programs without generic quotients allocate nothing.
     let handles = program
         .tables
         .data_definitions
         .iter()
-        .map(|(handle, _)| handle)
+        .filter_map(|(handle, definition)| {
+            let quotient = definition.quotient.as_deref()?;
+            if !definition.type_parameters.is_empty()
+                || (quotient.relation_arguments.is_empty()
+                    && quotient
+                        .equivalence
+                        .as_ref()
+                        .is_none_or(|selection| selection.conformance_arguments.is_empty()))
+            {
+                return None;
+            }
+            Some(handle)
+        })
         .collect::<Vec<_>>();
     for handle in handles {
         let definition = program.tables.data_definitions.get(handle);
         let Some(quotient) = definition.quotient.clone() else {
             continue;
         };
-        if !definition.type_parameters.is_empty()
-            || (quotient.relation_arguments.is_empty()
-                && quotient
-                    .equivalence
-                    .as_ref()
-                    .is_none_or(|selection| selection.conformance_arguments.is_empty()))
-        {
-            continue;
-        }
         let symbol = definition.symbol;
         if let Ok(quotient) = closed(program, symbol, *quotient, generated) {
             program
@@ -108,27 +112,25 @@ fn conformance(
     arguments: HandleSpan<TypeReferenceHandle>,
     generated: &mut GeneratedMachines,
 ) -> Served<SymbolHandle> {
-    let template = program
-        .conformance_by_symbol(declared)
-        .cloned()
-        .ok_or(unserved(
-            "a generic quotient's equivalence is no declared conformance",
-        ))?;
-    let parameters = program.conformance_type_parameters(&template).to_vec();
-    let actuals = program
+    let template = program.conformance_by_symbol(declared).ok_or(unserved(
+        "a generic quotient's equivalence is no declared conformance",
+    ))?;
+    let param_slice = program.conformance_type_parameters(template);
+    let actual_slice = program
         .type_reference_table
-        .type_reference_handles(arguments)
-        .to_vec();
-    if parameters.len() != actuals.len() || !template.lifetime_parameters.is_empty() {
+        .type_reference_handles(arguments);
+    if param_slice.len() != actual_slice.len() || !template.lifetime_parameters.is_empty() {
         return Err(unserved(
             "a generic quotient's conformance does not close at the arguments written for it",
         ));
     }
+    let parameters = param_slice.to_vec();
+    let actuals = actual_slice.to_vec();
     let mut operands = Vec::with_capacity(parameters.len());
     let mut arguments = Vec::with_capacity(parameters.len());
     for (parameter, &actual) in parameters.iter().zip(&actuals) {
         let TypeReferenceNode::Named { symbol, name } =
-            program.type_reference_table.type_reference(actual).clone()
+            program.type_reference_table.type_reference(actual)
         else {
             return Err(unserved(
                 "a generic quotient's conformance is applied at a type that is not a closed named type",
@@ -141,8 +143,8 @@ fn conformance(
         }
         let argument = StaticMachineArgument {
             type_reference: actual,
-            path: vec![name].into_boxed_slice(),
-            symbol,
+            path: vec![name.clone()].into_boxed_slice(),
+            symbol: *symbol,
             ..StaticMachineArgument::default()
         };
         operands.push(Operand::read(program, parameter, &argument, owner)?);

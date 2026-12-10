@@ -1,0 +1,239 @@
+// Stage 04 preparation pass: settle closed builtin integer-family applications
+// (`i<W>`, `u<W>`) into their builtin carrier types in place while retaining
+// original family/argument provenance.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
+// 04_typed-trees-to-prepared-typed-trees/src/passes/integer_families.rs` 1:1.
+
+public const TY_UNIT: u8 = 0u8;
+public const TY_NAMED: u8 = 1u8;
+public const TY_GENERIC: u8 = 2u8;
+public const TY_CONST_INT: u8 = 3u8;
+public const TY_BUILTIN_SCALAR: u8 = 4u8;
+public const TY_CONSTRAINED: u8 = 5u8;
+public const TY_CALLABLE: u8 = 6u8;
+
+public const INT_FAMILY_NONE: u8 = 0u8;
+public const INT_FAMILY_SIGNED: u8 = 1u8;
+public const INT_FAMILY_UNSIGNED: u8 = 2u8;
+
+public const SCALAR_NONE: u8 = 0u8;
+public const SCALAR_I8: u8 = 1u8;
+public const SCALAR_I16: u8 = 2u8;
+public const SCALAR_I32: u8 = 3u8;
+public const SCALAR_I64: u8 = 4u8;
+public const SCALAR_I128: u8 = 5u8;
+public const SCALAR_U8: u8 = 6u8;
+public const SCALAR_U16: u8 = 7u8;
+public const SCALAR_U32: u8 = 8u8;
+public const SCALAR_U64: u8 = 9u8;
+public const SCALAR_U128: u8 = 10u8;
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_INVALID_WIDTH: u8 = 1u8;
+public const PREP_ERR_INVALID_HANDLE: u8 = 2u8;
+public const PREP_ERR_RETENTION_FULL: u8 = 3u8;
+
+public data TypeRefNode [copy] {
+    tag: u8;
+    symbol: u32;
+    arg_start: u32;
+    arg_len: u32;
+    lifetime_len: u32;
+    width_value: u64;
+    scalar_kind: u8;
+    inner_ref: u32;
+}
+
+public data RetainedFamilyArgument [copy] {
+    site: u32;
+    family_symbol: u32;
+    argument_ref: u32;
+}
+
+public data IntegerFamilyPrepResult [copy] {
+    status: u8;
+    settled_count: u32;
+    retained_len: u32;
+    failed_site: u32;
+}
+
+public machine type_ref_unit(
+) -> TypeRefNode {
+    TypeRefNode {
+        tag: TY_UNIT,
+        symbol: 0u32,
+        arg_start: 0u32,
+        arg_len: 0u32,
+        lifetime_len: 0u32,
+        width_value: 0u64,
+        scalar_kind: SCALAR_NONE,
+        inner_ref: 0u32
+    }
+}
+
+public machine retained_family_empty(
+) -> RetainedFamilyArgument {
+    RetainedFamilyArgument { site: 0u32, family_symbol: 0u32, argument_ref: 0u32 }
+}
+
+// Resolves a closed integer family (`signed` / `unsigned`) + constant bit width
+// to its canonical builtin scalar carrier (`8`, `16`, `32`, `64`, `128`).
+public machine closed_integer_family_scalar(
+    sign: u8,
+    width: u64
+) -> u8 {
+    match sign == INT_FAMILY_SIGNED {
+        true ->
+            match width {
+                8u64 -> SCALAR_I8,
+                16u64 -> SCALAR_I16,
+                32u64 -> SCALAR_I32,
+                64u64 -> SCALAR_I64,
+                128u64 -> SCALAR_I128,
+                _ -> SCALAR_NONE
+            },
+        _ ->
+            match sign == INT_FAMILY_UNSIGNED {
+                true ->
+                    match width {
+                        8u64 -> SCALAR_U8,
+                        16u64 -> SCALAR_U16,
+                        32u64 -> SCALAR_U32,
+                        64u64 -> SCALAR_U64,
+                        128u64 -> SCALAR_U128,
+                        _ -> SCALAR_NONE
+                    },
+                _ -> SCALAR_NONE
+            }
+    }
+}
+
+// Scans `type_refs[start..type_ref_len]` for `TY_GENERIC` applications of a
+// builtin integer family (`symbol_families[base_symbol] != INT_FAMILY_NONE`)
+// with zero lifetime arguments and exactly one type/const argument.
+// When the argument is a closed `TY_CONST_INT`, substitutes the slot in place
+// with `TY_BUILTIN_SCALAR` and records the original `(site, family, argument)`
+// in `retained[retained_len..]`. Open arguments (e.g., `TY_NAMED` generic param)
+// are left untouched; invalid closed widths fail closed with `PREP_ERR_INVALID_WIDTH`.
+public machine prepare_integer_families_from(
+    type_refs: @mutable [TypeRefNode],
+    type_ref_len: u64,
+    arg_pool: @[u32],
+    symbol_families: @[u8],
+    start: u64,
+    retained: @mutable [RetainedFamilyArgument],
+    retained_len: u32
+) -> IntegerFamilyPrepResult
+    requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && start <= type_ref_len && (retained_len as u64) <= retained.length
+    terminates?
+{
+    scan(type_refs, type_ref_len, arg_pool, symbol_families, start, retained, retained_len, 0u32)
+
+    machine scan(
+        type_refs: @mutable [TypeRefNode],
+        type_ref_len: u64,
+        arg_pool: @[u32],
+        symbol_families: @[u8],
+        site: u64,
+        retained: @mutable [RetainedFamilyArgument],
+        ret_len: u32,
+        settled: u32
+    ) -> IntegerFamilyPrepResult
+        requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && site <= type_ref_len && (ret_len as u64) <= retained.length
+        terminates?
+    {
+        transition site < type_ref_len {
+            true -> {
+                let node: TypeRefNode = type_refs[site];
+                let base_idx: u64 = node.symbol as u64;
+                let is_family_generic: bool = node.tag == TY_GENERIC && node.lifetime_len == 0u32 && node.arg_len == 1u32 && base_idx < symbol_families.length;
+                match is_family_generic && (node.arg_start as u64) < arg_pool.length {
+                    false -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                    _ -> {
+                        let sign: u8 = symbol_families[base_idx];
+                        match sign == INT_FAMILY_NONE {
+                            true -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                            _ -> {
+                                let arg_handle: u32 = arg_pool[node.arg_start as u64];
+                                let arg_idx: u64 = arg_handle as u64;
+                                match arg_idx >= type_ref_len || arg_idx >= type_refs.length {
+                                    true ->
+                                        IntegerFamilyPrepResult {
+                                            status: PREP_ERR_INVALID_HANDLE,
+                                            settled_count: settled,
+                                            retained_len: ret_len,
+                                            failed_site: site as u32
+                                        },
+                                    _ -> {
+                                        let arg_node: TypeRefNode = type_refs[arg_idx];
+                                        match arg_node.tag != TY_CONST_INT {
+                                            // Open width (e.g., generic `u<N>`) stays untouched until specialized.
+                                            true -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                                            _ -> {
+                                                let scalar: u8 = closed_integer_family_scalar(sign, arg_node.width_value);
+                                                match scalar == SCALAR_NONE {
+                                                    true ->
+                                                        IntegerFamilyPrepResult {
+                                                            status: PREP_ERR_INVALID_WIDTH,
+                                                            settled_count: settled,
+                                                            retained_len: ret_len,
+                                                            failed_site: site as u32
+                                                        },
+                                                    _ -> {
+                                                        let r_idx: u64 = ret_len as u64;
+                                                        match r_idx >= retained.length || ret_len == 4294967295u32 || settled == 4294967295u32 {
+                                                            true ->
+                                                                IntegerFamilyPrepResult {
+                                                                    status: PREP_ERR_RETENTION_FULL,
+                                                                    settled_count: settled,
+                                                                    retained_len: ret_len,
+                                                                    failed_site: site as u32
+                                                                },
+                                                            _ -> {
+                                                                type_refs[site] = TypeRefNode {
+                                                                    tag: TY_BUILTIN_SCALAR,
+                                                                    symbol: 0u32,
+                                                                    arg_start: 0u32,
+                                                                    arg_len: 0u32,
+                                                                    lifetime_len: 0u32,
+                                                                    width_value: arg_node.width_value,
+                                                                    scalar_kind: scalar,
+                                                                    inner_ref: 0u32
+                                                                };
+                                                                retained[r_idx] = RetainedFamilyArgument {
+                                                                    site: site as u32,
+                                                                    family_symbol: node.symbol,
+                                                                    argument_ref: arg_handle
+                                                                };
+                                                                scan(
+                                                                    type_refs,
+                                                                    type_ref_len,
+                                                                    arg_pool,
+                                                                    symbol_families,
+                                                                    site + 1u64,
+                                                                    retained,
+                                                                    ret_len + 1u32,
+                                                                    settled + 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> IntegerFamilyPrepResult {
+                    status: PREP_OK,
+                    settled_count: settled,
+                    retained_len: ret_len,
+                    failed_site: 0u32
+                }
+        }
+    }
+}
