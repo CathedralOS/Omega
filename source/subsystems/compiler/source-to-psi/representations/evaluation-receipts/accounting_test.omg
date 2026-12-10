@@ -1,0 +1,293 @@
+use {compiler_build_model}/contracts.omg as c;
+use accounting.omg as acc;
+
+public data AccountingTestBufs {
+    acc_a: |acc|::SourceCompletionAccounting;
+    acc_b: |acc|::SourceCompletionAccounting;
+}
+
+public data AccountingTestFn = machine(bufs: @mutable AccountingTestBufs) crashes? Trap terminates?;
+
+public machine with_accounting_bufs<const Test: AccountingTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: AccountingTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait EvaluationReceiptsTests {
+    machine run(
+        bufs: @mutable AccountingTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_usage(
+    work_units: u64
+) -> |c|::BuildEvaluationUsage {
+    |c|::BuildEvaluationUsage {
+        measurement: |c|::measurement_current(),
+        usage_schema_version: |c|::CURRENT_USAGE_SCHEMA_VERSION,
+        step_schedule_marker: |c|::CURRENT_WORK_SCHEDULE_MARKER,
+        invocation_work_budget: |acc|::PURE_PSI_WORK_BUDGET,
+        has_sponsor_schema_version: false,
+        sponsor_schema_version: 0u32,
+        has_session_work_budget: false,
+        session_work_budget: 0u64,
+        has_session_build_log_byte_ceiling: false,
+        session_build_log_byte_ceiling: 0u64,
+        has_session_filesystem_attempt_ceiling: false,
+        session_filesystem_attempt_ceiling: 0u64,
+        has_session_live_filesystem_handle_ceiling: false,
+        session_live_filesystem_handle_ceiling: 0u64,
+        has_session_live_storage_cell_ceiling: false,
+        session_live_storage_cell_ceiling: 0u64,
+        has_session_live_payload_byte_ceiling: false,
+        session_live_payload_byte_ceiling: 0u64,
+        has_session_result_storage_cell_ceiling: false,
+        session_result_storage_cell_ceiling: 0u64,
+        has_session_result_payload_byte_ceiling: false,
+        session_result_payload_byte_ceiling: 0u64,
+        session_peak_live_filesystem_handles: 0u64,
+        session_peak_live_storage_cells: 0u64,
+        session_peak_live_payload_bytes: 0u64,
+        work_units: work_units,
+        build_log_bytes: 0u64,
+        filesystem_operation_attempts: 0u64,
+        peak_live_storage_cells: 2u64,
+        peak_live_payload_bytes: 32u64,
+        result_storage_cells: 1u64,
+        result_payload_bytes: 16u64
+    }
+}
+
+machine make_receipt(
+    kind: u8,
+    occ_id: u64,
+    outcome_kind: u8,
+    has_exec: bool,
+    work_units: u64,
+    req_const: bool,
+    src_token: u64
+) -> |acc|::PureEvaluationReceipt {
+    |acc|::PureEvaluationReceipt {
+        record_kind: kind,
+        occurrence_id: occ_id,
+        machine_sym: |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
+        requester_sym: |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
+        caller_sym: |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
+        requested_by_constant: req_const,
+        requesting_source_token: src_token,
+        arguments_token: 101u64,
+        inputs_token: 202u64,
+        has_execution: has_exec,
+        execution_inputs_ok: true,
+        execution_total_units: work_units,
+        outcome_kind: outcome_kind,
+        usage_schedule_marker: |c|::CURRENT_WORK_SCHEDULE_MARKER,
+        usage_total_units: work_units,
+        attr_count: 2u64,
+        attr_units: [
+            work_units / 2u64,
+            work_units - work_units / 2u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        storage_usage: valid_usage(work_units)
+    }
+}
+
+public machine test_receipt_charge_validation_and_site_checks(
+    bufs: @mutable AccountingTestBufs
+)
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap
+    terminates?
+{
+    |acc|::accounting_init(@mutable bufs.acc_a);
+    let ok_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 1u64, |acc|::OUTCOME_MATERIALIZED, true, 500u64, false, 0u64);
+    require_ok(|acc|::receipt_validate_charge(@ok_inv) == |acc|::CHARGE_OK);
+    require_ok(|acc|::receipt_has_complete_usage(@ok_inv));
+    require_ok(|acc|::receipt_require_site(
+        @ok_inv,
+        |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
+        |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
+        |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
+        101u64,
+        202u64
+    ) == |acc|::CHARGE_OK);
+    require_ok(|acc|::receipt_require_site(
+        @ok_inv,
+        |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
+        |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
+        |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
+        999u64,
+        202u64
+    ) == |acc|::CHARGE_ERR_SITE_MISMATCH);
+
+    // Failed invocation without execution is valid but incomplete.
+    let failed_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 2u64, |acc|::OUTCOME_FAILED, false, 50u64, false, 0u64);
+    require_ok(|acc|::receipt_validate_charge(@failed_inv) == |acc|::CHARGE_OK);
+    require_ok(!|acc|::receipt_has_complete_usage(@failed_inv));
+
+    // Materialized invocation without execution is rejected.
+    let no_exec: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 3u64, |acc|::OUTCOME_MATERIALIZED, false, 50u64, false, 0u64);
+    require_ok(|acc|::receipt_validate_charge(@no_exec) == |acc|::CHARGE_ERR_MISSING_EXECUTION);
+
+    // Returned outcome on invocation is rejected.
+    let ret_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 4u64, |acc|::OUTCOME_RETURNED, true, 50u64, false, 0u64);
+    require_ok(|acc|::receipt_validate_charge(@ret_inv) == |acc|::CHARGE_ERR_RETURNED_NOT_MATERIALIZED);
+
+    // Exceeding PURE_PSI_WORK_BUDGET is rejected.
+    let over_budget: |acc|::PureEvaluationReceipt = make_receipt(
+        |acc|::REC_KIND_INVOCATION,
+        5u64,
+        |acc|::OUTCOME_MATERIALIZED,
+        true,
+        |acc|::PURE_PSI_WORK_BUDGET + 1u64,
+        false,
+        0u64
+    );
+    require_ok(|acc|::receipt_validate_charge(@over_budget) == |acc|::CHARGE_ERR_POLICY_CHANGED);
+
+    // Tampered execution units, attribution sum, and storage work_units are rejected.
+    mutable bad_exec: |acc|::PureEvaluationReceipt = ok_inv;
+    bad_exec.execution_total_units = 499u64;
+    require_ok(|acc|::receipt_validate_charge(@bad_exec) == |acc|::CHARGE_ERR_EXECUTION_USAGE_CHANGED);
+
+    mutable bad_attr: |acc|::PureEvaluationReceipt = ok_inv;
+    bad_attr.attr_units[0u64] = 1u64;
+    require_ok(|acc|::receipt_validate_charge(@bad_attr) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+
+    mutable bad_storage: |acc|::PureEvaluationReceipt = ok_inv;
+    bad_storage.storage_usage.work_units = 400u64;
+    require_ok(|acc|::receipt_validate_charge(@bad_storage) == |acc|::CHARGE_ERR_WORK_STORAGE_MISMATCH);
+}
+
+public machine test_constant_inputs_reaches_and_release(
+    bufs: @mutable AccountingTestBufs
+)
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap
+    terminates?
+{
+    |acc|::accounting_init(@mutable bufs.acc_a);
+    let rec_const: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 10u64, |acc|::OUTCOME_MATERIALIZED, true, 120u64, true, 777u64);
+    require_ok(|acc|::accounting_require_constant_input(@bufs.acc_a, @rec_const) == |acc|::CHARGE_ERR_CONSTANT_INPUT_MISSING);
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 900u64));
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 777u64));
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 777u64));
+    require_ok(bufs.acc_a.const_input_count == 2u64);
+    require_ok(|acc|::accounting_require_constant_input(@bufs.acc_a, @rec_const) == |acc|::CHARGE_OK);
+
+    let k1: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    let k2: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 2u32, generation: 1u32 };
+    let r_a: [|acc|::SymbolKey; 2] = [
+        |acc|::SymbolKey { arena_index: 100u32, generation: 1u32 },
+        |acc|::SymbolKey { arena_index: 101u32, generation: 1u32 }
+    ];
+    let r_b: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: 200u32, generation: 2u32 }];
+    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k1, @r_a[..]));
+    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k2, @r_b[..]));
+    require_ok(bufs.acc_a.reach_count == 2u64);
+
+    let lk1: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k1);
+    match lk1.found && lk1.len == 2u64 && lk1.start < |acc|::MAX_REACH_POOL {
+        true -> require_ok(bufs.acc_a.reach_pool[lk1.start].arena_index == 100u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let lk2: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k2);
+    match lk2.found && lk2.len == 1u64 && lk2.start < |acc|::MAX_REACH_POOL {
+        true -> require_ok(bufs.acc_a.reach_pool[lk2.start].arena_index == 200u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Overwrite k1 and verify updated slice.
+    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k1, @r_b[..]));
+    require_ok(bufs.acc_a.reach_count == 2u64);
+    let lk1_new: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k1);
+    match lk1_new.found && lk1_new.len == 1u64 && lk1_new.start < |acc|::MAX_REACH_POOL {
+        true -> require_ok(bufs.acc_a.reach_pool[lk1_new.start].arena_index == 200u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Release clears constant inputs/reaches but preserves receipts.
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, rec_const));
+    |acc|::accounting_release_constant_inputs(@mutable bufs.acc_a);
+    require_ok(bufs.acc_a.const_input_count == 0u64 && bufs.acc_a.reach_count == 0u64);
+    require_ok(bufs.acc_a.receipt_count == 1u64);
+}
+
+public machine test_accounting_append_dedup_and_order(
+    bufs: @mutable AccountingTestBufs
+)
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap
+    terminates?
+{
+    |acc|::accounting_init(@mutable bufs.acc_a);
+    |acc|::accounting_init(@mutable bufs.acc_b);
+
+    let r1: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_CANONICAL_SCALAR, 10u64, |acc|::OUTCOME_RETURNED, false, 10u64, false, 0u64);
+    let r2: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 20u64, |acc|::OUTCOME_MATERIALIZED, true, 20u64, false, 0u64);
+    let r3: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 30u64, |acc|::OUTCOME_MATERIALIZED, true, 30u64, false, 0u64);
+    let r4: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_CANONICAL_SCALAR, 40u64, |acc|::OUTCOME_RETURNED, false, 40u64, false, 0u64);
+
+    // acc_a has [r1, r2]; acc_b has [r3, r2 (dup of acc_a), r4, r3 (dup within acc_b)].
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, r1));
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, r2));
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r3));
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r2));
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r4));
+    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r3));
+
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 100u64));
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_b, 50u64));
+    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_b, 100u64));
+
+    require_ok(|acc|::accounting_append(@mutable bufs.acc_a, @bufs.acc_b));
+    require_ok(bufs.acc_a.const_input_count == 2u64);
+    require_ok(bufs.acc_a.const_input_tokens[0u64] == 50u64 && bufs.acc_a.const_input_tokens[1u64] == 100u64);
+    require_ok(bufs.acc_a.receipt_count == 4u64);
+    require_ok(bufs.acc_a.receipts[0u64].occurrence_id == 10u64);
+    require_ok(bufs.acc_a.receipts[1u64].occurrence_id == 20u64);
+    require_ok(bufs.acc_a.receipts[2u64].occurrence_id == 30u64);
+    require_ok(bufs.acc_a.receipts[3u64].occurrence_id == 40u64);
+    require_ok(|acc|::accounting_has_complete_usage(@bufs.acc_a));
+    require_ok(|acc|::accounting_validate_charges(@bufs.acc_a) == |acc|::CHARGE_OK);
+}

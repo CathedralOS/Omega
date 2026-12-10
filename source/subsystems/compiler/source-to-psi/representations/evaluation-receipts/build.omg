@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use accounting_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_completion_accounting" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../build/model" }));
+    _ = builder.tests.group::<|atest|::EvaluationReceiptsTests::run, |atest|::with_accounting_bufs>();
+}

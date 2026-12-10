@@ -1,7 +1,7 @@
 //! Keep source completion costs joined to the published invocation and its typed caller.
 #![forbid(unsafe_code)]
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use build_model::values::BuildTimeValue;
 use published_source_invocation::{
@@ -157,8 +157,11 @@ impl RecordedSourceInvocation {
             };
         }
         if let Some(source) = self.constant_input {
-            Arc::make_mut(&mut accounting.constant_inputs)
-                .insert(Arc::as_ptr(&source) as usize, source);
+            upsert_sorted(
+                Arc::make_mut(&mut accounting.constant_inputs),
+                Arc::as_ptr(&source) as usize,
+                source,
+            );
         }
         Arc::make_mut(&mut accounting.receipts)
             .push(PureEvaluationRecord::Invocation(Arc::new(self.receipt)));
@@ -278,13 +281,65 @@ pub struct SourceCompletionAccounting {
     receipts: Arc<Vec<PureEvaluationRecord>>,
     // Materializing a named constant must also check the original expressions.
     // Keep those inputs only until the source preparation finishes.
-    constant_inputs: Arc<BTreeMap<usize, Arc<source_state::TypedTrees>>>,
-    constant_reaches: Arc<BTreeMap<(u32, u32), Vec<symbols::SymbolHandle>>>,
+    constant_inputs: Arc<Vec<(usize, Arc<source_state::TypedTrees>)>>,
+    constant_reaches: Arc<Vec<((u32, u32), Vec<symbols::SymbolHandle>)>>,
+}
+
+fn lookup_sorted<'a, K: Ord, V>(table: &'a [(K, V)], key: &K) -> Option<&'a V> {
+    table
+        .binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|index| &table[index].1)
+}
+
+fn upsert_sorted<K: Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
+    match table.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(index) => table[index].1 = value,
+        Err(index) => table.insert(index, (key, value)),
+    }
+}
+
+fn merge_sorted_owned<K: Ord, V>(dst: &mut Vec<(K, V)>, other: Vec<(K, V)>) {
+    let mut left = std::mem::take(dst).into_iter().peekable();
+    let mut right = other.into_iter().peekable();
+    let mut merged = Vec::with_capacity(left.len() + right.len());
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        match lk.cmp(rk) {
+            std::cmp::Ordering::Less => merged.push(left.next().expect("checked peek")),
+            std::cmp::Ordering::Greater => merged.push(right.next().expect("checked peek")),
+            std::cmp::Ordering::Equal => {
+                let _ = left.next();
+                merged.push(right.next().expect("checked peek"));
+            }
+        }
+    }
+    merged.extend(left);
+    merged.extend(right);
+    *dst = merged;
+}
+
+fn merge_sorted_cloned<K: Ord + Clone, V: Clone>(dst: &mut Vec<(K, V)>, other: &[(K, V)]) {
+    let mut left = std::mem::take(dst).into_iter().peekable();
+    let mut right = other.iter().peekable();
+    let mut merged = Vec::with_capacity(left.len() + right.len());
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        match lk.cmp(rk) {
+            std::cmp::Ordering::Less => merged.push(left.next().expect("checked peek")),
+            std::cmp::Ordering::Greater => merged.push(right.next().expect("checked peek").clone()),
+            std::cmp::Ordering::Equal => {
+                let _ = left.next();
+                merged.push(right.next().expect("checked peek").clone());
+            }
+        }
+    }
+    merged.extend(left);
+    merged.extend(right.cloned());
+    *dst = merged;
 }
 
 impl SourceCompletionAccounting {
     /// Constant materialization uses the exact source of the checked call. The
-    /// pointer is local to this account and the map keeps that allocation alive.
+    /// pointer is local to this account and the table keeps that allocation alive.
     pub fn constant_input(
         &self,
         receipt: &PureTerminalEvaluationReceipt,
@@ -292,8 +347,8 @@ impl SourceCompletionAccounting {
         if !receipt.requested_by_constant {
             return Ok(None);
         }
-        self.constant_inputs
-            .get(&(receipt.site.requesting_source().as_ptr() as usize))
+        let key = receipt.site.requesting_source().as_ptr() as usize;
+        lookup_sorted(&self.constant_inputs, &key)
             .map(Some)
             .ok_or_else(|| "constant validation requires its original source input".into())
     }
@@ -306,7 +361,11 @@ impl SourceCompletionAccounting {
         if iter.peek().is_some() {
             let reaches = Arc::make_mut(&mut self.constant_reaches);
             for (symbol, reached) in iter {
-                reaches.insert((symbol.arena_index(), symbol.generation()), reached);
+                upsert_sorted(
+                    reaches,
+                    (symbol.arena_index(), symbol.generation()),
+                    reached,
+                );
             }
         }
     }
@@ -315,9 +374,11 @@ impl SourceCompletionAccounting {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&[symbols::SymbolHandle]> {
-        self.constant_reaches
-            .get(&(symbol.arena_index(), symbol.generation()))
-            .map(Vec::as_slice)
+        lookup_sorted(
+            &self.constant_reaches,
+            &(symbol.arena_index(), symbol.generation()),
+        )
+        .map(Vec::as_slice)
     }
 
     /// Once preparation returns its result or diagnostics, only the charges travel on.
@@ -366,61 +427,147 @@ impl SourceCompletionAccounting {
         } else if !other.constant_inputs.is_empty()
             && !Arc::ptr_eq(&self.constant_inputs, &other.constant_inputs)
         {
-            Arc::make_mut(&mut self.constant_inputs).extend(
-                other
-                    .constant_inputs
-                    .iter()
-                    .map(|(key, source)| (*key, Arc::clone(source))),
-            );
+            let dst = Arc::make_mut(&mut self.constant_inputs);
+            match Arc::try_unwrap(other.constant_inputs) {
+                Ok(owned) => merge_sorted_owned(dst, owned),
+                Err(shared) => merge_sorted_cloned(dst, &shared),
+            }
         }
         if self.constant_reaches.is_empty() {
             self.constant_reaches = other.constant_reaches;
         } else if !other.constant_reaches.is_empty()
             && !Arc::ptr_eq(&self.constant_reaches, &other.constant_reaches)
         {
-            Arc::make_mut(&mut self.constant_reaches).extend(
-                other
-                    .constant_reaches
-                    .iter()
-                    .map(|(key, reached)| (*key, reached.clone())),
-            );
+            let dst = Arc::make_mut(&mut self.constant_reaches);
+            match Arc::try_unwrap(other.constant_reaches) {
+                Ok(owned) => merge_sorted_owned(dst, owned),
+                Err(shared) => merge_sorted_cloned(dst, &shared),
+            }
         }
         if self.receipts.is_empty() {
             self.receipts = other.receipts;
         } else if !other.receipts.is_empty() && !Arc::ptr_eq(&self.receipts, &other.receipts) {
+            if other.receipts.len() == 1 {
+                let occurrence = other.receipts[0].occurrence();
+                if !self
+                    .receipts
+                    .iter()
+                    .any(|existing| existing.occurrence() == occurrence)
+                {
+                    let receipt = match Arc::try_unwrap(other.receipts) {
+                        Ok(mut owned) => owned.pop().expect("checked single receipt"),
+                        Err(shared) => shared[0].clone(),
+                    };
+                    Arc::make_mut(&mut self.receipts).push(receipt);
+                }
+                return;
+            }
             // Prepare membership over these actual occurrences, not the
-            // universe of possible IDs. None sorts before any incoming
-            // position, so an existing occurrence always wins the union.
-            let mut occurrences = self
-                .receipts
-                .iter()
-                .map(|receipt| (receipt.occurrence(), None))
-                .chain(
-                    other
-                        .receipts
-                        .iter()
-                        .enumerate()
-                        .map(|(position, receipt)| (receipt.occurrence(), Some(position))),
-                )
-                .collect::<Vec<_>>();
+            // universe of possible IDs. Tag 0 sorts before any incoming
+            // position (position + 1), so an existing occurrence always wins.
+            let mut occurrences = Vec::with_capacity(self.receipts.len() + other.receipts.len());
+            occurrences.extend(
+                self.receipts
+                    .iter()
+                    .map(|receipt| (receipt.occurrence(), 0_usize)),
+            );
+            occurrences.extend(
+                other
+                    .receipts
+                    .iter()
+                    .enumerate()
+                    .map(|(position, receipt)| (receipt.occurrence(), position + 1)),
+            );
             occurrences.sort_unstable();
             occurrences.dedup_by_key(|(occurrence, _)| *occurrence);
-            let mut incoming = vec![false; other.receipts.len()];
-            for (_, position) in occurrences {
-                if let Some(position) = position {
-                    incoming[position] = true;
+            occurrences.retain(|(_, tag)| *tag != 0);
+            if !occurrences.is_empty() {
+                occurrences.sort_unstable_by_key(|(_, tag)| *tag);
+                let target = Arc::make_mut(&mut self.receipts);
+                target.reserve(occurrences.len());
+                for (_, tag) in occurrences {
+                    target.push(other.receipts[tag - 1].clone());
                 }
             }
-            if incoming.iter().any(|include| *include) {
-                Arc::make_mut(&mut self.receipts).extend(
-                    other
-                        .receipts
-                        .iter()
-                        .zip(incoming)
-                        .filter(|(_, include)| *include)
-                        .map(|(receipt, _)| receipt.clone()),
-                );
-            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sym(index: u32, gen_num: u32) -> symbols::SymbolHandle {
+        symbols::SymbolHandle::from_parts(index, gen_num)
+    }
+
+    #[test]
+    fn sorted_constant_reaches_insert_lookup_merge_and_release() {
+        let mut left = SourceCompletionAccounting::default();
+        left.record_constant_reaches([
+            (sym(5, 1), vec![sym(10, 1)]),
+            (sym(2, 1), vec![sym(20, 1)]),
+        ]);
+        assert_eq!(
+            left.constant_reach(sym(2, 1)),
+            Some([sym(20, 1)].as_slice())
+        );
+        assert_eq!(
+            left.constant_reach(sym(5, 1)),
+            Some([sym(10, 1)].as_slice())
+        );
+        assert_eq!(left.constant_reach(sym(3, 1)), None);
+
+        // Overwrite existing key via record_constant_reaches.
+        left.record_constant_reaches([(sym(5, 1), vec![sym(11, 1), sym(12, 1)])]);
+        assert_eq!(
+            left.constant_reach(sym(5, 1)),
+            Some([sym(11, 1), sym(12, 1)].as_slice())
+        );
+
+        let mut right = SourceCompletionAccounting::default();
+        right.record_constant_reaches([
+            (sym(1, 1), vec![sym(30, 1)]),
+            (sym(5, 1), vec![sym(99, 1)]),
+            (sym(8, 1), vec![sym(40, 1)]),
+        ]);
+
+        // Self-append (ptr_eq) is a no-op; merging right overwrites sym(5,1) and inserts 1 and 8.
+        let cloned_left = left.clone();
+        left.append(cloned_left);
+        left.append(right);
+        assert_eq!(
+            left.constant_reach(sym(1, 1)),
+            Some([sym(30, 1)].as_slice())
+        );
+        assert_eq!(
+            left.constant_reach(sym(2, 1)),
+            Some([sym(20, 1)].as_slice())
+        );
+        assert_eq!(
+            left.constant_reach(sym(5, 1)),
+            Some([sym(99, 1)].as_slice())
+        );
+        assert_eq!(
+            left.constant_reach(sym(8, 1)),
+            Some([sym(40, 1)].as_slice())
+        );
+
+        left.release_constant_inputs();
+        assert_eq!(left.constant_reach(sym(5, 1)), None);
+    }
+
+    #[test]
+    fn merge_sorted_owned_and_cloned_agree_on_order_and_overwrites() {
+        let mut owned_dst = vec![(1_u32, "a"), (3, "b"), (5, "c")];
+        merge_sorted_owned(&mut owned_dst, vec![(2, "x"), (3, "b2"), (6, "y")]);
+        assert_eq!(
+            owned_dst,
+            vec![(1, "a"), (2, "x"), (3, "b2"), (5, "c"), (6, "y")]
+        );
+
+        let mut cloned_dst = vec![(1_u32, "a"), (3, "b"), (5, "c")];
+        merge_sorted_cloned(&mut cloned_dst, &[(2, "x"), (3, "b2"), (6, "y")]);
+        assert_eq!(cloned_dst, owned_dst);
     }
 }
