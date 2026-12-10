@@ -1,0 +1,67 @@
+// Default integer storage geometry for reflection and native calls.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/default-integer-layouts/default_integer_layouts.rs` 1:1.
+
+public const MAX_INTEGER_BITS: u16 = 4096u16;
+
+public data StorageGeometry [copy] {
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public data OptionalGeometry [copy] {
+    present: bool;
+    geometry: StorageGeometry;
+}
+
+machine integer_geometry(
+    bits: u16,
+    alignment_cap: u64
+) -> OptionalGeometry {
+    match bits == 0u16 || bits > MAX_INTEGER_BITS {
+        true -> OptionalGeometry {
+                present: false,
+                geometry: StorageGeometry { byte_size: 0u64, byte_alignment: 0u64 }
+            },
+        _ -> {
+            let bytes: u64 = ((bits as u64) + 7u64) / 8u64;
+            let raw_align: u64 = match bytes <= 1u64 {
+                true -> 1u64,
+                _ ->
+                    match bytes <= 2u64 {
+                        true -> 2u64,
+                        _ ->
+                            match bytes <= 4u64 {
+                                true -> 4u64,
+                                _ ->
+                                    match bytes <= 8u64 {
+                                        true -> 8u64,
+                                        _ -> 16u64
+                                    }
+                            }
+                    }
+            };
+            let align: u64 = match raw_align < alignment_cap {
+                true -> raw_align,
+                _ -> alignment_cap
+            };
+            OptionalGeometry {
+                present: true,
+                geometry: StorageGeometry { byte_size: bytes, byte_alignment: align }
+            }
+        }
+    }
+}
+
+// A standalone integer uses the default alignment up to eight bytes.
+public machine standalone_integer_geometry(
+    bits: u16
+) -> OptionalGeometry {
+    integer_geometry(bits, 8u64)
+}
+
+// A record field uses the same storage size, with alignment up to sixteen bytes.
+public machine field_integer_geometry(
+    bits: u16
+) -> OptionalGeometry {
+    integer_geometry(bits, 16u64)
+}

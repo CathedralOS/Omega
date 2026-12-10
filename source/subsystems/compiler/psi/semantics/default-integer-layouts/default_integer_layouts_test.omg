@@ -1,0 +1,71 @@
+// Unit & parity tests for `source/subsystems/compiler/psi/semantics/default-integer-layouts/`.
+// Mirrors `only_closed_host_widths_have_default_storage` in Rust `default_integer_layouts.rs`.
+
+use default_integer_layouts.omg as dil;
+
+public trait DefaultIntegerLayoutsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_case(
+    bits: u16,
+    size: u64,
+    standalone_align: u64,
+    field_align: u64
+)
+    crashes? Trap
+{
+    let s: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
+    require_true(s.present && s.geometry.byte_size == size && s.geometry.byte_alignment == standalone_align);
+    let f: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
+    require_true(f.present && f.geometry.byte_size == size && f.geometry.byte_alignment == field_align);
+}
+
+public machine test_only_closed_host_widths_have_default_storage()
+    satisfies DefaultIntegerLayoutsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Out-of-range widths fail closed.
+    require_true(!|dil|::standalone_integer_geometry(0u16).present);
+    require_true(!|dil|::field_integer_geometry(0u16).present);
+    require_true(!|dil|::standalone_integer_geometry(4097u16).present);
+    require_true(!|dil|::field_integer_geometry(4097u16).present);
+    require_true(!|dil|::standalone_integer_geometry(65535u16).present);
+    require_true(!|dil|::field_integer_geometry(65535u16).present);
+
+    // Exact boundary and representative widths.
+    check_case(1u16, 1u64, 1u64, 1u64);
+    check_case(8u16, 1u64, 1u64, 1u64);
+    check_case(9u16, 2u64, 2u64, 2u64);
+    check_case(16u16, 2u64, 2u64, 2u64);
+    check_case(17u16, 3u64, 4u64, 4u64);
+    check_case(32u16, 4u64, 4u64, 4u64);
+    check_case(33u16, 5u64, 8u64, 8u64);
+    check_case(64u16, 8u64, 8u64, 8u64);
+    check_case(65u16, 9u64, 8u64, 16u64);
+    check_case(128u16, 16u64, 8u64, 16u64);
+    check_case(129u16, 17u64, 8u64, 16u64);
+    check_case(257u16, 33u64, 8u64, 16u64);
+    check_case(4096u16, 512u64, 8u64, 16u64);
+}
