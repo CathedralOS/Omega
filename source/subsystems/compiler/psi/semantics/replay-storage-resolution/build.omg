@@ -1,0 +1,8 @@
+use replay_storage_resolution_test.omg as rsrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_storage_resolution" };
+    _ = builder.tests.group::<|rsrtest|::PsiSemanticsReplayStorageResolutionTests::run>();
+}

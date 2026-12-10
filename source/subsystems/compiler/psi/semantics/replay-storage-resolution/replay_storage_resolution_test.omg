@@ -1,0 +1,146 @@
+use resolution_and_expansion.omg as re;
+use read_slot_and_backing.omg as rsb;
+
+public trait PsiSemanticsReplayStorageResolutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_expansion_history_cycle_guard()
+    satisfies PsiSemanticsReplayStorageResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let h0: |re|::ExpansionHistory = |re|::expansion_history_empty();
+    let e1: |re|::ExpandResult = |re|::expand_storage(h0, 10u64, 3u64);
+    assert_true(e1.accepted && e1.history.len == 1u64);
+
+    // Revisiting same equation with equal or larger remaining suffix is rejected as cyclic
+    let e_same: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 3u64);
+    assert_true(!e_same.accepted);
+    let e_grow: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 4u64);
+    assert_true(!e_grow.accepted);
+
+    // Strictly smaller remaining suffix is accepted and updates the bound
+    let e_shrink: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 1u64);
+    assert_true(e_shrink.accepted && e_shrink.history.len == 1u64);
+    assert_true(e_shrink.history.remaining[0u64] == 1u64);
+
+    // Distinct equation appends cleanly
+    let e2: |re|::ExpandResult = |re|::expand_storage(e_shrink.history, 20u64, 2u64);
+    assert_true(e2.accepted && e2.history.len == 2u64);
+}
+
+public machine test_alternatives_collapse_and_flow_location()
+    satisfies PsiSemanticsReplayStorageResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|re|::collapse_storage_alternatives(0u64, false) == 0u64);
+    assert_true(|re|::collapse_storage_alternatives(1u64, false) == 1u64);
+    assert_true(|re|::collapse_storage_alternatives(1u64, true) == 2u64);
+    assert_true(|re|::collapse_storage_alternatives(3u64, false) == 3u64);
+    assert_true(|re|::collapse_storage_alternatives(3u64, true) == 4u64);
+
+    // UnknownContents packet uses canonical_contents_packet
+    assert_true(|re|::classify_flow_location(true, true, 0u64, false) == 1u64);
+    assert_true(|re|::classify_flow_location(true, false, 1u64, true) == 0u64);
+    // Unique/CapturedEntry/OpaqueLocation uses resolved location
+    assert_true(|re|::classify_flow_location(false, false, 1u64, false) == 2u64);
+    // Projected/Alternatives requires checked_storage_family
+    assert_true(|re|::classify_flow_location(false, false, 2u64, true) == 3u64);
+    assert_true(|re|::classify_flow_location(false, false, 2u64, false) == 0u64);
+    // OpaqueProjection keeps original local variable; OpaqueAlternatives errors
+    assert_true(|re|::classify_flow_location(false, false, 3u64, false) == 3u64);
+    assert_true(|re|::classify_flow_location(false, false, 4u64, true) == 0u64);
+}
+
+public machine test_read_slot_paths_and_backing_partition()
+    satisfies PsiSemanticsReplayStorageResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct slot hit
+    let hit: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
+        ends_with_unknown_contents: false,
+        path_is_empty: false,
+        is_borrowed_arrival: false,
+        is_descriptor_root: false,
+        is_slot_root: false,
+        is_direct_storage: true,
+        has_referent_carrier: false,
+        has_slot_entry: true,
+        slot_value_is_some: true,
+        external_pointee: false,
+        tracks_references: true,
+        path_contains_referent: false,
+        endpoint_is_slot: false,
+        is_access_origins: false,
+        has_unknown_ancestor: false
+    };
+    assert_true(|rsb|::classify_read_slot_path(hit) == 3u64);
+
+    // Unknown ancestor blocks root projection when !external_pointee
+    let unk: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
+        ends_with_unknown_contents: false,
+        path_is_empty: false,
+        is_borrowed_arrival: false,
+        is_descriptor_root: false,
+        is_slot_root: false,
+        is_direct_storage: true,
+        has_referent_carrier: false,
+        has_slot_entry: false,
+        slot_value_is_some: false,
+        external_pointee: false,
+        tracks_references: true,
+        path_contains_referent: false,
+        endpoint_is_slot: false,
+        is_access_origins: false,
+        has_unknown_ancestor: true
+    };
+    assert_true(|rsb|::classify_read_slot_path(unk) == 6u64);
+
+    // Borrowed arrival non-descriptor non-slot uses arrival_backing
+    let arr: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
+        ends_with_unknown_contents: false,
+        path_is_empty: true,
+        is_borrowed_arrival: true,
+        is_descriptor_root: false,
+        is_slot_root: false,
+        is_direct_storage: false,
+        has_referent_carrier: false,
+        has_slot_entry: false,
+        slot_value_is_some: false,
+        external_pointee: false,
+        tracks_references: false,
+        path_contains_referent: false,
+        endpoint_is_slot: false,
+        is_access_origins: false,
+        has_unknown_ancestor: false
+    };
+    assert_true(|rsb|::classify_read_slot_path(arr) == 1u64);
+
+    // Root aliasing and descriptor backing partition
+    let ra1: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);
+    assert_true(ra1.aliases_backing && ra1.borrowed_arrival);
+    let ra2: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, true);
+    assert_true(ra2.aliases_backing && !ra2.borrowed_arrival);
+
+    let part: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing([0u64, 2u64, 1u64, 2u64], 4u64);
+    assert_true(part.captured_count == 2u64 && part.has_external);
+}
