@@ -1,0 +1,1033 @@
+// 1:1 port of `invocations/calls/program_launcher.rs` and
+// `supply/provider_candidates/conservation.rs`.
+
+public const SCALAR_OTHER: u64 = 0u64;
+public const SCALAR_BOOL: u64 = 1u64;
+public const SCALAR_U32: u64 = 2u64;
+public const SCALAR_U64: u64 = 3u64;
+
+public const SHAPE_OTHER: u64 = 0u64;
+public const SHAPE_BORROWED_BYTE_VIEW: u64 = 1u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 2u64;
+public const SHAPE_SUM: u64 = 3u64;
+public const SHAPE_RECORD: u64 = 4u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED: u64 = 2u64;
+public const ACCESS_MUTABLE: u64 = 3u64;
+
+public const FIELD_SCALAR: u64 = 0u64;
+public const FIELD_STRUCTURAL: u64 = 1u64;
+
+public const CASE_NOT_RUN: u64 = 1u64;
+public const CASE_EXITED: u64 = 2u64;
+public const CASE_START_FAILED: u64 = 3u64;
+public const CASE_ABNORMAL_EXIT: u64 = 4u64;
+public const CASE_TIMED_OUT: u64 = 5u64;
+
+public const FIELD_NAME_STATUS: u64 = 10u64;
+public const FIELD_NAME_OUTCOME: u64 = 11u64;
+public const FIELD_NAME_STDOUT_LEN: u64 = 12u64;
+public const FIELD_NAME_STDERR_LEN: u64 = 13u64;
+public const FIELD_NAME_STDOUT_TRUNCATED: u64 = 14u64;
+public const FIELD_NAME_STDERR_TRUNCATED: u64 = 15u64;
+public const FIELD_NAME_ELAPSED_NS: u64 = 16u64;
+public const FIELD_NAME_CPU_NS: u64 = 17u64;
+public const FIELD_NAME_PEAK_RSS_BYTES: u64 = 18u64;
+
+public const DISPLAY_OTHER: u64 = 0u64;
+public const DISPLAY_LAUNCH_PROGRAM: u64 = 1u64;
+public const DISPLAY_LAUNCH_CAPTURED: u64 = 2u64;
+
+public const PARAM_SCALAR: u64 = 0u64;
+public const PARAM_STRUCTURAL: u64 = 1u64;
+
+public const HOSTED_NONE: u64 = 0u64;
+public const HOSTED_LAUNCH_PROGRAM: u64 = 1u64;
+public const HOSTED_LAUNCH_CAPTURED: u64 = 2u64;
+
+public const CONS_OK: u64 = 0u64;
+public const CONS_ERR_PARAM_COUNT: u64 = 1u64;
+public const CONS_ERR_PARAM_ORDER: u64 = 2u64;
+public const CONS_ERR_CARRIER_OR_POS: u64 = 3u64;
+public const CONS_ERR_NO_RESULT: u64 = 4u64;
+public const CONS_ERR_RESULT_CARRIER: u64 = 5u64;
+public const CONS_ERR_DUPLICATE_PLACE: u64 = 6u64;
+public const CONS_ERR_CAPACITY: u64 = 7u64;
+
+public data LauncherTypeRow [copy] {
+    id: u64;
+    shape: u64;
+    access: u64;
+    element_type: u64;
+    member_start: u64;
+    member_len: u64;
+}
+
+public data SumCaseRow [copy] {
+    id: u64;
+    name_tag: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data FieldRow [copy] {
+    id: u64;
+    name_tag: u64;
+    field_kind: u64;
+    type_or_scalar: u64;
+}
+
+public data StructuralParamRow [copy] {
+    structural_type: u64;
+    access: u64;
+    is_unrestricted: bool;
+    has_qualifications: bool;
+}
+
+public data BoundaryLauncherRow [copy] {
+    is_callable_trait_normal: bool;
+    is_provider_execution: bool;
+    has_extra_effects_or_routes: bool;
+    has_exact_program_launch_service: bool;
+    display_kind: u64;
+    scalar_param_count: u64;
+    scalar_param0: u64;
+    has_structural_result: bool;
+    result_type: u64;
+    result_unrestricted_plain: bool;
+}
+
+public data RunResultShape [copy] {
+    found: bool;
+    structural_type: u64;
+    not_run: u64;
+    exited: u64;
+    exited_status: u64;
+    start_failed: u64;
+    abnormal_exit: u64;
+    timed_out: u64;
+}
+
+public data CapturedRunResultShape [copy] {
+    found: bool;
+    structural_type: u64;
+    outcome_field: u64;
+    outcome_shape: RunResultShape;
+    stdout_len: u64;
+    stderr_len: u64;
+    stdout_truncated: u64;
+    stderr_truncated: u64;
+    elapsed_ns: u64;
+    cpu_ns: u64;
+    peak_rss_bytes: u64;
+}
+
+public data HostedLauncherResult [copy] {
+    kind: u64;
+    run_shape: RunResultShape;
+    captured_shape: CapturedRunResultShape;
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data ConservationParamRow [copy] {
+    place: u64;
+    structural_type: u64;
+    position: u64;
+}
+
+public data PositionalMappingRow [copy] {
+    boundary_index: u64;
+    candidate_index: u64;
+}
+
+public data PlaceBindingRow [copy] {
+    formal_place: u64;
+    actual_place: u64;
+}
+
+public data FormalPlacesResult [copy] {
+    status: u64;
+    len: u64;
+}
+
+machine empty_run_result(
+) -> RunResultShape {
+    RunResultShape {
+        found: false,
+        structural_type: 0u64,
+        not_run: 0u64,
+        exited: 0u64,
+        exited_status: 0u64,
+        start_failed: 0u64,
+        abnormal_exit: 0u64,
+        timed_out: 0u64
+    }
+}
+
+machine empty_captured_result(
+) -> CapturedRunResultShape {
+    CapturedRunResultShape {
+        found: false,
+        structural_type: 0u64,
+        outcome_field: 0u64,
+        outcome_shape: empty_run_result(),
+        stdout_len: 0u64,
+        stderr_len: 0u64,
+        stdout_truncated: 0u64,
+        stderr_truncated: 0u64,
+        elapsed_ns: 0u64,
+        cpu_ns: 0u64,
+        peak_rss_bytes: 0u64
+    }
+}
+
+machine find_type_loop(
+    types: @[LauncherTypeRow],
+    id: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            match types[idx].id == id {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_type_loop(types, id, idx + 1u64)
+            }
+    }
+}
+
+public machine is_byte_view(
+    types: @[LauncherTypeRow],
+    id: u64
+) -> bool {
+    let hit: LookupU64 = find_type_loop(types, id, 0u64);
+    match hit.found && hit.value < types.length {
+        false -> false,
+        true -> types[hit.value].shape == SHAPE_BORROWED_BYTE_VIEW
+    }
+}
+
+public machine is_byte_view_slice(
+    types: @[LauncherTypeRow],
+    id: u64
+) -> bool {
+    let hit: LookupU64 = find_type_loop(types, id, 0u64);
+    match hit.found && hit.value < types.length {
+        false -> false,
+        true -> {
+            let decl: LauncherTypeRow = types[hit.value];
+            decl.shape == SHAPE_ELEMENT_VIEW && (decl.access == ACCESS_NONE || decl.access == ACCESS_SHARED) && is_byte_view(types, decl.element_type)
+        }
+    }
+}
+
+// Single-pass 5-case recognizer for `RunResult`.
+machine match_run_cases_loop(
+    cases: @[SumCaseRow],
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    seen_mask: u64,
+    acc: RunResultShape
+) -> RunResultShape
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false ->
+            match seen_mask == 31u64 {
+                false -> empty_run_result(),
+                true ->
+                    RunResultShape {
+                        found: true,
+                        structural_type: acc.structural_type,
+                        not_run: acc.not_run,
+                        exited: acc.exited,
+                        exited_status: acc.exited_status,
+                        start_failed: acc.start_failed,
+                        abnormal_exit: acc.abnormal_exit,
+                        timed_out: acc.timed_out
+                    }
+            },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < cases.length {
+                false -> empty_run_result(),
+                true -> {
+                    let c: SumCaseRow = cases[idx];
+                    match c.name_tag == CASE_NOT_RUN {
+                        true ->
+                            match c.field_len == 0u64 && (seen_mask & 1u64) == 0u64 {
+                                false -> empty_run_result(),
+                                true ->
+                                    match_run_cases_loop(
+                                        cases,
+                                        fields,
+                                        start,
+                                        len,
+                                        off + 1u64,
+                                        seen_mask | 1u64,
+                                        RunResultShape {
+                                            found: false,
+                                            structural_type: acc.structural_type,
+                                            not_run: c.id,
+                                            exited: acc.exited,
+                                            exited_status: acc.exited_status,
+                                            start_failed: acc.start_failed,
+                                            abnormal_exit: acc.abnormal_exit,
+                                            timed_out: acc.timed_out
+                                        }
+                                    )
+                            },
+                        false ->
+                            match c.name_tag == CASE_EXITED {
+                                true ->
+                                    match c.field_len == 1u64 && (seen_mask & 2u64) == 0u64 && c.field_start < fields.length {
+                                        false -> empty_run_result(),
+                                        true -> {
+                                            let status: FieldRow = fields[c.field_start];
+                                            match status.name_tag == FIELD_NAME_STATUS && status.field_kind == FIELD_SCALAR && status.type_or_scalar == SCALAR_U32 {
+                                                false -> empty_run_result(),
+                                                true ->
+                                                    match_run_cases_loop(
+                                                        cases,
+                                                        fields,
+                                                        start,
+                                                        len,
+                                                        off + 1u64,
+                                                        seen_mask | 2u64,
+                                                        RunResultShape {
+                                                            found: false,
+                                                            structural_type: acc.structural_type,
+                                                            not_run: acc.not_run,
+                                                            exited: c.id,
+                                                            exited_status: status.id,
+                                                            start_failed: acc.start_failed,
+                                                            abnormal_exit: acc.abnormal_exit,
+                                                            timed_out: acc.timed_out
+                                                        }
+                                                    )
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match c.name_tag == CASE_START_FAILED {
+                                        true ->
+                                            match c.field_len == 0u64 && (seen_mask & 4u64) == 0u64 {
+                                                false -> empty_run_result(),
+                                                true ->
+                                                    match_run_cases_loop(
+                                                        cases,
+                                                        fields,
+                                                        start,
+                                                        len,
+                                                        off + 1u64,
+                                                        seen_mask | 4u64,
+                                                        RunResultShape {
+                                                            found: false,
+                                                            structural_type: acc.structural_type,
+                                                            not_run: acc.not_run,
+                                                            exited: acc.exited,
+                                                            exited_status: acc.exited_status,
+                                                            start_failed: c.id,
+                                                            abnormal_exit: acc.abnormal_exit,
+                                                            timed_out: acc.timed_out
+                                                        }
+                                                    )
+                                            },
+                                        false ->
+                                            match c.name_tag == CASE_ABNORMAL_EXIT {
+                                                true ->
+                                                    match c.field_len == 0u64 && (seen_mask & 8u64) == 0u64 {
+                                                        false -> empty_run_result(),
+                                                        true ->
+                                                            match_run_cases_loop(
+                                                                cases,
+                                                                fields,
+                                                                start,
+                                                                len,
+                                                                off + 1u64,
+                                                                seen_mask | 8u64,
+                                                                RunResultShape {
+                                                                    found: false,
+                                                                    structural_type: acc.structural_type,
+                                                                    not_run: acc.not_run,
+                                                                    exited: acc.exited,
+                                                                    exited_status: acc.exited_status,
+                                                                    start_failed: acc.start_failed,
+                                                                    abnormal_exit: c.id,
+                                                                    timed_out: acc.timed_out
+                                                                }
+                                                            )
+                                                    },
+                                                false ->
+                                                    match c.name_tag == CASE_TIMED_OUT && c.field_len == 0u64 && (seen_mask & 16u64) == 0u64 {
+                                                        false -> empty_run_result(),
+                                                        true ->
+                                                            match_run_cases_loop(
+                                                                cases,
+                                                                fields,
+                                                                start,
+                                                                len,
+                                                                off + 1u64,
+                                                                seen_mask | 16u64,
+                                                                RunResultShape {
+                                                                    found: false,
+                                                                    structural_type: acc.structural_type,
+                                                                    not_run: acc.not_run,
+                                                                    exited: acc.exited,
+                                                                    exited_status: acc.exited_status,
+                                                                    start_failed: acc.start_failed,
+                                                                    abnormal_exit: acc.abnormal_exit,
+                                                                    timed_out: c.id
+                                                                }
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_run_result(
+    types: @[LauncherTypeRow],
+    cases: @[SumCaseRow],
+    fields: @[FieldRow],
+    id: u64
+) -> RunResultShape {
+    let hit: LookupU64 = find_type_loop(types, id, 0u64);
+    match hit.found && hit.value < types.length {
+        false -> empty_run_result(),
+        true -> {
+            let decl: LauncherTypeRow = types[hit.value];
+            match decl.shape == SHAPE_SUM && decl.member_len == 5u64 {
+                false -> empty_run_result(),
+                true -> {
+                    let seed: RunResultShape = RunResultShape {
+                        found: false,
+                        structural_type: id,
+                        not_run: 0u64,
+                        exited: 0u64,
+                        exited_status: 0u64,
+                        start_failed: 0u64,
+                        abnormal_exit: 0u64,
+                        timed_out: 0u64
+                    };
+                    match_run_cases_loop(cases, fields, decl.member_start, decl.member_len, 0u64, 0u64, seed)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass 8-field recognizer for `CapturedRunResult`.
+machine match_captured_fields_loop(
+    types: @[LauncherTypeRow],
+    cases: @[SumCaseRow],
+    fields: @[FieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    seen_mask: u64,
+    acc: CapturedRunResultShape
+) -> CapturedRunResultShape
+    requires off <= len
+    terminates by len - off
+{
+    match off < len {
+        false ->
+            match seen_mask == 255u64 {
+                false -> empty_captured_result(),
+                true ->
+                    CapturedRunResultShape {
+                        found: true,
+                        structural_type: acc.structural_type,
+                        outcome_field: acc.outcome_field,
+                        outcome_shape: acc.outcome_shape,
+                        stdout_len: acc.stdout_len,
+                        stderr_len: acc.stderr_len,
+                        stdout_truncated: acc.stdout_truncated,
+                        stderr_truncated: acc.stderr_truncated,
+                        elapsed_ns: acc.elapsed_ns,
+                        cpu_ns: acc.cpu_ns,
+                        peak_rss_bytes: acc.peak_rss_bytes
+                    }
+            },
+        true -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> empty_captured_result(),
+                true -> {
+                    let f: FieldRow = fields[idx];
+                    match f.name_tag == FIELD_NAME_OUTCOME {
+                        true ->
+                            match f.field_kind == FIELD_STRUCTURAL && (seen_mask & 1u64) == 0u64 {
+                                false -> empty_captured_result(),
+                                true -> {
+                                    let out_shape: RunResultShape = match_run_result(types, cases, fields, f.type_or_scalar);
+                                    match out_shape.found {
+                                        false -> empty_captured_result(),
+                                        true ->
+                                            match_captured_fields_loop(
+                                                types,
+                                                cases,
+                                                fields,
+                                                start,
+                                                len,
+                                                off + 1u64,
+                                                seen_mask | 1u64,
+                                                CapturedRunResultShape {
+                                                    found: false,
+                                                    structural_type: acc.structural_type,
+                                                    outcome_field: f.id,
+                                                    outcome_shape: out_shape,
+                                                    stdout_len: acc.stdout_len,
+                                                    stderr_len: acc.stderr_len,
+                                                    stdout_truncated: acc.stdout_truncated,
+                                                    stderr_truncated: acc.stderr_truncated,
+                                                    elapsed_ns: acc.elapsed_ns,
+                                                    cpu_ns: acc.cpu_ns,
+                                                    peak_rss_bytes: acc.peak_rss_bytes
+                                                }
+                                            )
+                                    }
+                                }
+                            },
+                        false ->
+                            match f.name_tag == FIELD_NAME_STDOUT_LEN {
+                                true ->
+                                    match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_U64 && (seen_mask & 2u64) == 0u64 {
+                                        false -> empty_captured_result(),
+                                        true ->
+                                            match_captured_fields_loop(
+                                                types,
+                                                cases,
+                                                fields,
+                                                start,
+                                                len,
+                                                off + 1u64,
+                                                seen_mask | 2u64,
+                                                CapturedRunResultShape {
+                                                    found: false,
+                                                    structural_type: acc.structural_type,
+                                                    outcome_field: acc.outcome_field,
+                                                    outcome_shape: acc.outcome_shape,
+                                                    stdout_len: f.id,
+                                                    stderr_len: acc.stderr_len,
+                                                    stdout_truncated: acc.stdout_truncated,
+                                                    stderr_truncated: acc.stderr_truncated,
+                                                    elapsed_ns: acc.elapsed_ns,
+                                                    cpu_ns: acc.cpu_ns,
+                                                    peak_rss_bytes: acc.peak_rss_bytes
+                                                }
+                                            )
+                                    },
+                                false ->
+                                    match f.name_tag == FIELD_NAME_STDERR_LEN {
+                                        true ->
+                                            match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_U64 && (seen_mask & 4u64) == 0u64 {
+                                                false -> empty_captured_result(),
+                                                true ->
+                                                    match_captured_fields_loop(
+                                                        types,
+                                                        cases,
+                                                        fields,
+                                                        start,
+                                                        len,
+                                                        off + 1u64,
+                                                        seen_mask | 4u64,
+                                                        CapturedRunResultShape {
+                                                            found: false,
+                                                            structural_type: acc.structural_type,
+                                                            outcome_field: acc.outcome_field,
+                                                            outcome_shape: acc.outcome_shape,
+                                                            stdout_len: acc.stdout_len,
+                                                            stderr_len: f.id,
+                                                            stdout_truncated: acc.stdout_truncated,
+                                                            stderr_truncated: acc.stderr_truncated,
+                                                            elapsed_ns: acc.elapsed_ns,
+                                                            cpu_ns: acc.cpu_ns,
+                                                            peak_rss_bytes: acc.peak_rss_bytes
+                                                        }
+                                                    )
+                                            },
+                                        false ->
+                                            match f.name_tag == FIELD_NAME_STDOUT_TRUNCATED {
+                                                true ->
+                                                    match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_BOOL && (seen_mask & 8u64) == 0u64 {
+                                                        false -> empty_captured_result(),
+                                                        true ->
+                                                            match_captured_fields_loop(
+                                                                types,
+                                                                cases,
+                                                                fields,
+                                                                start,
+                                                                len,
+                                                                off + 1u64,
+                                                                seen_mask | 8u64,
+                                                                CapturedRunResultShape {
+                                                                    found: false,
+                                                                    structural_type: acc.structural_type,
+                                                                    outcome_field: acc.outcome_field,
+                                                                    outcome_shape: acc.outcome_shape,
+                                                                    stdout_len: acc.stdout_len,
+                                                                    stderr_len: acc.stderr_len,
+                                                                    stdout_truncated: f.id,
+                                                                    stderr_truncated: acc.stderr_truncated,
+                                                                    elapsed_ns: acc.elapsed_ns,
+                                                                    cpu_ns: acc.cpu_ns,
+                                                                    peak_rss_bytes: acc.peak_rss_bytes
+                                                                }
+                                                            )
+                                                    },
+                                                false ->
+                                                    match f.name_tag == FIELD_NAME_STDERR_TRUNCATED {
+                                                        true ->
+                                                            match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_BOOL && (seen_mask & 16u64) == 0u64 {
+                                                                false -> empty_captured_result(),
+                                                                true ->
+                                                                    match_captured_fields_loop(
+                                                                        types,
+                                                                        cases,
+                                                                        fields,
+                                                                        start,
+                                                                        len,
+                                                                        off + 1u64,
+                                                                        seen_mask | 16u64,
+                                                                        CapturedRunResultShape {
+                                                                            found: false,
+                                                                            structural_type: acc.structural_type,
+                                                                            outcome_field: acc.outcome_field,
+                                                                            outcome_shape: acc.outcome_shape,
+                                                                            stdout_len: acc.stdout_len,
+                                                                            stderr_len: acc.stderr_len,
+                                                                            stdout_truncated: acc.stdout_truncated,
+                                                                            stderr_truncated: f.id,
+                                                                            elapsed_ns: acc.elapsed_ns,
+                                                                            cpu_ns: acc.cpu_ns,
+                                                                            peak_rss_bytes: acc.peak_rss_bytes
+                                                                        }
+                                                                    )
+                                                            },
+                                                        false ->
+                                                            match f.name_tag == FIELD_NAME_ELAPSED_NS {
+                                                                true ->
+                                                                    match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_U64 && (seen_mask & 32u64) == 0u64 {
+                                                                        false -> empty_captured_result(),
+                                                                        true ->
+                                                                            match_captured_fields_loop(
+                                                                                types,
+                                                                                cases,
+                                                                                fields,
+                                                                                start,
+                                                                                len,
+                                                                                off + 1u64,
+                                                                                seen_mask | 32u64,
+                                                                                CapturedRunResultShape {
+                                                                                    found: false,
+                                                                                    structural_type: acc.structural_type,
+                                                                                    outcome_field: acc.outcome_field,
+                                                                                    outcome_shape: acc.outcome_shape,
+                                                                                    stdout_len: acc.stdout_len,
+                                                                                    stderr_len: acc.stderr_len,
+                                                                                    stdout_truncated: acc.stdout_truncated,
+                                                                                    stderr_truncated: acc.stderr_truncated,
+                                                                                    elapsed_ns: f.id,
+                                                                                    cpu_ns: acc.cpu_ns,
+                                                                                    peak_rss_bytes: acc.peak_rss_bytes
+                                                                                }
+                                                                            )
+                                                                    },
+                                                                false ->
+                                                                    match f.name_tag == FIELD_NAME_CPU_NS {
+                                                                        true ->
+                                                                            match f.field_kind == FIELD_SCALAR && f.type_or_scalar == SCALAR_U64
+                                                                                    && (seen_mask & 64u64) == 0u64 {
+                                                                                false -> empty_captured_result(),
+                                                                                true ->
+                                                                                    match_captured_fields_loop(
+                                                                                        types,
+                                                                                        cases,
+                                                                                        fields,
+                                                                                        start,
+                                                                                        len,
+                                                                                        off + 1u64,
+                                                                                        seen_mask | 64u64,
+                                                                                        CapturedRunResultShape {
+                                                                                            found: false,
+                                                                                            structural_type: acc.structural_type,
+                                                                                            outcome_field: acc.outcome_field,
+                                                                                            outcome_shape: acc.outcome_shape,
+                                                                                            stdout_len: acc.stdout_len,
+                                                                                            stderr_len: acc.stderr_len,
+                                                                                            stdout_truncated: acc.stdout_truncated,
+                                                                                            stderr_truncated: acc.stderr_truncated,
+                                                                                            elapsed_ns: acc.elapsed_ns,
+                                                                                            cpu_ns: f.id,
+                                                                                            peak_rss_bytes: acc.peak_rss_bytes
+                                                                                        }
+                                                                                    )
+                                                                            },
+                                                                        false ->
+                                                                            match f.name_tag == FIELD_NAME_PEAK_RSS_BYTES && f.field_kind == FIELD_SCALAR
+                                                                                    && f.type_or_scalar == SCALAR_U64 && (seen_mask & 128u64) == 0u64 {
+                                                                                false -> empty_captured_result(),
+                                                                                true ->
+                                                                                    match_captured_fields_loop(
+                                                                                        types,
+                                                                                        cases,
+                                                                                        fields,
+                                                                                        start,
+                                                                                        len,
+                                                                                        off + 1u64,
+                                                                                        seen_mask | 128u64,
+                                                                                        CapturedRunResultShape {
+                                                                                            found: false,
+                                                                                            structural_type: acc.structural_type,
+                                                                                            outcome_field: acc.outcome_field,
+                                                                                            outcome_shape: acc.outcome_shape,
+                                                                                            stdout_len: acc.stdout_len,
+                                                                                            stderr_len: acc.stderr_len,
+                                                                                            stdout_truncated: acc.stdout_truncated,
+                                                                                            stderr_truncated: acc.stderr_truncated,
+                                                                                            elapsed_ns: acc.elapsed_ns,
+                                                                                            cpu_ns: acc.cpu_ns,
+                                                                                            peak_rss_bytes: f.id
+                                                                                        }
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_captured_run_result(
+    types: @[LauncherTypeRow],
+    cases: @[SumCaseRow],
+    fields: @[FieldRow],
+    id: u64
+) -> CapturedRunResultShape {
+    let hit: LookupU64 = find_type_loop(types, id, 0u64);
+    match hit.found && hit.value < types.length {
+        false -> empty_captured_result(),
+        true -> {
+            let decl: LauncherTypeRow = types[hit.value];
+            match decl.shape == SHAPE_RECORD && decl.member_len == 8u64 {
+                false -> empty_captured_result(),
+                true -> {
+                    let seed: CapturedRunResultShape = CapturedRunResultShape {
+                        found: false,
+                        structural_type: id,
+                        outcome_field: 0u64,
+                        outcome_shape: empty_run_result(),
+                        stdout_len: 0u64,
+                        stderr_len: 0u64,
+                        stdout_truncated: 0u64,
+                        stderr_truncated: 0u64,
+                        elapsed_ns: 0u64,
+                        cpu_ns: 0u64,
+                        peak_rss_bytes: 0u64
+                    };
+                    match_captured_fields_loop(types, cases, fields, decl.member_start, decl.member_len, 0u64, 0u64, seed)
+                }
+            }
+        }
+    }
+}
+
+machine valid_common_params(
+    types: @[LauncherTypeRow],
+    p0: StructuralParamRow,
+    p1: StructuralParamRow
+) -> bool {
+    p0.access == ACCESS_SHARED && p0.is_unrestricted && !p0.has_qualifications && is_byte_view(types, p0.structural_type) && p1.access == ACCESS_SHARED
+        && p1.is_unrestricted && !p1.has_qualifications && is_byte_view_slice(types, p1.structural_type)
+}
+
+machine valid_mutable_buf(
+    types: @[LauncherTypeRow],
+    buf: StructuralParamRow
+) -> bool {
+    buf.access == ACCESS_MUTABLE && buf.is_unrestricted && !buf.has_qualifications && is_byte_view(types, buf.structural_type)
+}
+
+// 1:1 port of `hosted_program_launcher` with cheap-first rejection before service check.
+public machine hosted_program_launcher(
+    types: @[LauncherTypeRow],
+    cases: @[SumCaseRow],
+    fields: @[FieldRow],
+    boundary: BoundaryLauncherRow,
+    param_order: @[u64],
+    structural_params: @[StructuralParamRow]
+) -> HostedLauncherResult {
+    let none_res: HostedLauncherResult = HostedLauncherResult {
+        kind: HOSTED_NONE,
+        run_shape: empty_run_result(),
+        captured_shape: empty_captured_result()
+    };
+    let header_ok: bool = boundary.is_callable_trait_normal && boundary.is_provider_execution && !boundary.has_extra_effects_or_routes && boundary.scalar_param_count == 1u64
+        && boundary.scalar_param0 == SCALAR_U64 && boundary.has_structural_result && boundary.result_unrestricted_plain;
+    match header_ok {
+        false -> none_res,
+        true ->
+            match boundary.display_kind == DISPLAY_LAUNCH_PROGRAM {
+                true -> {
+                    let order_ok: bool = param_order.length == 3u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
+                        && param_order[2u64] == PARAM_SCALAR && structural_params.length == 2u64 && boundary.has_exact_program_launch_service;
+                    match order_ok {
+                        false -> none_res,
+                        true ->
+                            match valid_common_params(types, structural_params[0u64], structural_params[1u64]) {
+                                false -> none_res,
+                                true -> {
+                                    let shape: RunResultShape = match_run_result(types, cases, fields, boundary.result_type);
+                                    match shape.found {
+                                        false -> none_res,
+                                        true -> HostedLauncherResult {
+                                                kind: HOSTED_LAUNCH_PROGRAM,
+                                                run_shape: shape,
+                                                captured_shape: empty_captured_result()
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match boundary.display_kind == DISPLAY_LAUNCH_CAPTURED {
+                        false -> none_res,
+                        true -> {
+                            let order_ok: bool = param_order.length == 5u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
+                                && param_order[2u64] == PARAM_SCALAR && param_order[3u64] == PARAM_STRUCTURAL && param_order[4u64] == PARAM_STRUCTURAL
+                                && structural_params.length == 4u64 && boundary.has_exact_program_launch_service;
+                            match order_ok {
+                                false -> none_res,
+                                true ->
+                                    match valid_common_params(types, structural_params[0u64], structural_params[1u64]) && valid_mutable_buf(
+                                            types,
+                                            structural_params[2u64]
+                                        ) && valid_mutable_buf(types, structural_params[3u64]) {
+                                        false -> none_res,
+                                        true -> {
+                                            let shape: CapturedRunResultShape = match_captured_run_result(types, cases, fields, boundary.result_type);
+                                            match shape.found {
+                                                false -> none_res,
+                                                true ->
+                                                    HostedLauncherResult {
+                                                        kind: HOSTED_LAUNCH_CAPTURED,
+                                                        run_shape: empty_run_result(),
+                                                        captured_shape: shape
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 1:1 port of `supply/provider_candidates/conservation.rs::formal_places`
+// =========================================================================
+
+machine collect_formal_places_loop(
+    boundary_inputs: @[ConservationParamRow],
+    body_inputs: @[ConservationParamRow],
+    mappings: @[PositionalMappingRow],
+    idx: u64,
+    strictly_increasing: bool,
+    out_places: @mutable [PlaceBindingRow]
+) -> FormalPlacesResult
+    requires idx <= mappings.length
+    terminates by mappings.length - idx
+{
+    match idx < mappings.length {
+        false ->
+            FormalPlacesResult {
+                status: CONS_OK,
+                len: match strictly_increasing {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            },
+        true ->
+            match idx < boundary_inputs.length && idx < body_inputs.length && idx < out_places.length {
+                false -> FormalPlacesResult { status: CONS_ERR_CAPACITY, len: 0u64 },
+                true -> {
+                    let row: PositionalMappingRow = mappings[idx];
+                    match row.boundary_index == idx && row.candidate_index == idx {
+                        false -> FormalPlacesResult { status: CONS_ERR_PARAM_ORDER, len: 0u64 },
+                        true -> {
+                            let req: ConservationParamRow = boundary_inputs[idx];
+                            let act: ConservationParamRow = body_inputs[idx];
+                            match act.structural_type == req.structural_type && act.position == req.position {
+                                false -> FormalPlacesResult { status: CONS_ERR_CARRIER_OR_POS, len: 0u64 },
+                                true -> {
+                                    let next_mono: bool = match idx == 0u64 {
+                                        true -> strictly_increasing,
+                                        false -> strictly_increasing && out_places[idx - 1u64].formal_place < req.place
+                                    };
+                                    out_places[idx] = PlaceBindingRow { formal_place: req.place, actual_place: act.place };
+                                    collect_formal_places_loop(boundary_inputs, body_inputs, mappings, idx + 1u64, next_mono, out_places)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine insert_place_shift_loop(
+    buf: @mutable [PlaceBindingRow],
+    key: PlaceBindingRow,
+    pos: u64
+) -> u64
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < buf.length && pos < buf.length && buf[prev].formal_place > key.formal_place {
+                false -> pos,
+                true -> {
+                    buf[pos] = buf[prev];
+                    insert_place_shift_loop(buf, key, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_places_loop(
+    buf: @mutable [PlaceBindingRow],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true ->
+            match idx < buf.length {
+                false -> {
+                },
+                true -> {
+                    let key: PlaceBindingRow = buf[idx];
+                    let slot: u64 = insert_place_shift_loop(buf, key, idx);
+                    match slot < buf.length {
+                        true -> {
+                            buf[slot] = key;
+                        },
+                        false -> {
+                        }
+                    };
+                    sort_places_loop(buf, len, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine has_dup_place_loop(
+    buf: @[PlaceBindingRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+    terminates by len - idx
+{
+    match len > 1u64 && idx < len - 1u64 {
+        false -> false,
+        true ->
+            match idx + 1u64 < buf.length {
+                false -> false,
+                true ->
+                    match buf[idx].formal_place == buf[idx + 1u64].formal_place {
+                        true -> true,
+                        false -> has_dup_place_loop(buf, len, idx + 1u64)
+                    }
+            }
+    }
+}
+
+public machine build_conservation_formal_places(
+    boundary_inputs: @[ConservationParamRow],
+    body_inputs: @[ConservationParamRow],
+    mappings: @[PositionalMappingRow],
+    has_boundary_result: bool,
+    boundary_result_place: u64,
+    boundary_result_carrier: u64,
+    has_body_result: bool,
+    body_result_place: u64,
+    body_result_carrier: u64,
+    out_places: @mutable [PlaceBindingRow]
+) -> FormalPlacesResult {
+    match mappings.length == boundary_inputs.length && body_inputs.length == boundary_inputs.length {
+        false -> FormalPlacesResult { status: CONS_ERR_PARAM_COUNT, len: 0u64 },
+        true -> {
+            let n_in: u64 = boundary_inputs.length;
+            match n_in < out_places.length {
+                false -> FormalPlacesResult { status: CONS_ERR_CAPACITY, len: 0u64 },
+                true -> {
+                    let total: u64 = n_in + 1u64;
+                    let collected: FormalPlacesResult = collect_formal_places_loop(boundary_inputs, body_inputs, mappings, 0u64, true, out_places);
+                    match collected.status == CONS_OK {
+                        false -> collected,
+                        true ->
+                            match has_boundary_result {
+                                false -> FormalPlacesResult { status: CONS_ERR_NO_RESULT, len: 0u64 },
+                                true ->
+                                    match has_body_result && body_result_carrier == boundary_result_carrier {
+                                        false -> FormalPlacesResult { status: CONS_ERR_RESULT_CARRIER, len: 0u64 },
+                                        true -> {
+                                            let mono_after_result: bool = collected.len == 1u64 && (n_in == 0u64 || out_places[n_in - 1u64].formal_place < boundary_result_place);
+                                            out_places[n_in] = PlaceBindingRow {
+                                                formal_place: boundary_result_place,
+                                                actual_place: body_result_place
+                                            };
+                                            match mono_after_result || total <= 1u64 {
+                                                true -> FormalPlacesResult { status: CONS_OK, len: total },
+                                                false -> {
+                                                    sort_places_loop(out_places, total, 1u64);
+                                                    match has_dup_place_loop(@out_places[..], total, 0u64) {
+                                                        true -> FormalPlacesResult { status: CONS_ERR_DUPLICATE_PLACE, len: 0u64 },
+                                                        false -> FormalPlacesResult { status: CONS_OK, len: total }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

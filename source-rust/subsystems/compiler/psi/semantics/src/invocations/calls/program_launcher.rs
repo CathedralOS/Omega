@@ -108,39 +108,46 @@ fn match_run_result(module: &TerminalModule, id: StructuralTypeId) -> Option<Run
     if cases.len() != 5 {
         return None;
     }
-    let find_case = |name: &str| {
-        cases
-            .iter()
-            .find(|case| module.identities.text(case.identity) == Some(name))
-    };
-    let not_run = find_case("NotRun")?;
-    let exited = find_case("Exited")?;
-    let start_failed = find_case("StartFailed")?;
-    let abnormal_exit = find_case("AbnormalExit")?;
-    let timed_out = find_case("TimedOut")?;
-    if !not_run.fields.is_empty()
-        || !start_failed.fields.is_empty()
-        || !abnormal_exit.fields.is_empty()
-        || !timed_out.fields.is_empty()
-    {
-        return None;
+    let mut not_run = None;
+    let mut exited = None;
+    let mut start_failed = None;
+    let mut abnormal_exit = None;
+    let mut timed_out = None;
+    for case in cases {
+        match module.identities.text(case.identity)? {
+            "NotRun" if not_run.is_none() && case.fields.is_empty() => not_run = Some(case.id),
+            "Exited" if exited.is_none() => {
+                let [status] = case.fields.as_slice() else {
+                    return None;
+                };
+                if module.identities.text(status.identity) != Some("status")
+                    || !matches!(status.field_type, StructuralFieldType::Scalar(s) if is_u32_scalar(s))
+                {
+                    return None;
+                }
+                exited = Some((case.id, status.id));
+            }
+            "StartFailed" if start_failed.is_none() && case.fields.is_empty() => {
+                start_failed = Some(case.id);
+            }
+            "AbnormalExit" if abnormal_exit.is_none() && case.fields.is_empty() => {
+                abnormal_exit = Some(case.id);
+            }
+            "TimedOut" if timed_out.is_none() && case.fields.is_empty() => {
+                timed_out = Some(case.id);
+            }
+            _ => return None,
+        }
     }
-    let [status] = exited.fields.as_slice() else {
-        return None;
-    };
-    if module.identities.text(status.identity) != Some("status")
-        || !matches!(status.field_type, StructuralFieldType::Scalar(s) if is_u32_scalar(s))
-    {
-        return None;
-    }
+    let (exited, exited_status) = exited?;
     Some(RunResultShape {
         structural_type: id,
-        not_run: not_run.id,
-        exited: exited.id,
-        exited_status: status.id,
-        start_failed: start_failed.id,
-        abnormal_exit: abnormal_exit.id,
-        timed_out: timed_out.id,
+        not_run: not_run?,
+        exited,
+        exited_status,
+        start_failed: start_failed?,
+        abnormal_exit: abnormal_exit?,
+        timed_out: timed_out?,
     })
 }
 
@@ -155,40 +162,55 @@ fn match_captured_run_result(
     if fields.len() != 8 {
         return None;
     }
-    let find_field = |name: &str| {
-        fields
-            .iter()
-            .find(|field| module.identities.text(field.identity) == Some(name))
-    };
-    let outcome = find_field("outcome")?;
-    let StructuralFieldType::Structural(outcome_type) = outcome.field_type else {
-        return None;
-    };
-    let outcome_shape = match_run_result(module, outcome_type)?;
-    let u64_field = |name: &str| {
-        let field = find_field(name)?;
-        matches!(field.field_type, StructuralFieldType::Scalar(s) if is_u64_scalar(s))
-            .then_some(field.id)
-    };
-    let bool_field = |name: &str| {
-        let field = find_field(name)?;
-        matches!(
+    let mut outcome = None;
+    let mut stdout_len = None;
+    let mut stderr_len = None;
+    let mut stdout_truncated = None;
+    let mut stderr_truncated = None;
+    let mut elapsed_ns = None;
+    let mut cpu_ns = None;
+    let mut peak_rss_bytes = None;
+    for field in fields {
+        let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(s) if is_u64_scalar(s));
+        let is_bool = matches!(
             field.field_type,
             StructuralFieldType::Scalar(ScalarType::Boolean)
-        )
-        .then_some(field.id)
-    };
+        );
+        match module.identities.text(field.identity)? {
+            "outcome" if outcome.is_none() => {
+                let StructuralFieldType::Structural(outcome_type) = field.field_type else {
+                    return None;
+                };
+                outcome = Some((field.id, match_run_result(module, outcome_type)?));
+            }
+            "stdout_len" if stdout_len.is_none() && is_u64 => stdout_len = Some(field.id),
+            "stderr_len" if stderr_len.is_none() && is_u64 => stderr_len = Some(field.id),
+            "stdout_truncated" if stdout_truncated.is_none() && is_bool => {
+                stdout_truncated = Some(field.id);
+            }
+            "stderr_truncated" if stderr_truncated.is_none() && is_bool => {
+                stderr_truncated = Some(field.id);
+            }
+            "elapsed_ns" if elapsed_ns.is_none() && is_u64 => elapsed_ns = Some(field.id),
+            "cpu_ns" if cpu_ns.is_none() && is_u64 => cpu_ns = Some(field.id),
+            "peak_rss_bytes" if peak_rss_bytes.is_none() && is_u64 => {
+                peak_rss_bytes = Some(field.id);
+            }
+            _ => return None,
+        }
+    }
+    let (outcome_field, outcome_shape) = outcome?;
     Some(CapturedRunResultShape {
         structural_type: id,
-        outcome_field: outcome.id,
+        outcome_field,
         outcome_shape,
-        stdout_len: u64_field("stdout_len")?,
-        stderr_len: u64_field("stderr_len")?,
-        stdout_truncated: bool_field("stdout_truncated")?,
-        stderr_truncated: bool_field("stderr_truncated")?,
-        elapsed_ns: u64_field("elapsed_ns")?,
-        cpu_ns: u64_field("cpu_ns")?,
-        peak_rss_bytes: u64_field("peak_rss_bytes")?,
+        stdout_len: stdout_len?,
+        stderr_len: stderr_len?,
+        stdout_truncated: stdout_truncated?,
+        stderr_truncated: stderr_truncated?,
+        elapsed_ns: elapsed_ns?,
+        cpu_ns: cpu_ns?,
+        peak_rss_bytes: peak_rss_bytes?,
     })
 }
 
@@ -251,11 +273,11 @@ pub fn hosted_program_launcher(
         || boundary.kind != BoundaryRequirementKind::Trait
         || boundary.completion != BoundaryCompletion::NormalReturn
         || boundary.service_reach_is_installation_bound
+        || boundary.fixed_service_reach.len() != 1
         || !boundary.crash_routes.is_empty()
         || !boundary.normal_qualifications.is_empty()
         || !boundary.content_guarantees.is_empty()
         || !boundary.program_local_root_introductions.is_empty()
-        || !has_exact_program_launch_service(module, boundary)
     {
         return None;
     }
@@ -263,9 +285,6 @@ pub fn hosted_program_launcher(
     if checked.execution != CheckedBoundaryExecution::Provider {
         return None;
     }
-    let display = application_identity::type_identity::callable_display_path(
-        module.identities.text(boundary.identity)?,
-    );
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?);
     if boundary.scalar_parameters != [u64_scalar] {
         return None;
@@ -277,6 +296,24 @@ pub fn hosted_program_launcher(
         || !result_decl.qualifications.is_empty()
         || !result_decl.projected_qualifications.is_empty()
     {
+        return None;
+    }
+    let display = application_identity::type_identity::callable_display_path(
+        module.identities.text(boundary.identity)?,
+    );
+    let is_launch_program = display.as_ref() == "ProgramLauncher::launch_program"
+        || display
+            .as_ref()
+            .ends_with("::ProgramLauncher::launch_program");
+    let is_launch_captured = !is_launch_program
+        && (display.as_ref() == "ProgramLauncher::launch_captured"
+            || display
+                .as_ref()
+                .ends_with("::ProgramLauncher::launch_captured"));
+    if !is_launch_program && !is_launch_captured {
+        return None;
+    }
+    if !has_exact_program_launch_service(module, boundary) {
         return None;
     }
     let valid_common_params =
@@ -293,10 +330,6 @@ pub fn hosted_program_launcher(
                 && p1.projected_qualifications.is_empty()
                 && is_byte_view_slice(module, p1.structural_type)
         };
-    let is_launch_program = display.as_ref() == "ProgramLauncher::launch_program"
-        || display
-            .as_ref()
-            .ends_with("::ProgramLauncher::launch_program");
     if is_launch_program {
         if boundary.parameter_order
             != [
@@ -316,10 +349,6 @@ pub fn hosted_program_launcher(
         let shape = match_run_result(module, result_decl.structural_type)?;
         return Some(HostedProgramLauncherShape::LaunchProgram(shape));
     }
-    let is_launch_captured = display.as_ref() == "ProgramLauncher::launch_captured"
-        || display
-            .as_ref()
-            .ends_with("::ProgramLauncher::launch_captured");
     if is_launch_captured {
         if boundary.parameter_order
             != [

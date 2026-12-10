@@ -1,0 +1,8 @@
+use program_launcher_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "program_launcher" };
+    _ = builder.tests.group::<|test|::ProgramLauncherTests::run>();
+}
