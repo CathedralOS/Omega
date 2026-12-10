@@ -10,71 +10,75 @@ public const MAX_OUT_BYTES: u64 = 65536;
 public const MAX_FIXUPS: u64 = 2048;
 
 public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
-public const FIXUP_CALL: u8 = 2;  // Inter-machine call to DeclId.
+public const FIXUP_CALL: u8 = 2; // Inter-machine call to DeclId.
 public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
 public const FIXUP_DLL_IMPORT: u8 = 4; // Win64 multi-DLL PeLinkSpec import call rel32 (`E8 <rel32>` -> thunk).
 
 // Win32 DllImport IDs (covering `source/library/system/` kernel32.dll, ucrtbase.dll,
 // api-ms-win-core-synch-l1-2-0.dll, msvcrt.dll, and ntdll.dll bindings; matches `pe64.omg` slots 0..30).
-public const WIN32_IMP_EXIT_PROCESS: u32               = 0;  // KERNEL32.dll!ExitProcess
-public const WIN32_IMP_GET_STD_HANDLE: u32             = 1;  // KERNEL32.dll!GetStdHandle
-public const WIN32_IMP_CREATE_FILE_W: u32              = 2;  // KERNEL32.dll!CreateFileW
-public const WIN32_IMP_READ_FILE: u32                  = 3;  // KERNEL32.dll!ReadFile
-public const WIN32_IMP_WRITE_FILE: u32                 = 4;  // KERNEL32.dll!WriteFile
-public const WIN32_IMP_CLOSE_HANDLE: u32               = 5;  // KERNEL32.dll!CloseHandle
-public const WIN32_IMP_GET_CMDLINE_A: u32              = 6;  // KERNEL32.dll!GetCommandLineA
-public const WIN32_IMP_LSTRCPYN_A: u32                 = 7;  // KERNEL32.dll!lstrcpynA
-public const WIN32_IMP_VIRTUAL_ALLOC: u32              = 8;  // KERNEL32.dll!VirtualAlloc
-public const WIN32_IMP_UCRT_WRITE: u32                 = 9;  // ucrtbase.dll!_write
-public const WIN32_IMP_UCRT_SETMODE: u32               = 10; // ucrtbase.dll!_setmode
-public const WIN32_IMP_CREATE_FILE_A: u32              = 11; // KERNEL32.dll!CreateFileA
-public const WIN32_IMP_CREATE_THREAD: u32              = 12; // KERNEL32.dll!CreateThread
-public const WIN32_IMP_WAIT_FOR_SINGLE_OBJ: u32        = 13; // KERNEL32.dll!WaitForSingleObject
-public const WIN32_IMP_GET_SYSTEM_INFO: u32            = 14; // KERNEL32.dll!GetSystemInfo
-public const WIN32_IMP_WAIT_ON_ADDRESS: u32            = 15; // api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
-public const WIN32_IMP_WAKE_BY_ADDR_SINGLE: u32        = 16; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
-public const WIN32_IMP_WAKE_BY_ADDR_ALL: u32           = 17; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
-public const WIN32_IMP_GET_CURRENT_PROCESS: u32        = 18; // KERNEL32.dll!GetCurrentProcess
-public const WIN32_IMP_DUPLICATE_HANDLE: u32           = 19; // KERNEL32.dll!DuplicateHandle
-public const WIN32_IMP_GET_LAST_ERROR: u32             = 20; // KERNEL32.dll!GetLastError
-public const WIN32_IMP_SET_LAST_ERROR: u32             = 21; // KERNEL32.dll!SetLastError
-public const WIN32_IMP_GET_FILE_SIZE_EX: u32           = 22; // KERNEL32.dll!GetFileSizeEx
-public const WIN32_IMP_GET_CMDLINE_W: u32              = 23; // KERNEL32.dll!GetCommandLineW
-public const WIN32_IMP_VIRTUAL_FREE: u32               = 24; // KERNEL32.dll!VirtualFree
-public const WIN32_IMP_GET_LOGICAL_PROC_INFO_EX: u32   = 25; // KERNEL32.dll!GetLogicalProcessorInformationEx
-public const WIN32_IMP_MSVCRT_WRITE: u32               = 26; // msvcrt.dll!_write
-public const WIN32_IMP_MSVCRT_READ: u32                = 27; // msvcrt.dll!_read
-public const WIN32_IMP_MSVCRT_SETMODE: u32             = 28; // msvcrt.dll!_setmode
-public const WIN32_IMP_NT_QUERY_INFO_FILE: u32         = 29; // ntdll.dll!NtQueryInformationFile
-public const WIN32_IMP_RTL_NTSTATUS_TO_DOS_ERR: u32    = 30; // ntdll.dll!RtlNtStatusToDosError
-public const WIN32_IMP_DELETE_FILE_A: u32              = 31; // KERNEL32.dll!DeleteFileA
-public const WIN32_IMP_MOVE_FILE_EX_A: u32             = 32; // KERNEL32.dll!MoveFileExA
-public const WIN32_IMP_COUNT: u64                      = 33;
-public const OUT_BUF_CAP: u64                          = 65536;
-public const OUT_MAX_FIXUPS: u64                       = 2048;
+public const WIN32_IMP_EXIT_PROCESS: u32 = 0; // KERNEL32.dll!ExitProcess
+public const WIN32_IMP_GET_STD_HANDLE: u32 = 1; // KERNEL32.dll!GetStdHandle
+public const WIN32_IMP_CREATE_FILE_W: u32 = 2; // KERNEL32.dll!CreateFileW
+public const WIN32_IMP_READ_FILE: u32 = 3; // KERNEL32.dll!ReadFile
+public const WIN32_IMP_WRITE_FILE: u32 = 4; // KERNEL32.dll!WriteFile
+public const WIN32_IMP_CLOSE_HANDLE: u32 = 5; // KERNEL32.dll!CloseHandle
+public const WIN32_IMP_GET_CMDLINE_A: u32 = 6; // KERNEL32.dll!GetCommandLineA
+public const WIN32_IMP_LSTRCPYN_A: u32 = 7; // KERNEL32.dll!lstrcpynA
+public const WIN32_IMP_VIRTUAL_ALLOC: u32 = 8; // KERNEL32.dll!VirtualAlloc
+public const WIN32_IMP_UCRT_WRITE: u32 = 9; // ucrtbase.dll!_write
+public const WIN32_IMP_UCRT_SETMODE: u32 = 10; // ucrtbase.dll!_setmode
+public const WIN32_IMP_CREATE_FILE_A: u32 = 11; // KERNEL32.dll!CreateFileA
+public const WIN32_IMP_CREATE_THREAD: u32 = 12; // KERNEL32.dll!CreateThread
+public const WIN32_IMP_WAIT_FOR_SINGLE_OBJ: u32 = 13; // KERNEL32.dll!WaitForSingleObject
+public const WIN32_IMP_GET_SYSTEM_INFO: u32 = 14; // KERNEL32.dll!GetSystemInfo
+public const WIN32_IMP_WAIT_ON_ADDRESS: u32 = 15; // api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
+public const WIN32_IMP_WAKE_BY_ADDR_SINGLE: u32 = 16; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
+public const WIN32_IMP_WAKE_BY_ADDR_ALL: u32 = 17; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
+public const WIN32_IMP_GET_CURRENT_PROCESS: u32 = 18; // KERNEL32.dll!GetCurrentProcess
+public const WIN32_IMP_DUPLICATE_HANDLE: u32 = 19; // KERNEL32.dll!DuplicateHandle
+public const WIN32_IMP_GET_LAST_ERROR: u32 = 20; // KERNEL32.dll!GetLastError
+public const WIN32_IMP_SET_LAST_ERROR: u32 = 21; // KERNEL32.dll!SetLastError
+public const WIN32_IMP_GET_FILE_SIZE_EX: u32 = 22; // KERNEL32.dll!GetFileSizeEx
+public const WIN32_IMP_GET_CMDLINE_W: u32 = 23; // KERNEL32.dll!GetCommandLineW
+public const WIN32_IMP_VIRTUAL_FREE: u32 = 24; // KERNEL32.dll!VirtualFree
+public const WIN32_IMP_GET_LOGICAL_PROC_INFO_EX: u32 = 25; // KERNEL32.dll!GetLogicalProcessorInformationEx
+public const WIN32_IMP_MSVCRT_WRITE: u32 = 26; // msvcrt.dll!_write
+public const WIN32_IMP_MSVCRT_READ: u32 = 27; // msvcrt.dll!_read
+public const WIN32_IMP_MSVCRT_SETMODE: u32 = 28; // msvcrt.dll!_setmode
+public const WIN32_IMP_NT_QUERY_INFO_FILE: u32 = 29; // ntdll.dll!NtQueryInformationFile
+public const WIN32_IMP_RTL_NTSTATUS_TO_DOS_ERR: u32 = 30; // ntdll.dll!RtlNtStatusToDosError
+public const WIN32_IMP_DELETE_FILE_A: u32 = 31; // KERNEL32.dll!DeleteFileA
+public const WIN32_IMP_MOVE_FILE_EX_A: u32 = 32; // KERNEL32.dll!MoveFileExA
+public const WIN32_IMP_COUNT: u64 = 33;
+public const OUT_BUF_CAP: u64 = 65536;
+public const OUT_MAX_FIXUPS: u64 = 2048;
 
 public data Fixup [copy] {
-    kind: u8;       // FIXUP_BLOCK, FIXUP_CALL, FIXUP_IAT_EXIT_PROCESS, or FIXUP_DLL_IMPORT.
+    kind: u8; // FIXUP_BLOCK, FIXUP_CALL, FIXUP_IAT_EXIT_PROCESS, or FIXUP_DLL_IMPORT.
     patch_pos: u32; // Byte offset in OutputBuffer.bytes[] of the 4-byte rel32 placeholder (or E8 opcode for FIXUP_DLL_IMPORT).
     target_id: u32; // BlockId, DeclId, or WIN32_IMP_* ID.
 }
 
 public data OutputBuffer {
-    bytes: [u8; 65536];        // Flat emitted machine code bytes (0..len).
-    len: u64;                  // Always <= 65536.
+    bytes: [u8; 65536]; // Flat emitted machine code bytes (0..len).
+    len: u64; // Always <= 65536.
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
-    decl_emitted: [u8; 4096];  // 1 if DeclId has been emitted into bytes[].
-    dirty_decl_max: u64;       // High-water DeclId for O(active) reset_output.
-    fixups: [Fixup; 2048];     // Pending branch, call, and Win32 IAT/DLL fixups.
-    fixup_count: u64;          // Always <= 2048.
-    has_iat_fixup: u8;         // 1 if any FIXUP_IAT_EXIT_PROCESS was emitted.
-    has_dll_import: u8;        // 1 if any FIXUP_DLL_IMPORT was emitted (routes PE64 through M26 PeLinkSpec).
-    dll_imp_mask: u64;         // Bitmask of WIN32_IMP_* IDs referenced by FIXUP_DLL_IMPORT fixups.
-    ok: bool;                  // True only if emission + fixup patching succeeded.
+    decl_emitted: [u8; 4096]; // 1 if DeclId has been emitted into bytes[].
+    dirty_decl_max: u64; // High-water DeclId for O(active) reset_output.
+    fixups: [Fixup; 2048]; // Pending branch, call, and Win32 IAT/DLL fixups.
+    fixup_count: u64; // Always <= 2048.
+    has_iat_fixup: u8; // 1 if any FIXUP_IAT_EXIT_PROCESS was emitted.
+    has_dll_import: u8; // 1 if any FIXUP_DLL_IMPORT was emitted (routes PE64 through M26 PeLinkSpec).
+    dll_imp_mask: u64; // Bitmask of WIN32_IMP_* IDs referenced by FIXUP_DLL_IMPORT fixups.
+    ok: bool; // True only if emission + fixup patching succeeded.
 }
 
-public machine reset_output(out: @mutable OutputBuffer) terminates? {
+public machine reset_output(
+    out: @mutable OutputBuffer
+)
+    terminates?
+{
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
     out.fixup_count = 0;
@@ -85,16 +89,31 @@ public machine reset_output(out: @mutable OutputBuffer) terminates? {
     out.ok = false;
     clear_decls(out, 0, lim);
 
-    machine clear_decls(out: @mutable OutputBuffer, i: u64, lim: u64) terminates? {
+    machine clear_decls(
+        out: @mutable OutputBuffer,
+        i: u64,
+        lim: u64
+    )
+        terminates?
+    {
         transition lim > 0 && i <= lim && i < |arena|::MAX_DECLS {
             true -> do_c(out, i, lim),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine do_c(out: @mutable OutputBuffer, i: u64, lim: u64)
-    requires i < |arena|::MAX_DECLS terminates? {
+    machine do_c(
+        out: @mutable OutputBuffer,
+        i: u64,
+        lim: u64
+    )
+        requires i < |arena|::MAX_DECLS
+        terminates?
+    {
         out.decl_offsets[i] = 0;
         out.decl_emitted[i] = 0;
-        transition { _ -> clear_decls(out, i + 1, lim) }
+        transition {
+            _ -> clear_decls(out, i + 1, lim)
+        }
     }
 }
