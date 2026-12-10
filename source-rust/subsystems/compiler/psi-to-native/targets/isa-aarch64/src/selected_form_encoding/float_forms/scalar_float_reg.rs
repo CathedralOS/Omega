@@ -1,4 +1,4 @@
-use super::super::selected_forms::resolve_registers;
+use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -91,7 +91,6 @@ fn encode(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::NonCanonicalPhysicalModel);
     }
-    let fpcr = named_units("fpcr");
     match kind {
         Kind::ScalarFloatBinaryReg { form } => {
             if alternative
@@ -109,11 +108,12 @@ fn encode(
             let rhs = resolve_float64(physical, rhs_v)?;
             let dst = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
-            let words: Vec<u32> = match form.operation {
-                Op::Multiply => vec![f_two(double, 0b0000, dst, lhs, rhs)],
-                Op::Divide => vec![f_two(double, 0b0001, dst, lhs, rhs)],
-                Op::Add => vec![f_two(double, 0b0010, dst, lhs, rhs)],
-                Op::Subtract => vec![f_two(double, 0b0011, dst, lhs, rhs)],
+            let mut words = enc::WordBuf::<2>::new();
+            match form.operation {
+                Op::Multiply => words.push(f_two(double, 0b0000, dst, lhs, rhs)),
+                Op::Divide => words.push(f_two(double, 0b0001, dst, lhs, rhs)),
+                Op::Add => words.push(f_two(double, 0b0010, dst, lhs, rhs)),
+                Op::Subtract => words.push(f_two(double, 0b0011, dst, lhs, rhs)),
                 Op::Minimum | Op::Maximum => {
                     let (a, b) = if form.operation == Op::Minimum {
                         (rhs, lhs)
@@ -125,15 +125,15 @@ fn encode(
                     // Condition `gt` (`0xc`) is true iff `a > b` (false on NaN
                     // or equal including `+0.0 == -0.0`), matching IEEE min/max
                     // right-operand tie-breaking.
-                    vec![fcmp(double, a, b), fcsel(double, dst, lhs, rhs, 0xc)]
+                    words.extend_slice(&[fcmp(double, a, b), fcsel(double, dst, lhs, rhs, 0xc)]);
                 }
                 _ => return Err(Error::EncodedFormMismatch),
-            };
+            }
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-            encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_clobbers = named_units("nzcv");
             Ok(Encoded {
-                bytes: enc::to_bytes(&words),
+                bytes: words.into_bytes(),
                 footprint: Footprint {
                     register_reads: vec![lhs_v, rhs_v],
                     register_writes: vec![dst_v],
@@ -168,7 +168,7 @@ fn encode(
                 _ => return Err(Error::EncodedFormMismatch),
             };
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]);
-            encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_uses = named_units("fpcr");
             Ok(Encoded {
                 bytes: word.to_le_bytes().to_vec(),
                 footprint: Footprint {
@@ -193,10 +193,7 @@ fn encode(
             };
             let lhs = resolve_float64(physical, lhs_v)?;
             let rhs = resolve_float64(physical, rhs_v)?;
-            let dst = resolve_registers(physical, &[dst_v])?[0];
-            if dst > 30 {
-                return Err(Error::EncodedFormMismatch);
-            }
+            let dst = resolve_gpr64(physical, dst_v)?;
             let Op::Compare(cmp) = form.operation else {
                 return Err(Error::EncodedFormMismatch);
             };
@@ -211,7 +208,7 @@ fn encode(
             let double = !form.is_binary32();
             let words = [fcmp(double, lhs, rhs), cset(dst, cond)];
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-            encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_clobbers = named_units("nzcv");
             Ok(Encoded {
                 bytes: enc::to_bytes(&words),
@@ -240,7 +237,7 @@ fn encode(
             let double = matches!(format, semantic_vocabulary::IeeeFloatFormat::Binary64);
             let word = fcmp(double, lhs, rhs);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![]);
-            encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_defs = named_units("nzcv");
             Ok(Encoded {
                 bytes: word.to_le_bytes().to_vec(),

@@ -18,13 +18,13 @@ pub fn encode_aarch64_selected_system_call_form(
     number: i64,
 ) -> Result<Encoded, Error> {
     let n = number as u64;
-    let words = [
+    let bytes = enc::words_to_bytes_20([
         enc::movz(8, n as u16, 0),
         enc::movk(8, (n >> 16) as u16, 1),
         enc::movk(8, (n >> 32) as u16, 2),
         enc::movk(8, (n >> 48) as u16, 3),
         enc::SVC_0,
-    ];
+    ]);
     validate_aarch64_selected_system_call_form(
         target,
         physical,
@@ -33,7 +33,7 @@ pub fn encode_aarch64_selected_system_call_form(
         operand_views,
         operand_accesses,
         number,
-        &enc::to_bytes(&words),
+        &bytes,
     )
 }
 

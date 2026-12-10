@@ -13,20 +13,14 @@ pub fn encode_aarch64_selected_table_call_form(
     accesses: &[RegisterOperandAccess],
 ) -> Result<Encoded, Error> {
     let (base, offset) = table_address(record).ok_or(Error::EncodedFormMismatch)?;
-    let words = [
+    let bytes = enc::words_to_bytes_20([
         enc::movz(17, offset as u16, 0),
         enc::movk(17, (offset >> 16) as u16, 1),
         enc::rrr(0x8b00_0000, 17, base, 17),
         0xf940_0231,
         0xd63f_0220,
-    ];
-    validate_aarch64_selected_table_call_form(
-        record,
-        alternative,
-        views,
-        accesses,
-        &enc::to_bytes(&words),
-    )
+    ]);
+    validate_aarch64_selected_table_call_form(record, alternative, views, accesses, &bytes)
 }
 
 pub fn validate_aarch64_selected_table_call_form(
