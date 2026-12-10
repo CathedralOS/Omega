@@ -63,26 +63,33 @@ impl Normalizer {
     fn merge(
         &mut self,
         difference: &mut NormalForm,
-        added: &NormalForm,
+        added: NormalForm,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
+        use std::collections::btree_map::Entry;
+
         self.charge(added.len())?;
         for (monomial, coefficient) in added {
             let coefficient = if negate {
                 coefficient.negate()
             } else {
-                coefficient.clone()
+                coefficient
             };
-            let merged = self.coefficient(
-                difference
-                    .entry(monomial.clone())
-                    .or_insert_with(BigInt::zero)
-                    .add(&coefficient),
-            );
-            if merged.is_zero() {
-                difference.remove(monomial);
-            } else {
-                difference.insert(monomial.clone(), merged);
+            match difference.entry(monomial) {
+                Entry::Occupied(mut entry) => {
+                    let merged = self.coefficient(entry.get().add(&coefficient));
+                    if merged.is_zero() {
+                        entry.remove();
+                    } else {
+                        *entry.get_mut() = merged;
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    let merged = self.coefficient(coefficient);
+                    if !merged.is_zero() {
+                        entry.insert(merged);
+                    }
+                }
             }
         }
         Ok(())
@@ -93,6 +100,8 @@ impl Normalizer {
         left: &NormalForm,
         right: &NormalForm,
     ) -> Result<NormalForm, ClosedIntegerEvaluationError> {
+        use std::collections::btree_map::Entry;
+
         self.charge(
             left.len()
                 .checked_mul(right.len())
@@ -101,30 +110,32 @@ impl Normalizer {
         let mut result = NormalForm::new();
         for (left_monomial, left_coefficient) in left {
             for (right_monomial, right_coefficient) in right {
-                let mut monomial = left_monomial.clone();
-                for (atom, exponent) in right_monomial {
-                    let exponent = monomial
-                        .get(atom)
-                        .copied()
-                        .unwrap_or(0)
-                        .checked_add(*exponent)
-                        .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
-                    monomial.insert(atom.clone(), exponent);
-                }
                 let coefficient = self.coefficient(left_coefficient.mul(right_coefficient));
                 if coefficient.is_zero() {
                     continue;
                 }
-                let merged = self.coefficient(
-                    result
-                        .entry(monomial.clone())
-                        .or_insert_with(BigInt::zero)
-                        .add(&coefficient),
-                );
-                if merged.is_zero() {
-                    result.remove(&monomial);
-                } else {
-                    result.insert(monomial, merged);
+                let mut monomial = left_monomial.clone();
+                for (atom, exponent) in right_monomial {
+                    if let Some(existing) = monomial.get_mut(atom) {
+                        *existing = existing
+                            .checked_add(*exponent)
+                            .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
+                    } else {
+                        monomial.insert(atom.clone(), *exponent);
+                    }
+                }
+                match result.entry(monomial) {
+                    Entry::Occupied(mut entry) => {
+                        let merged = self.coefficient(entry.get().add(&coefficient));
+                        if merged.is_zero() {
+                            entry.remove();
+                        } else {
+                            *entry.get_mut() = merged;
+                        }
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(coefficient);
+                    }
                 }
             }
         }
@@ -143,14 +154,14 @@ impl Normalizer {
                 let left = self.normalize(left)?;
                 let right = self.normalize(right)?;
                 let mut sum = left;
-                self.merge(&mut sum, &right, false)?;
+                self.merge(&mut sum, right, false)?;
                 Ok(sum)
             }
             IntegerMathTerm::Subtract(left, right) => {
                 let left = self.normalize(left)?;
                 let right = self.normalize(right)?;
                 let mut difference = left;
-                self.merge(&mut difference, &right, true)?;
+                self.merge(&mut difference, right, true)?;
                 Ok(difference)
             }
             IntegerMathTerm::Multiply(left, right) => {
@@ -230,12 +241,12 @@ pub(crate) fn constant_difference(
     let left = normalizer.normalize(left)?;
     let right = normalizer.normalize(right)?;
     let mut difference = left;
-    normalizer.merge(&mut difference, &right, true)?;
+    normalizer.merge(&mut difference, right, true)?;
     Ok(match difference.len() {
         0 => Some(BigInt::zero()),
         1 => difference
-            .first_key_value()
-            .and_then(|(monomial, coefficient)| monomial.is_empty().then(|| coefficient.clone())),
+            .pop_first()
+            .and_then(|(monomial, coefficient)| monomial.is_empty().then_some(coefficient)),
         _ => None,
     })
 }
@@ -259,7 +270,7 @@ pub(crate) fn compare_modulo(
     if !allow_opposite {
         return Ok(false);
     }
-    normalizer.merge(&mut left, &right, false)?;
+    normalizer.merge(&mut left, right, false)?;
     Ok(left.is_empty())
 }
 

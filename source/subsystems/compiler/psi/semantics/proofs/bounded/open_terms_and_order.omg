@@ -1,0 +1,782 @@
+// Multivariate integer polynomial normalizer (`open_terms.rs`) and unsigned
+// subtraction antitonicity checker (`subtract_antitone.rs`) for bounded proofs.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// {integer_rules/open_terms/open_terms.rs, proof/integer_order/subtract_antitone.rs}`
+// 1:1 on flat fixed-capacity stack tables with zero heap allocation.
+
+public const MAXIMUM_MONOMIALS: u64 = 4096u64;
+public const MAX_MONOMIAL_VARS: u64 = 4u64;
+public const MAX_POLY_TERMS: u64 = 16u64;
+public const MAX_TERM_WORK: u64 = 64u64;
+
+// Bounded safe coefficient envelope so exact i64 arithmetic cannot overflow.
+public const COEFF_LIMIT: i64 = 1000000000i64;
+
+public const MT_LITERAL: u8 = 0u8;
+public const MT_VAR: u8 = 1u8;
+public const MT_ADD: u8 = 2u8;
+public const MT_SUB: u8 = 3u8;
+public const MT_MUL: u8 = 4u8;
+
+public data MathTermNode [copy] {
+    tag: u8;
+    val: i64;
+    var_id: u32;
+    left: u32;
+    right: u32;
+}
+
+public data Monomial [copy] {
+    len: u64;
+    vars: [u32; 4];
+    exps: [u32; 4];
+}
+
+public data NormalForm [copy] {
+    ok: bool;
+    count: u64;
+    monomials: [Monomial; 16];
+    coeffs: [i64; 16];
+}
+
+public data ConstDiffResult [copy] {
+    ok: bool;
+    is_constant: bool;
+    diff: i64;
+}
+
+public data SubjectOffsetResult [copy] {
+    found: bool;
+    var_id: u32;
+    offset: i64;
+}
+
+public machine monomial_empty(
+) -> Monomial {
+    Monomial {
+        len: 0u64,
+        vars: [0u32, 0u32, 0u32, 0u32],
+        exps: [0u32, 0u32, 0u32, 0u32]
+    }
+}
+
+public machine monomial_single(
+    var_id: u32
+) -> Monomial {
+    Monomial {
+        len: 1u64,
+        vars: [var_id, 0u32, 0u32, 0u32],
+        exps: [1u32, 0u32, 0u32, 0u32]
+    }
+}
+
+public machine monomial_cmp(
+    a: Monomial,
+    b: Monomial
+) -> i8
+    terminates?
+{
+    let al: u64 = match a.len <= MAX_MONOMIAL_VARS {
+        true -> a.len,
+        _ -> MAX_MONOMIAL_VARS
+    };
+    let bl: u64 = match b.len <= MAX_MONOMIAL_VARS {
+        true -> b.len,
+        _ -> MAX_MONOMIAL_VARS
+    };
+    cmp_loop(a, b, al, bl, 0u64)
+
+    machine cmp_loop(
+        a: Monomial,
+        b: Monomial,
+        al: u64,
+        bl: u64,
+        i: u64
+    ) -> i8
+        requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && i <= al && i <= bl
+        terminates?
+    {
+        transition i < al && i < bl {
+            true ->
+                match a.vars[i] < b.vars[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a.vars[i] > b.vars[i] {
+                            true -> 1i8,
+                            _ ->
+                                match a.exps[i] < b.exps[i] {
+                                    true -> -1i8,
+                                    _ ->
+                                        match a.exps[i] > b.exps[i] {
+                                            true -> 1i8,
+                                            _ -> cmp_loop(a, b, al, bl, i + 1u64)
+                                        }
+                                }
+                        }
+                },
+            _ ->
+                match al < bl {
+                    true -> -1i8,
+                    _ ->
+                        match al > bl {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public data MonomialMulResult [copy] {
+    ok: bool;
+    monomial: Monomial;
+}
+
+public machine monomial_mul(
+    a: Monomial,
+    b: Monomial
+) -> MonomialMulResult
+    terminates?
+{
+    let al: u64 = match a.len <= MAX_MONOMIAL_VARS {
+        true -> a.len,
+        _ -> MAX_MONOMIAL_VARS
+    };
+    let bl: u64 = match b.len <= MAX_MONOMIAL_VARS {
+        true -> b.len,
+        _ -> MAX_MONOMIAL_VARS
+    };
+    mutable out: Monomial = monomial_empty();
+    merge_vars(a, b, al, bl, 0u64, 0u64, @mutable out, 0u64)
+
+    machine merge_vars(
+        a: Monomial,
+        b: Monomial,
+        al: u64,
+        bl: u64,
+        ai: u64,
+        bi: u64,
+        out: @mutable Monomial,
+        k: u64
+    ) -> MonomialMulResult
+        requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && ai <= al && bi <= bl && k <= MAX_MONOMIAL_VARS
+        terminates?
+    {
+        transition ai < al || bi < bl {
+            true ->
+                match k >= MAX_MONOMIAL_VARS {
+                    true -> MonomialMulResult { ok: false, monomial: monomial_empty() },
+                    _ ->
+                        match ai < al && bi < bl {
+                            true -> {
+                                let av: u32 = a.vars[ai];
+                                let bv: u32 = b.vars[bi];
+                                match av == bv {
+                                    true ->
+                                        match a.exps[ai] > 1000000u32 || b.exps[bi] > 1000000u32 {
+                                            true -> MonomialMulResult { ok: false, monomial: monomial_empty() },
+                                            _ -> {
+                                                out.vars[k] = av;
+                                                out.exps[k] = a.exps[ai] + b.exps[bi];
+                                                merge_vars(a, b, al, bl, ai + 1u64, bi + 1u64, out, k + 1u64)
+                                            }
+                                        },
+                                    _ ->
+                                        match av < bv {
+                                            true -> {
+                                                out.vars[k] = av;
+                                                out.exps[k] = a.exps[ai];
+                                                merge_vars(a, b, al, bl, ai + 1u64, bi, out, k + 1u64)
+                                            },
+                                            _ -> {
+                                                out.vars[k] = bv;
+                                                out.exps[k] = b.exps[bi];
+                                                merge_vars(a, b, al, bl, ai, bi + 1u64, out, k + 1u64)
+                                            }
+                                        }
+                                }
+                            },
+                            _ ->
+                                match ai < al {
+                                    true -> {
+                                        out.vars[k] = a.vars[ai];
+                                        out.exps[k] = a.exps[ai];
+                                        merge_vars(a, b, al, bl, ai + 1u64, bi, out, k + 1u64)
+                                    },
+                                    _ -> {
+                                        out.vars[k] = b.vars[bi];
+                                        out.exps[k] = b.exps[bi];
+                                        merge_vars(a, b, al, bl, ai, bi + 1u64, out, k + 1u64)
+                                    }
+                                }
+                        }
+                },
+            _ -> {
+                out.len = k;
+                MonomialMulResult {
+                    ok: true,
+                    monomial: Monomial { len: out.len, vars: out.vars, exps: out.exps }
+                }
+            }
+        }
+    }
+}
+
+public machine nf_empty(
+) -> NormalForm {
+    let e: Monomial = monomial_empty();
+    NormalForm {
+        ok: true,
+        count: 0u64,
+        monomials: [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e],
+        coeffs: [
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64,
+            0i64
+        ]
+    }
+}
+
+machine reduce_coeff(
+    value: i64,
+    has_modulus: bool,
+    modulus: i64
+) -> i64 {
+    match has_modulus && modulus > 0i64 && modulus <= COEFF_LIMIT && value >= -2000000000i64 && value <= 2000000000i64 {
+        true -> {
+            let r: i64 = value % modulus;
+            match r < 0i64 && r >= -2000000000i64 {
+                true -> r + modulus,
+                _ -> r
+            }
+        },
+        _ -> value
+    }
+}
+
+public machine nf_constant(
+    value: i64,
+    has_modulus: bool,
+    modulus: i64
+) -> NormalForm {
+    mutable f: NormalForm = nf_empty();
+    match value < -COEFF_LIMIT || value > COEFF_LIMIT {
+        true -> {
+            f.ok = false;
+            f
+        },
+        _ -> {
+            let c: i64 = reduce_coeff(value, has_modulus, modulus);
+            match c == 0i64 {
+                true -> f,
+                _ -> {
+                    f.count = 1u64;
+                    f.monomials[0] = monomial_empty();
+                    f.coeffs[0] = c;
+                    f
+                }
+            }
+        }
+    }
+}
+
+public machine nf_atom(
+    var_id: u32,
+    has_modulus: bool,
+    modulus: i64
+) -> NormalForm {
+    mutable f: NormalForm = nf_empty();
+    let c: i64 = reduce_coeff(1i64, has_modulus, modulus);
+    match c == 0i64 {
+        true -> f,
+        _ -> {
+            f.count = 1u64;
+            f.monomials[0] = monomial_single(var_id);
+            f.coeffs[0] = c;
+            f
+        }
+    }
+}
+
+machine nf_add_term(
+    f: @mutable NormalForm,
+    m: Monomial,
+    coeff: i64,
+    has_modulus: bool,
+    modulus: i64
+)
+    terminates?
+{
+    match !f.ok || f.count > MAX_POLY_TERMS || coeff < -COEFF_LIMIT || coeff > COEFF_LIMIT {
+        true -> {
+            f.ok = false;
+        },
+        _ -> {
+            let rc: i64 = reduce_coeff(coeff, has_modulus, modulus);
+            match rc == 0i64 {
+                true -> {
+                },
+                _ ->
+                    match rc < -COEFF_LIMIT || rc > COEFF_LIMIT {
+                        true -> {
+                            f.ok = false;
+                        },
+                        _ -> {
+                            let n: u64 = f.count;
+                            insert_or_merge(f, m, rc, has_modulus, modulus, 0u64, n)
+                        }
+                    }
+            }
+        }
+    }
+
+    machine insert_or_merge(
+        f: @mutable NormalForm,
+        m: Monomial,
+        rc: i64,
+        has_modulus: bool,
+        modulus: i64,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= MAX_POLY_TERMS && rc >= -COEFF_LIMIT && rc <= COEFF_LIMIT
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let ord: i8 = monomial_cmp(f.monomials[i], m);
+                match ord == 0i8 {
+                    true -> {
+                        let cur: i64 = f.coeffs[i];
+                        match cur < -COEFF_LIMIT || cur > COEFF_LIMIT {
+                            true -> {
+                                f.ok = false;
+                            },
+                            _ -> {
+                                let sum: i64 = reduce_coeff(cur + rc, has_modulus, modulus);
+                                match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
+                                    true -> {
+                                        f.ok = false;
+                                    },
+                                    _ ->
+                                        match sum == 0i64 {
+                                            true -> {
+                                                shift_left(f, i, n);
+                                                f.count = n - 1u64;
+                                            },
+                                            _ -> {
+                                                f.coeffs[i] = sum;
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ ->
+                        match ord > 0i8 {
+                            true ->
+                                match n < MAX_POLY_TERMS {
+                                    true -> {
+                                        shift_right(f, n, i);
+                                        f.monomials[i] = m;
+                                        f.coeffs[i] = rc;
+                                        f.count = n + 1u64;
+                                    },
+                                    _ -> {
+                                        f.ok = false;
+                                    }
+                                },
+                            _ -> insert_or_merge(f, m, rc, has_modulus, modulus, i + 1u64, n)
+                        }
+                }
+            },
+            _ ->
+                match n < MAX_POLY_TERMS {
+                    true -> {
+                        f.monomials[n] = m;
+                        f.coeffs[n] = rc;
+                        f.count = n + 1u64;
+                    },
+                    _ -> {
+                        f.ok = false;
+                    }
+                }
+        }
+    }
+
+    machine shift_left(
+        f: @mutable NormalForm,
+        pos: u64,
+        n: u64
+    )
+        requires pos < n && n <= MAX_POLY_TERMS
+        terminates?
+    {
+        transition pos + 1u64 < n {
+            true -> {
+                f.monomials[pos] = f.monomials[pos + 1u64];
+                f.coeffs[pos] = f.coeffs[pos + 1u64];
+                shift_left(f, pos + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_right(
+        f: @mutable NormalForm,
+        pos: u64,
+        stop: u64
+    )
+        requires stop <= pos && pos < MAX_POLY_TERMS
+        terminates?
+    {
+        transition pos > stop {
+            true -> {
+                let prev: u64 = pos - 1u64;
+                f.monomials[pos] = f.monomials[prev];
+                f.coeffs[pos] = f.coeffs[prev];
+                shift_right(f, prev, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine nf_merge(
+    dst: @mutable NormalForm,
+    added: NormalForm,
+    negate: bool,
+    has_modulus: bool,
+    modulus: i64
+)
+    terminates?
+{
+    match !dst.ok || !added.ok || added.count > MAX_POLY_TERMS {
+        true -> {
+            dst.ok = false;
+        },
+        _ -> loop_add(dst, added, negate, has_modulus, modulus, 0u64, added.count)
+    }
+
+    machine loop_add(
+        dst: @mutable NormalForm,
+        added: NormalForm,
+        negate: bool,
+        has_modulus: bool,
+        modulus: i64,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= MAX_POLY_TERMS
+        terminates?
+    {
+        transition i < n && dst.ok {
+            true -> {
+                let c0: i64 = added.coeffs[i];
+                match c0 < -COEFF_LIMIT || c0 > COEFF_LIMIT {
+                    true -> {
+                        dst.ok = false;
+                    },
+                    _ -> {
+                        let c: i64 = match negate {
+                            true -> -c0,
+                            _ -> c0
+                        };
+                        nf_add_term(dst, added.monomials[i], c, has_modulus, modulus);
+                        loop_add(dst, added, negate, has_modulus, modulus, i + 1u64, n)
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine nf_product(
+    left: NormalForm,
+    right: NormalForm,
+    has_modulus: bool,
+    modulus: i64
+) -> NormalForm
+    terminates?
+{
+    mutable out: NormalForm = nf_empty();
+    match !left.ok || !right.ok || left.count > MAX_POLY_TERMS || right.count > MAX_POLY_TERMS {
+        true -> {
+            out.ok = false;
+            out
+        },
+        _ -> {
+            outer(left, right, has_modulus, modulus, 0u64, left.count, right.count, @mutable out);
+            out
+        }
+    }
+
+    machine outer(
+        left: NormalForm,
+        right: NormalForm,
+        has_modulus: bool,
+        modulus: i64,
+        li: u64,
+        ln: u64,
+        rn: u64,
+        out: @mutable NormalForm
+    )
+        requires li <= ln && ln <= MAX_POLY_TERMS && rn <= MAX_POLY_TERMS
+        terminates?
+    {
+        transition li < ln && out.ok {
+            true -> {
+                inner(left.monomials[li], left.coeffs[li], right, has_modulus, modulus, 0u64, rn, out);
+                outer(left, right, has_modulus, modulus, li + 1u64, ln, rn, out)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine inner(
+        lm: Monomial,
+        lc: i64,
+        right: NormalForm,
+        has_modulus: bool,
+        modulus: i64,
+        ri: u64,
+        rn: u64,
+        out: @mutable NormalForm
+    )
+        requires ri <= rn && rn <= MAX_POLY_TERMS
+        terminates?
+    {
+        transition ri < rn && out.ok {
+            true -> {
+                let rc: i64 = right.coeffs[ri];
+                match lc < -30000i64 || lc > 30000i64 || rc < -30000i64 || rc > 30000i64 {
+                    true -> {
+                        out.ok = false;
+                    },
+                    _ -> {
+                        let prod_c: i64 = reduce_coeff(lc * rc, has_modulus, modulus);
+                        match prod_c == 0i64 {
+                            true -> inner(lm, lc, right, has_modulus, modulus, ri + 1u64, rn, out),
+                            _ -> {
+                                let mm: MonomialMulResult = monomial_mul(lm, right.monomials[ri]);
+                                match !mm.ok {
+                                    true -> {
+                                        out.ok = false;
+                                    },
+                                    _ -> {
+                                        nf_add_term(out, mm.monomial, prod_c, has_modulus, modulus);
+                                        inner(lm, lc, right, has_modulus, modulus, ri + 1u64, rn, out)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine nf_eq(
+    a: NormalForm,
+    b: NormalForm
+) -> bool
+    terminates?
+{
+    match a.ok && b.ok && a.count == b.count && a.count <= MAX_POLY_TERMS {
+        true -> check_i(a, b, 0u64, a.count),
+        _ -> false
+    }
+
+    machine check_i(
+        a: NormalForm,
+        b: NormalForm,
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i <= n && n <= MAX_POLY_TERMS
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match a.coeffs[i] == b.coeffs[i] && monomial_cmp(a.monomials[i], b.monomials[i]) == 0i8 {
+                    true -> check_i(a, b, i + 1u64, n),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine nf_constant_difference(
+    left: NormalForm,
+    right: NormalForm
+) -> ConstDiffResult
+    terminates?
+{
+    mutable diff: NormalForm = left;
+    nf_merge(@mutable diff, right, true, false, 0i64);
+    match !diff.ok {
+        true -> ConstDiffResult { ok: false, is_constant: false, diff: 0i64 },
+        _ ->
+            match diff.count {
+                0u64 -> ConstDiffResult { ok: true, is_constant: true, diff: 0i64 },
+                1u64 ->
+                    match diff.monomials[0].len == 0u64 {
+                        true -> ConstDiffResult { ok: true, is_constant: true, diff: diff.coeffs[0] },
+                        _ -> ConstDiffResult { ok: true, is_constant: false, diff: 0i64 }
+                    },
+                _ -> ConstDiffResult { ok: true, is_constant: false, diff: 0i64 }
+            }
+    }
+}
+
+public machine nf_compare_modulo(
+    left: NormalForm,
+    right: NormalForm,
+    modulus: i64,
+    allow_opposite: bool
+) -> bool
+    terminates?
+{
+    match nf_eq(left, right) {
+        true -> true,
+        _ ->
+            match !allow_opposite {
+                true -> false,
+                _ -> {
+                    mutable sum: NormalForm = left;
+                    nf_merge(@mutable sum, right, false, true, modulus);
+                    sum.ok && sum.count == 0u64
+                }
+            }
+    }
+}
+
+public machine nf_subject_offset(
+    form: NormalForm
+) -> SubjectOffsetResult {
+    match !form.ok {
+        true -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 },
+        _ ->
+            match form.count {
+                1u64 ->
+                    match form.coeffs[0] == 1i64 && form.monomials[0].len == 1u64 && form.monomials[0].exps[0] == 1u32 {
+                        true -> SubjectOffsetResult { found: true, var_id: form.monomials[0].vars[0], offset: 0i64 },
+                        _ -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+                    },
+                2u64 ->
+                    match form.monomials[0].len == 0u64 && form.coeffs[1] == 1i64 && form.monomials[1].len == 1u64 && form.monomials[1].exps[0] == 1u32 {
+                        true -> SubjectOffsetResult {
+                                found: true,
+                                var_id: form.monomials[1].vars[0],
+                                offset: form.coeffs[0]
+                            },
+                        _ -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+                    },
+                _ -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+            }
+    }
+}
+
+// ---- Unsigned Subtraction Antitonicity (`subtract_antitone.rs`) ----
+
+public const ANTITONE_OK: u8 = 0u8;
+public const ANTITONE_ERR_PREMISE_MISMATCH: u8 = 1u8;
+public const ANTITONE_ERR_CONCLUSION_MISMATCH: u8 = 2u8;
+
+public data UnsignedDiffPremise [copy] {
+    result_id: u32;
+    minuend_id: u32;
+    subtrahend_id: u32;
+    scalar_bits: u16;
+    is_unsigned: bool;
+    is_computational: bool;
+    saturated: bool;
+}
+
+public data OrderRelation [copy] {
+    left_id: u32;
+    right_id: u32;
+    strict: bool;
+}
+
+// Mirrors `subtract_antitone.rs::check` for saturating/clamped unsigned differences.
+public machine check_subtract_antitone_saturating(
+    smaller: UnsignedDiffPremise,
+    larger: UnsignedDiffPremise,
+    minuend_order: OrderRelation,
+    subtrahend_order: OrderRelation,
+    has_positive_premise: bool,
+    positive_order: OrderRelation,
+    conclusion: OrderRelation
+) -> u8 {
+    let types_ok: bool = smaller.is_computational && smaller.is_unsigned && larger.is_computational && larger.is_unsigned && smaller.scalar_bits == larger.scalar_bits
+        && (smaller.saturated || larger.saturated);
+    match !types_ok {
+        true -> ANTITONE_ERR_PREMISE_MISMATCH,
+        _ -> {
+            let min_ok: bool = minuend_order.left_id == smaller.minuend_id && minuend_order.right_id == larger.minuend_id;
+            let sub_ok: bool = subtrahend_order.left_id == larger.subtrahend_id && subtrahend_order.right_id == smaller.subtrahend_id;
+            let conc_ids: bool = conclusion.left_id == smaller.result_id && conclusion.right_id == larger.result_id;
+            match !min_ok || !sub_ok || !conc_ids {
+                true -> ANTITONE_ERR_PREMISE_MISMATCH,
+                _ ->
+                    match !has_positive_premise {
+                        true ->
+                            match !conclusion.strict {
+                                true -> ANTITONE_OK,
+                                _ -> ANTITONE_ERR_PREMISE_MISMATCH
+                            },
+                        _ -> {
+                            let strictly_above_zero: bool = positive_order.strict && positive_order.left_id == larger.subtrahend_id && positive_order.right_id == larger.minuend_id;
+                            match (minuend_order.strict || subtrahend_order.strict) && strictly_above_zero && conclusion.strict {
+                                true -> ANTITONE_OK,
+                                _ -> ANTITONE_ERR_PREMISE_MISMATCH
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `subtract_antitone.rs::check` for exact integer subtraction antitonicity.
+public machine check_subtract_antitone_exact(
+    smaller: UnsignedDiffPremise,
+    larger: UnsignedDiffPremise,
+    order: OrderRelation,
+    conclusion: OrderRelation
+) -> u8 {
+    let premise_ok: bool = smaller.is_computational && larger.is_computational && !smaller.saturated && !larger.saturated && smaller.scalar_bits == larger.scalar_bits
+        && smaller.is_unsigned == larger.is_unsigned && larger.minuend_id == smaller.minuend_id && order.strict && order.left_id == larger.subtrahend_id
+        && order.right_id == smaller.subtrahend_id;
+    match !premise_ok {
+        true -> ANTITONE_ERR_PREMISE_MISMATCH,
+        _ ->
+            match conclusion.strict && conclusion.left_id == smaller.result_id && conclusion.right_id == larger.result_id {
+                true -> ANTITONE_OK,
+                _ -> ANTITONE_ERR_CONCLUSION_MISMATCH
+            }
+    }
+}

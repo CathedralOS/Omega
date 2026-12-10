@@ -1,4 +1,5 @@
 use admission_and_classicality.omg as bd;
+use open_terms_and_order.omg as ot;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -140,4 +141,101 @@ public machine test_carrier_bounds_and_utf8_excerpt()
             }
         }
     }
+}
+
+public machine test_open_terms_polynomial_and_modulo()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // (x + 2) * (y - 3) vs (x*y - 3*x + 2*y - 6) -> constant difference == 0!
+    mutable x_plus_2: |ot|::NormalForm = |ot|::nf_atom(1u32, false, 0i64);
+    |ot|::nf_merge(@mutable x_plus_2, |ot|::nf_constant(2i64, false, 0i64), false, false, 0i64);
+
+    mutable y_minus_3: |ot|::NormalForm = |ot|::nf_atom(2u32, false, 0i64);
+    |ot|::nf_merge(@mutable y_minus_3, |ot|::nf_constant(3i64, false, 0i64), true, false, 0i64);
+
+    let lhs: |ot|::NormalForm = |ot|::nf_product(x_plus_2, y_minus_3, false, 0i64);
+
+    // Build rhs = x*y - 3*x + 2*y - 10 -> lhs - rhs == +4!
+    let xy: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_atom(1u32, false, 0i64), |ot|::nf_atom(2u32, false, 0i64), false, 0i64);
+    let three_x: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_constant(3i64, false, 0i64), |ot|::nf_atom(1u32, false, 0i64), false, 0i64);
+    let two_y: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_constant(2i64, false, 0i64), |ot|::nf_atom(2u32, false, 0i64), false, 0i64);
+    mutable rhs: |ot|::NormalForm = xy;
+    |ot|::nf_merge(@mutable rhs, three_x, true, false, 0i64);
+    |ot|::nf_merge(@mutable rhs, two_y, false, false, 0i64);
+    |ot|::nf_merge(@mutable rhs, |ot|::nf_constant(10i64, false, 0i64), true, false, 0i64);
+
+    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference(lhs, rhs);
+    require_true(cd.ok && cd.is_constant && cd.diff == 4i64);
+
+    // Subject offset recognizes x + 2 -> (var 1, offset 2), rejects x*y.
+    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset(x_plus_2);
+    require_true(subj.found && subj.var_id == 1u32 && subj.offset == 2i64);
+    require_true(!|ot|::nf_subject_offset(lhs).found);
+
+    // Modular comparison mod 256: (x + 250) and (-x + 6) sum to 0 mod 256!
+    mutable m_a: |ot|::NormalForm = |ot|::nf_atom(1u32, true, 256i64);
+    |ot|::nf_merge(@mutable m_a, |ot|::nf_constant(250i64, true, 256i64), false, true, 256i64);
+    mutable m_b: |ot|::NormalForm = |ot|::nf_constant(6i64, true, 256i64);
+    |ot|::nf_merge(@mutable m_b, |ot|::nf_atom(1u32, true, 256i64), true, true, 256i64);
+    require_true(!|ot|::nf_compare_modulo(m_a, m_b, 256i64, false));
+    require_true(|ot|::nf_compare_modulo(m_a, m_b, 256i64, true));
+}
+
+public machine test_subtract_antitone_rules()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let smaller: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
+        result_id: 10u32,
+        minuend_id: 1u32,
+        subtrahend_id: 4u32,
+        scalar_bits: 64u16,
+        is_unsigned: true,
+        is_computational: true,
+        saturated: true
+    };
+    let larger: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
+        result_id: 11u32,
+        minuend_id: 2u32,
+        subtrahend_id: 3u32,
+        scalar_bits: 64u16,
+        is_unsigned: true,
+        is_computational: true,
+        saturated: true
+    };
+    let min_le: |ot|::OrderRelation = |ot|::OrderRelation { left_id: 1u32, right_id: 2u32, strict: false };
+    let sub_lt: |ot|::OrderRelation = |ot|::OrderRelation { left_id: 3u32, right_id: 4u32, strict: true };
+    let pos_lt: |ot|::OrderRelation = |ot|::OrderRelation { left_id: 3u32, right_id: 2u32, strict: true };
+    let conc_le: |ot|::OrderRelation = |ot|::OrderRelation { left_id: 10u32, right_id: 11u32, strict: false };
+    let conc_lt: |ot|::OrderRelation = |ot|::OrderRelation { left_id: 10u32, right_id: 11u32, strict: true };
+
+    // Non-strict conclusion needs no positive-plateau premise; strict requires it.
+    require_true(|ot|::check_subtract_antitone_saturating(smaller, larger, min_le, sub_lt, false, pos_lt, conc_le) == |ot|::ANTITONE_OK);
+    require_true(|ot|::check_subtract_antitone_saturating(smaller, larger, min_le, sub_lt, false, pos_lt, conc_lt) == |ot|::ANTITONE_ERR_PREMISE_MISMATCH);
+    require_true(|ot|::check_subtract_antitone_saturating(smaller, larger, min_le, sub_lt, true, pos_lt, conc_lt) == |ot|::ANTITONE_OK);
+
+    // Exact subtraction antitonicity requires shared minuend and strict subtrahend order.
+    let ex_small: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
+        result_id: 10u32,
+        minuend_id: 1u32,
+        subtrahend_id: 4u32,
+        scalar_bits: 64u16,
+        is_unsigned: true,
+        is_computational: true,
+        saturated: false
+    };
+    let ex_large: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
+        result_id: 11u32,
+        minuend_id: 1u32,
+        subtrahend_id: 3u32,
+        scalar_bits: 64u16,
+        is_unsigned: true,
+        is_computational: true,
+        saturated: false
+    };
+    require_true(|ot|::check_subtract_antitone_exact(ex_small, ex_large, sub_lt, conc_lt) == |ot|::ANTITONE_OK);
+    require_true(|ot|::check_subtract_antitone_exact(ex_small, ex_large, sub_lt, conc_le) == |ot|::ANTITONE_ERR_CONCLUSION_MISMATCH);
 }
