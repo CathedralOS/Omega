@@ -733,8 +733,12 @@ public machine lower_nested_match(
     {
         let saved_pc: u64 = ir.place_count;
         let res: |lcor|::ExprResult = walk_nb(src, prog, mono, prov, ts, lb_i + 1, base, res_ty, pos, ir);
+        let cleanup_ok: bool = res.val_id == 0 || res.type_id == |fir|::TY_NEVER || |lcst|::retire_expression_locals(src, prog, saved_pc, pos, ir);
         |lcor|::hide_scoped_places(saved_pc, ir);
-        res
+        match cleanup_ok {
+            true -> res,
+            _ -> |lcor|::err_expr_d(ir, 177, pos)
+        }
         machine walk_nb(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
@@ -2049,8 +2053,13 @@ public machine lower_block_expr(
 {
     let saved_pc: u64 = ir.place_count;
     let res: |lcor|::ExprResult = walk(src, prog, mono, prov, ts, lb_i + 1, base, expected_ty, ir);
+    let pos: u64 = |lcor|::tok_abs_start(ts, lb_i, base);
+    let cleanup_ok: bool = res.val_id == 0 || res.type_id == |fir|::TY_NEVER || |lcst|::retire_expression_locals(src, prog, saved_pc, pos, ir);
     |lcor|::hide_scoped_places(saved_pc, ir);
-    res
+    match cleanup_ok {
+        true -> res,
+        _ -> |lcor|::err_expr_d(ir, 177, pos)
+    }
 
     machine walk(
         src: @[u8],
@@ -5158,9 +5167,10 @@ machine finish_match_arm_body(
                 _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, arm_i, base, res_ty, ir)
             }
     };
-    |lcor|::hide_scoped_places(saved_pc, ir);
     let is_nev: bool = e.val_id > 0 && e.type_id == |fir|::TY_NEVER;
-    let ty_ok: bool = e.val_id > 0 && (is_nev || res_ty == |fir|::TY_NONE || e.type_id == res_ty);
+    let cleanup_ok: bool = e.val_id == 0 || is_nev || |lcst|::retire_expression_locals(src, prog, saved_pc, pos, ir);
+    |lcor|::hide_scoped_places(saved_pc, ir);
+    let ty_ok: bool = cleanup_ok && e.val_id > 0 && (is_nev || res_ty == |fir|::TY_NONE || e.type_id == res_ty);
     let eff_ty: u16 = match is_nev {
         true -> res_ty,
         _ ->
