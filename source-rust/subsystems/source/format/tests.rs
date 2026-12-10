@@ -204,46 +204,57 @@ fn formats_all_bundled_library_sources_idempotently() {
 #[test]
 fn formats_all_omega_compiler_and_app_sources_idempotently() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["../../../source/subsystems", "../../../source/application"] {
-        let dir = manifest_dir.join(rel);
-        if dir.is_dir() {
-            assert_dir_formats_idempotently(&dir, 1);
+    for source_relative_path in ["../../../source/subsystems", "../../../source/application"] {
+        let source_dir = manifest_dir.join(source_relative_path);
+        if source_dir.is_dir() {
+            assert_dir_formats_idempotently(&source_dir, 1);
         }
     }
 }
 
-fn assert_dir_formats_idempotently(dir: &Path, min_files: usize) {
-    let mut files = Vec::new();
-    super::collect_omg_files(dir, &mut files).expect("collect .omg files");
+fn assert_dir_formats_idempotently(source_dir: &Path, minimum_source_files: usize) {
+    let mut source_files = Vec::new();
+    super::collect_omg_files(source_dir, &mut source_files).expect("collect .omg files");
     assert!(
-        files.len() >= min_files,
-        "expected at least {min_files} .omg files under {}, found {}",
-        dir.display(),
-        files.len()
+        source_files.len() >= minimum_source_files,
+        "expected at least {minimum_source_files} .omg files under {}, found {}",
+        source_dir.display(),
+        source_files.len()
     );
 
-    for path in files {
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-        let first = format_text(&source)
-            .unwrap_or_else(|err| panic!("format_text failed on {}: {err}", path.display()));
-        let second = format_text(&first)
-            .unwrap_or_else(|err| panic!("second format_text failed on {}: {err}", path.display()));
-        if first != second {
-            for (idx, (a, b)) in first.lines().zip(second.lines()).enumerate() {
-                if a != b {
+    for source_path in source_files {
+        let source = std::fs::read_to_string(&source_path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", source_path.display()));
+        let first_formatted_source = format_text(&source).unwrap_or_else(|error| {
+            panic!("format_text failed on {}: {error}", source_path.display())
+        });
+        let second_formatted_source =
+            format_text(&first_formatted_source).unwrap_or_else(|error| {
+                panic!(
+                    "second format_text failed on {}: {error}",
+                    source_path.display()
+                )
+            });
+        if first_formatted_source != second_formatted_source {
+            for (line_index, (first_formatted_line, second_formatted_line)) in
+                first_formatted_source
+                    .lines()
+                    .zip(second_formatted_source.lines())
+                    .enumerate()
+            {
+                if first_formatted_line != second_formatted_line {
                     panic!(
-                        "formatter is not idempotent on {} at line {}:\n  first:  {a:?}\n  second: {b:?}",
-                        path.display(),
-                        idx + 1
+                        "formatter is not idempotent on {} at line {}:\n  first:  {first_formatted_line:?}\n  second: {second_formatted_line:?}",
+                        source_path.display(),
+                        line_index + 1
                     );
                 }
             }
             panic!(
                 "formatter is not idempotent on {} (line count {} vs {})",
-                path.display(),
-                first.lines().count(),
-                second.lines().count()
+                source_path.display(),
+                first_formatted_source.lines().count(),
+                second_formatted_source.lines().count()
             );
         }
     }
