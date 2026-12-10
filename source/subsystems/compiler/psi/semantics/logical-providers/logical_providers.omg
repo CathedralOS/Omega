@@ -1,0 +1,454 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs`.
+
+public const SEL_OK_CHECKED: u8 = 0u8;
+public const SEL_OK_EXTERNAL: u8 = 1u8;
+public const SEL_OK_SKIPPED_TEMPLATE: u8 = 2u8;
+public const SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED: u8 = 3u8;
+public const SEL_ERR_CROSS_PACKAGE: u8 = 4u8;
+public const SEL_ERR_MISSING_ROW: u8 = 5u8;
+public const SEL_ERR_COMPETING_REALIZATIONS: u8 = 6u8;
+public const SEL_ERR_LIFETIME_FAMILY: u8 = 7u8;
+
+public const NO_PACKAGE: u32 = 4294967295u32;
+
+// Sorted by (provider, owner, requirement, source_callable).
+public data CandidateRow [copy] {
+    provider: u32;
+    owner: u32;
+    requirement: u32;
+    source_callable: u32;
+    source_package: u32;
+    boundary_id: u32;
+    belongs_to_schema: bool;
+}
+
+public data SliceRange [copy] {
+    begin: u64;
+    end: u64;
+}
+
+public data MethodSelectionResult [copy] {
+    status: u8;
+    chosen_callable: u32;
+    chosen_package: u32;
+}
+
+machine key_lt(
+    p1: u32,
+    o1: u32,
+    p2: u32,
+    o2: u32
+) -> bool
+    terminates?
+{
+    p1 < p2 || (p1 == p2 && o1 < o2)
+}
+
+// Binary search lower bound on sorted `(provider, owner)`.
+machine lower_bound_provider_step(
+    rows: @[CandidateRow],
+    lo: u64,
+    hi: u64,
+    provider: u32,
+    owner: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let r: CandidateRow = rows[mid];
+                    transition key_lt(r.provider, r.owner, provider, owner) {
+                        true -> lower_bound_provider_step(rows, mid + 1u64, hi, provider, owner),
+                        false -> lower_bound_provider_step(rows, lo, mid, provider, owner)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_provider_step(
+    rows: @[CandidateRow],
+    lo: u64,
+    hi: u64,
+    provider: u32,
+    owner: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let r: CandidateRow = rows[mid];
+                    transition key_lt(r.provider, r.owner, provider, owner) || (r.provider == provider && r.owner == owner) {
+                        true -> upper_bound_provider_step(rows, mid + 1u64, hi, provider, owner),
+                        false -> upper_bound_provider_step(rows, lo, mid, provider, owner)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `chosen_candidates(choice, candidates)`.
+public machine chosen_candidates_range(
+    rows: @[CandidateRow],
+    provider: u32,
+    owner: u32
+) -> SliceRange
+    terminates?
+{
+    let begin: u64 = lower_bound_provider_step(rows, 0u64, rows.length, provider, owner);
+    transition begin <= rows.length {
+        false -> SliceRange { begin: 0u64, end: 0u64 },
+        true -> {
+            let end: u64 = upper_bound_provider_step(rows, begin, rows.length, provider, owner);
+            SliceRange { begin: begin, end: end }
+        }
+    }
+}
+
+machine lower_bound_req_step(
+    rows: @[CandidateRow],
+    lo: u64,
+    hi: u64,
+    requirement: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition rows[mid].requirement < requirement {
+                        true -> lower_bound_req_step(rows, mid + 1u64, hi, requirement),
+                        false -> lower_bound_req_step(rows, lo, mid, requirement)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_req_step(
+    rows: @[CandidateRow],
+    lo: u64,
+    hi: u64,
+    requirement: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition rows[mid].requirement <= requirement {
+                        true -> upper_bound_req_step(rows, mid + 1u64, hi, requirement),
+                        false -> upper_bound_req_step(rows, lo, mid, requirement)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine requirement_candidates_range(
+    rows: @[CandidateRow],
+    chosen: SliceRange,
+    requirement: u32
+) -> SliceRange
+    terminates?
+{
+    transition chosen.end <= rows.length {
+        false -> SliceRange { begin: 0u64, end: 0u64 },
+        true -> {
+            transition chosen.begin <= chosen.end {
+                false -> SliceRange { begin: 0u64, end: 0u64 },
+                true -> {
+                    let begin: u64 = lower_bound_req_step(rows, chosen.begin, chosen.end, requirement);
+                    transition begin <= chosen.end {
+                        false -> SliceRange { begin: 0u64, end: 0u64 },
+                        true -> {
+                            let end: u64 = upper_bound_req_step(rows, begin, chosen.end, requirement);
+                            SliceRange { begin: begin, end: end }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_contains_u32_step(
+    items: @[u32],
+    idx: u64,
+    target: u32
+) -> bool
+    requires idx <= items.length
+    terminates?
+{
+    transition idx == items.length {
+        true -> false,
+        false -> {
+            transition items[idx] == target {
+                true -> true,
+                false -> slice_contains_u32_step(items, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine chosen_demands_boundary_step(
+    rows: @[CandidateRow],
+    idx: u64,
+    end: u64,
+    boundary_id: u32,
+    schema_methods: @[u32]
+) -> bool
+    requires idx <= end
+    requires end <= rows.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let r: CandidateRow = rows[idx];
+            transition r.boundary_id == boundary_id && slice_contains_u32_step(schema_methods, 0u64, r.requirement) {
+                true -> true,
+                false -> chosen_demands_boundary_step(rows, idx + 1u64, end, boundary_id, schema_methods)
+            }
+        }
+    }
+}
+
+public data ReachedBoundary [copy] {
+    boundary_id: u32;
+    requirement_id: u32;
+}
+
+machine schema_demanded_step(
+    schema_methods: @[u32],
+    rows: @[CandidateRow],
+    chosen: SliceRange,
+    reached: @[ReachedBoundary],
+    idx: u64
+) -> bool
+    requires chosen.begin <= chosen.end
+    requires chosen.end <= rows.length
+    requires idx <= reached.length
+    terminates?
+{
+    transition idx == reached.length {
+        true -> false,
+        false -> {
+            let b: ReachedBoundary = reached[idx];
+            transition slice_contains_u32_step(schema_methods, 0u64, b.requirement_id) || chosen_demands_boundary_step(
+                    rows,
+                    chosen.begin,
+                    chosen.end,
+                    b.boundary_id,
+                    schema_methods
+                ) {
+                true -> true,
+                false -> schema_demanded_step(schema_methods, rows, chosen, reached, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `schema_is_demanded` with empty `reached` fast-path.
+public machine schema_is_demanded(
+    schema_methods: @[u32],
+    rows: @[CandidateRow],
+    chosen: SliceRange,
+    reached: @[ReachedBoundary]
+) -> bool
+    terminates?
+{
+    transition reached.length == 0u64 {
+        true -> false,
+        false -> {
+            transition chosen.end <= rows.length {
+                false -> false,
+                true -> {
+                    transition chosen.begin <= chosen.end {
+                        false -> false,
+                        true -> schema_demanded_step(schema_methods, rows, chosen, reached, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_first_matching_candidate_step(
+    rows: @[CandidateRow],
+    idx: u64,
+    end: u64
+) -> u64
+    requires idx <= end
+    requires end <= rows.length
+    terminates?
+{
+    transition idx == end {
+        true -> rows.length,
+        false -> {
+            transition rows[idx].belongs_to_schema {
+                true -> idx,
+                false -> find_first_matching_candidate_step(rows, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine has_competing_candidate_step(
+    rows: @[CandidateRow],
+    idx: u64,
+    end: u64,
+    first_callable: u32,
+    first_package: u32
+) -> bool
+    requires idx <= end
+    requires end <= rows.length
+    terminates?
+{
+    transition idx == end {
+        true -> false,
+        false -> {
+            let r: CandidateRow = rows[idx];
+            transition r.belongs_to_schema && (r.source_callable != first_callable || r.source_package != first_package) {
+                true -> true,
+                false -> has_competing_candidate_step(rows, idx + 1u64, end, first_callable, first_package)
+            }
+        }
+    }
+}
+
+// Mirrors per-method realization selection inside `selected_logical_providers`.
+public machine select_method_realization(
+    rows: @[CandidateRow],
+    selected: SliceRange,
+    has_external: bool,
+    external_callable: u32,
+    external_package: u32,
+    has_prev_package: bool,
+    prev_package: u32,
+    is_generic_template: bool,
+    method_reached: bool,
+    has_required_instance: bool,
+    in_lifetime_families: bool
+) -> MethodSelectionResult
+    requires selected.begin <= selected.end
+    requires selected.end <= rows.length
+    terminates?
+{
+    transition has_external {
+        true -> {
+            transition selected.begin != selected.end {
+                true -> MethodSelectionResult {
+                        status: SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED,
+                        chosen_callable: 0u32,
+                        chosen_package: NO_PACKAGE
+                    },
+                false -> {
+                    transition has_prev_package && prev_package != external_package {
+                        true -> MethodSelectionResult {
+                                status: SEL_ERR_CROSS_PACKAGE,
+                                chosen_callable: 0u32,
+                                chosen_package: NO_PACKAGE
+                            },
+                        false -> MethodSelectionResult {
+                                status: SEL_OK_EXTERNAL,
+                                chosen_callable: external_callable,
+                                chosen_package: external_package
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let first_pos: u64 = find_first_matching_candidate_step(rows, selected.begin, selected.end);
+            transition first_pos < rows.length {
+                false -> {
+                    transition is_generic_template && !method_reached && !has_required_instance {
+                        true -> MethodSelectionResult {
+                                status: SEL_OK_SKIPPED_TEMPLATE,
+                                chosen_callable: 0u32,
+                                chosen_package: NO_PACKAGE
+                            },
+                        false -> MethodSelectionResult {
+                                status: SEL_ERR_MISSING_ROW,
+                                chosen_callable: 0u32,
+                                chosen_package: NO_PACKAGE
+                            }
+                    }
+                },
+                true -> {
+                    let first: CandidateRow = rows[first_pos];
+                    transition has_competing_candidate_step(rows, selected.begin, selected.end, first.source_callable, first.source_package) {
+                        true -> MethodSelectionResult {
+                                status: SEL_ERR_COMPETING_REALIZATIONS,
+                                chosen_callable: 0u32,
+                                chosen_package: NO_PACKAGE
+                            },
+                        false -> {
+                            transition in_lifetime_families {
+                                true -> MethodSelectionResult {
+                                        status: SEL_ERR_LIFETIME_FAMILY,
+                                        chosen_callable: 0u32,
+                                        chosen_package: NO_PACKAGE
+                                    },
+                                false -> {
+                                    transition has_prev_package && prev_package != first.source_package {
+                                        true -> MethodSelectionResult {
+                                                status: SEL_ERR_CROSS_PACKAGE,
+                                                chosen_callable: 0u32,
+                                                chosen_package: NO_PACKAGE
+                                            },
+                                        false ->
+                                            MethodSelectionResult {
+                                                status: SEL_OK_CHECKED,
+                                                chosen_callable: first.source_callable,
+                                                chosen_package: first.source_package
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

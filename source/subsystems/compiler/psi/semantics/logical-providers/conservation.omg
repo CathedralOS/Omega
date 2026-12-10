@@ -1,0 +1,296 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/provider_candidates/conservation.rs`.
+
+public const CONS_OK: u8 = 0u8;
+public const CONS_NO_GUARANTEES: u8 = 1u8;
+public const CONS_PARAM_COUNT_MISMATCH: u8 = 2u8;
+public const CONS_PARAM_PERMUTED: u8 = 3u8;
+public const CONS_PARAM_TYPE_OR_POS_MISMATCH: u8 = 4u8;
+public const CONS_RESULT_MISMATCH: u8 = 5u8;
+public const CONS_DUPLICATE_FORMAL_PLACE: u8 = 6u8;
+public const CONS_MISSING_ENSURE: u8 = 7u8;
+
+public data ParamSlot [copy] {
+    place_id: u32;
+    type_id: u32;
+    position: u32;
+}
+
+public data RefinementPair [copy] {
+    boundary_index: u32;
+    candidate_index: u32;
+}
+
+public data FormalMapping [copy] {
+    formal_place: u32;
+    actual_place: u32;
+}
+
+public data ConservationClause [copy] {
+    left_place: u32;
+    right_place: u32;
+}
+
+public data FormalMapResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine build_param_mappings_step(
+    boundary_params: @[ParamSlot],
+    body_params: @[ParamSlot],
+    refinements: @[RefinementPair],
+    idx: u64,
+    len: u64,
+    out: @mutable [FormalMapping]
+) -> u8
+    requires idx <= len
+    requires len <= boundary_params.length
+    requires len <= body_params.length
+    requires len <= refinements.length
+    requires len < out.length
+    terminates?
+{
+    transition idx == len {
+        true -> CONS_OK,
+        false -> {
+            let r: RefinementPair = refinements[idx];
+            transition (r.boundary_index as u64) != idx || (r.candidate_index as u64) != idx {
+                true -> CONS_PARAM_PERMUTED,
+                false -> {
+                    let bp: ParamSlot = boundary_params[idx];
+                    let ap: ParamSlot = body_params[idx];
+                    transition ap.type_id != bp.type_id || ap.position != bp.position {
+                        true -> CONS_PARAM_TYPE_OR_POS_MISMATCH,
+                        false -> {
+                            out[idx] = FormalMapping { formal_place: bp.place_id, actual_place: ap.place_id };
+                            build_param_mappings_step(boundary_params, body_params, refinements, idx + 1u64, len, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion sort on `FormalMapping` by `formal_place`.
+machine sift_down_mapping_step(
+    arr: @mutable [FormalMapping],
+    pos: u64
+)
+    requires pos < arr.length
+    terminates?
+{
+    transition pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            transition arr[prev].formal_place > arr[pos].formal_place {
+                false -> {
+                },
+                true -> {
+                    let tmp: FormalMapping = arr[prev];
+                    arr[prev] = arr[pos];
+                    arr[pos] = tmp;
+                    sift_down_mapping_step(arr, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_mappings_step(
+    arr: @mutable [FormalMapping],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires len <= arr.length
+    terminates?
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            sift_down_mapping_step(arr, idx);
+            sort_mappings_step(arr, idx + 1u64, len)
+        }
+    }
+}
+
+machine has_dup_formal_place_step(
+    arr: @[FormalMapping],
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates?
+{
+    transition len <= 1u64 || idx >= len - 1u64 {
+        true -> false,
+        false -> {
+            transition arr[idx].formal_place == arr[idx + 1u64].formal_place {
+                true -> true,
+                false -> has_dup_formal_place_step(arr, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+// Mirrors `formal_places(boundary, body, candidate)`.
+public machine build_formal_places(
+    boundary_params: @[ParamSlot],
+    body_params: @[ParamSlot],
+    refinements: @[RefinementPair],
+    param_count: u64,
+    boundary_result_place: u32,
+    boundary_result_type: u32,
+    body_result_place: u32,
+    body_result_type: u32,
+    out: @mutable [FormalMapping]
+) -> FormalMapResult
+    requires param_count <= boundary_params.length
+    requires param_count <= body_params.length
+    requires param_count <= refinements.length
+    terminates?
+{
+    transition param_count >= out.length {
+        true -> FormalMapResult { status: CONS_PARAM_COUNT_MISMATCH, count: 0u64 },
+        false -> {
+            let st: u8 = build_param_mappings_step(boundary_params, body_params, refinements, 0u64, param_count, out);
+            transition st != CONS_OK {
+                true -> FormalMapResult { status: st, count: 0u64 },
+                false -> {
+                    transition body_result_type != boundary_result_type {
+                        true -> FormalMapResult { status: CONS_RESULT_MISMATCH, count: 0u64 },
+                        false -> {
+                            out[param_count] = FormalMapping {
+                                formal_place: boundary_result_place,
+                                actual_place: body_result_place
+                            };
+                            let total: u64 = param_count + 1u64;
+                            transition total > 1u64 {
+                                false -> FormalMapResult { status: CONS_OK, count: total },
+                                true -> {
+                                    sort_mappings_step(out, 1u64, total);
+                                    transition has_dup_formal_place_step(@out[..], 0u64, total) {
+                                        true -> FormalMapResult { status: CONS_DUPLICATE_FORMAL_PLACE, count: 0u64 },
+                                        false -> FormalMapResult { status: CONS_OK, count: total }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PlaceLookup [copy] {
+    found: bool;
+    actual_place: u32;
+}
+
+machine bsearch_mapping_step(
+    arr: @[FormalMapping],
+    lo: u64,
+    hi: u64,
+    formal_place: u32
+) -> PlaceLookup
+    requires lo <= hi
+    requires hi <= arr.length
+    terminates?
+{
+    transition lo == hi {
+        true -> PlaceLookup { found: false, actual_place: 0u32 },
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> PlaceLookup { found: false, actual_place: 0u32 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let m: FormalMapping = arr[mid];
+                    transition m.formal_place == formal_place {
+                        true -> PlaceLookup { found: true, actual_place: m.actual_place },
+                        false -> {
+                            transition m.formal_place < formal_place {
+                                true -> bsearch_mapping_step(arr, mid + 1u64, hi, formal_place),
+                                false -> bsearch_mapping_step(arr, lo, mid, formal_place)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ensures_contains_step(
+    ensures: @[ConservationClause],
+    idx: u64,
+    left: u32,
+    right: u32
+) -> bool
+    requires idx <=
+    ensures.length
+    terminates?
+{
+    transition idx == ensures.length {
+        true -> false,
+        false -> {
+            let e: ConservationClause = ensures [idx];
+            transition e.left_place == left && e.right_place == right {
+                true -> true,
+                false -> ensures_contains_step(ensures, idx + 1u64, left, right)
+            }
+        }
+    }
+}
+
+machine verify_guarantees_step(
+    guarantees: @[ConservationClause],
+    idx: u64,
+    len: u64,
+    mappings: @[FormalMapping],
+    map_len: u64,
+    ensures: @[ConservationClause]
+) -> u8
+    requires idx <= len
+    requires len <= guarantees.length
+    requires map_len <= mappings.length
+    terminates?
+{
+    transition idx == len {
+        true -> CONS_OK,
+        false -> {
+            let g: ConservationClause = guarantees[idx];
+            let l: PlaceLookup = bsearch_mapping_step(mappings, 0u64, map_len, g.left_place);
+            let r: PlaceLookup = bsearch_mapping_step(mappings, 0u64, map_len, g.right_place);
+            transition l.found && r.found && ensures_contains_step(ensures, 0u64, l.actual_place, r.actual_place) {
+                false -> CONS_MISSING_ENSURE,
+                true -> verify_guarantees_step(guarantees, idx + 1u64, len, mappings, map_len, ensures)
+            }
+        }
+    }
+}
+
+// Mirrors `match_declared_guarantees`.
+public machine match_declared_guarantees(
+    guarantees: @[ConservationClause],
+    guarantees_len: u64,
+    mappings: @[FormalMapping],
+    map_len: u64,
+    ensures: @[ConservationClause]
+) -> u8
+    requires guarantees_len <= guarantees.length
+    requires map_len <= mappings.length
+    terminates?
+{
+    transition guarantees_len == 0u64 {
+        true -> CONS_NO_GUARANTEES,
+        false -> verify_guarantees_step(guarantees, 0u64, guarantees_len, mappings, map_len, ensures)
+    }
+}
