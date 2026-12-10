@@ -87,8 +87,18 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
                 goal, self.value_payloads[expression], 1 - truth, scope, scope_truth, depth, use_active, stable_only)
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaCheckedValueKind::MatchPatternTest -> match_pattern(self.parser.expressions[expression])
             _ -> return 0
         }
+    }
+    machine match_pattern(expr: OmegaExpressionSyntax) {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
+        row.left = expr.payload0;
+        row.operator = OmegaBinaryOperatorKind::Equal;
+        row.operator_start = expr.payload3;
+        row.operator_end = expr.payload3;
+        row.right = expr.payload1;
+        transition true { true -> equality(row, truth) }
     }
     // Unfolding an immutable Boolean local keeps only pure, immutable leaves
     // (stable_only = 1), so volatile conjuncts in the initializer are dropped
@@ -377,8 +387,10 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         let first: i32 = self.state_first_parameter(state);
         let limit: i32 = first + self.state_parameter_count(state);
         transition (state >= 0) && (mid >= first) && (mid < limit) && (right >= first) && (right < limit) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(mid)].is_mutable == 0) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) {
+            ((self.parser.machine_parameters[self.parameter_syntax_row(mid)].is_mutable == 0) ||
+             ((mid_off == 8) && (self.parameter_types[mid] / 100000 == 5))) &&
+            ((self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) ||
+             ((right_offset == 8) && (self.parameter_types[right] / 100000 == 5))) {
             true -> return self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength)
             _ -> return 0
         }

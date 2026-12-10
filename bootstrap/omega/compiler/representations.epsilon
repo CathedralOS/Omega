@@ -1028,6 +1028,7 @@ data OmegaExpressionKind {
     case Match;
     case CaseMatch;
     case JoinedMatchValue;
+    case MatchPatternTest;
 }
 
 data OmegaBinaryOperatorKind {
@@ -1169,6 +1170,7 @@ data OmegaMatchExpressionFrame {
     inverted_boolean: i32;
     position: OmegaMatchPosition;
     block_test: i32;
+    block_first_test: i32;
     enclosing_arm: i32;
 }
 
