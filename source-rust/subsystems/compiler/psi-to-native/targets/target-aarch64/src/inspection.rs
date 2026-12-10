@@ -7,10 +7,20 @@ use selected_instructions::{
 use target::NativeTarget;
 
 pub fn decode_address_words(words: &[u32], destination: u8, base: u8) -> Option<u64> {
+    decode_address_iter(words.iter().copied(), destination, base)
+}
+
+fn decode_address_iter<I: Iterator<Item = u32>>(
+    words: I,
+    destination: u8,
+    base: u8,
+) -> Option<u64> {
     let mut offset = 0_u64;
     let mut previous_pages = None;
     let mut remainder_seen = false;
-    for (position, word) in words.iter().copied().enumerate() {
+    let mut count = 0_usize;
+    for (position, word) in words.enumerate() {
+        count += 1;
         let source = if position == 0 { base } else { destination };
         if word & 0xff80_0000 != 0x9100_0000
             || word & 31 != u32::from(destination)
@@ -34,7 +44,7 @@ pub fn decode_address_words(words: &[u32], destination: u8, base: u8) -> Option<
             offset = offset.checked_add(immediate)?;
         }
     }
-    (!words.is_empty()).then_some(offset)
+    (count != 0).then_some(offset)
 }
 
 pub fn decode_aarch64_selected_hosted_read_byte(target: NativeTarget, bytes: &[u8]) -> Option<u32> {
@@ -217,14 +227,18 @@ fn floating_stack_slot(bytes: &[u8], opcode: u32, address_register: u8) -> Optio
     if !remainder.is_empty() {
         return None;
     }
-    let words = steps
+    if steps
         .iter()
-        .map(|step| u32::from_le_bytes(*step))
-        .collect::<Vec<_>>();
-    if words.iter().any(|word| word & (1 << 22) == 0) {
+        .any(|step| u32::from_le_bytes(*step) & (1 << 22) == 0)
+    {
         return None;
     }
-    let pages = u32::try_from(decode_address_words(&words, address_register, 31)?).ok()?;
+    let pages = u32::try_from(decode_address_iter(
+        steps.iter().map(|step| u32::from_le_bytes(*step)),
+        address_register,
+        31,
+    )?)
+    .ok()?;
     let slot = pages.checked_add(low)?;
     (slot > 4095 * 8).then_some(slot)
 }

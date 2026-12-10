@@ -1,0 +1,110 @@
+// Byte widths of AArch64 private callback field materialization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/abi/callback_geometry.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+
+public data OptU16 [copy] {
+    some: bool;
+    value: u16;
+}
+
+public machine callback_field_bytes(
+    root: |na|::MachineRegister,
+    placements: @[|sf|::LayoutPlacementReport]
+) -> OptU16
+    terminates?
+{
+    transition placements.length == 0u64 || root.wire_class != |na|::REG_CLASS_AARCH64_X || root.index > 30u8 || (root.index >= 15u8 && root.index <= 17u8) {
+        true -> OptU16 { some: false, value: 0u16 },
+        _ -> walk(placements, 0u64, 8u16)
+    }
+
+    machine walk(
+        placements: @[|sf|::LayoutPlacementReport],
+        i: u64,
+        total: u16
+    ) -> OptU16
+        requires i <= placements.length
+        terminates?
+    {
+        transition i < placements.length {
+            true -> {
+                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[i], 18446744073709551615u64);
+                transition !res.ok {
+                    true -> OptU16 { some: false, value: 0u16 },
+                    _ -> {
+                        let frag: |sf|::ScalarFragment = res.fragment;
+                        let count: u32 = (frag.container_width_bits / 8u16) as u32;
+                        let off: u64 = frag.container_byte_offset;
+                        let whole: bool = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                        transition count >= 1u32 && count <= 8u32 {
+                            true -> {
+                                let is_pow2: bool = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
+                                transition is_pow2 {
+                                    true -> {
+                                        let stride: u64 = count as u64;
+                                        transition (off % stride) != 0u64 || (off / stride) > 4095u64 {
+                                            true -> OptU16 { some: false, value: 0u16 },
+                                            _ -> step_next(placements, i, total, whole, 1u32, 1u32)
+                                        }
+                                    },
+                                    _ -> {
+                                        let span: u64 = (count - 1u32) as u64;
+                                        transition off <= 4095u64 && span <= 4095u64 - off {
+                                            true -> {
+                                                transition count {
+                                                    3u32 -> step_next(placements, i, total, whole, 7u32, 5u32),
+                                                    5u32 -> step_next(placements, i, total, whole, 11u32, 9u32),
+                                                    6u32 -> step_next(placements, i, total, whole, 13u32, 11u32),
+                                                    _ -> step_next(placements, i, total, whole, 15u32, 13u32)
+                                                }
+                                            },
+                                            _ -> OptU16 { some: false, value: 0u16 }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> OptU16 { some: false, value: 0u16 }
+                        }
+                    }
+                }
+            },
+            _ -> OptU16 { some: true, value: total }
+        }
+    }
+
+    machine step_next(
+        placements: @[|sf|::LayoutPlacementReport],
+        i: u64,
+        total: u16,
+        whole: bool,
+        load: u32,
+        store: u32
+    ) -> OptU16
+        requires i < placements.length && load <= 20u32 && store <= 20u32
+        terminates?
+    {
+        transition whole {
+            true -> step_words(placements, i, total, 1u32 + store),
+            _ -> step_words(placements, i, total, load + 2u32 + store)
+        }
+    }
+
+    machine step_words(
+        placements: @[|sf|::LayoutPlacementReport],
+        i: u64,
+        total: u16,
+        words: u32
+    ) -> OptU16
+        requires i < placements.length && words <= 42u32
+        terminates?
+    {
+        let add_b: u32 = words * 4u32;
+        let rem: u32 = 65535u32 - (total as u32);
+        transition add_b <= rem {
+            true -> walk(placements, i + 1u64, total + (add_b as u16)),
+            _ -> OptU16 { some: false, value: 0u16 }
+        }
+    }
+}

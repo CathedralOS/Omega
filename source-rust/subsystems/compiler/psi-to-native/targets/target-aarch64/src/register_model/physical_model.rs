@@ -3,9 +3,8 @@ use register_model::{
     PhysicalModelBuilder, PhysicalRegisterModel, PhysicalRegisterModelIdentity,
     PreservationConvention, RegisterClassId, RegisterUnitId, RegisterUnitKind, RegisterViewId,
     RegisterWriteSemantics, ReservationReason, ValidatedPhysicalRegisterModel, complement,
-    reservation_overlay, sorted_units, validate_physical_register_model, view_ids,
+    reservation_overlay, validate_physical_register_model,
 };
-use std::collections::BTreeMap;
 use target::Architecture;
 
 pub(crate) const GPR64: RegisterClassId = RegisterClassId(0);
@@ -30,6 +29,18 @@ const FLOAT_CONTROL: RegisterClassId = RegisterClassId(9);
 
 const INSTRUCTION_POINTER: RegisterClassId = RegisterClassId(10);
 
+pub(crate) const fn view_x(index: u8) -> RegisterViewId {
+    RegisterViewId((index as u16) * 2)
+}
+
+pub(crate) const fn view_q(index: u8) -> RegisterViewId {
+    RegisterViewId(66 + (index as u16) * 3)
+}
+
+pub(crate) const fn view_d(index: u8) -> RegisterViewId {
+    RegisterViewId(67 + (index as u16) * 3)
+}
+
 pub fn aarch64_fixed_register_view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,
@@ -37,12 +48,13 @@ pub fn aarch64_fixed_register_view(
     if model.identity() != canonical_aarch64_physical_register_model_identity() {
         return None;
     }
-    let name = match register {
-        MachineRegister::Aarch64X(index @ 0..=30) => format!("x{index}"),
-        MachineRegister::Aarch64V(index @ 0..=31) => format!("d{index}"),
+    let id = match register {
+        MachineRegister::Aarch64X(index @ 0..=30) => view_x(index),
+        MachineRegister::Aarch64V(index @ 0..=31) => view_d(index),
         _ => return None,
     };
-    model.model().view_named(&name).map(|view| view.id)
+    debug_assert_eq!(model.model().views[usize::from(id.0)].id, id);
+    Some(id)
 }
 
 pub fn aarch64_fixed_vector128_register_view(
@@ -52,11 +64,12 @@ pub fn aarch64_fixed_vector128_register_view(
     if model.identity() != canonical_aarch64_physical_register_model_identity() {
         return None;
     }
-    let name = match register {
-        MachineRegister::Aarch64V(index @ 0..=31) => format!("q{index}"),
+    let id = match register {
+        MachineRegister::Aarch64V(index @ 0..=31) => view_q(index),
         _ => return None,
     };
-    model.model().view_named(&name).map(|view| view.id)
+    debug_assert_eq!(model.model().views[usize::from(id.0)].id, id);
+    Some(id)
 }
 
 // The validated canonical model holds the only process-wide copy; the raw
@@ -86,14 +99,13 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         "aarch64.float-control",
         "aarch64.instruction-pointer",
     ]);
-    let mut named_units = BTreeMap::<String, RegisterUnitId>::new();
-    let mut named_views = BTreeMap::<String, RegisterViewId>::new();
-    for index in 0..31 {
+    let mut x_units = [RegisterUnitId(0); 31];
+    for (index, slot) in x_units.iter_mut().enumerate() {
         let x = format!("x{index}");
         let w = format!("w{index}");
         let unit = builder.unit(format!("{x}.storage"), 64, RegisterUnitKind::IntegerLane);
-        let x_view = builder.view(
-            x.clone(),
+        builder.view(
+            x,
             GPR64,
             vec![unit],
             vec![unit],
@@ -101,8 +113,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ExactView,
             true,
         );
-        let w_view = builder.view(
-            w.clone(),
+        builder.view(
+            w,
             GPR32,
             vec![unit],
             vec![unit],
@@ -110,11 +122,10 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ZeroExtendsWithinUnit,
             true,
         );
-        named_units.insert(x.clone(), unit);
-        named_views.extend([(x, x_view), (w, w_view)]);
+        *slot = unit;
     }
     let sp_unit = builder.unit("sp.storage".into(), 64, RegisterUnitKind::StackPointer);
-    let sp_view = builder.view(
+    builder.view(
         "sp".into(),
         STACK64,
         vec![sp_unit],
@@ -123,7 +134,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::ExactView,
         false,
     );
-    let wsp_view = builder.view(
+    builder.view(
         "wsp".into(),
         STACK32,
         vec![sp_unit],
@@ -132,10 +143,9 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::ZeroExtendsWithinUnit,
         false,
     );
-    named_views.extend([("sp".into(), sp_view), ("wsp".into(), wsp_view)]);
 
     let zero_unit = builder.unit("zero.storage".into(), 64, RegisterUnitKind::Zero);
-    let xzr_view = builder.view(
+    builder.view(
         "xzr".into(),
         ZERO,
         vec![zero_unit],
@@ -144,7 +154,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::Discards,
         false,
     );
-    let wzr_view = builder.view(
+    builder.view(
         "wzr".into(),
         ZERO,
         vec![zero_unit],
@@ -153,10 +163,9 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::Discards,
         false,
     );
-    named_views.extend([("xzr".into(), xzr_view), ("wzr".into(), wzr_view)]);
 
-    let mut vector_units = Vec::new();
-    for index in 0..32 {
+    let mut vector_units = [(RegisterUnitId(0), RegisterUnitId(0)); 32];
+    for (index, slot) in vector_units.iter_mut().enumerate() {
         let low = builder.unit(
             format!("v{index}.bits0_63"),
             64,
@@ -167,11 +176,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             64,
             RegisterUnitKind::VectorLane,
         );
-        let q = format!("q{index}");
-        let d = format!("d{index}");
-        let s = format!("s{index}");
-        let q_view = builder.view(
-            q.clone(),
+        builder.view(
+            format!("q{index}"),
             VECTOR128,
             vec![low, high],
             vec![low, high],
@@ -179,8 +185,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ExactView,
             true,
         );
-        let d_view = builder.view(
-            d.clone(),
+        builder.view(
+            format!("d{index}"),
             FLOAT64,
             vec![low],
             vec![low, high],
@@ -188,8 +194,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::InstructionDefined,
             true,
         );
-        let s_view = builder.view(
-            s.clone(),
+        builder.view(
+            format!("s{index}"),
             FLOAT32,
             vec![low],
             vec![low],
@@ -197,11 +203,10 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::InstructionDefined,
             true,
         );
-        named_views.extend([(q, q_view), (d, d_view), (s, s_view)]);
-        vector_units.push((low, high));
+        *slot = (low, high);
     }
     let nzcv_unit = builder.unit("nzcv.storage".into(), 4, RegisterUnitKind::Flags);
-    let nzcv_view = builder.view(
+    builder.view(
         "nzcv".into(),
         FLAGS,
         vec![nzcv_unit],
@@ -210,9 +215,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("nzcv".into(), nzcv_view);
     let fpcr_unit = builder.unit("fpcr.storage".into(), 32, RegisterUnitKind::FloatingControl);
-    let fpcr_view = builder.view(
+    builder.view(
         "fpcr".into(),
         FLOAT_CONTROL,
         vec![fpcr_unit],
@@ -221,9 +225,8 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("fpcr".into(), fpcr_view);
     let fpsr_unit = builder.unit("fpsr.storage".into(), 32, RegisterUnitKind::FloatingControl);
-    let fpsr_view = builder.view(
+    builder.view(
         "fpsr".into(),
         FLOAT_CONTROL,
         vec![fpsr_unit],
@@ -232,13 +235,12 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("fpsr".into(), fpsr_view);
     let pc_unit = builder.unit(
         "pc.storage".into(),
         64,
         RegisterUnitKind::InstructionPointer,
     );
-    let pc_view = builder.view(
+    builder.view(
         "pc".into(),
         INSTRUCTION_POINTER,
         vec![pc_unit],
@@ -247,40 +249,41 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    named_views.insert("pc".into(), pc_view);
 
     let all_units = builder.unit_ids();
-    let common_fixed = sorted_units([sp_unit, zero_unit, fpcr_unit, fpsr_unit, pc_unit]);
-    let aapcs_callee = sorted_units(
-        (19..=29)
-            .map(|index| named_units[&format!("x{index}")])
-            .chain(vector_units[8..16].iter().map(|(low, _)| *low)),
-    );
+    let common_fixed = vec![sp_unit, zero_unit, fpcr_unit, fpsr_unit, pc_unit];
+    let mut aapcs_callee = Vec::with_capacity(19);
+    aapcs_callee.extend_from_slice(&x_units[19..=29]);
+    aapcs_callee.extend(vector_units[8..16].iter().map(|(low, _)| *low));
     let aapcs_caller = complement(&all_units, &common_fixed, &aapcs_callee);
-    let x18 = named_units["x18"];
-    let darwin_fixed = sorted_units(common_fixed.iter().copied().chain([x18]));
+    let x18 = x_units[18];
+    let darwin_fixed = vec![x18, sp_unit, zero_unit, fpcr_unit, fpsr_unit, pc_unit];
     let darwin_caller = complement(&all_units, &darwin_fixed, &aapcs_callee);
+    let arg_views = vec![
+        view_x(0),
+        view_x(1),
+        view_x(2),
+        view_x(3),
+        view_x(4),
+        view_x(5),
+        view_x(6),
+        view_x(7),
+    ];
     let conventions = vec![
         PreservationConvention {
             name: "aapcs64".into(),
-            argument_views: view_ids(
-                &named_views,
-                &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"],
-            ),
-            result_views: view_ids(&named_views, &["x0"]),
-            caller_saved: aapcs_caller.clone(),
+            argument_views: arg_views.clone(),
+            result_views: vec![view_x(0)],
+            caller_saved: aapcs_caller,
             callee_saved: aapcs_callee.clone(),
-            fixed: common_fixed.clone(),
+            fixed: common_fixed,
             stack_alignment: 16,
             red_zone_bytes: 0,
         },
         PreservationConvention {
             name: "darwin-aapcs64".into(),
-            argument_views: view_ids(
-                &named_views,
-                &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"],
-            ),
-            result_views: view_ids(&named_views, &["x0"]),
+            argument_views: arg_views,
+            result_views: vec![view_x(0)],
             caller_saved: darwin_caller,
             callee_saved: aapcs_callee,
             fixed: darwin_fixed,
@@ -297,10 +300,10 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         r!("aarch64.stack-pointer" => ReservationReason::StackPointer => vec![sp_unit]),
         r!("aarch64.zero-register" => ReservationReason::Architectural => vec![zero_unit]),
         r!("aarch64.instruction-pointer" => ReservationReason::Architectural => vec![pc_unit]),
-        r!("aarch64.frame-pointer" => ReservationReason::FramePointer => vec![named_units["x29"]]),
+        r!("aarch64.frame-pointer" => ReservationReason::FramePointer => vec![x_units[29]]),
         r!(crate::AARCH64_PLATFORM_RESERVATION_OVERLAY => ReservationReason::Platform => vec![x18]),
-        r!("omega.aarch64.dispatch" => ReservationReason::Dispatch => vec![named_units["x27"]]),
-        r!("omega.aarch64.metering" => ReservationReason::Metering => vec![named_units["x28"]]),
+        r!("omega.aarch64.dispatch" => ReservationReason::Dispatch => vec![x_units[27]]),
+        r!("omega.aarch64.metering" => ReservationReason::Metering => vec![x_units[28]]),
     ];
     builder.finish(Architecture::Aarch64, conventions, reservations)
 }

@@ -1,0 +1,592 @@
+// Replay and validate generated AArch64 entry and frame-transport instruction words.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/generated_entry.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/plan_identity.omg as pi;
+use {backend_calling_conventions}/plans.omg as pl;
+
+public const ORDINARY_RETURN_WORD: u32 = 3596551104u32; // 0xd65f_03c0
+public const ORDINARY_DIRECT_CALL_WORD: u32 = 2483027968u32; // 0x9400_0000
+
+public const A64_GEN_OK: u8 = 0u8;
+public const A64_GEN_ERR_PARTIAL_WORD: u8 = 1u8;
+public const A64_GEN_ERR_EXCEEDS_U32: u8 = 2u8;
+public const A64_GEN_ERR_UNSUPPORTED_WORD: u8 = 3u8;
+public const A64_GEN_ERR_BUFFER_OVERFLOW: u8 = 4u8;
+public const A64_GEN_ERR_EVIDENCE_INVALID: u8 = 5u8;
+
+public data A64GeneratedEntryDecode [copy] {
+    error: u8;
+    evidence_error: u8;
+    inst_count: u64;
+    reads_count: u64;
+    writes_count: u64;
+    machine_state: |voc|::MachineStateSet;
+    clobbered_state: |voc|::MachineStateSet;
+}
+
+data WordEffects [copy] {
+    reads_count: u8;
+    reads: [|na|::MachineRegister; 2];
+    writes_count: u8;
+    writes: [|na|::MachineRegister; 1];
+    used: |voc|::MachineStateSet;
+    clobbered: |voc|::MachineStateSet;
+}
+
+data OneWordRes [copy] {
+    ok: bool;
+    effects: WordEffects;
+    control_kind: u8;
+    field_byte_offset: u32;
+}
+
+data LoopOut [copy] {
+    error: u8;
+    inst_len: u64;
+    reg_len: u64;
+}
+
+machine empty_effects(
+) -> WordEffects {
+    let z: |na|::MachineRegister = |na|::reg_aarch64_x(0u8);
+    WordEffects {
+        reads_count: 0u8,
+        reads: [z, z],
+        writes_count: 0u8,
+        writes: [z],
+        used: |voc|::mstate_set_empty(),
+        clobbered: |voc|::mstate_set_empty()
+    }
+}
+
+machine eff_read(
+    e: WordEffects,
+    reg: u8,
+    stack: bool,
+    vector: bool
+) -> WordEffects {
+    transition vector {
+        true -> push_read(e, |na|::reg_aarch64_v(reg & 31u8)),
+        _ -> {
+            transition reg != 31u8 {
+                true -> push_read(e, |na|::reg_aarch64_x(reg & 31u8)),
+                _ -> {
+                    transition stack {
+                        true ->
+                            WordEffects {
+                                reads_count: e.reads_count,
+                                reads: e.reads,
+                                writes_count: e.writes_count,
+                                writes: e.writes,
+                                used: |voc|::mstate_set_union(e.used, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) }),
+                                clobbered: e.clobbered
+                            },
+                        _ -> e
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_read(
+        e: WordEffects,
+        r: |na|::MachineRegister
+    ) -> WordEffects {
+        mutable arr: [|na|::MachineRegister; 2] = e.reads;
+        transition e.reads_count == 0u8 {
+            true -> {
+                arr[0u64] = r;
+                WordEffects {
+                    reads_count: 1u8,
+                    reads: arr,
+                    writes_count: e.writes_count,
+                    writes: e.writes,
+                    used: e.used,
+                    clobbered: e.clobbered
+                }
+            },
+            _ -> {
+                transition e.reads_count == 1u8 {
+                    true -> {
+                        arr[1u64] = r;
+                        WordEffects {
+                            reads_count: 2u8,
+                            reads: arr,
+                            writes_count: e.writes_count,
+                            writes: e.writes,
+                            used: e.used,
+                            clobbered: e.clobbered
+                        }
+                    },
+                    _ -> e
+                }
+            }
+        }
+    }
+}
+
+machine eff_write(
+    e: WordEffects,
+    reg: u8,
+    stack: bool,
+    vector: bool
+) -> WordEffects {
+    transition vector {
+        true -> set_write(e, |na|::reg_aarch64_v(reg & 31u8)),
+        _ -> {
+            transition reg != 31u8 {
+                true -> set_write(e, |na|::reg_aarch64_x(reg & 31u8)),
+                _ -> {
+                    transition stack {
+                        true -> eff_clobber_state(e, |voc|::MSTATE_STACK_POINTER),
+                        _ -> e
+                    }
+                }
+            }
+        }
+    }
+
+    machine set_write(
+        e: WordEffects,
+        r: |na|::MachineRegister
+    ) -> WordEffects {
+        mutable arr: [|na|::MachineRegister; 1] = e.writes;
+        arr[0u64] = r;
+        WordEffects {
+            reads_count: e.reads_count,
+            reads: e.reads,
+            writes_count: 1u8,
+            writes: arr,
+            used: e.used,
+            clobbered: e.clobbered
+        }
+    }
+}
+
+machine eff_clobber_state(
+    e: WordEffects,
+    state_tag: u8
+) -> WordEffects {
+    WordEffects {
+        reads_count: e.reads_count,
+        reads: e.reads,
+        writes_count: e.writes_count,
+        writes: e.writes,
+        used: e.used,
+        clobbered: |voc|::mstate_set_union(e.clobbered, |voc|::MachineStateSet { bits: |voc|::mstate_bit(state_tag) })
+    }
+}
+
+public machine valid_logical_immediate(
+    word: u32
+) -> bool {
+    let imms: u32 = (word >> 10u32) & 63u32;
+    let inv_imms: u32 = (~imms) & 63u32;
+    let size_enc: u32 = ((word >> 16u32) & 64u32) | inv_imms;
+    transition size_enc < 2u32 {
+        true -> false,
+        _ -> {
+            let levels: u32 = highest_levels(size_enc);
+            (imms & levels) != levels
+        }
+    }
+
+    machine highest_levels(
+        s: u32
+    ) -> u32 {
+        transition s >= 64u32 {
+            true -> 63u32,
+            _ -> {
+                transition s >= 32u32 {
+                    true -> 31u32,
+                    _ -> {
+                        transition s >= 16u32 {
+                            true -> 15u32,
+                            _ -> {
+                                transition s >= 8u32 {
+                                    true -> 7u32,
+                                    _ -> {
+                                        transition s >= 4u32 {
+                                            true -> 3u32,
+                                            _ -> 1u32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_unsigned_ldst(
+    op: u32
+) -> bool {
+    op == 956301312u32 || op == 960495616u32 || op == 2030043136u32 || op == 2034237440u32 || op == 3103784960u32 || op == 3107979264u32 || op == 4177526784u32
+        || op == 4181721088u32 || op == 3170893824u32 || op == 3175088128u32 || op == 4244635648u32 || op == 4248829952u32 || op == 1031798784u32
+        || op == 1035993088u32
+}
+
+machine decode_word(
+    word: u32,
+    offset: u32
+) -> OneWordRes {
+    let e0: WordEffects = empty_effects();
+    let src: u8 = ((word >> 5u32) & 31u32) as u8;
+    let dst: u8 = (word & 31u32) as u8;
+    transition word == ORDINARY_RETURN_WORD {
+        true ->
+            OneWordRes {
+                ok: true,
+                effects: eff_clobber_state(eff_read(e0, 30u8, false, false), |voc|::MSTATE_INSTRUCTION_POINTER),
+                control_kind: |pl|::GEN_CTRL_RETURN,
+                field_byte_offset: 0u32
+            },
+        _ -> {
+            transition (word & 4227858432u32) == ORDINARY_DIRECT_CALL_WORD {
+                true ->
+                    OneWordRes {
+                        ok: true,
+                        effects: eff_clobber_state(eff_write(e0, 30u8, false, false), |voc|::MSTATE_INSTRUCTION_POINTER),
+                        control_kind: |pl|::GEN_CTRL_CALL,
+                        field_byte_offset: offset
+                    },
+                _ -> {
+                    transition word == 3573751839u32 {
+                        true -> OneWordRes {
+                                ok: true,
+                                effects: e0,
+                                control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                                field_byte_offset: 0u32
+                            },
+                        _ -> decode_word_b(word, src, dst, e0)
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_word_b(
+        word: u32,
+        src: u8,
+        dst: u8,
+        e0: WordEffects
+    ) -> OneWordRes {
+        transition (word >> 31u32) == 1u32 && (word & 528482304u32) == 285212672u32 {
+            true -> {
+                let sets_flags: bool = (word & 536870912u32) != 0u32;
+                let e1: WordEffects = eff_write(eff_read(e0, src, true, false), dst, !sets_flags, false);
+                let e2: WordEffects = match sets_flags {
+                    true -> eff_clobber_state(e1, |voc|::MSTATE_FLAGS),
+                    _ -> e1
+                };
+                OneWordRes {
+                    ok: true,
+                    effects: e2,
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                }
+            },
+            _ -> {
+                transition is_unsigned_ldst(word & 4290772992u32) {
+                    true -> {
+                        let vector: bool = (word & 67108864u32) != 0u32;
+                        let is_load: bool = (word & 4194304u32) != 0u32;
+                        let e1: WordEffects = eff_read(e0, src, true, false);
+                        let e2: WordEffects = match is_load {
+                            true -> eff_write(e1, dst, false, vector),
+                            _ -> eff_read(e1, dst, false, vector)
+                        };
+                        OneWordRes {
+                            ok: true,
+                            effects: e2,
+                            control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                            field_byte_offset: 0u32
+                        }
+                    },
+                    _ -> {
+                        let op7: u32 = word & 2139095040u32;
+                        transition (word >> 31u32) == 1u32 && (op7 == 310378496u32 || op7 == 1384120320u32 || op7 == 1920991232u32) {
+                            true -> {
+                                let e1: WordEffects = match op7 == 1920991232u32 {
+                                    true -> eff_read(e0, dst, false, false),
+                                    _ -> e0
+                                };
+                                OneWordRes {
+                                    ok: true,
+                                    effects: eff_write(e1, dst, false, false),
+                                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                                    field_byte_offset: 0u32
+                                }
+                            },
+                            _ -> {
+                                transition (word >> 31u32) == 1u32 && op7 == 301989888u32 && src != 31u8 && dst != 31u8 && valid_logical_immediate(word) {
+                                    true ->
+                                        OneWordRes {
+                                            ok: true,
+                                            effects: eff_write(eff_read(e0, src, false, false), dst, false, false),
+                                            control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                                            field_byte_offset: 0u32
+                                        },
+                                    _ -> {
+                                        transition (word & 4292935648u32) == 2852127712u32 {
+                                            true -> {
+                                                let rm: u8 = ((word >> 16u32) & 31u32) as u8;
+                                                OneWordRes {
+                                                    ok: true,
+                                                    effects: eff_write(eff_read(e0, rm, false, false), dst, false, false),
+                                                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                                                    field_byte_offset: 0u32
+                                                }
+                                            },
+                                            _ -> OneWordRes {
+                                                    ok: false,
+                                                    effects: e0,
+                                                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                                                    field_byte_offset: 0u32
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bl_displacement_bytes(
+    word: u32
+) -> i64
+    ensures result >= -134217728i64 && result <= 134217724i64
+{
+    let imm26: u32 = word & 67108863u32;
+    transition imm26 < 33554432u32 {
+        true -> {
+            let d: i64 = (imm26 as i64) * 4i64;
+            transition d >= -134217728i64 && d <= 134217724i64 {
+                true -> d,
+                _ -> 0i64
+            }
+        },
+        _ -> {
+            let neg: u32 = 67108864u32 - imm26;
+            let d: i64 = -((neg as i64) * 4i64);
+            transition d >= -134217728i64 && d <= 134217724i64 {
+                true -> d,
+                _ -> 0i64
+            }
+        }
+    }
+}
+
+public machine decode_aarch64_generated_entry(
+    bytes: @[u8],
+    has_body_call: bool,
+    body_call_field: u32,
+    insts_out: @mutable [|pl|::GeneratedEntryInstruction],
+    reg_pool_out: @mutable [|na|::MachineRegister],
+    reads_out: @mutable [|na|::MachineRegister],
+    writes_out: @mutable [|na|::MachineRegister]
+) -> A64GeneratedEntryDecode
+    terminates?
+{
+    transition (bytes.length % 4u64) != 0u64 {
+        true -> fail_dec(A64_GEN_ERR_PARTIAL_WORD, |pl|::GEN_OK),
+        _ -> {
+            transition bytes.length > 4294967295u64 {
+                true -> fail_dec(A64_GEN_ERR_EXCEEDS_U32, |pl|::GEN_OK),
+                _ -> {
+                    let lres: LoopOut = walk_words(bytes, has_body_call, body_call_field, insts_out, reg_pool_out, 0u64, 0u64, 0u64);
+                    transition lres.error != A64_GEN_OK {
+                        true -> fail_dec(lres.error, |pl|::GEN_OK),
+                        _ -> {
+                            transition lres.inst_len > insts_out.length || lres.reg_len > reg_pool_out.length {
+                                true -> fail_dec(A64_GEN_ERR_BUFFER_OVERFLOW, |pl|::GEN_OK),
+                                _ -> {
+                                    let ev: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+                                        bytes.length,
+                                        insts_out[0u64..lres.inst_len],
+                                        reg_pool_out[0u64..lres.reg_len],
+                                        has_body_call,
+                                        body_call_field,
+                                        reads_out,
+                                        writes_out
+                                    );
+                                    transition ev.error != |pl|::GEN_OK {
+                                        true -> fail_dec(A64_GEN_ERR_EVIDENCE_INVALID, ev.error),
+                                        _ ->
+                                            A64GeneratedEntryDecode {
+                                                error: A64_GEN_OK,
+                                                evidence_error: |pl|::GEN_OK,
+                                                inst_count: lres.inst_len,
+                                                reads_count: ev.reads_count,
+                                                writes_count: ev.writes_count,
+                                                machine_state: ev.machine_state,
+                                                clobbered_state: ev.clobbered_state
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_dec(
+        err: u8,
+        ev_err: u8
+    ) -> A64GeneratedEntryDecode {
+        A64GeneratedEntryDecode {
+            error: err,
+            evidence_error: ev_err,
+            inst_count: 0u64,
+            reads_count: 0u64,
+            writes_count: 0u64,
+            machine_state: |voc|::mstate_set_empty(),
+            clobbered_state: |voc|::mstate_set_empty()
+        }
+    }
+
+    machine append_regs(
+        src: @[|na|::MachineRegister],
+        count: u64,
+        dst: @mutable [|na|::MachineRegister],
+        pos: u64,
+        k: u64
+    ) -> u64
+        requires count <= src.length && k <= count && pos <= dst.length
+        ensures result <= dst.length
+        terminates?
+    {
+        transition k < count && pos < dst.length {
+            true -> {
+                dst[pos] = src[k];
+                append_regs(src, count, dst, pos + 1u64, k + 1u64)
+            },
+            _ -> pos
+        }
+    }
+
+    machine walk_words(
+        bytes: @[u8],
+        has_body_call: bool,
+        body_call_field: u32,
+        insts_out: @mutable [|pl|::GeneratedEntryInstruction],
+        reg_pool_out: @mutable [|na|::MachineRegister],
+        offset: u64,
+        inst_len: u64,
+        reg_len: u64
+    ) -> LoopOut
+        requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
+        terminates?
+    {
+        transition offset < bytes.length {
+            true -> {
+                transition bytes.length < 4u64 || offset > bytes.length - 4u64 {
+                    true -> LoopOut {
+                            error: A64_GEN_ERR_PARTIAL_WORD,
+                            inst_len: inst_len,
+                            reg_len: reg_len
+                        },
+                    _ -> {
+                        let word: u32 = |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64]);
+                        let off32: u32 = offset as u32;
+                        let one: OneWordRes = decode_word(word, off32);
+                        transition !one.ok {
+                            true -> LoopOut {
+                                    error: A64_GEN_ERR_UNSUPPORTED_WORD,
+                                    inst_len: inst_len,
+                                    reg_len: reg_len
+                                },
+                            _ -> {
+                                let rc: u64 = match one.effects.reads_count <= 2u8 {
+                                    true -> {
+                                        one.effects.reads_count as u64
+                                    },
+                                    _ -> 2u64
+                                };
+                                let wc: u64 = match one.effects.writes_count <= 1u8 {
+                                    true -> {
+                                        one.effects.writes_count as u64
+                                    },
+                                    _ -> 1u64
+                                };
+                                transition inst_len >= insts_out.length || rc + wc > reg_pool_out.length - reg_len {
+                                    true -> LoopOut {
+                                            error: A64_GEN_ERR_BUFFER_OVERFLOW,
+                                            inst_len: inst_len,
+                                            reg_len: reg_len
+                                        },
+                                    _ -> {
+                                        let r_end: u64 = append_regs(@one.effects.reads[..], rc, reg_pool_out, reg_len, 0u64);
+                                        transition wc > reg_pool_out.length - r_end {
+                                            true -> LoopOut {
+                                                    error: A64_GEN_ERR_BUFFER_OVERFLOW,
+                                                    inst_len: inst_len,
+                                                    reg_len: reg_len
+                                                },
+                                            _ -> {
+                                                let w_end: u64 = append_regs(@one.effects.writes[..], wc, reg_pool_out, r_end, 0u64);
+                                                let eff_sum: |pl|::StateEffectsSummary = |pl|::StateEffectsSummary {
+                                                    reads_range: |pi|::SliceRange { start: reg_len, end: r_end },
+                                                    writes_range: |pi|::SliceRange { start: r_end, end: w_end },
+                                                    machine_state: one.effects.used,
+                                                    clobbered_state: one.effects.clobbered
+                                                };
+                                                let is_local_call: bool = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
+                                                let ctrl: u8 = match is_local_call {
+                                                    true -> |pl|::GEN_CTRL_LOCAL_CALL,
+                                                    _ -> one.control_kind
+                                                };
+                                                let target: i64 = match is_local_call {
+                                                    true -> {
+                                                        (off32 as i64) + bl_displacement_bytes(word)
+                                                    },
+                                                    _ -> 0i64
+                                                };
+                                                let field_off: u32 = match is_local_call {
+                                                    true -> 0u32,
+                                                    _ -> one.field_byte_offset
+                                                };
+                                                insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
+                                                    byte_offset: off32,
+                                                    byte_count: 4u32,
+                                                    effects: eff_sum,
+                                                    control_kind: ctrl,
+                                                    target_byte_offset: target,
+                                                    conditional: false,
+                                                    field_byte_offset: field_off
+                                                };
+                                                walk_words(
+                                                    bytes,
+                                                    has_body_call,
+                                                    body_call_field,
+                                                    insts_out,
+                                                    reg_pool_out,
+                                                    offset + 4u64,
+                                                    inst_len + 1u64,
+                                                    w_end
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> LoopOut { error: A64_GEN_OK, inst_len: inst_len, reg_len: reg_len }
+        }
+    }
+}

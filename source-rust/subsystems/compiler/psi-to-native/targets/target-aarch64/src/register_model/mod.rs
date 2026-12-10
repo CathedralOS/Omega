@@ -210,6 +210,7 @@ pub use physical_model::{
 pub use physical_model::{
     aarch64_physical_register_model_ref, canonical_aarch64_physical_register_model_identity,
 };
+pub(crate) use physical_model::{view_d, view_x};
 pub use vector_calls::{
     aarch64_vector128_aggregate_call_keys, aarch64_vector128_return_key,
     aarch64_vector128_scalar_call_keys, aarch64_vector128_unit_call_keys,

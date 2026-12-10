@@ -137,11 +137,19 @@ impl SaturatingRealization {
         }
     }
 
-    pub fn byte_size(self) -> u16 {
+    pub const fn byte_size(self) -> u16 {
         match self {
             Self::AddU64 | Self::SubtractUnsigned | Self::Remainder { .. } => 8,
             Self::DivideUnsigned => 4,
-            Self::ClampNarrow { .. } => 4 + 12 * self.clamp_bounds().len() as u16,
+            Self::ClampNarrow { operation, carrier } => {
+                let bound_count =
+                    if carrier.is_signed() && !matches!(operation, SaturatingOperation::Divide) {
+                        2
+                    } else {
+                        1
+                    };
+                4 + 12 * bound_count
+            }
             Self::OverflowI64 { .. } => 16,
             Self::DivideI64 => 24,
             Self::MultiplyI64 => 24,
