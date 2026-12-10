@@ -1,0 +1,8 @@
+use lockfile_test.omg as lftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_lockfile_primitives" };
+    _ = builder.tests.group::<|lftest|::LockfilePrimitivesTests::run>();
+}
