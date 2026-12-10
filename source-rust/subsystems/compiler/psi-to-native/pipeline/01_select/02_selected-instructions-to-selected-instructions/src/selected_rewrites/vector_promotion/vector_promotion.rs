@@ -1409,9 +1409,9 @@ fn promote_function(
         packed_keys,
         keys.packed_load_256.zip(keys.packed_store_256),
         vec128_class,
-        &slot_sizes,
-        &slot_analysis.non_escaping_slots,
-        &multi_def_vregs,
+        |slot| slot_sizes.get(&slot).copied(),
+        |slot| slot_analysis.non_escaping_slots.contains(&slot),
+        |vreg| multi_def_vregs.contains(&vreg),
     )? {
         multi_def_vregs = collect_multi_def_vregs(function);
         slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
@@ -2025,18 +2025,34 @@ fn promote_function(
 
         coalesce_external_stores(
             &mut out,
-            &mut ctx.ext_store_info,
+            |id| ctx.ext_store_info.get(&id).copied(),
             environment,
             packed_keys,
             vec128_class,
-            &slot_analysis.non_escaping_slots,
-            &ctx.ptr_origin,
-            &multi_def_vregs,
+            |slot| slot_analysis.non_escaping_slots.contains(&slot),
+            ctx.ptr_origin.iter().map(|(&v, &orig)| (v, orig)),
+            |vreg| multi_def_vregs.contains(&vreg),
             ctx.next_inst_id,
             ctx.next_vreg_id,
             ctx.added_vregs,
-            ctx.mem_remap,
-            ctx.mem_delete,
+            |deleted, old_last, coalesced_id| {
+                ctx.mem_delete.extend(deleted.iter().copied());
+                let mut updated_existing = false;
+                for targets in ctx.mem_remap.values_mut() {
+                    for (target_is_read, id) in targets.iter_mut() {
+                        if !*target_is_read && *id == old_last {
+                            *id = coalesced_id;
+                            updated_existing = true;
+                        }
+                    }
+                }
+                if !updated_existing {
+                    ctx.mem_remap
+                        .entry(old_last)
+                        .or_default()
+                        .push((false, coalesced_id));
+                }
+            },
         )?;
         block.instructions = out;
         function.blocks[block_idx].terminator = block.terminator.clone();
@@ -2044,9 +2060,25 @@ fn promote_function(
             &mut block.instructions,
             block_idx,
             &function.blocks,
-            &multi_def_vregs,
-            ctx.mem_remap,
-            ctx.mem_delete,
+            |vreg| multi_def_vregs.contains(&vreg),
+            |old_id, packed_id, rewrite_chain| {
+                if rewrite_chain {
+                    for targets in ctx.mem_remap.values_mut() {
+                        for (is_read, target_id) in targets.iter_mut() {
+                            if !*is_read && *target_id == old_id {
+                                *target_id = packed_id;
+                            }
+                        }
+                    }
+                }
+                ctx.mem_remap
+                    .entry(old_id)
+                    .or_default()
+                    .push((false, packed_id));
+            },
+            |old_id| {
+                ctx.mem_delete.insert(old_id);
+            },
         );
         function.blocks[block_idx] = block;
     }

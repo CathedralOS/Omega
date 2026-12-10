@@ -1,0 +1,578 @@
+// 1:1 Omega port of the core external-store and 16/32-byte vector-copy
+// coalescing predicates from `vector_promotion/external_coalescing.rs`.
+
+public const MAX_EXTERNAL_COALESCE_WINDOW: u64 = 12u64;
+
+public const EXT_SRC_ZERO: u32 = 0u32;
+public const EXT_SRC_VEC_SLICE: u32 = 1u32;
+public const EXT_SRC_GPR_SPLAT: u32 = 2u32;
+
+public const COALESCED_NONE: u32 = 0u32;
+public const COALESCED_EXISTING: u32 = 1u32;
+public const COALESCED_ZERO: u32 = 2u32;
+public const COALESCED_GPR_SPLAT: u32 = 3u32;
+
+public const PACKED_OP_DEINTERLEAVE3_U8X16: u32 = 1u32;
+public const PACKED_OP_INTERLEAVE3_U8X16: u32 = 2u32;
+public const PACKED_OP_DEINTERLEAVE4_U8X16: u32 = 3u32;
+public const PACKED_OP_INTERLEAVE4_U8X16: u32 = 4u32;
+public const PACKED_OP_INTERLEAVE4_U8X8: u32 = 5u32;
+public const PACKED_OP_INTERLEAVE3_U8X16_REGS_TO_MEM: u32 = 6u32;
+public const PACKED_OP_INTERLEAVE4_U8X16_REGS_TO_MEM: u32 = 7u32;
+public const PACKED_OP_INTERLEAVE4_U8X8_REGS_TO_MEM: u32 = 8u32;
+
+public data ExtStoreInfo [copy] {
+    inst_idx: u64;
+    base_vreg: u32;
+    offset: u32;
+    width: u32;
+    source_kind: u32;
+    source_vreg: u32;
+    vec_off_or_lane_bytes: u32;
+    has_obligations: bool;
+}
+
+public data CoalescedVecSource [copy] {
+    kind: u32;
+    vreg: u32;
+    lane_bytes: u32;
+}
+
+public data PairCoalesceMatch [copy] {
+    matched: bool;
+    low_offset: u32;
+    vec_src: CoalescedVecSource;
+}
+
+public data QuadCoalesceMatch [copy] {
+    matched: bool;
+    slot0_idx: u64;
+    slot1_idx: u64;
+    slot2_idx: u64;
+    slot3_idx: u64;
+    low_offset: u32;
+}
+
+public data CopyAddr [copy] {
+    is_frame: bool;
+    is_local_frame: bool;
+    slot_or_base: u32;
+    offset: u32;
+}
+
+public data CopyHalf [copy] {
+    load_idx: u64;
+    store_idx: u64;
+    src: CopyAddr;
+    dst: CopyAddr;
+    load_off: u32;
+    store_off: u32;
+}
+
+public data CopyQuadCheck [copy] {
+    matched: bool;
+    lo_is_a: bool;
+}
+
+public data PackedDestCopySpec [copy] {
+    recognized: bool;
+    dest_op: u32;
+    n_bytes: u32;
+}
+
+public machine no_coalesced_source(
+) -> CoalescedVecSource {
+    CoalescedVecSource { kind: COALESCED_NONE, vreg: 0u32, lane_bytes: 0u32 }
+}
+
+// Mirrors `vector_promotion::packed_mem_offset_supported`.
+public machine packed_mem_offset_supported(
+    is_arm64: bool,
+    byte_offset: u32,
+    width: u32
+) -> bool {
+    match is_arm64 {
+        true ->
+            match width {
+                16u32 -> (byte_offset % 16u32) == 0u32 && byte_offset <= 65520u32,
+                8u32 -> (byte_offset % 8u32) == 0u32 && byte_offset <= 32760u32,
+                4u32 -> (byte_offset % 4u32) == 0u32 && byte_offset <= 16380u32,
+                _ -> false
+            },
+        _ -> byte_offset <= 2147483647u32
+    }
+}
+
+// Mirrors `external_coalescing.rs::coalesce_external_stores` 2x8-byte pair matching.
+public machine match_8byte_store_pair(
+    a: ExtStoreInfo,
+    b: ExtStoreInfo,
+    has_broadcast_gpr: bool,
+    gpr_is_multi_def: bool,
+    is_arm64: bool
+) -> PairCoalesceMatch {
+    let no_match: PairCoalesceMatch = PairCoalesceMatch {
+        matched: false,
+        low_offset: 0u32,
+        vec_src: no_coalesced_source()
+    };
+    let basic_ok: bool = a.width == 8u32 && b.width == 8u32 && !a.has_obligations && !b.has_obligations && a.base_vreg == b.base_vreg;
+    match basic_ok {
+        false -> no_match,
+        _ -> {
+            let a_before_b: bool = a.offset <= 4294967287u32 && (a.offset + 8u32) == b.offset;
+            let b_before_a: bool = b.offset <= 4294967287u32 && (b.offset + 8u32) == a.offset;
+            match a_before_b || b_before_a {
+                false -> no_match,
+                _ -> {
+                    let low_off: u32 = match a.offset <= b.offset {
+                        true -> a.offset,
+                        _ -> b.offset
+                    };
+                    match packed_mem_offset_supported(is_arm64, low_off, 16u32) {
+                        false -> no_match,
+                        _ -> {
+                            let src: CoalescedVecSource = match a.source_kind == EXT_SRC_ZERO && b.source_kind == EXT_SRC_ZERO {
+                                true -> CoalescedVecSource { kind: COALESCED_ZERO, vreg: 0u32, lane_bytes: 0u32 },
+                                _ ->
+                                    match a.source_kind == EXT_SRC_VEC_SLICE && b.source_kind == EXT_SRC_VEC_SLICE && a.source_vreg == b.source_vreg {
+                                        true -> {
+                                            let asc: bool = a_before_b && a.vec_off_or_lane_bytes == 0u32 && b.vec_off_or_lane_bytes == 8u32;
+                                            let desc: bool = b_before_a && a.vec_off_or_lane_bytes == 8u32 && b.vec_off_or_lane_bytes == 0u32;
+                                            match asc || desc {
+                                                true -> CoalescedVecSource {
+                                                        kind: COALESCED_EXISTING,
+                                                        vreg: a.source_vreg,
+                                                        lane_bytes: 0u32
+                                                    },
+                                                _ -> no_coalesced_source()
+                                            }
+                                        },
+                                        _ ->
+                                            match a.source_kind == EXT_SRC_GPR_SPLAT && b.source_kind == EXT_SRC_GPR_SPLAT && a.source_vreg == b.source_vreg
+                                                    && a.vec_off_or_lane_bytes == b.vec_off_or_lane_bytes && has_broadcast_gpr && !gpr_is_multi_def {
+                                                true ->
+                                                    CoalescedVecSource {
+                                                        kind: COALESCED_GPR_SPLAT,
+                                                        vreg: a.source_vreg,
+                                                        lane_bytes: a.vec_off_or_lane_bytes
+                                                    },
+                                                _ -> no_coalesced_source()
+                                            }
+                                    }
+                            };
+                            match src.kind == COALESCED_NONE {
+                                true -> no_match,
+                                _ -> PairCoalesceMatch { matched: true, low_offset: low_off, vec_src: src }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+// Mirrors `external_coalescing.rs::find_4x4_group` over an ordered slice of
+// candidate instructions in a basic block (`barrier_mask` marks barriers or
+// base/value redefinitions at each instruction index < 64).
+public machine match_4x4_store_group(
+    stores: @[ExtStoreInfo],
+    count: u64,
+    start_pos: u64,
+    low_off: u32,
+    vec_src: CoalescedVecSource,
+    barrier_mask: u64,
+    is_arm64: bool
+) -> QuadCoalesceMatch
+    requires count <= stores.length && start_pos < count && count <= 64u64
+{
+    let no_match: QuadCoalesceMatch = QuadCoalesceMatch {
+        matched: false,
+        slot0_idx: 0u64,
+        slot1_idx: 0u64,
+        slot2_idx: 0u64,
+        slot3_idx: 0u64,
+        low_offset: 0u32
+    };
+    let info0: ExtStoreInfo = stores[start_pos];
+    let ok0: bool = packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32 && !info0.has_obligations && info0.offset >= low_off;
+    match ok0 {
+        false -> no_match,
+        _ -> {
+            let rel0: u32 = info0.offset - low_off;
+            match rel0 == 0u32 || rel0 == 4u32 || rel0 == 8u32 || rel0 == 12u32 {
+                false -> no_match,
+                _ -> {
+                    let lane0: u32 = match rel0 {
+                        0u32 -> 0u32,
+                        4u32 -> 1u32,
+                        8u32 -> 2u32,
+                        _ -> 3u32
+                    };
+                    let init_mask: u32 = match rel0 {
+                        0u32 -> 1u32,
+                        4u32 -> 2u32,
+                        8u32 -> 4u32,
+                        _ -> 8u32
+                    };
+                    let s0: u64 = match lane0 == 0u32 {
+                        true -> info0.inst_idx,
+                        _ -> 0u64
+                    };
+                    let s1: u64 = match lane0 == 1u32 {
+                        true -> info0.inst_idx,
+                        _ -> 0u64
+                    };
+                    let s2: u64 = match lane0 == 2u32 {
+                        true -> info0.inst_idx,
+                        _ -> 0u64
+                    };
+                    let s3: u64 = match lane0 == 3u32 {
+                        true -> info0.inst_idx,
+                        _ -> 0u64
+                    };
+                    scan(stores, count, start_pos + 1u64, info0.inst_idx, info0.base_vreg, low_off, vec_src, barrier_mask, init_mask, s0, s1, s2, s3)
+                }
+            }
+        }
+    }
+
+    machine source_matches(
+        vec_src: CoalescedVecSource,
+        mid: ExtStoreInfo,
+        rel: u32
+    ) -> bool {
+        match vec_src.kind {
+            1u32 -> mid.source_kind == EXT_SRC_VEC_SLICE && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == rel,
+            2u32 -> mid.source_kind == EXT_SRC_ZERO,
+            3u32 -> mid.source_kind == EXT_SRC_GPR_SPLAT && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == vec_src.lane_bytes,
+            _ -> false
+        }
+    }
+
+    machine scan(
+        stores: @[ExtStoreInfo],
+        count: u64,
+        pos: u64,
+        start_inst_idx: u64,
+        base_vreg: u32,
+        low_off: u32,
+        vec_src: CoalescedVecSource,
+        barrier_mask: u64,
+        filled_mask: u32,
+        s0: u64,
+        s1: u64,
+        s2: u64,
+        s3: u64
+    ) -> QuadCoalesceMatch
+        requires count <= stores.length && pos <= count && count <= 64u64
+        terminates by count - pos
+    {
+        let none: QuadCoalesceMatch = QuadCoalesceMatch {
+            matched: false,
+            slot0_idx: 0u64,
+            slot1_idx: 0u64,
+            slot2_idx: 0u64,
+            slot3_idx: 0u64,
+            low_offset: 0u32
+        };
+        transition pos < count {
+            true -> {
+                let mid: ExtStoreInfo = stores[pos];
+                let in_window: bool = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
+                match in_window {
+                    false -> none,
+                    _ -> {
+                        let is_cand: bool = mid.width == 4u32 && mid.base_vreg == base_vreg && !mid.has_obligations && mid.offset >= low_off;
+                        let matched_lane: bool = match is_cand {
+                            true -> {
+                                let rel: u32 = mid.offset - low_off;
+                                (rel == 0u32 || rel == 4u32 || rel == 8u32 || rel == 12u32)
+                            },
+                            _ -> false
+                        };
+                        match matched_lane {
+                            true -> {
+                                let rel: u32 = mid.offset - low_off;
+                                let lane: u32 = match rel {
+                                    0u32 -> 0u32,
+                                    4u32 -> 1u32,
+                                    8u32 -> 2u32,
+                                    _ -> 3u32
+                                };
+                                let lane_bit: u32 = match rel {
+                                    0u32 -> 1u32,
+                                    4u32 -> 2u32,
+                                    8u32 -> 4u32,
+                                    _ -> 8u32
+                                };
+                                let src_ok: bool = source_matches(vec_src, mid, rel);
+                                let already: bool = (filled_mask & lane_bit) != 0u32;
+                                match !src_ok || already {
+                                    true -> none,
+                                    _ -> {
+                                        let next_mask: u32 = filled_mask | lane_bit;
+                                        let ns0: u64 = match lane == 0u32 {
+                                            true -> mid.inst_idx,
+                                            _ -> s0
+                                        };
+                                        let ns1: u64 = match lane == 1u32 {
+                                            true -> mid.inst_idx,
+                                            _ -> s1
+                                        };
+                                        let ns2: u64 = match lane == 2u32 {
+                                            true -> mid.inst_idx,
+                                            _ -> s2
+                                        };
+                                        let ns3: u64 = match lane == 3u32 {
+                                            true -> mid.inst_idx,
+                                            _ -> s3
+                                        };
+                                        match next_mask == 15u32 {
+                                            true ->
+                                                QuadCoalesceMatch {
+                                                    matched: true,
+                                                    slot0_idx: ns0,
+                                                    slot1_idx: ns1,
+                                                    slot2_idx: ns2,
+                                                    slot3_idx: ns3,
+                                                    low_offset: low_off
+                                                },
+                                            _ ->
+                                                scan(
+                                                    stores,
+                                                    count,
+                                                    pos + 1u64,
+                                                    start_inst_idx,
+                                                    base_vreg,
+                                                    low_off,
+                                                    vec_src,
+                                                    barrier_mask,
+                                                    next_mask,
+                                                    ns0,
+                                                    ns1,
+                                                    ns2,
+                                                    ns3
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let blocked: bool = (barrier_mask & bit_u64(pos)) != 0u64;
+                                match blocked {
+                                    true -> none,
+                                    _ -> scan(stores, count, pos + 1u64, start_inst_idx, base_vreg, low_off, vec_src, barrier_mask, filled_mask, s0, s1, s2, s3)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> none
+        }
+    }
+}
+
+// Mirrors `external_coalescing.rs::coalesce_packed_dest_copies` op classification.
+public machine packed_dest_copy_spec(
+    op_tag: u32
+) -> PackedDestCopySpec {
+    match op_tag {
+        1u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 48u32 },
+        2u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 48u32 },
+        3u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 64u32 },
+        4u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 64u32 },
+        5u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 32u32 },
+        6u32 -> PackedDestCopySpec { recognized: true, dest_op: 0u32, n_bytes: 48u32 },
+        7u32 -> PackedDestCopySpec { recognized: true, dest_op: 0u32, n_bytes: 64u32 },
+        8u32 -> PackedDestCopySpec { recognized: true, dest_op: 0u32, n_bytes: 32u32 },
+        _ -> PackedDestCopySpec { recognized: false, dest_op: 0u32, n_bytes: 0u32 }
+    }
+}
+
+// Mirrors `is_contiguous` (stride = 8) and `is_contiguous_16` (stride = 16).
+public machine copy_addrs_contiguous(
+    x: CopyAddr,
+    y: CopyAddr,
+    stride: u32
+) -> bool {
+    x.is_frame == y.is_frame && x.is_local_frame == y.is_local_frame && x.slot_or_base == y.slot_or_base && y.offset >= stride && (y.offset - stride) == x.offset
+}
+
+public machine ranges_disjoint_16(
+    o1: u32,
+    o2: u32
+) -> bool {
+    (o1 <= 4294967279u32 && (o1 + 16u32) <= o2) || (o2 <= 4294967279u32 && (o2 + 16u32) <= o1)
+}
+
+// Mirrors `non_overlapping` in `external_coalescing.rs::coalesce_16byte_vector_copies`.
+public machine copy_quad_non_overlapping(
+    src: CopyAddr,
+    dst: CopyAddr,
+    loads_before_stores: bool,
+    local_non_escaping: bool,
+    local_slot_size: u32
+) -> bool {
+    match src.is_frame && dst.is_frame {
+        true -> (src.is_local_frame != dst.is_local_frame) || (src.slot_or_base != dst.slot_or_base) || ranges_disjoint_16(src.offset, dst.offset),
+        _ ->
+            match !src.is_frame && !dst.is_frame {
+                true -> loads_before_stores || (src.slot_or_base == dst.slot_or_base && ranges_disjoint_16(src.offset, dst.offset)),
+                _ -> {
+                    let local_side_ok: bool = match src.is_frame && src.is_local_frame {
+                        true ->
+                            local_non_escaping || loads_before_stores || (src.offset == 0u32 && local_slot_size == 16u32) || ((src.offset % 16u32) == 0u32
+                                && local_slot_size == 32u32),
+                        _ ->
+                            match dst.is_frame && dst.is_local_frame {
+                                true ->
+                                    local_non_escaping || loads_before_stores || (dst.offset == 0u32 && local_slot_size == 16u32) || ((dst.offset % 16u32) == 0u32
+                                        && local_slot_size == 32u32),
+                                _ -> loads_before_stores
+                            }
+                    };
+                    local_side_ok
+                }
+            }
+    }
+}
+
+// Mirrors pairing of two 8-byte Load64+Store(8) halves into a 16-byte CopyQuad.
+public machine match_16byte_copy_quad(
+    ha: CopyHalf,
+    hb: CopyHalf,
+    is_arm64: bool,
+    local_non_escaping: bool,
+    local_slot_size: u32
+) -> CopyQuadCheck {
+    let no_match: CopyQuadCheck = CopyQuadCheck { matched: false, lo_is_a: false };
+    let window_ok: bool = hb.store_idx <= ha.load_idx || (hb.store_idx - ha.load_idx) <= MAX_EXTERNAL_COALESCE_WINDOW;
+    match window_ok {
+        false -> no_match,
+        _ -> {
+            let asc: bool = copy_addrs_contiguous(ha.src, hb.src, 8u32) && copy_addrs_contiguous(ha.dst, hb.dst, 8u32);
+            let desc: bool = copy_addrs_contiguous(hb.src, ha.src, 8u32) && copy_addrs_contiguous(hb.dst, ha.dst, 8u32);
+            match asc || desc {
+                false -> no_match,
+                _ -> {
+                    let lo: CopyHalf = match asc {
+                        true -> ha,
+                        _ -> hb
+                    };
+                    let hi: CopyHalf = match asc {
+                        true -> hb,
+                        _ -> ha
+                    };
+                    let offsets_ok: bool = packed_mem_offset_supported(is_arm64, lo.load_off, 16u32) && packed_mem_offset_supported(
+                        is_arm64,
+                        lo.store_off,
+                        16u32
+                    );
+                    match offsets_ok {
+                        false -> no_match,
+                        _ -> {
+                            let max_load: u64 = match lo.load_idx >= hi.load_idx {
+                                true -> lo.load_idx,
+                                _ -> hi.load_idx
+                            };
+                            let min_store: u64 = match lo.store_idx <= hi.store_idx {
+                                true -> lo.store_idx,
+                                _ -> hi.store_idx
+                            };
+                            let loads_before_stores: bool = max_load < min_store;
+                            let non_ov: bool = copy_quad_non_overlapping(lo.src, lo.dst, loads_before_stores, local_non_escaping, local_slot_size);
+                            match non_ov {
+                                true -> CopyQuadCheck { matched: true, lo_is_a: asc },
+                                _ -> no_match
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors transitive vector-slot propagation across 16-byte copy quads
+// (lines 1543-1598 of `external_coalescing.rs`, bounded to 8 rounds).
+public machine propagate_vector_slot_mask(
+    src_slots: @[u64],
+    dst_slots: @[u64],
+    quad_count: u64,
+    initial_mask: u64
+) -> u64
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length
+{
+    rounds(src_slots, dst_slots, quad_count, initial_mask, 8u64)
+
+    machine sweep(
+        src_slots: @[u64],
+        dst_slots: @[u64],
+        n: u64,
+        i: u64,
+        mask: u64
+    ) -> u64
+        requires n <= src_slots.length && n <= dst_slots.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let s: u64 = src_slots[i];
+                let d: u64 = dst_slots[i];
+                let s_ok: bool = s < 64u64;
+                let d_ok: bool = d < 64u64;
+                let s_vec: bool = match s_ok {
+                    true -> (mask & bit_u64(s)) != 0u64,
+                    _ -> false
+                };
+                let d_vec: bool = match d_ok {
+                    true -> (mask & bit_u64(d)) != 0u64,
+                    _ -> false
+                };
+                let next1: u64 = match s_vec && d_ok {
+                    true -> mask | bit_u64(d),
+                    _ -> mask
+                };
+                let next2: u64 = match d_vec && s_ok {
+                    true -> next1 | bit_u64(s),
+                    _ -> next1
+                };
+                sweep(src_slots, dst_slots, n, i + 1u64, next2)
+            },
+            _ -> mask
+        }
+    }
+
+    machine rounds(
+        src_slots: @[u64],
+        dst_slots: @[u64],
+        n: u64,
+        mask: u64,
+        rem: u64
+    ) -> u64
+        requires n <= src_slots.length && n <= dst_slots.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next_mask: u64 = sweep(src_slots, dst_slots, n, 0u64, mask);
+                match next_mask == mask {
+                    true -> mask,
+                    _ -> rounds(src_slots, dst_slots, n, next_mask, rem - 1u64)
+                }
+            },
+            _ -> mask
+        }
+    }
+}
