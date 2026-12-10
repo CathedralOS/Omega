@@ -1,0 +1,345 @@
+// 1:1 port of `00_admit/00_admitted-native-inputs-to-abstract-operations`
+// calling policy plan validation and layout geometry (`calling_policy_plans/`):
+// 1. `selected_application.rs`: default-ABI eligibility & binding entry-control rules.
+// 2. `callback_layouts.rs`: half-open byte-interval non-overlap and slot/requirement identity checks.
+// 3. `selected_policies.rs`: flat sorted policy-evaluation cache lookup/insert.
+
+public const BINDING_IMPORT: u8 = 0u8;
+public const BINDING_FUNCTION_FIELD: u8 = 1u8;
+public const BINDING_SYSCALL: u8 = 2u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM: u8 = 2u8;
+
+public const CTRL_CALL_RETURN: u8 = 0u8;
+public const CTRL_SUPERVISOR_X86_RAX: u8 = 1u8;
+public const CTRL_SUPERVISOR_AARCH64_X8: u8 = 2u8;
+public const CTRL_OTHER: u8 = 3u8;
+
+public const CTRL_OK: u32 = 0u32;
+public const CTRL_REQUIRES_CALL_RETURN: u32 = 1u32;
+public const CTRL_WASM_SYSCALL_UNSUPPORTED: u32 = 2u32;
+public const CTRL_REQUIRES_SUPERVISOR_CALL: u32 = 3u32;
+
+public data FormalParamRow [copy] {
+    ordinal: u32;
+    kind: u8;
+    is_callback: bool;
+}
+
+public data OperandRow [copy] {
+    ordinal: u32;
+    kind: u8;
+}
+
+machine match_non_callback_formals_loop(
+    formals: @[FormalParamRow],
+    operands: @[OperandRow],
+    fi: u64,
+    oi: u64
+) -> bool
+    requires fi <= formals.length && oi <= operands.length
+    terminates by formals.length - fi
+{
+    transition fi < formals.length {
+        true -> {
+            let f: FormalParamRow = formals[fi];
+            match f.is_callback {
+                true -> match_non_callback_formals_loop(formals, operands, fi + 1u64, oi),
+                _ -> {
+                    match oi < operands.length {
+                        true -> {
+                            let op: OperandRow = operands[oi];
+                            match f.ordinal == op.ordinal && f.kind == op.kind {
+                                true -> match_non_callback_formals_loop(formals, operands, fi + 1u64, oi + 1u64),
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> {
+            oi == operands.length
+        }
+    }
+}
+
+public machine default_abi_eligible(
+    declared_default_eligible: bool,
+    formals: @[FormalParamRow],
+    operands: @[OperandRow]
+) -> bool {
+    declared_default_eligible && match_non_callback_formals_loop(formals, operands, 0u64, 0u64)
+}
+
+public machine check_binding_entry_control(
+    binding_kind: u8,
+    arch: u8,
+    entry_control: u8,
+    syscall_immediate: u32
+) -> u32 {
+    match binding_kind == BINDING_IMPORT || binding_kind == BINDING_FUNCTION_FIELD {
+        true -> {
+            match entry_control == CTRL_CALL_RETURN {
+                true -> CTRL_OK,
+                _ -> CTRL_REQUIRES_CALL_RETURN
+            }
+        },
+        _ -> {
+            match arch == ARCH_WASM {
+                true -> CTRL_WASM_SYSCALL_UNSUPPORTED,
+                _ -> {
+                    let expected: u8 = match arch == ARCH_X86_64 {
+                        true -> CTRL_SUPERVISOR_X86_RAX,
+                        _ -> CTRL_SUPERVISOR_AARCH64_X8
+                    };
+                    match entry_control == expected && syscall_immediate == 0u32 {
+                        true -> CTRL_OK,
+                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// callback_layouts.rs — half-open interval non-overlap & identity collisions
+// =========================================================================
+
+public const LAYOUT_OK: u32 = 0u32;
+public const LAYOUT_OVERLAPS_FIELD: u32 = 1u32;
+public const LAYOUT_OVERLAPS_SLOT: u32 = 2u32;
+public const LAYOUT_IDENTITY_COLLISION: u32 = 3u32;
+
+public data ByteInterval [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data PrivateSlotDesc [copy] {
+    start: u64;
+    end: u64;
+    slot_id: u64;
+    requirement_id: u64;
+    requirement_text_hash: u64;
+}
+
+public machine intervals_overlap(
+    a_start: u64,
+    a_end: u64,
+    b_start: u64,
+    b_end: u64
+) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+machine overlaps_any_field_loop(
+    fields: @[ByteInterval],
+    start: u64,
+    end: u64,
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    transition idx < fields.length {
+        true -> {
+            let f: ByteInterval = fields[idx];
+            match intervals_overlap(f.start, f.end, start, end) {
+                true -> true,
+                _ -> overlaps_any_field_loop(fields, start, end, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_prior_slots_loop(
+    slots: @[PrivateSlotDesc],
+    cur: PrivateSlotDesc,
+    limit: u64,
+    scan: u64
+) -> u32
+    requires limit <= slots.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            let prior: PrivateSlotDesc = slots[scan];
+            match intervals_overlap(prior.start, prior.end, cur.start, cur.end) {
+                true -> LAYOUT_OVERLAPS_SLOT,
+                _ -> {
+                    let id_collision: bool = prior.slot_id == cur.slot_id || (prior.requirement_id == cur.requirement_id && prior.requirement_text_hash != cur.requirement_text_hash);
+                    match id_collision {
+                        true -> LAYOUT_IDENTITY_COLLISION,
+                        _ -> check_prior_slots_loop(slots, cur, limit, scan + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> LAYOUT_OK
+    }
+}
+
+machine validate_slots_loop(
+    fields: @[ByteInterval],
+    slots: @[PrivateSlotDesc],
+    idx: u64
+) -> u32
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            let cur: PrivateSlotDesc = slots[idx];
+            match overlaps_any_field_loop(fields, cur.start, cur.end, 0u64) {
+                true -> LAYOUT_OVERLAPS_FIELD,
+                _ -> {
+                    let prior_status: u32 = check_prior_slots_loop(slots, cur, idx, 0u64);
+                    match prior_status != LAYOUT_OK {
+                        true -> prior_status,
+                        _ -> validate_slots_loop(fields, slots, idx + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> LAYOUT_OK
+    }
+}
+
+public machine validate_callback_private_slots(
+    occupied_fields: @[ByteInterval],
+    private_slots: @[PrivateSlotDesc]
+) -> u32 {
+    validate_slots_loop(occupied_fields, private_slots, 0u64)
+}
+
+// =========================================================================
+// Flat sorted policy-result cache (`selected_policies.rs` / `selected_application.rs`)
+// =========================================================================
+
+public const CACHE_MISS: u32 = 4294967295u32;
+
+public data PolicyCacheRow [copy] {
+    key_hi: u64;
+    key_lo: u64;
+    value_index: u32;
+}
+
+machine key_lt(
+    a_hi: u64,
+    a_lo: u64,
+    b_hi: u64,
+    b_lo: u64
+) -> bool {
+    a_hi < b_hi || (a_hi == b_hi && a_lo < b_lo)
+}
+
+machine find_insert_pos(
+    rows: @[PolicyCacheRow],
+    len: u64,
+    key_hi: u64,
+    key_lo: u64,
+    idx: u64
+) -> u64
+    requires len <= rows.length && idx <= len
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: PolicyCacheRow = rows[idx];
+            match key_lt(r.key_hi, r.key_lo, key_hi, key_lo) {
+                true -> find_insert_pos(rows, len, key_hi, key_lo, idx + 1u64),
+                _ -> idx
+            }
+        },
+        _ -> len
+    }
+}
+
+public machine cache_lookup(
+    rows: @[PolicyCacheRow],
+    len: u64,
+    key_hi: u64,
+    key_lo: u64
+) -> u32
+    requires len <= rows.length
+{
+    let pos: u64 = find_insert_pos(rows, len, key_hi, key_lo, 0u64);
+    match pos < len {
+        true -> {
+            let r: PolicyCacheRow = rows[pos];
+            match r.key_hi == key_hi && r.key_lo == key_lo {
+                true -> r.value_index,
+                _ -> CACHE_MISS
+            }
+        },
+        _ -> CACHE_MISS
+    }
+}
+
+machine shift_right_loop(
+    rows: @mutable [PolicyCacheRow],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor && cursor < rows.length
+    terminates by cursor - pos
+{
+    transition cursor > pos {
+        true -> {
+            rows[cursor] = rows[cursor - 1u64];
+            shift_right_loop(rows, pos, cursor - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine cache_upsert(
+    rows: @mutable [PolicyCacheRow],
+    len: u64,
+    key_hi: u64,
+    key_lo: u64,
+    value_index: u32
+) -> u64
+    requires len <= rows.length
+    ensures result <= rows.length
+{
+    let pos: u64 = find_insert_pos(@rows[..], len, key_hi, key_lo, 0u64);
+    match pos < len {
+        true -> {
+            let existing: PolicyCacheRow = rows[pos];
+            match existing.key_hi == key_hi && existing.key_lo == key_lo {
+                true -> {
+                    rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                    len
+                },
+                _ -> {
+                    match len < rows.length {
+                        true -> {
+                            shift_right_loop(rows, pos, len);
+                            rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                            len + 1u64
+                        },
+                        _ -> len
+                    }
+                }
+            }
+        },
+        _ -> {
+            match len < rows.length {
+                true -> {
+                    rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                    len + 1u64
+                },
+                _ -> len
+            }
+        }
+    }
+}
