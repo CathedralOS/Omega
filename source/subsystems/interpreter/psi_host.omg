@@ -1501,7 +1501,7 @@ machine dispatch_host_svc_call(
         2022 -> svc_foreign_write(st, env, a0, a1, a2, out_rval),
         2023 -> svc_foreign_setmode(a0, a1, out_rval),
         2024 -> svc_foreign_toupper(a0, out_rval),
-        2025 -> svc_foreign_inet_makeaddr(a0, a1, out_rval),
+        2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval),
         2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
         |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval),
         _ -> CHK_HOST_DENIED
@@ -1662,6 +1662,10 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_foreign_inet_makeaddr(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
         net: u64,
         host: u64,
         out_rval: @mutable u64
@@ -1676,8 +1680,38 @@ machine dispatch_host_svc_call(
             n32 < 16777216u64 -> ((n32 << 8) | (h32 & 255u64)) & 4294967295u64,
             _ -> (n32 | h32) & 4294967295u64
         };
-        $out_rval = bswap32(ho);
-        CHK_HOST_OK
+        let address: u64 = bswap32(ho);
+        transition {
+            f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
+            |fir|::is_data_type(m.op_res_ty[oidx]) -> write_address_record(m, st, f, oidx, address, out_rval),
+            _ -> {
+                $out_rval = address;
+                CHK_HOST_OK
+            }
+        }
+        machine write_address_record(
+            m: @|pw_cod|::PsiModule,
+            st: @mutable |pw_cod|::PsiExecState,
+            f: u64,
+            oidx: u64,
+            address: u64,
+            out_rval: @mutable u64
+        ) -> u8
+            requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+            terminates?
+        {
+            let next: u64 = st.frame_mem_end[f] as u64;
+            transition {
+                m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || |pw_cod|::type_byte_size_m(m, m.op_res_ty[oidx]) != 4 -> CHK_HOST_DENIED,
+                next > |pw_cod|::PSI_MAX_MEM - 4 -> CHK_HOST_LIMIT,
+                _ -> {
+                    |pw_cod|::mem_write_le(st, next, 4, address);
+                    st.frame_mem_end[f] = (next + 4) as u32;
+                    $out_rval = next;
+                    CHK_HOST_OK
+                }
+            }
+        }
     }
 
     machine svc_foreign_inet_lnaof(
@@ -2221,12 +2255,24 @@ public machine psi_run_module_with_host(
                     exited_via_host: true
                 },
             _ -> {
-                |psi|::psi_host_write_ret(m, st, f, oidx, rval);
-                match cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV && f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+                match f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
                     true -> {
-                        let dst: u64 = m.op_dst[oidx];
-                        |pw_cod|::set_val_agg(st, f, dst, 1);
-                        |pw_cod|::set_val_agg_size(st, f, dst, 16);
+                        st.result_width = |pw_cod|::atomic_width(m.op_res_ty[oidx]);
+                        |psi|::psi_host_write_ret(m, st, f, oidx, rval);
+                        let size: u64 = match {
+                            cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
+                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |fir|::is_data_type(m.op_res_ty[oidx]) -> 4,
+                            _ -> 0
+                        };
+                        match size > 0 {
+                            true -> {
+                                let dst: u64 = m.op_dst[oidx];
+                                |pw_cod|::set_val_agg(st, f, dst, 1);
+                                |pw_cod|::set_val_agg_size(st, f, dst, size);
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }

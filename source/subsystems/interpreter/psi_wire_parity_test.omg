@@ -614,3 +614,96 @@ machine g5_host_ffi_foreign_calls(
         dst
     }
 }
+
+machine g6_foreign_address_record(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U32);
+    m.entry_machine_id = 1;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].byte_size = 4;
+    prog.decls[1].align = 4;
+    m.decl_byte_sizes[1] = 4;
+    let record: u16 = |fir|::TY_DATA_BASE + 1;
+    let network: u64 = add_c(ir, |fir|::TY_U32, 10);
+    let host: u64 = add_c(ir, |fir|::TY_U32, 66051);
+    let make_args: u64 = |fir|::push_call_arg(ir, network, 0);
+    _ = |fir|::push_call_arg(ir, host, 0);
+    let address: u64 = add_v(ir, |fir|::VAL_OP_RESULT, record);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: record,
+            dst: address,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR,
+            arg1: make_args,
+            imm: 2,
+            src_tok: 0
+        },
+        0
+    );
+    let local: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: record,
+            elem_type: |fir|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        4,
+        4,
+        0
+    );
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: record, dst: local, arg0: address, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let transported: u64 = add_v(ir, |fir|::VAL_READ_PLACE, record);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: record, dst: transported, arg0: local, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let host_args: u64 = |fir|::push_call_arg(ir, transported, 0);
+    let result: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_U32,
+            dst: result,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_INET_LNAOF,
+            arg1: host_args,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, 0);
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(10000);
+    let observed: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    let record_ok: bool = observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == 66051 && observed.host_calls == 2 && |pw_cod|::get_val_agg_size(
+        st,
+        0,
+        address
+    ) == 4;
+    let widths_ok: bool = |pw_cod|::value_width(st, 0, address) == 0 && |pw_cod|::value_width(st, 0, result) == 4;
+    m.decl_byte_sizes[1] = 8;
+    let wrong_size: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    require_true(appended && record_ok && widths_ok && wrong_size.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && wrong_size.host_err == |phost|::CHK_HOST_DENIED);
+}
