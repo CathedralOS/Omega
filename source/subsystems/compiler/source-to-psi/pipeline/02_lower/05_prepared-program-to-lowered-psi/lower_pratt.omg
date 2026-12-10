@@ -442,7 +442,22 @@ machine lower_path_tf_call(
         let is_gen: bool = (prog.decls[tpl_did].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
         transition is_gen {
             true -> inst_bnd(src, prog, mono, prov, ts, tpl_did, contract_id, allow_bnd, args_s, args_e, arg_i, pos, base, expected_ty, ir),
-            _ -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, tpl_did, contract_id, allow_bnd, pos, base, expected_ty, ir)
+            _ -> {
+                let caller: |mcor|::TypeSubst = mono.cur_subst;
+                let depth: u64 = mono.cur_depth;
+                let next_depth: u64 = match depth < 64 {
+                    true -> depth + 1,
+                    _ -> 64
+                };
+                let requirement: u64 = match contract_id > 0 && contract_id < |arena|::MAX_DECLS {
+                    true -> specialize_operation_contract(src, prog, mono, contract_id, args_s, args_e, @caller, depth, next_depth),
+                    _ -> contract_id
+                };
+                transition contract_id == 0 || requirement > 0 {
+                    true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, tpl_did, requirement, allow_bnd, pos, base, expected_ty, ir),
+                    _ -> |lcor|::err_expr_d(ir, 157, pos)
+                }
+            }
         }
     }
 
@@ -515,7 +530,7 @@ machine lower_path_tf_call(
         let d: |ptab|::Decl = prog.decls[requirement];
         let parent: u64 = d.parent_decl;
         let standalone: bool = parent > 0 && parent < |arena|::MAX_DECLS && prog.decls[parent].kind == |arena|::DECL_BOUNDARY && prog.decls[parent].gparam_count == 0;
-        transition standalone && d.gparam_count > 0 && d.body_len == 0 {
+        transition standalone && d.gparam_count > 0 && d.body_len == 0 && d.mono_origin_decl == 0 {
             true -> {
                 mutable contract_sub: |mcor|::TypeSubst = |mono|::empty_subst();
                 let parsed: bool = |mono|::parse_explicit_gargs(src, prog, mono, requirement, args_s, args_e, caller, depth, @mutable contract_sub);
@@ -3851,27 +3866,18 @@ public machine lower_turbofish_atom(
         };
         transition {
             tpl_id > 0 && tpl_id < |arena|::MAX_DECLS -> inst_tf_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
-            cpid > 0 && cpid < 128 && |fir|::is_callable_type(ir.places[cpid].type_id) ->
-                lower_indirect_tf_place(src, prog, ts, arg_i, cpid, pos, base, expected_ty, ir),
+            cpid > 0 && cpid < 128 && |fir|::is_callable_type(ir.places[cpid].type_id) -> reject_unrepresented_family_application(pos, ir),
             _ -> |lcor|::err_expr_d(ir, 167, pos)
         }
-        machine lower_indirect_tf_place(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            ts: @|lex|::TokenStream,
-            arg_i: u64,
-            cpid: u64,
+        // The legacy indirect call carries only ordinary arguments.
+        machine reject_unrepresented_family_application(
             pos: u64,
-            base: u64,
-            expected_ty: u16,
             ir: @mutable |fir|::FlatIR
         ) -> |lcor|::ExprResult
-            requires cpid < 128
             terminates?
         {
-            let cty: u16 = ir.places[cpid].type_id;
-            let f_vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, cty, cpid, 0, 0, pos, ir);
-            |lcst|::lower_indirect_val_call(src, prog, ts, arg_i, f_vid, cty, pos, base, expected_ty, ir)
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_CALLABLE_UNCLOSED, pos);
+            |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
 
