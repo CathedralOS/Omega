@@ -1,6 +1,6 @@
 //! The package-qualified machine and specialization a callable names.
 use crate::CodecError;
-use crate::wire::{Reader, Writer, decode_counted};
+use crate::wire::{Reader, Writer, bounded_count};
 use terminal_psi::{
     CheckedMachineDeclaration, CheckedMachineSpecialization, NominalDeclarationIdentity,
     TerminalIdentityIndex,
@@ -12,6 +12,7 @@ pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(
     writer.u32(body.state.identity().0);
     writer.u32(body.semantic_declaration.0);
     writer.len("machine parameter identities", body.parameter_types.len())?;
+    writer.reserve(body.parameter_types.len().saturating_mul(4));
     for identity in &body.parameter_types {
         writer.u32(identity.0);
     }
@@ -41,8 +42,14 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     let machine = NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?));
     let state = NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?));
     let semantic_declaration = TerminalIdentityIndex(reader.u32()?);
-    let parameter_types =
-        decode_counted(reader, |reader| Ok(TerminalIdentityIndex(reader.u32()?)))?;
+    let param_count = bounded_count(reader, 4)?;
+    let mut parameter_types = Vec::new();
+    parameter_types
+        .try_reserve_exact(param_count)
+        .map_err(|_| CodecError::CollectionTooLong("machine parameter identities"))?;
+    for _ in 0..param_count {
+        parameter_types.push(TerminalIdentityIndex(reader.u32()?));
+    }
     let callable = TerminalIdentityIndex(reader.u32()?);
     let result_type = TerminalIdentityIndex(reader.u32()?);
     let contract = reader.array()?;
