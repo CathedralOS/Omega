@@ -152,6 +152,9 @@ fn declared_boolean_bounds(
 }
 
 fn union<T: Ord + Clone>(target: &mut Vec<T>, source: &[T]) {
+    if source.is_empty() {
+        return;
+    }
     target.extend_from_slice(source);
     target.sort_unstable();
     target.dedup();
@@ -161,7 +164,18 @@ fn join(target: &mut StaticReachTerm, source: &StaticReachTerm) {
     target.join(source);
 }
 
-fn position(machines: &[MachineId], machine: MachineId) -> Result<usize> {
+fn position(machines: &[MachineId], dense: bool, machine: MachineId) -> Result<usize> {
+    if dense {
+        if let Some(index) = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|raw| usize::try_from(raw).ok())
+            && index < machines.len()
+        {
+            return Ok(index);
+        }
+        return Err("static reach names an absent machine");
+    }
     machines
         .binary_search(&machine)
         .map_err(|_| "static reach names an absent machine")
@@ -228,6 +242,7 @@ pub fn substitute_operational<'term>(
 
 fn validate_arguments(
     machines: &[MachineId],
+    dense_machines: bool,
     parameters: &[StaticReachParameter],
     owner: MachineId,
     arguments: &[StaticReachArgument],
@@ -240,7 +255,7 @@ fn validate_arguments(
             return Err("static callback actuals repeat or reorder a parameter");
         }
         for argument in arguments {
-            position(machines, argument.selected)?;
+            position(machines, dense_machines, argument.selected)?;
             if parameters
                 .binary_search(&StaticReachParameter {
                     owner,
@@ -311,15 +326,15 @@ fn direct_service_reach(
             let mut reach = Vec::new();
             let mut pending = vec![service];
             while let Some(service) = pending.pop() {
-                if reach.binary_search(&service).is_ok() {
+                let Err(insert_at) = reach.binary_search(&service) else {
                     continue;
-                }
+                };
                 let index = module
                     .interfaces
                     .services
                     .binary_search_by_key(&service, |row| row.id)
                     .map_err(|_| "static reach instruction names an absent service")?;
-                union(&mut reach, &[service]);
+                reach.insert(insert_at, service);
                 pending.extend_from_slice(&module.interfaces.services[index].parents);
             }
             union(&mut direct, &reach);
@@ -420,10 +435,17 @@ pub fn derive<'bounds>(
         .iter()
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
+    let dense_machines = machines
+        .iter()
+        .enumerate()
+        .all(|(index, id)| id.get() == (index as u64) + 1);
+    let mut has_params = vec![false; machines.len()];
     let mut projections = Vec::with_capacity(parameters.len());
     for parameter in parameters {
-        position(&machines, parameter.owner)?;
-        let requirement = &module.machines[position(&machines, parameter.requirement)?];
+        let owner_idx = position(&machines, dense_machines, parameter.owner)?;
+        has_params[owner_idx] = true;
+        let requirement =
+            &module.machines[position(&machines, dense_machines, parameter.requirement)?];
         if !requirement.blocks.is_empty() || requirement.declaration.is_some() {
             return Err("static callback projection has an executable requirement".into());
         }
@@ -432,10 +454,11 @@ pub fn derive<'bounds>(
     projections.sort_unstable();
     projections.dedup();
     for application in applications {
-        position(&machines, application.caller)?;
-        position(&machines, application.callee)?;
+        position(&machines, dense_machines, application.caller)?;
+        position(&machines, dense_machines, application.callee)?;
         validate_arguments(
             &machines,
+            dense_machines,
             parameters,
             application.callee,
             &application.arguments,
@@ -445,7 +468,8 @@ pub fn derive<'bounds>(
     let mut operational_rows: Vec<[StaticOperationalTerm; 5]> = Vec::with_capacity(machines.len());
     let mut fixed = Vec::with_capacity(machines.len());
     let mut operational_fixed = Vec::with_capacity(machines.len());
-    for machine in &module.machines {
+    let mut declared_bounds = Vec::with_capacity(machines.len());
+    for (machine_idx, machine) in module.machines.iter().enumerate() {
         let is_projection = projections.binary_search(&machine.id).is_ok();
         let term = if is_projection {
             Some(StaticReachTerm {
@@ -465,9 +489,7 @@ pub fn derive<'bounds>(
                     concrete: reach.to_vec(),
                     parameters: Vec::new(),
                 }),
-                None if machine.blocks.is_empty()
-                    && parameters.iter().any(|p| p.owner == machine.id) =>
-                {
+                None if machine.blocks.is_empty() && has_params[machine_idx] => {
                     Some(StaticReachTerm::default())
                 }
                 None => None,
@@ -522,11 +544,16 @@ pub fn derive<'bounds>(
         };
         fixed.push(machine.blocks.is_empty() || machine.declared_service_reach.is_some());
         operational_fixed.push(machine.blocks.is_empty());
+        declared_bounds.push(if machine.blocks.is_empty() {
+            [None; 5]
+        } else {
+            declared_boolean_bounds(module, machine, has_params[machine_idx])
+        });
         rows.push(term);
         operational_rows.push(operational);
     }
     let mut contributions = Vec::with_capacity(machines.len());
-    let mut predecessors = vec![Vec::new(); machines.len()];
+    let mut pred_edges = Vec::new();
     let mut used = vec![false; applications.len()];
     for (caller, machine) in module.machines.iter().enumerate() {
         let mut calls = Vec::new();
@@ -563,7 +590,7 @@ pub fn derive<'bounds>(
             let application = applications
                 .binary_search_by_key(&(machine.id, invocation.site), |row| (row.caller, row.site))
                 .ok();
-            let callee = position(&machines, invocation.inputs.callee)?;
+            let callee = position(&machines, dense_machines, invocation.inputs.callee)?;
             if let Some(contract) = invocation.inputs.required_contract {
                 if application.is_some() {
                     return Err("a static substitution changed its required public contract".into());
@@ -596,10 +623,13 @@ pub fn derive<'bounds>(
                 };
                 let mut pending = arguments.iter().collect::<Vec<_>>();
                 while let Some(argument) = pending.pop() {
-                    predecessors[position(&machines, argument.selected)?].push(caller);
+                    pred_edges.push((
+                        position(&machines, dense_machines, argument.selected)?,
+                        caller,
+                    ));
                     pending.extend(&argument.arguments);
                 }
-                predecessors[callee].push(caller);
+                pred_edges.push((callee, caller));
                 calls.push(Contribution::Call {
                     callee,
                     arguments,
@@ -612,8 +642,8 @@ pub fn derive<'bounds>(
             .iter()
             .filter_map(|formation| formation.tail_callee)
         {
-            let callee = position(&machines, tail_callee)?;
-            predecessors[callee].push(caller);
+            let callee = position(&machines, dense_machines, tail_callee)?;
+            pred_edges.push((callee, caller));
             calls.push(Contribution::OperationalCall { callee });
         }
         let direct = direct_service_reach(module, machine)?;
@@ -629,10 +659,16 @@ pub fn derive<'bounds>(
     if used.iter().any(|used| !used) {
         return Err("static callback substitution has no exact lowered invocation".into());
     }
-    for callers in &mut predecessors {
-        callers.sort_unstable();
-        callers.dedup();
+    pred_edges.sort_unstable();
+    pred_edges.dedup();
+    let mut pred_offsets = vec![0usize; machines.len() + 1];
+    for &(callee, _) in &pred_edges {
+        pred_offsets[callee + 1] += 1;
     }
+    for idx in 0..machines.len() {
+        pred_offsets[idx + 1] += pred_offsets[idx];
+    }
+    let pred_callers: Vec<usize> = pred_edges.into_iter().map(|(_, caller)| caller).collect();
     let propagate = |rows: &mut [Option<StaticReachTerm>],
                      operational_rows: &mut [[StaticOperationalTerm; 5]],
                      conservative: &[bool; 5],
@@ -663,7 +699,7 @@ pub fn derive<'bounds>(
                             join(
                                 &mut next,
                                 &substitute(callee, arguments, |selected| {
-                                    position(&machines, selected)
+                                    position(&machines, dense_machines, selected)
                                         .ok()
                                         .and_then(|position| rows[position].as_ref())
                                 })?,
@@ -679,11 +715,7 @@ pub fn derive<'bounds>(
             }
             if !operational_fixed[caller] {
                 let mut next_ops: [StaticOperationalTerm; 5] = Default::default();
-                let has_params = parameters
-                    .iter()
-                    .any(|row| row.owner == module.machines[caller].id);
-                let declared =
-                    declared_boolean_bounds(module, &module.machines[caller], has_params);
+                let declared = declared_bounds[caller];
                 for contribution in &contributions[caller] {
                     match contribution {
                         Contribution::Fixed { operational, .. } => {
@@ -703,7 +735,7 @@ pub fn derive<'bounds>(
                                     &operational_rows[*callee][axis],
                                     arguments,
                                     |selected| {
-                                        position(&machines, selected)
+                                        position(&machines, dense_machines, selected)
                                             .ok()
                                             .map(|position| &operational_rows[position][axis])
                                     },
@@ -744,7 +776,9 @@ pub fn derive<'bounds>(
                 }
             }
             if changed {
-                for &caller in &predecessors[caller] {
+                let start = pred_offsets[caller];
+                let end = pred_offsets[caller + 1];
+                for &caller in &pred_callers[start..end] {
                     if !queued[caller] {
                         queued[caller] = true;
                         pending.push(caller);
@@ -765,12 +799,11 @@ pub fn derive<'bounds>(
     // term, while bodies with an authored `suspends`/`blocks`/`crashes Cause`
     // and no binder dependency publish `true` and propagate it to their callers.
     let mut conservative_seeds = Vec::new();
-    for (index, machine) in module.machines.iter().enumerate() {
+    for index in 0..machines.len() {
         if operational_fixed[index] {
             continue;
         }
-        let has_params = parameters.iter().any(|row| row.owner == machine.id);
-        let declared = declared_boolean_bounds(module, machine, has_params);
+        let declared = declared_bounds[index];
         if (0..4)
             .any(|axis| declared[axis] == Some(true) && !operational_rows[index][axis].possible())
         {
@@ -1190,7 +1223,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            validate_arguments(&machines, &parameters, owner, &ordered),
+            validate_arguments(&machines, false, &parameters, owner, &ordered),
             Ok(())
         );
 
@@ -1233,12 +1266,12 @@ mod tests {
         // Negative twin: repeating the same (parameter, requirement) or reversing order rejects.
         let duplicate = [ordered[0].clone(), ordered[0].clone()];
         assert_eq!(
-            validate_arguments(&machines, &parameters, owner, &duplicate),
+            validate_arguments(&machines, false, &parameters, owner, &duplicate),
             Err("static callback actuals repeat or reorder a parameter")
         );
         let reversed = [ordered[1].clone(), ordered[0].clone()];
         assert_eq!(
-            validate_arguments(&machines, &parameters, owner, &reversed),
+            validate_arguments(&machines, false, &parameters, owner, &reversed),
             Err("static callback actuals repeat or reorder a parameter")
         );
     }
