@@ -26,8 +26,8 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertIn(root + '/main.omg', members)
                 self.assertEqual('source/application/construction/main.omg' in members, not product_cli)
                 self.assertNotIn('source/application/ocreq/main.omg', members)
+                self.assertEqual('source/foundation/wire/codec.omg' in members, product_cli)
                 if product_cli:
-                    self.assertIn('source/foundation/wire/codec.omg', members)
                     self.assertNotIn('source/application/product.omg', members)
                     self.assertIn((0, 'product.omg'), {
                         (row['supplier'], row['path']) for row in manifest['build_units']
@@ -82,6 +82,14 @@ class ConstructionInputTests(unittest.TestCase):
             self.assertEqual(len(manifest['units']), 4)
             self.assertEqual(len(manifest['build_units']), 4)
             self.assertNotIn(b'not an input', canonical)
+
+            graph = repo / construct.CONSTRUCTION_DEPENDENCIES
+            graph.parent.mkdir(parents=True)
+            graph.write_bytes((construct.ROOT / construct.CONSTRUCTION_DEPENDENCIES).read_bytes())
+            changed, current = construct.compiler_input(True, snapshot=repo)
+            self.assertEqual([row['name'] for row in current['packages']],
+                             ['omega_construction', 'system', 'omega_language_core'])
+            self.assertNotEqual(changed, canonical)
 
             (root / 'main.omg').write_bytes(b'changed after approval')
             (root / 'extra.omg').touch()

@@ -17,9 +17,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |program|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |program|::entry_start);
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |program|::entry_start);
-    let wire_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../foundation/wire"
-    }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let streams: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
