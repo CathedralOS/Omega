@@ -2,6 +2,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
+use observation_profile.omg as obs;
 
 public trait PsiArtifactWireTests {
     machine run()
@@ -220,4 +221,91 @@ public machine test_debug_map_validation_and_package_event_tags()
     require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_PROJECT) == 12u64);
     require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_INVOKE) == 4u64);
     require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_STORE) == 12u64);
+}
+
+public machine test_observation_profile_header_ordering_and_validation()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: make_fp(30u8) };
+    mutable buf: [u8; 73];
+    require_true(|obs|::obs_encode_header(id, @mutable buf[..]) == |obs|::OBS_OK);
+
+    let dec: |obs|::ObservationHeaderDecode = |obs|::obs_decode_header(@buf[..]);
+    require_true(dec.status == |obs|::OBS_OK && dec.schema_version == |obs|::OBS_SCHEMA_VERSION);
+    require_true(|obs|::obs_compare_identities(dec.identity, id) == |obs|::OBS_OK);
+    require_true(|obs|::obs_check_expected_commitment(dec.identity, true, id.program_fingerprint) == |obs|::OBS_OK);
+    require_true(|obs|::obs_check_expected_commitment(dec.identity, true, make_fp(40u8)) == |obs|::OBS_ERR_COMMITMENT_MISMATCH);
+
+    // Empty input, zero commitment, and wrong schema version are refused.
+    let empty: [u8; 0] = [];
+    require_true(|obs|::obs_decode_header(@empty[..]).status == |obs|::OBS_ERR_EMPTY);
+    let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: 2u16,
+        program_fingerprint: |wire|::bytes32_zero()
+    };
+    require_true(|obs|::obs_encode_header(zero_id, @mutable buf[..]) == |obs|::OBS_ERR_ZERO_COMMITMENT);
+    buf[37] = 9u8;
+    require_true(|obs|::obs_decode_header(@buf[..]).status == |obs|::OBS_ERR_UNSUPPORTED_VERSION);
+
+    // Scalar schema and zero-alloc port-write argument check.
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 0u16) == |obs|::OBS_OK);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 16u16) == |obs|::OBS_OK);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_ADDRESS, 64u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_CALLABLE, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+
+    let pw_ok: [|obs|::ObservationInputArg; 2] = [
+        |obs|::ObservationInputArg {
+            is_scalar: true,
+            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            bits: 16u16
+        },
+        |obs|::ObservationInputArg {
+            is_scalar: true,
+            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            bits: 8u16
+        }
+    ];
+    let pw_bad: [|obs|::ObservationInputArg; 2] = [
+        |obs|::ObservationInputArg {
+            is_scalar: true,
+            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            bits: 32u16
+        },
+        |obs|::ObservationInputArg {
+            is_scalar: true,
+            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            bits: 8u16
+        }
+    ];
+    require_true(|obs|::obs_is_port_write_arguments(@pw_ok[..]));
+    require_true(!|obs|::obs_is_port_write_arguments(@pw_bad[..]));
+
+    // Crash-site and boundary-crash strict ordering.
+    let s1: |obs|::ObservationCrashSite = |obs|::ObservationCrashSite {
+        site: |obs|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 3u64 },
+        cause: |obs|::OBS_CAUSE_TRAP
+    };
+    let s2: |obs|::ObservationCrashSite = |obs|::ObservationCrashSite {
+        site: |obs|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 4u64 },
+        cause: |obs|::OBS_CAUSE_ABORT
+    };
+    let ordered_crashes: [|obs|::ObservationCrashSite; 2] = [s1, s2];
+    let dup_crashes: [|obs|::ObservationCrashSite; 2] = [s1, s1];
+    require_true(|obs|::crash_sites_strictly_increasing(@ordered_crashes[..]));
+    require_true(!|obs|::crash_sites_strictly_increasing(@dup_crashes[..]));
+
+    let bk1: |obs|::ObservationBoundaryCrashKey = |obs|::ObservationBoundaryCrashKey {
+        site: |obs|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
+        cause: |obs|::OBS_CAUSE_TRAP
+    };
+    let bk2: |obs|::ObservationBoundaryCrashKey = |obs|::ObservationBoundaryCrashKey {
+        site: |obs|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
+        cause: |obs|::OBS_CAUSE_ABORT
+    };
+    let ok_bk: [|obs|::ObservationBoundaryCrashKey; 2] = [bk1, bk2];
+    let bad_bk: [|obs|::ObservationBoundaryCrashKey; 2] = [bk2, bk1];
+    require_true(|obs|::boundary_crash_keys_strictly_increasing(@ok_bk[..]));
+    require_true(!|obs|::boundary_crash_keys_strictly_increasing(@bad_bk[..]));
 }

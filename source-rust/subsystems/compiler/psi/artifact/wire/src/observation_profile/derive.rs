@@ -136,15 +136,6 @@ pub fn derive_observation_profile_for_validated_module(
                             &boundary.structural_parameters,
                         )?;
                         let result = derive_boundary_result(&boundary.result)?;
-                        external_event_sites.push(ObservationExternalEventSite {
-                            site,
-                            kind: ObservationExternalEventKind::BoundaryCall {
-                                boundary: boundary.id,
-                                identity: identity.clone(),
-                            },
-                            arguments,
-                            result,
-                        });
                         for route in &boundary.crash_routes {
                             boundary_crash_sites.push(ObservationBoundaryCrashSite {
                                 site,
@@ -153,6 +144,15 @@ pub fn derive_observation_profile_for_validated_module(
                                 route: route.clone(),
                             });
                         }
+                        external_event_sites.push(ObservationExternalEventSite {
+                            site,
+                            kind: ObservationExternalEventKind::BoundaryCall {
+                                boundary: boundary.id,
+                                identity,
+                            },
+                            arguments,
+                            result,
+                        });
                     }
                     OperationObservation::PortWrite(id) => {
                         let service = module.service(id).ok_or_else(|| {
@@ -358,6 +358,23 @@ pub(super) fn port_write_arguments() -> Vec<ObservationInputSchema> {
         .collect()
 }
 
+pub(super) fn is_port_write_arguments(arguments: &[ObservationInputSchema]) -> bool {
+    matches!(
+        arguments,
+        [
+            ObservationInputSchema::Scalar(ObservationScalarSchema {
+                comparison: ObservationComparisonRule::Exact,
+                scalar_type: ScalarType::Integer(first),
+            }),
+            ObservationInputSchema::Scalar(ObservationScalarSchema {
+                comparison: ObservationComparisonRule::Exact,
+                scalar_type: ScalarType::Integer(second),
+            }),
+        ] if *first == IntegerType::new(IntegerSign::Unsigned, 16).unwrap()
+            && *second == IntegerType::new(IntegerSign::Unsigned, 8).unwrap()
+    )
+}
+
 pub(super) fn external_completion_status_type(kind: ExternalCompletionKind) -> ScalarType {
     match kind {
         ExternalCompletionKind::ProcessExit => {
@@ -531,6 +548,9 @@ fn sort_and_require_unique<T, K: Ord>(
     key: impl Fn(&T) -> K,
     group: &'static str,
 ) -> Result<(), ObservationProfileError> {
+    if rows.len() <= 1 {
+        return Ok(());
+    }
     rows.sort_unstable_by_key(&key);
     for pair in rows.windows(2) {
         if key(&pair[0]) == key(&pair[1]) {

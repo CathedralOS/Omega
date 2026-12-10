@@ -1,0 +1,474 @@
+// Canonical static observation profile (`TerminalTraceV1`, wire domain
+// `omega.terminal.observation-profile.v2`) header codec, site ordering,
+// schema validation, and zero-allocation comparison helpers.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/
+// observation_profile/{model.rs, derive.rs, wire.rs, observation_profile.rs}` 1:1.
+
+use loading_and_sections.omg as wire;
+
+// "omega.terminal.observation-profile.v2" (37 bytes).
+public const OBS_DOMAIN_LEN: u64 = 37u64;
+public const OBS_HEADER_LEN: u64 = 73u64;
+public const OBS_SCHEMA_VERSION: u16 = 2u16;
+
+public const OBS_GROUP_ENTRY: u8 = 1u8;
+public const OBS_GROUP_CRASH_EDGE: u8 = 2u8;
+public const OBS_GROUP_ORDINARY_EVENT: u8 = 3u8;
+public const OBS_GROUP_BOUNDARY_CRASH: u8 = 4u8;
+public const OBS_GROUP_TRAPPING_OPERATION: u8 = 5u8;
+public const OBS_GROUP_EXTERNAL_TERMINATION: u8 = 6u8;
+
+public const OBS_CAUSE_TRAP: u8 = 1u8;
+public const OBS_CAUSE_ABORT: u8 = 2u8;
+
+public const OBS_SCALAR_BOOL: u8 = 0u8;
+public const OBS_SCALAR_FIXED_SIGNED: u8 = 1u8;
+public const OBS_SCALAR_FIXED_UNSIGNED: u8 = 2u8;
+public const OBS_SCALAR_ADDRESS: u8 = 3u8;
+public const OBS_SCALAR_UNBOUNDED: u8 = 4u8;
+public const OBS_SCALAR_FLOAT: u8 = 5u8;
+public const OBS_SCALAR_CALLABLE: u8 = 6u8;
+
+public const OBS_OK: u8 = 0u8;
+public const OBS_ERR_EMPTY: u8 = 1u8;
+public const OBS_ERR_INVALID_DOMAIN: u8 = 2u8;
+public const OBS_ERR_UNSUPPORTED_VERSION: u8 = 3u8;
+public const OBS_ERR_INVALID_VOCABULARY: u8 = 4u8;
+public const OBS_ERR_ZERO_COMMITMENT: u8 = 5u8;
+public const OBS_ERR_COMMITMENT_MISMATCH: u8 = 6u8;
+public const OBS_ERR_INVALID_SCALAR_SCHEMA: u8 = 7u8;
+public const OBS_ERR_NON_CANONICAL_ORDER: u8 = 8u8;
+public const OBS_ERR_INVALID_PORT_WRITE: u8 = 9u8;
+public const OBS_ERR_VOCABULARY_MISMATCH: u8 = 10u8;
+
+public data ObservationEdgeSite [copy] {
+    machine_id: u64;
+    block_id: u64;
+    edge_id: u64;
+}
+
+public data ObservationOperationSite [copy] {
+    machine_id: u64;
+    block_id: u64;
+    operation_id: u64;
+}
+
+public data ObservationCrashSite [copy] {
+    site: ObservationEdgeSite;
+    cause: u8;
+}
+
+public data ObservationBoundaryCrashKey [copy] {
+    site: ObservationOperationSite;
+    cause: u8;
+}
+
+public data ObservationInputArg [copy] {
+    is_scalar: bool;
+    scalar_kind: u8;
+    bits: u16;
+}
+
+public data ObservationHeaderDecode [copy] {
+    status: u8;
+    schema_version: u16;
+    identity: |wire|::TerminalPsiIdentity;
+}
+
+public machine obs_domain_bytes(
+) -> [u8; 37] {
+    [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        116u8,
+        101u8,
+        114u8,
+        109u8,
+        105u8,
+        110u8,
+        97u8,
+        108u8,
+        46u8,
+        111u8,
+        98u8,
+        115u8,
+        101u8,
+        114u8,
+        118u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        45u8,
+        112u8,
+        114u8,
+        111u8,
+        102u8,
+        105u8,
+        108u8,
+        101u8,
+        46u8,
+        118u8,
+        50u8
+    ]
+}
+
+machine bytes32_is_zero(
+    bytes: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(bytes, 0u64)
+
+    machine scan(
+        bytes: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match bytes[i] != 0u8 {
+                    true -> false,
+                    _ -> scan(bytes, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+machine domain_matches(
+    buf: @[u8]
+) -> bool
+    requires buf.length >= OBS_DOMAIN_LEN
+    terminates?
+{
+    let expected: [u8; 37] = obs_domain_bytes();
+    cmp(buf, @expected, 0u64)
+
+    machine cmp(
+        buf: @[u8],
+        expected: @[u8; 37],
+        i: u64
+    ) -> bool
+        requires buf.length >= OBS_DOMAIN_LEN && i <= OBS_DOMAIN_LEN
+        terminates?
+    {
+        transition i < OBS_DOMAIN_LEN {
+            true ->
+                match buf[i] != expected[i] {
+                    true -> false,
+                    _ -> cmp(buf, expected, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+}
+
+machine copy_domain(
+    dst: @mutable [u8],
+    src: @[u8; 37],
+    i: u64
+)
+    requires dst.length == OBS_DOMAIN_LEN && i <= OBS_DOMAIN_LEN
+    terminates?
+{
+    transition i < OBS_DOMAIN_LEN {
+        true -> {
+            dst[i] = src[i];
+            copy_domain(dst, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_fp_out(
+    dst: @mutable [u8],
+    src: @[u8; 32],
+    i: u64
+)
+    requires dst.length == 32u64 && i <= 32u64
+    terminates?
+{
+    transition i < 32u64 {
+        true -> {
+            dst[i] = src[i];
+            copy_fp_out(dst, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_fp_in(
+    dst: @mutable [u8; 32],
+    src: @[u8],
+    i: u64
+)
+    requires src.length == 32u64 && i <= 32u64
+    terminates?
+{
+    transition i < 32u64 {
+        true -> {
+            dst[i] = src[i];
+            copy_fp_in(dst, src, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Encode the 73-byte `omega.terminal.observation-profile.v2` wire header.
+public machine obs_encode_header(
+    identity: |wire|::TerminalPsiIdentity,
+    dst: @mutable [u8]
+) -> u8
+    requires dst.length >= OBS_HEADER_LEN
+    terminates?
+{
+    match identity.vocabulary_marker == 0u16 {
+        true -> OBS_ERR_INVALID_VOCABULARY,
+        _ ->
+            match bytes32_is_zero(@identity.program_fingerprint) {
+                true -> OBS_ERR_ZERO_COMMITMENT,
+                _ -> {
+                    let dom: [u8; 37] = obs_domain_bytes();
+                    copy_domain(@mutable dst[0u64..37u64], @dom, 0u64);
+                    dst[37] = (OBS_SCHEMA_VERSION & 255u16) as u8;
+                    dst[38] = ((OBS_SCHEMA_VERSION >> 8u16) & 255u16) as u8;
+                    dst[39] = (identity.vocabulary_marker & 255u16) as u8;
+                    dst[40] = ((identity.vocabulary_marker >> 8u16) & 255u16) as u8;
+                    copy_fp_out(@mutable dst[41u64..73u64], @identity.program_fingerprint, 0u64);
+                    OBS_OK
+                }
+            }
+    }
+}
+
+// Decode and validate the 73-byte `omega.terminal.observation-profile.v2` header.
+public machine obs_decode_header(
+    bytes: @[u8]
+) -> ObservationHeaderDecode
+    terminates?
+{
+    let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: 0u16,
+        program_fingerprint: |wire|::bytes32_zero()
+    };
+    match bytes.length == 0u64 {
+        true -> ObservationHeaderDecode {
+                status: OBS_ERR_EMPTY,
+                schema_version: 0u16,
+                identity: zero_id
+            },
+        _ ->
+            match bytes.length < OBS_DOMAIN_LEN {
+                true -> ObservationHeaderDecode {
+                        status: OBS_ERR_INVALID_DOMAIN,
+                        schema_version: 0u16,
+                        identity: zero_id
+                    },
+                _ ->
+                    match !domain_matches(bytes) {
+                        true -> ObservationHeaderDecode {
+                                status: OBS_ERR_INVALID_DOMAIN,
+                                schema_version: 0u16,
+                                identity: zero_id
+                            },
+                        _ ->
+                            match bytes.length < OBS_HEADER_LEN {
+                                true -> ObservationHeaderDecode {
+                                        status: OBS_ERR_INVALID_DOMAIN,
+                                        schema_version: 0u16,
+                                        identity: zero_id
+                                    },
+                                _ -> {
+                                    let ver: u16 = (bytes[37] as u16) | ((bytes[38] as u16) << 8u16);
+                                    match ver != OBS_SCHEMA_VERSION {
+                                        true -> ObservationHeaderDecode {
+                                                status: OBS_ERR_UNSUPPORTED_VERSION,
+                                                schema_version: ver,
+                                                identity: zero_id
+                                            },
+                                        _ -> {
+                                            let vocab: u16 = (bytes[39] as u16) | ((bytes[40] as u16) << 8u16);
+                                            match vocab == 0u16 {
+                                                true -> ObservationHeaderDecode {
+                                                        status: OBS_ERR_INVALID_VOCABULARY,
+                                                        schema_version: ver,
+                                                        identity: zero_id
+                                                    },
+                                                _ -> {
+                                                    mutable fp: [u8; 32] = |wire|::bytes32_zero();
+                                                    copy_fp_in(@mutable fp, @bytes[41u64..73u64], 0u64);
+                                                    match bytes32_is_zero(@fp) {
+                                                        true ->
+                                                            ObservationHeaderDecode {
+                                                                status: OBS_ERR_ZERO_COMMITMENT,
+                                                                schema_version: ver,
+                                                                identity: zero_id
+                                                            },
+                                                        _ ->
+                                                            ObservationHeaderDecode {
+                                                                status: OBS_OK,
+                                                                schema_version: ver,
+                                                                identity: |wire|::TerminalPsiIdentity { vocabulary_marker: vocab, program_fingerprint: fp }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine obs_check_expected_commitment(
+    actual: |wire|::TerminalPsiIdentity,
+    has_expected: bool,
+    expected: [u8; 32]
+) -> u8
+    terminates?
+{
+    match !has_expected {
+        true -> OBS_OK,
+        _ ->
+            match |wire|::bytes32_eq(actual.program_fingerprint, expected) {
+                true -> OBS_OK,
+                _ -> OBS_ERR_COMMITMENT_MISMATCH
+            }
+    }
+}
+
+public machine obs_compare_identities(
+    decoded: |wire|::TerminalPsiIdentity,
+    derived: |wire|::TerminalPsiIdentity
+) -> u8
+    terminates?
+{
+    match decoded.vocabulary_marker != derived.vocabulary_marker {
+        true -> OBS_ERR_VOCABULARY_MISMATCH,
+        _ ->
+            match |wire|::bytes32_eq(decoded.program_fingerprint, derived.program_fingerprint) {
+                true -> OBS_OK,
+                _ -> OBS_ERR_COMMITMENT_MISMATCH
+            }
+    }
+}
+
+public machine obs_validate_scalar_schema(
+    scalar_kind: u8,
+    bits: u16
+) -> u8 {
+    match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
+        true -> OBS_OK,
+        _ ->
+            match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 {
+                true -> OBS_OK,
+                _ -> OBS_ERR_INVALID_SCALAR_SCHEMA
+            }
+    }
+}
+
+// Zero-allocation check matching `port_write_arguments` (`[Exact u16, Exact u8]`).
+public machine obs_is_port_write_arguments(
+    args: @[ObservationInputArg]
+) -> bool {
+    match args.length != 2u64 {
+        true -> false,
+        _ ->
+            args[0].is_scalar && args[0].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED && args[0].bits == 16u16 && args[1].is_scalar && args[1].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED
+                && args[1].bits == 8u16
+    }
+}
+
+public machine edge_site_lt(
+    a: ObservationEdgeSite,
+    b: ObservationEdgeSite
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.edge_id < b.edge_id)))
+}
+
+public machine op_site_lt(
+    a: ObservationOperationSite,
+    b: ObservationOperationSite
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.operation_id < b.operation_id)))
+}
+
+public machine op_site_eq(
+    a: ObservationOperationSite,
+    b: ObservationOperationSite
+) -> bool {
+    a.machine_id == b.machine_id && a.block_id == b.block_id && a.operation_id == b.operation_id
+}
+
+public machine crash_sites_strictly_increasing(
+    sites: @[ObservationCrashSite]
+) -> bool
+    terminates?
+{
+    match sites.length <= 1u64 {
+        true -> true,
+        _ -> check(sites, 1u64)
+    }
+
+    machine check(
+        sites: @[ObservationCrashSite],
+        i: u64
+    ) -> bool
+        requires sites.length >= 2u64 && i >= 1u64 && i <= sites.length
+        terminates?
+    {
+        transition i < sites.length {
+            true ->
+                match edge_site_lt(sites[i - 1u64].site, sites[i].site) {
+                    true -> check(sites, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine boundary_crash_keys_strictly_increasing(
+    keys: @[ObservationBoundaryCrashKey]
+) -> bool
+    terminates?
+{
+    match keys.length <= 1u64 {
+        true -> true,
+        _ -> check(keys, 1u64)
+    }
+
+    machine check(
+        keys: @[ObservationBoundaryCrashKey],
+        i: u64
+    ) -> bool
+        requires keys.length >= 2u64 && i >= 1u64 && i <= keys.length
+        terminates?
+    {
+        transition i < keys.length {
+            true -> {
+                let prev: ObservationBoundaryCrashKey = keys[i - 1u64];
+                let cur: ObservationBoundaryCrashKey = keys[i];
+                let ordered: bool = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
+                match ordered {
+                    true -> check(keys, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
