@@ -1,0 +1,221 @@
+// Pure Omega port of symbol-resolved-trees DataDefinitions and MachineDeclarations
+// symbol-position index tracking earliest position, earliest generic position,
+// duplicate detection, and exact symbol generation matching.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/nodes/{data_definitions,machine_declarations}.rs`
+
+public data DeclarationEntry [copy] {
+    // symbol_index == 0 denotes invalid/unset SymbolHandle
+    symbol_index: u32;
+    symbol_gen: u32;
+    is_generic: bool;
+}
+
+public data PositionEntry [copy] {
+    occupied: bool;
+    symbol_index: u32;
+    symbol_gen: u32;
+    first: u32;
+    has_first_generic: bool;
+    first_generic: u32;
+    has_duplicate: bool;
+}
+
+public data PositionLookup [copy] {
+    found: bool;
+    position: u32;
+    has_first_generic: bool;
+    first_generic: u32;
+    has_duplicate: bool;
+}
+
+machine min_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine clear_positions_step(
+    index: @mutable [PositionEntry],
+    pos: u64
+)
+    requires pos <= index.length
+    terminates by index.length - pos
+{
+    match pos == index.length {
+        true -> {
+        },
+        false -> {
+            index[pos] = PositionEntry {
+                occupied: false,
+                symbol_index: 0u32,
+                symbol_gen: 0u32,
+                first: 0u32,
+                has_first_generic: false,
+                first_generic: 0u32,
+                has_duplicate: false
+            };
+            clear_positions_step(index, pos + 1u64)
+        }
+    }
+}
+
+machine record_position_step(
+    index: @mutable [PositionEntry],
+    used: u64,
+    scan: u64,
+    sym_idx: u32,
+    sym_gen: u32,
+    decl_pos: u32,
+    is_generic: bool
+) -> u64
+    requires used <= index.length
+    requires scan <= used
+    terminates by used - scan
+{
+    match scan == used {
+        true ->
+            match used < index.length {
+                true -> {
+                    index[used] = PositionEntry {
+                        occupied: true,
+                        symbol_index: sym_idx,
+                        symbol_gen: sym_gen,
+                        first: decl_pos,
+                        has_first_generic: is_generic,
+                        first_generic: match is_generic {
+                            true -> decl_pos,
+                            false -> 0u32
+                        },
+                        has_duplicate: false
+                    };
+                    used + 1u64
+                },
+                false -> used
+            },
+        false -> {
+            let cur: PositionEntry = index[scan];
+            match cur.occupied && cur.symbol_index == sym_idx && cur.symbol_gen == sym_gen {
+                true -> {
+                    let next_first: u32 = min_u32(cur.first, decl_pos);
+                    let next_has_gen: bool = cur.has_first_generic || is_generic;
+                    let next_gen: u32 = match is_generic {
+                        true ->
+                            match cur.has_first_generic {
+                                true -> min_u32(cur.first_generic, decl_pos),
+                                false -> decl_pos
+                            },
+                        false -> cur.first_generic
+                    };
+                    index[scan] = PositionEntry {
+                        occupied: true,
+                        symbol_index: sym_idx,
+                        symbol_gen: sym_gen,
+                        first: next_first,
+                        has_first_generic: next_has_gen,
+                        first_generic: next_gen,
+                        has_duplicate: true
+                    };
+                    used
+                },
+                false -> record_position_step(index, used, scan + 1u64, sym_idx, sym_gen, decl_pos, is_generic)
+            }
+        }
+    }
+}
+
+machine rebuild_step(
+    decls: @[DeclarationEntry],
+    idx: u64,
+    index: @mutable [PositionEntry],
+    used: u64
+) -> u64
+    requires idx <= decls.length
+    requires used <= index.length
+    terminates by decls.length - idx
+{
+    match idx == decls.length {
+        true -> used,
+        false -> {
+            let d: DeclarationEntry = decls[idx];
+            match d.symbol_index == 0u32 || idx > 4294967295u64 {
+                true -> rebuild_step(decls, idx + 1u64, index, used),
+                false -> {
+                    let next_used: u64 = record_position_step(index, used, 0u64, d.symbol_index, d.symbol_gen, idx as u32, d.is_generic);
+                    match next_used > index.length {
+                        true -> used,
+                        false -> rebuild_step(decls, idx + 1u64, index, next_used)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_declaration_positions(
+    decls: @[DeclarationEntry],
+    index: @mutable [PositionEntry]
+) -> u64 {
+    clear_positions_step(index, 0u64);
+    match decls.length == 0u64 {
+        true -> 0u64,
+        false -> rebuild_step(decls, 0u64, index, 0u64)
+    }
+}
+
+machine lookup_step(
+    index: @[PositionEntry],
+    used: u64,
+    scan: u64,
+    sym_idx: u32,
+    sym_gen: u32
+) -> PositionLookup
+    requires used <= index.length
+    requires scan <= used
+    terminates by used - scan
+{
+    match scan == used {
+        true -> PositionLookup {
+                found: false,
+                position: 0u32,
+                has_first_generic: false,
+                first_generic: 0u32,
+                has_duplicate: false
+            },
+        false -> {
+            let e: PositionEntry = index[scan];
+            match e.occupied && e.symbol_index == sym_idx && e.symbol_gen == sym_gen {
+                true ->
+                    PositionLookup {
+                        found: true,
+                        position: e.first,
+                        has_first_generic: e.has_first_generic,
+                        first_generic: e.first_generic,
+                        has_duplicate: e.has_duplicate
+                    },
+                false -> lookup_step(index, used, scan + 1u64, sym_idx, sym_gen)
+            }
+        }
+    }
+}
+
+public machine lookup_declaration_position(
+    index: @[PositionEntry],
+    used: u64,
+    sym_idx: u32,
+    sym_gen: u32
+) -> PositionLookup {
+    match sym_idx == 0u32 || used > index.length {
+        true -> PositionLookup {
+                found: false,
+                position: 0u32,
+                has_first_generic: false,
+                first_generic: 0u32,
+                has_duplicate: false
+            },
+        false -> lookup_step(index, used, 0u64, sym_idx, sym_gen)
+    }
+}

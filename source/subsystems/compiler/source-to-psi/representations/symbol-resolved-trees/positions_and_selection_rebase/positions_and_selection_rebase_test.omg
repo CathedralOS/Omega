@@ -1,0 +1,103 @@
+use declaration_position_index.omg as dpi;
+use selection_frontier_rebase.omg as sfr;
+
+public trait PositionsAndSelectionRebaseTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_positions_generics_duplicates_and_generations()
+    satisfies PositionsAndSelectionRebaseTests::run
+    crashes? Trap
+{
+    // Mirrors data_definitions.rs tests:
+    // slot 0: invalid symbol (ignored)
+    // slot 1: (sym=3, gen=1), non-generic
+    // slot 2: (sym=3, gen=2), non-generic (distinct generation!)
+    // slot 3: (sym=3, gen=1), generic (duplicate of slot 1, earliest generic!)
+    let decls: [|dpi|::DeclarationEntry; 4] = [
+        |dpi|::DeclarationEntry { symbol_index: 0u32, symbol_gen: 0u32, is_generic: false },
+        |dpi|::DeclarationEntry { symbol_index: 3u32, symbol_gen: 1u32, is_generic: false },
+        |dpi|::DeclarationEntry { symbol_index: 3u32, symbol_gen: 2u32, is_generic: false },
+        |dpi|::DeclarationEntry { symbol_index: 3u32, symbol_gen: 1u32, is_generic: true }
+    ];
+    let empty_pos: |dpi|::PositionEntry = |dpi|::PositionEntry {
+        occupied: false,
+        symbol_index: 0u32,
+        symbol_gen: 0u32,
+        first: 0u32,
+        has_first_generic: false,
+        first_generic: 0u32,
+        has_duplicate: false
+    };
+    mutable index: [|dpi|::PositionEntry; 8] = [
+        empty_pos,
+        empty_pos,
+        empty_pos,
+        empty_pos,
+        empty_pos,
+        empty_pos,
+        empty_pos,
+        empty_pos
+    ];
+    let used: u64 = |dpi|::rebuild_declaration_positions(@decls[..], @mutable index[..]);
+    require_true(used == 2u64);
+
+    // Invalid symbol lookup -> not found
+    require_true(!|dpi|::lookup_declaration_position(@index[..], used, 0u32, 0u32).found);
+
+    // (sym=3, gen=1): first=1, first_generic=3, has_duplicate=true
+    let g1: |dpi|::PositionLookup = |dpi|::lookup_declaration_position(@index[..], used, 3u32, 1u32);
+    require_true(g1.found && g1.position == 1u32 && g1.has_first_generic && g1.first_generic == 3u32 && g1.has_duplicate);
+
+    // (sym=3, gen=2): first=2, no generic, unique (!has_duplicate)
+    let g2: |dpi|::PositionLookup = |dpi|::lookup_declaration_position(@index[..], used, 3u32, 2u32);
+    require_true(g2.found && g2.position == 2u32 && !g2.has_first_generic && !g2.has_duplicate);
+}
+
+public machine test_atomic_selection_frontier_validation_and_suffix_rebase()
+    satisfies PositionsAndSelectionRebaseTests::run
+    crashes? Trap
+{
+    // Base had 4 occurrences (0..4), extension appended 2 (4, 5), destination base has 10 (0..10).
+    // Suffix occurrences 4 -> 10, 5 -> 11; base occurrences < 4 stay unchanged even in appended rows!
+    let rebase: |sfr|::SuffixRebase = |sfr|::SuffixRebase {
+        source_prefix_len: 4u32,
+        dest_prefix_len: 10u32,
+        source_total_len: 6u32
+    };
+
+    // Valid rebase: frontier=2.
+    // Row 0 (base): occ 1 -> stays 1
+    // Row 1 (base, no occ): ignored
+    // Row 2 (appended clone of base occ 2): stays 2
+    // Row 3 (appended new occ 5): shifts to 11
+    mutable entries: [u32; 4] = [1u32, 99u32, 2u32, 5u32];
+    let has_occ: [bool; 4] = [true, false, true, true];
+    require_true(|sfr|::validate_and_remap_frontier_occurrences(@mutable entries[..], @has_occ[..], 2u64, rebase) == 0u8);
+    require_true(entries[0u64] == 1u32 && entries[1u64] == 99u32 && entries[2u64] == 2u32 && entries[3u64] == 11u32);
+
+    // Failure in base row (base row 0 references suffix occ 4) must fail with status 2
+    // AND leave appended row 3 (occ 5) completely untouched (atomicity!)
+    mutable bad_entries: [u32; 4] = [4u32, 99u32, 2u32, 5u32];
+    require_true(|sfr|::validate_and_remap_frontier_occurrences(@mutable bad_entries[..], @has_occ[..], 2u64, rebase) == 2u8);
+    require_true(bad_entries[3u64] == 5u32);
+
+    // Frontier out of range (5 > 4) must fail with status 1
+    require_true(|sfr|::validate_and_remap_frontier_occurrences(@mutable bad_entries[..], @has_occ[..], 5u64, rebase) == 1u8);
+}

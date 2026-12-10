@@ -1,0 +1,136 @@
+// Pure Omega port of symbol-resolved-trees atomic two-phase authored selection
+// occurrence frontier validation and suffix rebasing.
+// Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/selections.rs`
+
+public data SuffixRebase [copy] {
+    source_prefix_len: u32;
+    dest_prefix_len: u32;
+    source_total_len: u32;
+}
+
+public data OccurrenceRebaseResult [copy] {
+    ok: bool;
+    occurrence: u32;
+}
+
+public machine retain_base_occurrence(
+    rebase: SuffixRebase,
+    occ: u32
+) -> OccurrenceRebaseResult {
+    match occ < rebase.source_prefix_len {
+        true -> OccurrenceRebaseResult { ok: true, occurrence: occ },
+        false -> OccurrenceRebaseResult { ok: false, occurrence: 0u32 }
+    }
+}
+
+// Appended rows may reference either preserved base occurrences (< source_prefix_len)
+// or newly appended suffix occurrences (source_prefix_len <= occ < source_total_len),
+// which shift to dest_prefix_len + (occ - source_prefix_len).
+public machine rebase_appended_occurrence(
+    rebase: SuffixRebase,
+    occ: u32
+) -> OccurrenceRebaseResult {
+    match occ < rebase.source_prefix_len {
+        true -> OccurrenceRebaseResult { ok: true, occurrence: occ },
+        false ->
+            match occ < rebase.source_total_len {
+                false -> OccurrenceRebaseResult { ok: false, occurrence: 0u32 },
+                true -> {
+                    let offset: u32 = occ - rebase.source_prefix_len;
+                    match offset > 4294967295u32 - rebase.dest_prefix_len {
+                        true -> OccurrenceRebaseResult { ok: false, occurrence: 0u32 },
+                        false -> OccurrenceRebaseResult { ok: true, occurrence: rebase.dest_prefix_len + offset }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_all_step(
+    entries: @[u32],
+    has_occ: @[bool],
+    frontier: u64,
+    rebase: SuffixRebase,
+    idx: u64
+) -> bool
+    requires entries.length == has_occ.length
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx == entries.length {
+        true -> true,
+        false ->
+            match has_occ[idx] {
+                false -> validate_all_step(entries, has_occ, frontier, rebase, idx + 1u64),
+                true -> {
+                    let res: OccurrenceRebaseResult = match idx < frontier {
+                        true -> retain_base_occurrence(rebase, entries[idx]),
+                        false -> rebase_appended_occurrence(rebase, entries[idx])
+                    };
+                    match res.ok {
+                        true -> validate_all_step(entries, has_occ, frontier, rebase, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+machine apply_suffix_step(
+    entries: @mutable [u32],
+    has_occ: @[bool],
+    rebase: SuffixRebase,
+    idx: u64
+)
+    requires entries.length == has_occ.length
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx == entries.length {
+        true -> {
+        },
+        false -> {
+            match has_occ[idx] {
+                true -> {
+                    let res: OccurrenceRebaseResult = rebase_appended_occurrence(rebase, entries[idx]);
+                    match res.ok {
+                        true -> {
+                            entries[idx] = res.occurrence;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            apply_suffix_step(entries, has_occ, rebase, idx + 1u64)
+        }
+    }
+}
+
+// Atomic two-phase rebase:
+// Status: 0 = Ok, 1 = StoreFrontierOutOfRange, 2 = OccurrenceOutsideOwnerFrontier.
+// On error, `entries` is guaranteed completely untouched.
+public machine validate_and_remap_frontier_occurrences(
+    entries: @mutable [u32],
+    has_occ: @[bool],
+    frontier: u64,
+    rebase: SuffixRebase
+) -> u8 {
+    match entries.length != has_occ.length || frontier > entries.length {
+        true -> 1u8,
+        false ->
+            match validate_all_step(entries, has_occ, frontier, rebase, 0u64) {
+                false -> 2u8,
+                true ->
+                    match frontier == entries.length {
+                        true -> 0u8,
+                        false -> {
+                            apply_suffix_step(entries, has_occ, rebase, frontier);
+                            0u8
+                        }
+                    }
+            }
+    }
+}
