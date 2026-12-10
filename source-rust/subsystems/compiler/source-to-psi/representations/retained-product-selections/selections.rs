@@ -60,22 +60,26 @@ impl RetainedOperatorFamily {
         canonical_path: String,
         coordinates: Vec<RetainedOperatorCoordinate>,
     ) -> Result<Self, &'static str> {
-        if canonical_path.is_empty()
-            || coordinates.is_empty()
-            || coordinates.iter().any(|member| {
-                member.requirement_identity.is_empty()
-                    || !matches!(
-                        member.declaration.kind(),
-                        symbols::SymbolKind::Machine
-                            | symbols::SymbolKind::Operator
-                            | symbols::SymbolKind::State
-                    )
-            })
-            || coordinates
-                .windows(2)
-                .any(|pair| pair[0].requirement_identity >= pair[1].requirement_identity)
-        {
+        if canonical_path.is_empty() || coordinates.is_empty() {
             return Err("retained operator family needs its complete canonical coordinate roster");
+        }
+        let mut previous_identity: Option<&str> = None;
+        for member in &coordinates {
+            if member.requirement_identity.is_empty()
+                || !matches!(
+                    member.declaration.kind(),
+                    symbols::SymbolKind::Machine
+                        | symbols::SymbolKind::Operator
+                        | symbols::SymbolKind::State
+                )
+                || previous_identity
+                    .is_some_and(|prev| prev >= member.requirement_identity.as_str())
+            {
+                return Err(
+                    "retained operator family needs its complete canonical coordinate roster",
+                );
+            }
+            previous_identity = Some(member.requirement_identity.as_str());
         }
         Ok(Self {
             canonical_path,
@@ -185,5 +189,118 @@ mod tests {
             application.declaration_spans().collect::<Vec<_>>(),
             [anchored]
         );
+    }
+
+    fn retained_decl(kind: symbols::SymbolKind, start: usize, end: usize) -> RetainedDeclaration {
+        let source = source_admission::SourceFile {
+            source_id: SourceId(0),
+            path: std::path::PathBuf::from("demo.omg"),
+            package_root: std::path::PathBuf::from("."),
+            package_identity: None,
+            dependency_scope: Default::default(),
+            origin: source_admission::SourceOrigin::User,
+            resolution_stratum: source_admission::SourceResolutionStratum::Base,
+            source: Arc::from("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        };
+        RetainedDeclaration::from_retained_parts(source, Span::new(start, end), kind)
+            .expect("valid retained declaration")
+    }
+
+    #[test]
+    fn operator_family_enforces_sorted_valid_roster() {
+        let coords = vec![
+            RetainedOperatorCoordinate {
+                declaration: retained_decl(symbols::SymbolKind::Machine, 1, 10),
+                requirement_identity: "req::a".into(),
+                static_parameter_count: 1,
+            },
+            RetainedOperatorCoordinate {
+                declaration: retained_decl(symbols::SymbolKind::Operator, 11, 20),
+                requirement_identity: "req::b".into(),
+                static_parameter_count: 2,
+            },
+            RetainedOperatorCoordinate {
+                declaration: retained_decl(symbols::SymbolKind::State, 21, 30),
+                requirement_identity: "req::c".into(),
+                static_parameter_count: 0,
+            },
+        ];
+        let family = RetainedOperatorFamily::new("core::ops::Add".into(), coords.clone())
+            .expect("valid sorted operator family");
+        assert_eq!(family.coordinates().len(), 3);
+
+        assert!(RetainedOperatorFamily::new(String::new(), coords.clone()).is_err());
+        assert!(RetainedOperatorFamily::new("core::ops::Add".into(), Vec::new()).is_err());
+
+        // Reject non-callable symbol kind.
+        assert!(
+            RetainedOperatorFamily::new(
+                "core::ops::Add".into(),
+                vec![RetainedOperatorCoordinate {
+                    declaration: retained_decl(symbols::SymbolKind::Data, 1, 10),
+                    requirement_identity: "req::a".into(),
+                    static_parameter_count: 0,
+                }],
+            )
+            .is_err()
+        );
+
+        // Reject duplicate and descending identities.
+        assert!(
+            RetainedOperatorFamily::new(
+                "core::ops::Add".into(),
+                vec![coords[1].clone(), coords[1].clone()],
+            )
+            .is_err()
+        );
+        assert!(
+            RetainedOperatorFamily::new(
+                "core::ops::Add".into(),
+                vec![coords[1].clone(), coords[0].clone()],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn provider_selection_and_subject_preserve_declaration_order() {
+        let provider = retained_decl(symbols::SymbolKind::Machine, 40, 55);
+        let c0 = retained_decl(symbols::SymbolKind::Const, 2, 8);
+        let c1 = retained_decl(symbols::SymbolKind::Const, 9, 15);
+        let family = RetainedOperatorFamily::new(
+            "core::ops::Add".into(),
+            vec![RetainedOperatorCoordinate {
+                declaration: retained_decl(symbols::SymbolKind::Operator, 11, 20),
+                requirement_identity: "req::b".into(),
+                static_parameter_count: 1,
+            }],
+        )
+        .expect("valid family");
+        let subject = RetainedProviderSubject::OperatorFamily(family);
+        assert!(subject.application().is_none());
+        assert_eq!(subject.declarations().count(), 1);
+
+        let origin = BuildSelectionOrigin::from_retained_parts(
+            provider.clone(),
+            provider.clone(),
+            Span::new(40, 50),
+            None,
+        )
+        .expect("valid origin");
+        let selection = RetainedProviderSelection {
+            subject,
+            provider: provider.clone(),
+            record_constants: vec![c0.clone(), c1.clone()],
+            provider_identity: "core::ops::Add".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin,
+        };
+        let starts: Vec<_> = selection
+            .record_declarations()
+            .map(|decl| decl.span().start)
+            .collect();
+        assert_eq!(starts, [2, 9, 40]);
     }
 }

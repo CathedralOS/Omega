@@ -1527,6 +1527,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "compiler_psi",
             "omega_bignum",
             "source_admission",
+            "source_declarations",
         ],
         "compiler_source_to_psi must not depend on psi-to-native or interpreter",
     ),
@@ -1616,6 +1617,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations",
         "source_declarations",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/representations/retained-product-selections",
+        "retained_product_selections",
     ),
     (
         "source/subsystems/compiler/psi-to-native",

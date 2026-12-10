@@ -1,0 +1,339 @@
+// Tests for retained_product_selections and ProductStaticOperandGraph queries.
+// Mirrors Rust tests in `retained-product-selections/selections.rs` plus family, subject, and qualifier coverage.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/builtin.omg as bi;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {source_admission}/custody.omg as cu;
+use {source_declarations}/declaration_selection.omg as ds;
+use {source_declarations}/product_operands.omg as po;
+use selections.omg as sel;
+
+public data SelectionsTestBufs {
+    names: [|po|::ProductOperandName; 16];
+    operands: [|po|::ProductStaticOperand; 16];
+    spans: [|st|::SourceSpan; 16];
+    expr_spans: [|st|::SourceSpan; 8];
+    arm_spans: [|st|::SourceSpan; 8];
+    qualifiers: [|po|::FileQualifierHit; 8];
+    coords: [|sel|::RetainedOperatorCoordinate; 8];
+    decls: [|cu|::RetainedDeclaration; 8];
+    text_pool: [u8; 256];
+}
+
+public data SelectionsTestFn = machine(bufs: @mutable SelectionsTestBufs) crashes? Trap terminates?;
+
+public machine with_selections_bufs<const Test: SelectionsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SelectionsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes(
+    src: @[u8],
+    dst: @mutable [u8],
+    offset: u64
+) -> |cu|::TextSpan
+    requires offset <= dst.length && src.length <= dst.length - offset
+    terminates?
+{
+    loop (src, dst, offset, 0u64);
+    |cu|::TextSpan { start: offset, len: src.length }
+
+    machine loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        offset: u64,
+        idx: u64
+    )
+        requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[offset + idx] = src[idx];
+                loop (src, dst, offset, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine make_decl(
+    kind: u8,
+    start: u64,
+    end: u64
+) -> |cu|::RetainedDeclaration
+    reaches none
+{
+    let src: |cu|::SourceFile = |cu|::SourceFile {
+        source_id: |st|::source_id_new(0u64),
+        path: |cu|::TextSpan { start: 0u64, len: 6u64 },
+        package_root: |cu|::TextSpan { start: 0u64, len: 1u64 },
+        has_package_identity: false,
+        package_identity: |sp|::package_key_zero(),
+        dependency_scope: |sp|::DEP_SCOPE_PRODUCT,
+        origin: |cu|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |cu|::STRATUM_BASE,
+        source: |cu|::TextSpan { start: 0u64, len: 64u64 }
+    };
+    |cu|::RetainedDeclaration { source: src, span: |st|::span_new(start, end), kind: kind }
+}
+
+public trait RetainedProductSelectionsTests {
+    machine run(
+        bufs: @mutable SelectionsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_mounted_declarations(
+    bufs: @mutable SelectionsTestBufs
+)
+    satisfies RetainedProductSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust `mounted_declarations_include_an_operand_with_no_written_name`.
+    let anchored: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(23u64), |st|::span_new(2u64, 6u64));
+    let builtin_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(0u64, 4u64));
+    let user_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(9u64), |st|::span_new(10u64, 18u64));
+    let distinct_op_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(11u64), |st|::span_new(3u64, 12u64));
+
+    // Case 1: exact Rust test fixture (closed operand + builtin name + operand pointing to builtin)
+    bufs.names[0] = |po|::ProductOperandName {
+        text: copy_bytes("bool", @mutable bufs.text_pool[..], 0u64),
+        source_span: builtin_span,
+        has_declaration: true,
+        declaration: builtin_span,
+        has_builtin_type: true,
+        builtin_type: |bi|::atom_simple(|bi|::ATOM_BOOL),
+        has_builtin_function: false,
+        builtin_function: 0u8,
+        authored_selection: 0xffffffffu32
+    };
+    bufs.operands[0] = |po|::ProductStaticOperand {
+        authored_selection: 0xffffffffu32,
+        path_start: 0u64,
+        path_len: 0u64,
+        application: 0xffffffffu32,
+        structural_type: 0xffffffffu32,
+        has_declaration: true,
+        declaration: anchored
+    };
+    bufs.operands[1] = |po|::ProductStaticOperand {
+        authored_selection: 0xffffffffu32,
+        path_start: 0u64,
+        path_len: 1u64,
+        application: 0xffffffffu32,
+        structural_type: 0xffffffffu32,
+        has_declaration: true,
+        declaration: builtin_span
+    };
+    let n1: u64 = |sel|::collect_application_declaration_spans(@bufs.names[0..1], @bufs.operands[0..2], @mutable bufs.spans[..]);
+    assert_true(n1 == 1u64);
+    assert_true(bufs.spans[0].source_id.index == 23u64 && bufs.spans[0].span.start == 2u64 && bufs.spans[0].span.end == 6u64);
+
+    // Case 2: non-builtin written name is emitted once (not duplicated by operand with same decl),
+    // while an operand with a distinct declaration emits both!
+    bufs.names[1] = |po|::ProductOperandName {
+        text: copy_bytes("MyType", @mutable bufs.text_pool[..], 4u64),
+        source_span: user_span,
+        has_declaration: true,
+        declaration: user_span,
+        has_builtin_type: false,
+        builtin_type: |bi|::atom_simple(|bi|::ATOM_BOOL),
+        has_builtin_function: false,
+        builtin_function: 0u8,
+        authored_selection: 0xffffffffu32
+    };
+    bufs.operands[2] = |po|::ProductStaticOperand {
+        authored_selection: 0xffffffffu32,
+        path_start: 1u64,
+        path_len: 1u64,
+        application: 0xffffffffu32,
+        structural_type: 0xffffffffu32,
+        has_declaration: true,
+        declaration: user_span
+    };
+    bufs.operands[3] = |po|::ProductStaticOperand {
+        authored_selection: 0xffffffffu32,
+        path_start: 1u64,
+        path_len: 1u64,
+        application: 0xffffffffu32,
+        structural_type: 0xffffffffu32,
+        has_declaration: true,
+        declaration: distinct_op_span
+    };
+    let n2: u64 = |sel|::collect_application_declaration_spans(@bufs.names[0..2], @bufs.operands[0..4], @mutable bufs.spans[..]);
+    assert_true(n2 == 3u64);
+    assert_true(bufs.spans[0].source_id.index == 9u64);
+    assert_true(bufs.spans[1].source_id.index == 23u64);
+    assert_true(bufs.spans[2].source_id.index == 11u64);
+}
+
+public machine test_operator_family_and_selection(
+    bufs: @mutable SelectionsTestBufs
+)
+    satisfies RetainedProductSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let path: |cu|::TextSpan = copy_bytes("core::ops::Add", @mutable bufs.text_pool[..], 0u64);
+    let id_a: |cu|::TextSpan = copy_bytes("req::a", @mutable bufs.text_pool[..], 16u64);
+    let id_b: |cu|::TextSpan = copy_bytes("req::b", @mutable bufs.text_pool[..], 24u64);
+    let id_c: |cu|::TextSpan = copy_bytes("req::c", @mutable bufs.text_pool[..], 32u64);
+    let empty_span: |cu|::TextSpan = |cu|::TextSpan { start: 0u64, len: 0u64 };
+
+    bufs.coords[0] = |sel|::RetainedOperatorCoordinate {
+        declaration: make_decl(|sym|::SYM_MACHINE, 1u64, 10u64),
+        requirement_identity: id_a,
+        static_parameter_count: 1u64
+    };
+    bufs.coords[1] = |sel|::RetainedOperatorCoordinate {
+        declaration: make_decl(|sym|::SYM_OPERATOR, 11u64, 20u64),
+        requirement_identity: id_b,
+        static_parameter_count: 2u64
+    };
+    bufs.coords[2] = |sel|::RetainedOperatorCoordinate {
+        declaration: make_decl(|sym|::SYM_STATE, 21u64, 30u64),
+        requirement_identity: id_c,
+        static_parameter_count: 0u64
+    };
+
+    // Valid sorted roster of Machine / Operator / State.
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..3], @bufs.text_pool[..]) == |sel|::FAMILY_OK);
+
+    // Reject empty path and empty coordinates.
+    assert_true(|sel|::validate_retained_operator_family(empty_span, @bufs.coords[0..3], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_PATH);
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..0], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_COORDS);
+
+    // Reject disallowed symbol kind (e.g. SYM_DATA).
+    bufs.coords[3] = |sel|::RetainedOperatorCoordinate {
+        declaration: make_decl(|sym|::SYM_DATA, 31u64, 40u64),
+        requirement_identity: id_c,
+        static_parameter_count: 0u64
+    };
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[3..4], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_BAD_KIND);
+
+    // Reject duplicate and descending requirement identities.
+    bufs.coords[4] = bufs.coords[1];
+    bufs.coords[5] = bufs.coords[1];
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[4..6], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_NOT_STRICTLY_SORTED);
+    bufs.coords[5] = bufs.coords[0];
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[4..6], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_NOT_STRICTLY_SORTED);
+
+    // Verify RetainedProviderSubject & RetainedProviderSelection record declaration order.
+    let fam: |sel|::RetainedOperatorFamily = |sel|::RetainedOperatorFamily { canonical_path: path, coord_start: 0u64, coord_len: 3u64 };
+    let fam_subj: |sel|::RetainedProviderSubject = |sel|::RetainedProviderSubject {
+        kind: |sel|::SUBJECT_OPERATOR_FAMILY,
+        declaration: make_decl(|sym|::SYM_MACHINE, 0u64, 1u64),
+        identity: empty_span,
+        has_application: true,
+        application_idx: 0u64,
+        family: fam
+    };
+    assert_true(|sel|::subject_declaration_count(fam_subj) == 3u64);
+    assert_true(!|sel|::subject_has_application(fam_subj));
+    assert_true(|sel|::subject_declaration_at(fam_subj, @bufs.coords[..], 1u64).kind == |sym|::SYM_OPERATOR);
+
+    bufs.decls[0] = make_decl(|sym|::SYM_CONST, 2u64, 8u64);
+    bufs.decls[1] = make_decl(|sym|::SYM_CONST, 9u64, 15u64);
+    let provider_decl: |cu|::RetainedDeclaration = make_decl(|sym|::SYM_MACHINE, 40u64, 55u64);
+    let origin: |ds|::BuildSelectionOrigin = |ds|::BuildSelectionOrigin {
+        activation: provider_decl,
+        author: provider_decl,
+        occurrence: |st|::span_new(40u64, 50u64),
+        has_event_ordinal: false,
+        event_ordinal: 0u64
+    };
+    let selection: |sel|::RetainedProviderSelection = |sel|::RetainedProviderSelection {
+        subject: fam_subj,
+        provider: provider_decl,
+        record_const_start: 0u64,
+        record_const_len: 2u64,
+        provider_identity: path,
+        has_provider_application: false,
+        provider_application_idx: 0u64,
+        target: |ssel|::TARGET_LINUX_X86_64,
+        composition_mode: |ssel|::COMP_MODE_FUSED,
+        origin: origin
+    };
+    assert_true(|sel|::selection_record_declaration_count(selection) == 3u64);
+    assert_true(|sel|::selection_record_declaration_at(selection, @bufs.decls[..], 0u64).span.start == 2u64);
+    assert_true(|sel|::selection_record_declaration_at(selection, @bufs.decls[..], 1u64).span.start == 9u64);
+    assert_true(|sel|::selection_record_declaration_at(selection, @bufs.decls[..], 2u64).span.start == 40u64);
+}
+
+public machine test_product_operand_queries(
+    bufs: @mutable SelectionsTestBufs
+)
+    satisfies RetainedProductSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // File qualifier parsing & deduplication per (source_id, alias).
+    let q1: |cu|::TextSpan = copy_bytes("|dep|::Foo", @mutable bufs.text_pool[..], 0u64);
+    let q2: |cu|::TextSpan = copy_bytes("|dep|::Bar", @mutable bufs.text_pool[..], 16u64);
+    let q3: |cu|::TextSpan = copy_bytes("|dep|", @mutable bufs.text_pool[..], 32u64);
+    let q4: |cu|::TextSpan = copy_bytes("|bad|notcolon", @mutable bufs.text_pool[..], 48u64);
+    let q5: |cu|::TextSpan = copy_bytes("||::Empty", @mutable bufs.text_pool[..], 64u64);
+
+    let s1: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(10u64, 20u64));
+    let s2: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(22u64, 32u64));
+    let s3: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(2u64), |st|::span_new(5u64, 10u64));
+    let s4: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(40u64, 53u64));
+    let s5: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(55u64, 64u64));
+
+    bufs.names[0] = |po|::product_operand_name_default();
+    bufs.names[0].text = q1;
+    bufs.names[0].source_span = s1;
+    bufs.names[1] = |po|::product_operand_name_default();
+    bufs.names[1].text = q2;
+    bufs.names[1].source_span = s2;
+    bufs.names[2] = |po|::product_operand_name_default();
+    bufs.names[2].text = q3;
+    bufs.names[2].source_span = s3;
+    bufs.names[3] = |po|::product_operand_name_default();
+    bufs.names[3].text = q4;
+    bufs.names[3].source_span = s4;
+    bufs.names[4] = |po|::product_operand_name_default();
+    bufs.names[4].text = q5;
+    bufs.names[4].source_span = s5;
+
+    let qcount: u64 = |po|::collect_file_qualifiers(@bufs.names[0..5], @bufs.text_pool[..], @mutable bufs.qualifiers[..]);
+    assert_true(qcount == 2u64);
+    assert_true(bufs.qualifiers[0].source_span.source_id.index == 1u64 && bufs.qualifiers[0].source_span.span.start == 10u64);
+    assert_true(bufs.qualifiers[0].alias.len == 3u64);
+    assert_true(bufs.qualifiers[1].source_span.source_id.index == 2u64 && bufs.qualifiers[1].source_span.span.start == 5u64);
+
+    // Authored operand span extends across same-source names/expressions/arms at or after leading.start.
+    bufs.expr_spans[0] = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(4u64, 99u64));
+    bufs.expr_spans[1] = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(12u64, 70u64));
+    bufs.arm_spans[0] = |st|::source_span_new(|st|::source_id_new(2u64), |st|::span_new(15u64, 200u64));
+    bufs.arm_spans[1] = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(68u64, 88u64));
+
+    let extent: |st|::SourceSpan = |po|::authored_operand_span(s1, @bufs.names[0..5], @bufs.expr_spans[0..2], @bufs.arm_spans[0..2]);
+    assert_true(extent.source_id.index == 1u64 && extent.span.start == 10u64 && extent.span.end == 88u64);
+}

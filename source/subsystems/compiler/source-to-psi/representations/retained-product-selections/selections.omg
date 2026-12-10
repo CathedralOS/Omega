@@ -1,0 +1,349 @@
+// Providers and native bindings chosen by Build for a dependency package,
+// including their exact source declarations and fixed static arguments.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections/selections.rs` 1:1.
+
+use {omega_source_text}/source_text.omg as st;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {source_admission}/custody.omg as cu;
+use {source_declarations}/declaration_selection.omg as ds;
+use {source_declarations}/product_operands.omg as po;
+
+const MAX_POOL_LEN: u64 = 1048576u64;
+
+// --- RetainedOperatorFamily validation status -------------------------------
+
+public const FAMILY_OK: u8 = 0u8;
+public const FAMILY_ERR_EMPTY_PATH: u8 = 1u8;
+public const FAMILY_ERR_EMPTY_COORDS: u8 = 2u8;
+public const FAMILY_ERR_EMPTY_REQ_ID: u8 = 3u8;
+public const FAMILY_ERR_BAD_KIND: u8 = 4u8;
+public const FAMILY_ERR_NOT_STRICTLY_SORTED: u8 = 5u8;
+
+// --- RetainedProviderSubject kinds ------------------------------------------
+
+public const SUBJECT_DECLARATION: u8 = 0u8;
+public const SUBJECT_OPERATOR_FAMILY: u8 = 1u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data RetainedOperatorCoordinate [copy] {
+    declaration: |cu|::RetainedDeclaration;
+    requirement_identity: |cu|::TextSpan;
+    static_parameter_count: u64;
+}
+
+public data RetainedOperatorFamily [copy] {
+    canonical_path: |cu|::TextSpan;
+    coord_start: u64;
+    coord_len: u64;
+}
+
+public data RetainedProviderSubject [copy] {
+    kind: u8;
+    declaration: |cu|::RetainedDeclaration;
+    identity: |cu|::TextSpan;
+    has_application: bool;
+    application_idx: u64;
+    family: RetainedOperatorFamily;
+}
+
+public data RetainedProviderSelection [copy] {
+    subject: RetainedProviderSubject;
+    provider: |cu|::RetainedDeclaration;
+    record_const_start: u64;
+    record_const_len: u64;
+    provider_identity: |cu|::TextSpan;
+    has_provider_application: bool;
+    provider_application_idx: u64;
+    target: u8;
+    composition_mode: u8;
+    origin: |ds|::BuildSelectionOrigin;
+}
+
+public data CapturedNativeDeclaration [copy] {
+    has_application: bool;
+    application_idx: u64;
+    source: |ds|::NativeBindingSource;
+    requirement: |cu|::RetainedDeclaration;
+    requirement_identity: |cu|::TextSpan;
+    service_declaration: [u8; 32];
+    has_dependency_alias: bool;
+    dependency_alias: |cu|::TextSpan;
+}
+
+public data RetainedProductApplication [copy] {
+    root: u32;
+    name_start: u64;
+    name_len: u64;
+    operand_start: u64;
+    operand_len: u64;
+    identity: |cu|::TextSpan;
+}
+
+// --- Helpers ----------------------------------------------------------------
+
+public machine is_operator_family_member_kind(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == |sym|::SYM_MACHINE || kind == |sym|::SYM_OPERATOR || kind == |sym|::SYM_STATE
+}
+
+// Returns true iff `a` is strictly lexicographically less than `b`.
+machine bytes_lex_lt(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= a.length && idx <= b.length
+        reaches none
+        terminates by a.length - idx
+    {
+        transition {
+            idx >= a.length -> (a.length < b.length),
+            idx >= b.length -> false,
+            a[idx] < b[idx] -> true,
+            a[idx] > b[idx] -> false,
+            _ -> cmp(a, b, idx + 1u64)
+        }
+    }
+}
+
+// Single-pass validation of a RetainedOperatorFamily roster:
+// non-empty canonical path, non-empty coordinates, every member has non-empty
+// requirement identity + Machine/Operator/State symbol kind, and coordinates
+// are in strictly ascending requirement_identity order.
+public machine validate_retained_operator_family(
+    canonical_path: |cu|::TextSpan,
+    coordinates: @[RetainedOperatorCoordinate],
+    text_pool: @[u8]
+) -> u8
+    reaches none
+    terminates?
+{
+    match canonical_path.len > 0u64 && canonical_path.start <= MAX_POOL_LEN && canonical_path.len <= MAX_POOL_LEN && canonical_path.start + canonical_path.len <= text_pool.length {
+        false -> FAMILY_ERR_EMPTY_PATH,
+        true ->
+            match coordinates.length > 0u64 {
+                false -> FAMILY_ERR_EMPTY_COORDS,
+                true -> check(coordinates, text_pool, 0u64)
+            }
+    }
+
+    machine check(
+        coords: @[RetainedOperatorCoordinate],
+        pool: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= coords.length
+        reaches none
+        terminates?
+    {
+        transition idx < coords.length {
+            true -> {
+                let member: RetainedOperatorCoordinate = coords[idx];
+                let m_id: |cu|::TextSpan = member.requirement_identity;
+                match m_id.len > 0u64 && m_id.start <= MAX_POOL_LEN && m_id.len <= MAX_POOL_LEN && m_id.start + m_id.len <= pool.length {
+                    false -> FAMILY_ERR_EMPTY_REQ_ID,
+                    true ->
+                        match is_operator_family_member_kind(member.declaration.kind) {
+                            false -> FAMILY_ERR_BAD_KIND,
+                            true ->
+                                match idx > 0u64 {
+                                    true -> {
+                                        let p_id: |cu|::TextSpan = coords[idx - 1u64].requirement_identity;
+                                        match p_id.len > 0u64 && p_id.start <= MAX_POOL_LEN && p_id.len <= MAX_POOL_LEN && p_id.start + p_id.len <= pool.length {
+                                            true -> {
+                                                let p_end: u64 = p_id.start + p_id.len;
+                                                let m_end: u64 = m_id.start + m_id.len;
+                                                match bytes_lex_lt(@pool[p_id.start..p_end], @pool[m_id.start..m_end]) {
+                                                    true -> check(coords, pool, idx + 1u64),
+                                                    _ -> FAMILY_ERR_NOT_STRICTLY_SORTED
+                                                }
+                                            },
+                                            _ -> FAMILY_ERR_EMPTY_REQ_ID
+                                        }
+                                    },
+                                    _ -> check(coords, pool, idx + 1u64)
+                                }
+                        }
+                }
+            },
+            _ -> FAMILY_OK
+        }
+    }
+}
+
+// --- RetainedProviderSelection / RetainedProviderSubject accessors ----------
+
+public machine selection_record_declaration_count(
+    sel: RetainedProviderSelection
+) -> u64
+    requires sel.record_const_len < 1048576u64
+    reaches none
+{
+    sel.record_const_len + 1u64
+}
+
+// Returns the `idx`-th record declaration in operand order (`record_constants`, then `provider`).
+public machine selection_record_declaration_at(
+    sel: RetainedProviderSelection,
+    record_constants: @[|cu|::RetainedDeclaration],
+    idx: u64
+) -> |cu|::RetainedDeclaration
+    requires sel.record_const_start <= MAX_POOL_LEN
+        && sel.record_const_len <= MAX_POOL_LEN
+        && sel.record_const_start + sel.record_const_len <= record_constants.length
+        && idx <= sel.record_const_len
+    reaches none
+{
+    match idx < sel.record_const_len {
+        true -> record_constants[sel.record_const_start + idx],
+        _ -> sel.provider
+    }
+}
+
+public machine subject_declaration_count(
+    subject: RetainedProviderSubject
+) -> u64
+    reaches none
+{
+    match subject.kind == SUBJECT_DECLARATION {
+        true -> 1u64,
+        _ -> subject.family.coord_len
+    }
+}
+
+public machine subject_declaration_at(
+    subject: RetainedProviderSubject,
+    family_coords: @[RetainedOperatorCoordinate],
+    idx: u64
+) -> |cu|::RetainedDeclaration
+    requires (subject.kind == SUBJECT_DECLARATION && idx == 0u64)
+        || (subject.kind != SUBJECT_DECLARATION && subject.family.coord_start <= MAX_POOL_LEN && subject.family.coord_len <= MAX_POOL_LEN && subject.family.coord_start + subject.family.coord_len <= family_coords.length && idx < subject.family.coord_len)
+    reaches none
+{
+    match subject.kind == SUBJECT_DECLARATION {
+        true -> subject.declaration,
+        _ -> family_coords[subject.family.coord_start + idx].declaration
+    }
+}
+
+public machine subject_has_application(
+    subject: RetainedProviderSubject
+) -> bool
+    reaches none
+{
+    subject.kind == SUBJECT_DECLARATION && subject.has_application
+}
+
+// --- RetainedProductApplication::declaration_spans --------------------------
+
+machine source_span_eq(
+    a: |st|::SourceSpan,
+    b: |st|::SourceSpan
+) -> bool
+    reaches none
+{
+    a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
+}
+
+// Emits all declaration spans referenced by `names` (excluding builtin types/functions)
+// followed by any `operands` whose declaration is not already carried by the last
+// written name of `operand.path`.
+public machine collect_application_declaration_spans(
+    names: @[|po|::ProductOperandName],
+    operands: @[|po|::ProductStaticOperand],
+    out: @mutable [|st|::SourceSpan]
+) -> u64
+    ensures result <= out.length
+    reaches none
+    terminates?
+{
+    let after_names: u64 = scan_names(names, out, 0u64, 0u64);
+    scan_operands(names, operands, out, 0u64, after_names)
+
+    machine scan_names(
+        names: @[|po|::ProductOperandName],
+        out: @mutable [|st|::SourceSpan],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= names.length && written <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by names.length - idx
+    {
+        transition idx < names.length && written < out.length {
+            true -> {
+                let name: |po|::ProductOperandName = names[idx];
+                match !name.has_builtin_type && !name.has_builtin_function && name.has_declaration {
+                    true -> {
+                        out[written] = name.declaration;
+                        scan_names(names, out, idx + 1u64, written + 1u64)
+                    },
+                    _ -> scan_names(names, out, idx + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+
+    machine operand_matches_written_last(
+        names: @[|po|::ProductOperandName],
+        op: |po|::ProductStaticOperand
+    ) -> bool
+        reaches none
+    {
+        match op.path_len > 0u64 && op.path_start <= MAX_POOL_LEN && op.path_len <= MAX_POOL_LEN {
+            true -> {
+                let last_idx: u64 = op.path_start + (op.path_len - 1u64);
+                match last_idx < names.length {
+                    true -> {
+                        let last: |po|::ProductOperandName = names[last_idx];
+                        last.has_declaration && source_span_eq(last.declaration, op.declaration)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine scan_operands(
+        names: @[|po|::ProductOperandName],
+        operands: @[|po|::ProductStaticOperand],
+        out: @mutable [|st|::SourceSpan],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= operands.length && written <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by operands.length - idx
+    {
+        transition idx < operands.length && written < out.length {
+            true -> {
+                let op: |po|::ProductStaticOperand = operands[idx];
+                match op.has_declaration && !operand_matches_written_last(names, op) {
+                    true -> {
+                        out[written] = op.declaration;
+                        scan_operands(names, operands, out, idx + 1u64, written + 1u64)
+                    },
+                    _ -> scan_operands(names, operands, out, idx + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}
