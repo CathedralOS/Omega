@@ -29,8 +29,10 @@ impl CallableFormationFailure {
             CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
         };
         let diagnostic = Diagnostic::error(&self.detail).with_refusal_kind(refusal_kind);
-        self.source_span
-            .map_or(diagnostic.clone(), |span| diagnostic.with_source_span(span))
+        match self.source_span {
+            Some(span) => diagnostic.with_source_span(span),
+            None => diagnostic,
+        }
     }
 }
 

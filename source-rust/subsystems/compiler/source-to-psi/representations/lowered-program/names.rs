@@ -150,7 +150,7 @@ impl ClauseText {
 
     /// The text with each formal replaced by `formal(position)`.
     pub fn render(&self, formal: &dyn Fn(usize) -> String) -> String {
-        let mut rendered = String::new();
+        let mut rendered = String::with_capacity(self.estimated_rendered_len());
         for piece in &self.pieces {
             match piece {
                 Piece::Text(text) => rendered.push_str(text),
@@ -158,6 +158,29 @@ impl ClauseText {
             }
         }
         rendered
+    }
+
+    /// Renders the clause by borrowing each formal's spelling directly without
+    /// allocating a temporary `String` per formal occurrence.
+    pub fn render_str<'a>(&self, formal: impl Fn(usize) -> &'a str) -> String {
+        let mut rendered = String::with_capacity(self.estimated_rendered_len());
+        for piece in &self.pieces {
+            match piece {
+                Piece::Text(text) => rendered.push_str(text),
+                Piece::Formal(position) => rendered.push_str(formal(*position)),
+            }
+        }
+        rendered
+    }
+
+    fn estimated_rendered_len(&self) -> usize {
+        self.pieces
+            .iter()
+            .map(|piece| match piece {
+                Piece::Text(text) => text.len(),
+                Piece::Formal(_) => 4,
+            })
+            .sum()
     }
 }
 
@@ -191,8 +214,10 @@ impl MachineNames {
         site: SourceSpan,
         arguments: impl IntoIterator<Item = impl AsRef<str>>,
     ) {
+        let iter = arguments.into_iter();
+        self.call_args.reserve(iter.size_hint().0);
         let start = u32::try_from(self.call_args.len()).expect("call arg slab fits in u32");
-        for arg in arguments {
+        for arg in iter {
             let span = self.intern_text(arg.as_ref());
             self.call_args.push(span);
         }
@@ -239,10 +264,13 @@ impl MachineNames {
         shrink(&mut self.call_args);
         shrink(&mut self.calls);
         shrink(&mut self.callees);
+        shrink(&mut self.callee_requires);
         shrink(&mut self.loans);
         shrink(&mut self.exits);
         shrink(&mut self.arms);
+        shrink(&mut self.shadowed_patterns);
         shrink(&mut self.formals);
+        shrink(&mut self.formal_sources);
         shrink(&mut self.requires);
         shrink(&mut self.ensures);
     }
@@ -258,12 +286,7 @@ impl MachineNames {
 
     /// The clause as authored, over this machine's own formals.
     pub fn authored(&self, clause: &ClauseText) -> String {
-        clause.render(&|position| {
-            self.formals
-                .get(position)
-                .cloned()
-                .unwrap_or_else(|| String::from("?"))
-        })
+        clause.render_str(|position| self.formals.get(position).map_or("?", String::as_str))
     }
 
     /// What receives the value computed at `site`.
@@ -332,5 +355,81 @@ impl MachineNames {
                     .map(|span| self.text_slice(*span))
                     .collect()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_text::{SourceId, Span};
+
+    fn span(start: usize, end: usize) -> SourceSpan {
+        SourceSpan::new(SourceId(1), Span::new(start, end))
+    }
+
+    #[test]
+    fn machine_names_intern_lookups_formal_projection_and_authored_rendering() {
+        let mut names = MachineNames {
+            formals: vec![String::from("count"), String::from("limit")],
+            fall_off: 5,
+            ..Default::default()
+        };
+
+        assert_eq!(names.formal_name(0).map(String::as_str), Some("count"));
+        assert_eq!(names.formal_name(1).map(String::as_str), Some("limit"));
+        assert_eq!(names.formal_name(2), None);
+
+        names.formal_sources.push(1);
+        assert_eq!(names.formal_name(0).map(String::as_str), Some("limit"));
+        assert_eq!(names.formal_name(1), None);
+
+        let site_a = span(10, 20);
+        let site_b = span(30, 40);
+        let local = names.intern_local_binder("total");
+        names.push_binding(site_a, local);
+        names.push_binding(site_b, BinderRef::ReturnValue);
+        assert_eq!(names.binder(site_a), Some(Binder::Local("total")));
+        assert_eq!(names.binder(site_b), Some(Binder::ReturnValue));
+
+        names.push_call(site_a, ["x", "y"]);
+        assert_eq!(names.arguments(site_a), Some(vec!["x", "y"]));
+        names.push_callee(site_a, "halve");
+        names.push_loan(site_a, 1, "buf");
+        names.push_arm(site_b, "true");
+        names.exits.push((site_a, 3));
+        assert_eq!(names.callee(site_a), Some("halve"));
+        assert_eq!(names.lender(site_a, 1), Some("buf"));
+        assert_eq!(names.lender(site_a, 0), None);
+        assert_eq!(names.arm(site_b), Some("true"));
+        assert_eq!(
+            names.exit_statement(crate::program::SourceOrigin::Authored(site_a)),
+            Some(3)
+        );
+        assert_eq!(
+            names.exit_statement(crate::program::SourceOrigin::Unpositioned(
+                crate::program::Unpositioned::ImplicitReturn,
+            )),
+            Some(5)
+        );
+
+        let mut clause = ClauseText::default();
+        clause.pieces.push(Piece::Formal(0));
+        clause.push_text(" >");
+        clause.push_text(" ");
+        assert_eq!(clause.pieces.len(), 2);
+        clause.pieces.push(Piece::Formal(99));
+        assert_eq!(names.authored(&clause), "count > ?");
+        assert_eq!(
+            clause.render(&|pos| if pos == 0 {
+                String::from("n")
+            } else {
+                String::from("?")
+            }),
+            "n > ?"
+        );
+
+        names.formal_sources.reserve(64);
+        names.compact();
+        assert!(names.formal_sources.capacity() < 64);
     }
 }

@@ -1,0 +1,124 @@
+// Unit & parity tests for `lowered-program/names.omg`.
+
+use names.omg as nm;
+
+public data NamesTestBufs {
+    names: |nm|::MachineNames;
+    clause: |nm|::ClauseText;
+    rendered: |nm|::RenderedClause;
+}
+
+public trait NamesTests {
+    machine run(
+        bufs: @mutable NamesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data NamesTestFn = machine(bufs: @mutable NamesTestBufs) crashes? Trap terminates?;
+
+public machine with_names_bufs<const Test: NamesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NamesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_slab_lookups_formal_projection_and_authored_rendering(
+    bufs: @mutable NamesTestBufs
+)
+    satisfies NamesTests::run
+    crashes? Trap
+    terminates?
+{
+    |nm|::names_init(@mutable bufs.names);
+    bufs.names.fall_off = 5u32;
+
+    // Intern empty string shares (0, 0)
+    let empty_sp: |nm|::NameSpan = |nm|::names_intern_text(@mutable bufs.names, "");
+    require_true(empty_sp.start == 0u32 && empty_sp.len == 0u32 && bufs.names.text_len == 0u64);
+
+    // Formals: "count", "limit"
+    require_true(|nm|::names_push_formal(@mutable bufs.names, "count"));
+    require_true(|nm|::names_push_formal(@mutable bufs.names, "limit"));
+    let f0: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 0u64);
+    let f1: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 1u64);
+    let f_oob: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 2u64);
+    require_true(f0.found && f0.span.len == 5u32);
+    require_true(f1.found && f1.span.len == 5u32);
+    require_true(!f_oob.found);
+
+    // Projected formal_sources: checked pos 0 -> authored pos 1 ("limit")
+    require_true(|nm|::names_push_formal_source(@mutable bufs.names, 1u32));
+    let proj0: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 0u64);
+    let proj1: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 1u64);
+    require_true(proj0.found && proj0.span.start == f1.span.start);
+    require_true(!proj1.found);
+
+    // Bindings, callees, loans, arms, exits
+    let site_a: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1u32, start: 10u32, end: 20u32 };
+    let site_b: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1u32, start: 30u32, end: 40u32 };
+    let local_sp: |nm|::NameSpan = |nm|::names_intern_text(@mutable bufs.names, "total");
+    require_true(|nm|::names_push_binding(@mutable bufs.names, site_a, |nm|::BinderRef { kind: |nm|::BINDER_LOCAL, name: local_sp }));
+    require_true(|nm|::names_push_binding(@mutable bufs.names, site_b, |nm|::BinderRef { kind: |nm|::BINDER_RETURN_VALUE, name: empty_sp }));
+    let b_a: |nm|::BinderRef = |nm|::names_lookup_binder(@bufs.names, site_a);
+    let b_b: |nm|::BinderRef = |nm|::names_lookup_binder(@bufs.names, site_b);
+    require_true(b_a.kind == |nm|::BINDER_LOCAL && b_a.name.len == 5u32);
+    require_true(b_b.kind == |nm|::BINDER_RETURN_VALUE);
+
+    require_true(|nm|::names_push_callee(@mutable bufs.names, site_a, "halve"));
+    require_true(|nm|::names_push_loan(@mutable bufs.names, site_a, 1u32, "buf"));
+    require_true(|nm|::names_push_arm(@mutable bufs.names, site_b, "true"));
+    require_true(|nm|::names_push_exit(@mutable bufs.names, site_a, 3u32));
+
+    let cal: |nm|::LookupNameResult = |nm|::names_lookup_callee(@bufs.names, site_a);
+    let lend_hit: |nm|::LookupNameResult = |nm|::names_lookup_lender(@bufs.names, site_a, 1u32);
+    let lend_miss: |nm|::LookupNameResult = |nm|::names_lookup_lender(@bufs.names, site_a, 0u32);
+    let arm_hit: |nm|::LookupNameResult = |nm|::names_lookup_arm(@bufs.names, site_b);
+    require_true(cal.found && cal.span.len == 5u32);
+    require_true(lend_hit.found && lend_hit.span.len == 3u32 && !lend_miss.found);
+    require_true(arm_hit.found && arm_hit.span.len == 4u32);
+
+    // Exit statement resolution: Authored -> 3, ImplicitReturn -> fall_off (5), OtherUnpositioned -> none
+    let ex_auth: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_AUTHORED, site_a);
+    let ex_imp: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_IMPLICIT_RETURN, site_b);
+    let ex_other: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_OTHER_UNPOSITIONED, site_a);
+    require_true(ex_auth.found && ex_auth.value == 3u32);
+    require_true(ex_imp.found && ex_imp.value == 5u32);
+    require_true(!ex_other.found);
+
+    // ClauseText coalescing + authored rendering: formal(0) + " > " + formal(99) -> "count > ?" (9 bytes)
+    bufs.clause.piece_count = 0u64;
+    require_true(|nm|::clause_push_formal(@mutable bufs.clause, 0u32));
+    require_true(|nm|::clause_push_text(@mutable bufs.names, @mutable bufs.clause, " >"));
+    require_true(|nm|::clause_push_text(@mutable bufs.names, @mutable bufs.clause, " "));
+    require_true(bufs.clause.piece_count == 2u64);
+    require_true(|nm|::clause_push_formal(@mutable bufs.clause, 99u32));
+    require_true(bufs.clause.piece_count == 3u64);
+
+    |nm|::names_render_authored(@bufs.names, @bufs.clause, @mutable bufs.rendered);
+    require_true(bufs.rendered.len == 9u64);
+    // "count > ?" -> 'c'(99), 't'(116), ' '(32), '>'(62), ' '(32), '?'(63)
+    require_true(bufs.rendered.bytes[0u64] == 99u8 && bufs.rendered.bytes[4u64] == 116u8);
+    require_true(bufs.rendered.bytes[5u64] == 32u8 && bufs.rendered.bytes[6u64] == 62u8 && bufs.rendered.bytes[7u64] == 32u8 && bufs.rendered.bytes[8u64] == 63u8);
+}

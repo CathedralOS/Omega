@@ -1,0 +1,8 @@
+use names_test.omg as ntest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lowered_program_names" };
+    _ = builder.tests.group::<|ntest|::NamesTests::run, |ntest|::with_names_bufs>();
+}
