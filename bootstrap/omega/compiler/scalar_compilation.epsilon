@@ -1934,7 +1934,7 @@ machine OmegaScalarCompiler::check_value(
     machine joined_match_value(row: OmegaExpressionSyntax) {
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
         transition (before > 0) && (expected > 0) && (expected != 2) &&
-            (self.type_copy(source, expected) == 1) && (self.type_size(source, expected) == 8) {
+            (self.type_copy(source, expected) == 1) && (self.type_size(source, expected) > 0) {
             true -> joined_match_prev(row, self.parser.statements[base + before - 1], self.parser.statements[base + before])
             _ -> unsupported(row.payload3)
         }
@@ -10077,7 +10077,7 @@ machine OmegaScalarCompiler::retain_call_effects(
         }
     }
     machine descriptor(index: i32, slot: i32) {
-        transition true { true -> retain_range(index, slot, 0, 16, first_parameter + index) }
+        transition true { true -> retain_range(index, slot, 0, 16, first_parameter + index, 0) }
     }
     machine place_range(index: i32, place: i32) {
         let callee_p: i32 = first_parameter + index;
@@ -10086,23 +10086,23 @@ machine OmegaScalarCompiler::retain_call_effects(
         transition (callee_p >= 0) && (callee_p < 16384) && (self.param_write_start[callee_p] >= 0) {
             true -> narrowed_range(index, self.place_roots[place], off, sz, callee_p,
                 self.param_write_start[callee_p], self.param_write_end[callee_p])
-            _ -> retain_range(index, self.place_roots[place], off, sz, callee_p)
+            _ -> retain_range(index, self.place_roots[place], off, sz, callee_p, off)
         }
     }
     machine narrowed_range(index: i32, root: i32, off: i32, sz: i32, callee_p: i32, w_start: i32, w_end: i32) {
         transition w_start >= w_end {
-            true -> retain_range(index, root, off, 0, callee_p)
+            true -> retain_range(index, root, off, 0, callee_p, off)
             _ -> narrowed_slice(index, root, off, sz, callee_p, w_start, w_end)
         }
     }
     machine narrowed_slice(index: i32, root: i32, off: i32, sz: i32, callee_p: i32, w_start: i32, w_end: i32) {
         transition (w_end <= sz) && (off <= 2147483647 - w_start) {
-            true -> retain_range(index, root, off + w_start, w_end - w_start, callee_p)
-            _ -> retain_range(index, root, off, sz, callee_p)
+            true -> retain_range(index, root, off + w_start, w_end - w_start, callee_p, off)
+            _ -> retain_range(index, root, off, sz, callee_p, off)
         }
     }
-    machine retain_range(index: i32, root: i32, offset: i32, size: i32, callee_p: i32) {
-        transition self.call_effects.record(state_index, before, root, offset, size, callee_p) {
+    machine retain_range(index: i32, root: i32, offset: i32, size: i32, callee_p: i32, arg_offset: i32) {
+        transition self.call_effects.record(state_index, before, root, offset, size, callee_p, arg_offset) {
             1 -> next(index + 1)
             _ -> unsupported()
         }

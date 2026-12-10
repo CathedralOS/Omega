@@ -350,8 +350,10 @@ machine OmegaScalarCompiler::transitive_guard_interval(
     }
     machine entry_only(u: i32, ceiling: i32) {
         return (self.stable_predicate(self.value_states[u], u) == 1) &&
-            (self.entry_place_ceiling(self.value_states[u], self.value_befores[u],
-                self.place_roots[u], self.place_offsets[u], self.place_fields[u], ceiling) == 1);
+            ((self.entry_place_ceiling(self.value_states[u], self.value_befores[u],
+                self.place_roots[u], self.place_offsets[u], self.place_fields[u], ceiling) == 1) ||
+             (self.statement_arm_stable_goal(self.value_states[u], self.value_befores[u],
+                OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling)) == 1));
     }
 }
 
@@ -440,8 +442,9 @@ machine OmegaScalarCompiler::transitive_guard_word_ceiling(
         }
     }
     machine active(u: i32, sub: OmegaGuardGoal) {
-        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) {
-            true -> return self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth)
+        transition self.stable_predicate(self.value_states[u], u) == 1 {
+            true -> return ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+                (self.statement_arm_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1)
             _ -> return 0
         }
     }
