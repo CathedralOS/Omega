@@ -18,10 +18,10 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
-const CORE_MAGIC: &[u8; 8] = b"OMGCOR06";
+const CORE_MAGIC: &[u8; 8] = b"OMGCOR07";
 const CORE_FLAG_HAS_NO_PENDING: u8 = 0x01;
 const CORE_FLAG_HAS_FULL: u8 = 0x02;
-const BASE_MAGIC: &[u8; 8] = b"OMGBAS05";
+const BASE_MAGIC: &[u8; 8] = b"OMGBAS06";
 const CORE_SOURCES_DOMAIN: &[u8] = b"omega-prechecked-core-sources-v1";
 
 fn core_sources_digest(sources: &SourceMap) -> Option<[u8; 32]> {

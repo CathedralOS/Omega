@@ -233,7 +233,7 @@ impl ExpressionTable {
 
     /// Writes `expressions` arena metadata (excluding its item slice) plus all
     /// remaining arenas of `ExpressionTable`.
-    pub(crate) fn write_metadata_and_side_arenas(
+    pub(crate) fn write_metadata_and_side_arenas_part_a(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
@@ -251,7 +251,14 @@ impl ExpressionTable {
         self.resolved_domain_casts.write(output)?;
         self.expression_handles.write(output)?;
         self.name_path_members.write(output)?;
-        self.name_path_member_symbols.write(output)?;
+        self.name_path_member_symbols.write(output)
+    }
+
+    pub(crate) fn write_side_arenas_part_b(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
         self.struct_fields.write(output)?;
         self.match_arms.write(output)?;
         self.match_patterns.write(output)?;
@@ -265,7 +272,7 @@ impl ExpressionTable {
         self.static_machine_lifetime_bindings.write(output)
     }
 
-    pub(crate) fn read_metadata_and_side_arenas<Context>(
+    pub(crate) fn read_metadata_and_side_arenas_part_a<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<
         (arena::RetainedArenaSplitHeader<StoredExpression>, Self),
@@ -288,6 +295,16 @@ impl ExpressionTable {
             expression_handles: Record::read(input)?,
             name_path_members: Record::read(input)?,
             name_path_member_symbols: Record::read(input)?,
+            ..Self::default()
+        };
+        Ok((header, table))
+    }
+
+    pub(crate) fn read_side_arenas_part_b<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        Ok(Self {
             struct_fields: Record::read(input)?,
             match_arms: Record::read(input)?,
             match_patterns: Record::read(input)?,
@@ -299,8 +316,22 @@ impl ExpressionTable {
             static_machine_arguments: Record::read(input)?,
             static_machine_bindings: Record::read(input)?,
             static_machine_lifetime_bindings: Record::read(input)?,
-        };
-        Ok((header, table))
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn merge_side_arenas_part_b(&mut self, part_b: Self) {
+        self.struct_fields = part_b.struct_fields;
+        self.match_arms = part_b.match_arms;
+        self.match_patterns = part_b.match_patterns;
+        self.match_capture_handles = part_b.match_capture_handles;
+        self.match_fields = part_b.match_fields;
+        self.completed_values = part_b.completed_values;
+        self.match_proof_selectors = part_b.match_proof_selectors;
+        self.static_machine_applications = part_b.static_machine_applications;
+        self.static_machine_arguments = part_b.static_machine_arguments;
+        self.static_machine_bindings = part_b.static_machine_bindings;
+        self.static_machine_lifetime_bindings = part_b.static_machine_lifetime_bindings;
     }
 
     pub(crate) fn install_stored_expressions(
