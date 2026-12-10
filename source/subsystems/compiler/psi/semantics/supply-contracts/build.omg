@@ -1,0 +1,8 @@
+use supply_contracts_test.omg as sctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_supply_contracts" };
+    _ = builder.tests.group::<|sctest|::PsiSemanticsSupplyContractsTests::run>();
+}

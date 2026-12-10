@@ -120,18 +120,21 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         if service.parents.windows(2).any(|rows| rows[0] >= rows[1]) {
             return Err("body service inheritance repeats or reorders a parent".into());
         }
-        parent_positions.push(
-            service
-                .parents
-                .iter()
-                .map(|parent| service_position(*parent))
-                .collect::<Result<Vec<_>>>()?,
-        );
+        let mut parents = Vec::with_capacity(service.parents.len());
+        for parent in &service.parents {
+            parents.push(service_position(*parent)?);
+        }
+        parent_positions.push(parents);
     }
     let mut colors = vec![0u8; module.interfaces.services.len()];
+    let mut cycle_pending = Vec::new();
     for root in 0..module.interfaces.services.len() {
-        let mut pending = vec![(root, false)];
-        while let Some((position, leaving)) = pending.pop() {
+        if colors[root] != 0 {
+            continue;
+        }
+        cycle_pending.clear();
+        cycle_pending.push((root, false));
+        while let Some((position, leaving)) = cycle_pending.pop() {
             if leaving {
                 colors[position] = 2;
                 continue;
@@ -142,8 +145,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 _ => {}
             }
             colors[position] = 1;
-            pending.push((position, true));
-            pending.extend(
+            cycle_pending.push((position, true));
+            cycle_pending.extend(
                 parent_positions[position]
                     .iter()
                     .rev()
@@ -177,6 +180,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     let program = program.values();
     let mut rows = vec![Vec::new(); machines.len()];
     let mut predecessors = vec![Vec::new(); machines.len()];
+    let mut service_pending = Vec::new();
+    let mut service_retained = Vec::new();
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
@@ -249,25 +254,30 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         // services that are not expressed as calls in the scalar graph.
         for operation in UnoptimizedMachineBehavior::capture(machine).operations {
             if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
-                let mut pending = vec![service_position(service)?];
-                let mut retained = vec![false; module.interfaces.services.len()];
-                while let Some(service) = pending.pop() {
-                    if retained[service] {
+                let start = service_position(service)?;
+                service_retained.clear();
+                service_retained.resize(module.interfaces.services.len(), false);
+                service_pending.clear();
+                service_pending.push(start);
+                while let Some(service) = service_pending.pop() {
+                    if service_retained[service] {
                         continue;
                     }
-                    retained[service] = true;
+                    service_retained[service] = true;
                     union(
                         &mut rows[position],
                         &[module.interfaces.services[service].id],
                     );
-                    pending.extend_from_slice(&parent_positions[service]);
+                    service_pending.extend_from_slice(&parent_positions[service]);
                 }
             }
         }
     }
     for row in &mut predecessors {
-        row.sort_unstable();
-        row.dedup();
+        if row.len() > 1 {
+            row.sort_unstable();
+            row.dedup();
+        }
     }
     let mut pending = rows
         .iter()
@@ -280,9 +290,18 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         let callee = pending[cursor];
         cursor += 1;
         queued[callee] = false;
-        let contribution = rows[callee].clone();
         for &caller in &predecessors[callee] {
-            if union(&mut rows[caller], &contribution) && !queued[caller] {
+            if caller == callee {
+                continue;
+            }
+            let changed = if caller < callee {
+                let (left, right) = rows.split_at_mut(callee);
+                union(&mut left[caller], &right[0])
+            } else {
+                let (left, right) = rows.split_at_mut(caller);
+                union(&mut right[0], &left[callee])
+            };
+            if changed && !queued[caller] {
                 queued[caller] = true;
                 pending.push(caller);
             }

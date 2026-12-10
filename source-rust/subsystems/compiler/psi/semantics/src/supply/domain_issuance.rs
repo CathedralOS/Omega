@@ -26,6 +26,31 @@ pub(crate) fn excludes_machine(
     })
 }
 
+fn closed_conformance_authorizes(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    declaration: &terminal_psi::CheckedMachineDeclaration,
+    issuer: &terminal_psi::NominalDeclarationIdentity,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+) -> bool {
+    module
+        .proofs
+        .closed_conformance_applications
+        .iter()
+        .any(|application| {
+            application.rows.iter().any(|row| {
+                row.public_requirement_identity == requirement_identity
+                    && row.requirement_declaration == *issuer
+                    && row.realization_callable_identity == Some(declaration.callable)
+                    && application.realization_callables.iter().any(|callable| {
+                        callable.source_callable_identity == declaration.callable
+                            && callable.callable
+                                == terminal_psi::TargetMachineCallable::Machine(machine.id)
+                    })
+            })
+        })
+}
+
 /// Whether `machine`, by its checked declaration, is the callable a route
 /// names: the exact machine (or the template a specialization instantiates),
 /// or a closed conformance realizing the exact requirement with it.
@@ -40,21 +65,21 @@ pub(crate) fn issuer_route_authorizes(
             declaration: issuer,
             machine_identity,
         } => {
-            (module
-                .identities
-                .text(*machine_identity)
-                .zip(module.identities.text(declaration.callable))
-                .is_some_and(|(issued, callable)| {
-                    issued
-                        == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
-                            callable,
-                            declaration
-                                .specialization
-                                .as_ref()
-                                .map(|application| &application.commitment),
-                        )
-                })
-                && issuer.identity() == declaration.semantic_declaration)
+            (issuer.identity() == declaration.semantic_declaration
+                && module
+                    .identities
+                    .text(*machine_identity)
+                    .zip(module.identities.text(declaration.callable))
+                    .is_some_and(|(issued, callable)| {
+                        issued
+                            == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
+                                callable,
+                                declaration
+                                    .specialization
+                                    .as_ref()
+                                    .map(|application| &application.commitment),
+                            )
+                    }))
                 || declaration
                     .specialization
                     .as_ref()
@@ -70,22 +95,13 @@ pub(crate) fn issuer_route_authorizes(
         StructuralEstablishmentRoute::CheckedRequirement {
             declaration: issuer,
             requirement_identity,
-        } => module
-            .proofs
-            .closed_conformance_applications
-            .iter()
-            .any(|application| {
-                application.rows.iter().any(|row| {
-                    row.public_requirement_identity == *requirement_identity
-                        && row.requirement_declaration == *issuer
-                        && row.realization_callable_identity == Some(declaration.callable)
-                        && application.realization_callables.iter().any(|callable| {
-                            callable.source_callable_identity == declaration.callable
-                                && callable.callable
-                                    == terminal_psi::TargetMachineCallable::Machine(machine.id)
-                        })
-                })
-            }),
+        } => closed_conformance_authorizes(
+            module,
+            machine,
+            declaration,
+            issuer,
+            *requirement_identity,
+        ),
         StructuralEstablishmentRoute::BoundaryRequirement {
             declaration: issuer,
             requirement_identity,
@@ -113,24 +129,13 @@ pub(crate) fn issuer_route_authorizes(
                                     same_direct || same_specialized
                                 }))
                 })
-                || module
-                    .proofs
-                    .closed_conformance_applications
-                    .iter()
-                    .any(|application| {
-                        application.rows.iter().any(|row| {
-                            row.public_requirement_identity == *requirement_identity
-                                && row.requirement_declaration == *issuer
-                                && row.realization_callable_identity == Some(declaration.callable)
-                                && application.realization_callables.iter().any(|callable| {
-                                    callable.source_callable_identity == declaration.callable
-                                        && callable.callable
-                                            == terminal_psi::TargetMachineCallable::Machine(
-                                                machine.id,
-                                            )
-                                })
-                        })
-                    })
+                || closed_conformance_authorizes(
+                    module,
+                    machine,
+                    declaration,
+                    issuer,
+                    *requirement_identity,
+                )
         }
     }
 }
