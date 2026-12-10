@@ -1,0 +1,71 @@
+// Staging sponsor limits and growth admission accounting.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/staging.rs` 1:1.
+
+public const COMPILER_DEFAULT_STAGING_ENTRY_LIMIT: u64 = 4096;
+public const COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES: u64 = 268435456;
+public const COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT: u64 = 268435456;
+
+public const STAGING_OK: u8 = 0;
+public const STAGING_ARITHMETIC_OVERFLOW: u8 = 1;
+public const STAGING_ENTRY_LIMIT_EXCEEDED: u8 = 2;
+public const STAGING_TOTAL_BYTES_LIMIT_EXCEEDED: u8 = 3;
+public const STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED: u8 = 4;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data FilesystemSponsorLimits [copy] {
+    maximum_entries: u64;
+    maximum_total_logical_bytes: u64;
+    maximum_object_extent: u64;
+}
+
+public data StagingAccountState [copy] {
+    limits: FilesystemSponsorLimits;
+    entries: u64;
+    logical_bytes: u64;
+}
+
+public machine default_sponsor_limits(
+) -> FilesystemSponsorLimits
+    terminates?
+{
+    FilesystemSponsorLimits {
+        maximum_entries: COMPILER_DEFAULT_STAGING_ENTRY_LIMIT,
+        maximum_total_logical_bytes: COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES,
+        maximum_object_extent: COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT
+    }
+}
+
+public machine admit_growth(
+    state: StagingAccountState,
+    add_entries: u64,
+    add_bytes: u64,
+    extent: u64
+) -> u8
+    terminates?
+{
+    match state.entries <= U64_MAX - add_entries {
+        true -> {
+            let next_entries: u64 = state.entries + add_entries;
+            match next_entries > state.limits.maximum_entries {
+                true -> STAGING_ENTRY_LIMIT_EXCEEDED,
+                _ ->
+                    match state.logical_bytes <= U64_MAX - add_bytes {
+                        true -> {
+                            let next_bytes: u64 = state.logical_bytes + add_bytes;
+                            match next_bytes > state.limits.maximum_total_logical_bytes {
+                                true -> STAGING_TOTAL_BYTES_LIMIT_EXCEEDED,
+                                _ ->
+                                    match extent > state.limits.maximum_object_extent {
+                                        true -> STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED,
+                                        _ -> STAGING_OK
+                                    }
+                            }
+                        },
+                        _ -> STAGING_ARITHMETIC_OVERFLOW
+                    }
+            }
+        },
+        _ -> STAGING_ARITHMETIC_OVERFLOW
+    }
+}

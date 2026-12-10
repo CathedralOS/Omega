@@ -188,13 +188,17 @@ impl CanonicalFilesystemMetadataIndex {
                     ),
                 );
             }
-            if canonical_rows
-                .insert(row.relative_path.clone(), row.kind)
-                .is_some()
-            {
-                return Err(
-                    CanonicalFilesystemMetadataIndexError::DuplicateRelativePath(row.relative_path),
-                );
+            match canonical_rows.entry(row.relative_path) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(row.kind);
+                }
+                std::collections::btree_map::Entry::Occupied(occupied) => {
+                    return Err(
+                        CanonicalFilesystemMetadataIndexError::DuplicateRelativePath(
+                            occupied.key().clone(),
+                        ),
+                    );
+                }
             }
         }
         match canonical_rows.get(b"".as_slice()) {

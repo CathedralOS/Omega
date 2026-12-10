@@ -1,0 +1,543 @@
+// Build filesystem host operation vocabulary and observation framing codec.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/filesystem_authority.rs`
+// and `observation_codec.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;
+public const MAX_BUILD_OUTPUT_OBLIGATIONS: u64 = 4096;
+
+public const RESULT_I32: u8 = 0;
+public const RESULT_I64: u8 = 1;
+
+public const OP_UNKNOWN: u16 = 0;
+public const OP_CREATE: u16 = 1;
+public const OP_OPEN: u16 = 2;
+public const OP_OPEN_CREATE: u16 = 3;
+public const OP_READ: u16 = 4;
+public const OP_WRITE: u16 = 5;
+public const OP_READ_AT: u16 = 6;
+public const OP_WRITE_AT: u16 = 7;
+public const OP_CLOSE: u16 = 8;
+public const OP_REMOVE: u16 = 9;
+public const OP_SEEK: u16 = 10;
+public const OP_CREATE_DIR: u16 = 11;
+public const OP_REMOVE_DIR: u16 = 12;
+public const OP_CREATE_DIR_NAME: u16 = 13;
+public const OP_OPEN_AT: u16 = 14;
+public const OP_UNLINK_AT: u16 = 15;
+public const OP_SET_PERMISSIONS: u16 = 16;
+public const OP_SET_FILE_PERMISSIONS: u16 = 17;
+public const OP_RENAME: u16 = 18;
+public const OP_HARD_LINK: u16 = 19;
+public const OP_SYMLINK: u16 = 20;
+public const OP_READ_LINK: u16 = 21;
+public const OP_CANONICALIZE: u16 = 22;
+public const OP_READ_DIR: u16 = 23;
+public const OP_FIND_FIRST: u16 = 24;
+public const OP_FIND_NEXT: u16 = 25;
+public const OP_FIND_CLOSE: u16 = 26;
+public const OP_CREATE_HARD_LINK: u16 = 27;
+public const OP_OPEN_PATH_HANDLE: u16 = 28;
+public const OP_CLOSE_HANDLE: u16 = 29;
+public const OP_GET_OSF_HANDLE: u16 = 30;
+public const OP_FINAL_PATH_NAME_BY_HANDLE: u16 = 31;
+public const OP_SET_FILE_TIME: u16 = 32;
+public const OP_LOCK_FILE_EX: u16 = 33;
+public const OP_UNLOCK_FILE: u16 = 34;
+public const OP_GET_LAST_ERROR: u16 = 35;
+public const OP_REMOVE_NAME: u16 = 36;
+public const OP_REMOVE_DIR_NAME: u16 = 37;
+public const OP_READ_METADATA: u16 = 38;
+public const OP_READ_FILE_METADATA: u16 = 39;
+public const OP_READ_SYMLINK_METADATA: u16 = 40;
+public const OP_SET_LEN: u16 = 41;
+public const OP_SET_FILE_TIMES: u16 = 42;
+public const OP_SYNC: u16 = 43;
+public const OP_SYNC_DATA: u16 = 44;
+public const OP_DUPLICATE: u16 = 45;
+public const OP_LOCK_FILE: u16 = 46;
+public const OP_CHANGE_OWNER: u16 = 47;
+public const OP_CHANGE_OWNER_NO_FOLLOW: u16 = 48;
+public const OP_CHANGE_FILE_OWNER: u16 = 49;
+public const OP_ERRNO: u16 = 50;
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> scan(a, b, 0),
+        _ -> false
+    }
+
+    machine scan(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> bool
+        requires x.length == y.length
+        requires i <= x.length
+        terminates?
+    {
+        transition i < x.length {
+            true ->
+                match x[i] == y[i] {
+                    true -> scan(x, y, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine operation_result_kind(
+    op_tag: u16
+) -> u8
+    terminates?
+{
+    match op_tag {
+        4u16 -> RESULT_I64,
+        5u16 -> RESULT_I64,
+        6u16 -> RESULT_I64,
+        7u16 -> RESULT_I64,
+        10u16 -> RESULT_I64,
+        21u16 -> RESULT_I64,
+        22u16 -> RESULT_I64,
+        23u16 -> RESULT_I64,
+        24u16 -> RESULT_I64,
+        28u16 -> RESULT_I64,
+        30u16 -> RESULT_I64,
+        31u16 -> RESULT_I64,
+        _ -> RESULT_I32
+    }
+}
+
+public machine operation_from_canonical_name(
+    name: @[u8]
+) -> u16
+    terminates?
+{
+    match name.length {
+        4 -> match_len4(name),
+        5 -> match_len5(name),
+        6 -> match_len6(name),
+        7 -> match_len7(name),
+        8 -> match_len8(name),
+        9 -> match_len9(name),
+        10 -> match_len10(name),
+        11 -> match_len11(name),
+        12 -> match_len12(name),
+        13 -> match_len13(name),
+        14 -> match_len14(name),
+        15 -> match_len15(name),
+        16 -> match_len16(name),
+        17 -> match_len17(name),
+        18 -> match_len18(name),
+        20 -> match_len20(name),
+        21 -> match_len21(name),
+        22 -> match_len22(name),
+        25 -> match_len25(name),
+        _ -> OP_UNKNOWN
+    }
+
+    machine match_len4(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 4] = "open";
+        let o2: [u8; 4] = "read";
+        let o3: [u8; 4] = "seek";
+        let o4: [u8; 4] = "sync";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_OPEN,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_READ,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_SEEK,
+                            _ ->
+                                match bytes_eq(s, @o4[..]) {
+                                    true -> OP_SYNC,
+                                    _ -> OP_UNKNOWN
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len5(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 5] = "write";
+        let o2: [u8; 5] = "close";
+        let o3: [u8; 5] = "errno";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_WRITE,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_CLOSE,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_ERRNO,
+                            _ -> OP_UNKNOWN
+                        }
+                }
+        }
+    }
+
+    machine match_len6(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 6] = "create";
+        let o2: [u8; 6] = "remove";
+        let o3: [u8; 6] = "rename";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CREATE,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_REMOVE,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_RENAME,
+                            _ -> OP_UNKNOWN
+                        }
+                }
+        }
+    }
+
+    machine match_len7(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 7] = "read_at";
+        let o2: [u8; 7] = "open_at";
+        let o3: [u8; 7] = "symlink";
+        let o4: [u8; 7] = "set_len";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_READ_AT,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_OPEN_AT,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_SYMLINK,
+                            _ ->
+                                match bytes_eq(s, @o4[..]) {
+                                    true -> OP_SET_LEN,
+                                    _ -> OP_UNKNOWN
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len8(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 8] = "write_at";
+        let o2: [u8; 8] = "read_dir";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_WRITE_AT,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_READ_DIR,
+                    _ -> OP_UNKNOWN
+                }
+        }
+    }
+
+    machine match_len9(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 9] = "unlink_at";
+        let o2: [u8; 9] = "hard_link";
+        let o3: [u8; 9] = "read_link";
+        let o4: [u8; 9] = "find_next";
+        let o5: [u8; 9] = "sync_data";
+        let o6: [u8; 9] = "duplicate";
+        let o7: [u8; 9] = "lock_file";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_UNLINK_AT,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_HARD_LINK,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_READ_LINK,
+                            _ ->
+                                match bytes_eq(s, @o4[..]) {
+                                    true -> OP_FIND_NEXT,
+                                    _ ->
+                                        match bytes_eq(s, @o5[..]) {
+                                            true -> OP_SYNC_DATA,
+                                            _ ->
+                                                match bytes_eq(s, @o6[..]) {
+                                                    true -> OP_DUPLICATE,
+                                                    _ ->
+                                                        match bytes_eq(s, @o7[..]) {
+                                                            true -> OP_LOCK_FILE,
+                                                            _ -> OP_UNKNOWN
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len10(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 10] = "create_dir";
+        let o2: [u8; 10] = "remove_dir";
+        let o3: [u8; 10] = "find_first";
+        let o4: [u8; 10] = "find_close";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CREATE_DIR,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_REMOVE_DIR,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_FIND_FIRST,
+                            _ ->
+                                match bytes_eq(s, @o4[..]) {
+                                    true -> OP_FIND_CLOSE,
+                                    _ -> OP_UNKNOWN
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len11(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 11] = "open_create";
+        let o2: [u8; 11] = "unlock_file";
+        let o3: [u8; 11] = "remove_name";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_OPEN_CREATE,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_UNLOCK_FILE,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_REMOVE_NAME,
+                            _ -> OP_UNKNOWN
+                        }
+                }
+        }
+    }
+
+    machine match_len12(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 12] = "canonicalize";
+        let o2: [u8; 12] = "close_handle";
+        let o3: [u8; 12] = "lock_file_ex";
+        let o4: [u8; 12] = "change_owner";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CANONICALIZE,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_CLOSE_HANDLE,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_LOCK_FILE_EX,
+                            _ ->
+                                match bytes_eq(s, @o4[..]) {
+                                    true -> OP_CHANGE_OWNER,
+                                    _ -> OP_UNKNOWN
+                                }
+                        }
+                }
+        }
+    }
+
+    machine match_len13(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 13] = "get_osfhandle";
+        let o2: [u8; 13] = "set_file_time";
+        let o3: [u8; 13] = "read_metadata";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_GET_OSF_HANDLE,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_SET_FILE_TIME,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_READ_METADATA,
+                            _ -> OP_UNKNOWN
+                        }
+                }
+        }
+    }
+
+    machine match_len14(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 14] = "get_last_error";
+        let o2: [u8; 14] = "set_file_times";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_GET_LAST_ERROR,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_SET_FILE_TIMES,
+                    _ -> OP_UNKNOWN
+                }
+        }
+    }
+
+    machine match_len15(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 15] = "create_dir_name";
+        let o2: [u8; 15] = "set_permissions";
+        let o3: [u8; 15] = "remove_dir_name";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CREATE_DIR_NAME,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_SET_PERMISSIONS,
+                    _ ->
+                        match bytes_eq(s, @o3[..]) {
+                            true -> OP_REMOVE_DIR_NAME,
+                            _ -> OP_UNKNOWN
+                        }
+                }
+        }
+    }
+
+    machine match_len16(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 16] = "create_hard_link";
+        let o2: [u8; 16] = "open_path_handle";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CREATE_HARD_LINK,
+            _ ->
+                match bytes_eq(s, @o2[..]) {
+                    true -> OP_OPEN_PATH_HANDLE,
+                    _ -> OP_UNKNOWN
+                }
+        }
+    }
+
+    machine match_len17(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 17] = "change_file_owner";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CHANGE_FILE_OWNER,
+            _ -> OP_UNKNOWN
+        }
+    }
+
+    machine match_len18(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 18] = "read_file_metadata";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_READ_FILE_METADATA,
+            _ -> OP_UNKNOWN
+        }
+    }
+
+    machine match_len20(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 20] = "set_file_permissions";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_SET_FILE_PERMISSIONS,
+            _ -> OP_UNKNOWN
+        }
+    }
+
+    machine match_len21(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 21] = "read_symlink_metadata";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_READ_SYMLINK_METADATA,
+            _ -> OP_UNKNOWN
+        }
+    }
+
+    machine match_len22(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 22] = "change_owner_no_follow";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_CHANGE_OWNER_NO_FOLLOW,
+            _ -> OP_UNKNOWN
+        }
+    }
+
+    machine match_len25(
+        s: @[u8]
+    ) -> u16
+        terminates?
+    {
+        let o1: [u8; 25] = "final_path_name_by_handle";
+        match bytes_eq(s, @o1[..]) {
+            true -> OP_FINAL_PATH_NAME_BY_HANDLE,
+            _ -> OP_UNKNOWN
+        }
+    }
+}
+
+// Mirrors `observation_codec::push_framed`.
+public machine push_framed(
+    out: @mutable [u8],
+    pos: u64,
+    bytes: @[u8]
+) -> |cb|::WriteResult
+    terminates?
+{
+    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
+    match w1.ok {
+        true -> |cb|::write_bytes(out, w1.next_pos, bytes),
+        _ -> w1
+    }
+}

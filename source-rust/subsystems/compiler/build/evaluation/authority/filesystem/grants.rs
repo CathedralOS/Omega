@@ -71,24 +71,33 @@ filesystem_record!(
 pub struct FilesystemGrantRootIdentity(u32);
 
 pub fn filesystem_root_relative_path_is_canonical(relative: &[u8], allow_empty: bool) -> bool {
-    if relative.len() > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT
-        || relative.contains(&0)
-        || std::str::from_utf8(relative).is_err()
-    {
+    if relative.len() > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         return false;
     }
     if relative.is_empty() {
         return allow_empty;
     }
-    if relative[0] == b'/'
-        || relative.contains(&b'\\')
-        || (relative.len() >= 2 && relative[1] == b':')
-    {
+    if relative[0] == b'/' || (relative.len() >= 2 && relative[1] == b':') {
         return false;
     }
-    !relative
-        .split(|byte| *byte == b'/')
-        .any(|component| component.is_empty() || component == b"." || component == b"..")
+    let mut component_start = 0usize;
+    for (index, &byte) in relative.iter().enumerate() {
+        if byte == 0 || byte == b'\\' {
+            return false;
+        }
+        if byte == b'/' {
+            let component = &relative[component_start..index];
+            if component.is_empty() || component == b"." || component == b".." {
+                return false;
+            }
+            component_start = index + 1;
+        }
+    }
+    let last = &relative[component_start..];
+    if last.is_empty() || last == b"." || last == b".." {
+        return false;
+    }
+    std::str::from_utf8(relative).is_ok()
 }
 
 impl FilesystemGrantRootIdentity {
@@ -274,7 +283,9 @@ impl FilesystemMetadataLayout {
         if record_size == 0 {
             return Err("filesystem metadata layout has an empty record".to_owned());
         }
-        fields.sort_unstable_by_key(|field| field.field);
+        if !fields.is_sorted_by_key(|field| field.field) {
+            fields.sort_unstable_by_key(|field| field.field);
+        }
         if fields.len() != FilesystemMetadataField::ALL.len()
             || fields
                 .iter()
@@ -332,77 +343,78 @@ impl FilesystemMetadataLayout {
     }
 
     pub(crate) fn host() -> Self {
-        let fields = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            vec![
-                (FilesystemMetadataField::Device, 0, 64),
-                (FilesystemMetadataField::Mode, 24, 32),
-                (FilesystemMetadataField::LinkCount, 16, 64),
-                (FilesystemMetadataField::Inode, 8, 64),
-                (FilesystemMetadataField::User, 28, 32),
-                (FilesystemMetadataField::Group, 32, 32),
-                (FilesystemMetadataField::ReferencedDevice, 40, 64),
-                (FilesystemMetadataField::AccessTime, 72, 64),
-                (FilesystemMetadataField::ModificationTime, 88, 64),
-                (FilesystemMetadataField::ChangeTime, 104, 64),
-                (FilesystemMetadataField::BirthTime, 120, 64),
-                (FilesystemMetadataField::Size, 48, 64),
-                (FilesystemMetadataField::Blocks512, 64, 64),
-                (FilesystemMetadataField::PreferredBlockSize, 56, 64),
-            ]
-        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-            vec![
-                (FilesystemMetadataField::Device, 0, 64),
-                (FilesystemMetadataField::Mode, 16, 32),
-                (FilesystemMetadataField::LinkCount, 20, 32),
-                (FilesystemMetadataField::Inode, 8, 64),
-                (FilesystemMetadataField::User, 24, 32),
-                (FilesystemMetadataField::Group, 28, 32),
-                (FilesystemMetadataField::ReferencedDevice, 32, 64),
-                (FilesystemMetadataField::AccessTime, 72, 64),
-                (FilesystemMetadataField::ModificationTime, 88, 64),
-                (FilesystemMetadataField::ChangeTime, 104, 64),
-                (FilesystemMetadataField::BirthTime, 120, 64),
-                (FilesystemMetadataField::Size, 48, 64),
-                (FilesystemMetadataField::Blocks512, 64, 64),
-                (FilesystemMetadataField::PreferredBlockSize, 56, 32),
-            ]
-        } else if cfg!(target_os = "macos") {
-            vec![
-                (FilesystemMetadataField::Device, 0, 32),
-                (FilesystemMetadataField::Mode, 4, 16),
-                (FilesystemMetadataField::LinkCount, 6, 16),
-                (FilesystemMetadataField::Inode, 8, 64),
-                (FilesystemMetadataField::User, 16, 32),
-                (FilesystemMetadataField::Group, 20, 32),
-                (FilesystemMetadataField::ReferencedDevice, 24, 32),
-                (FilesystemMetadataField::AccessTime, 32, 64),
-                (FilesystemMetadataField::ModificationTime, 48, 64),
-                (FilesystemMetadataField::ChangeTime, 64, 64),
-                (FilesystemMetadataField::BirthTime, 80, 64),
-                (FilesystemMetadataField::Size, 96, 64),
-                (FilesystemMetadataField::Blocks512, 104, 64),
-                (FilesystemMetadataField::PreferredBlockSize, 112, 32),
-            ]
-        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            vec![
-                (FilesystemMetadataField::Device, 0, 32),
-                (FilesystemMetadataField::Mode, 6, 16),
-                (FilesystemMetadataField::LinkCount, 8, 16),
-                (FilesystemMetadataField::Inode, 64, 64),
-                (FilesystemMetadataField::User, 72, 32),
-                (FilesystemMetadataField::Group, 76, 32),
-                (FilesystemMetadataField::ReferencedDevice, 16, 32),
-                (FilesystemMetadataField::AccessTime, 32, 64),
-                (FilesystemMetadataField::ModificationTime, 40, 64),
-                (FilesystemMetadataField::ChangeTime, 80, 64),
-                (FilesystemMetadataField::BirthTime, 48, 64),
-                (FilesystemMetadataField::Size, 24, 64),
-                (FilesystemMetadataField::Blocks512, 88, 64),
-                (FilesystemMetadataField::PreferredBlockSize, 96, 32),
-            ]
-        } else {
-            panic!("unsupported host filesystem metadata layout")
-        };
+        let fields: [(FilesystemMetadataField, usize, u16); 14] =
+            if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                [
+                    (FilesystemMetadataField::Device, 0, 64),
+                    (FilesystemMetadataField::Mode, 24, 32),
+                    (FilesystemMetadataField::LinkCount, 16, 64),
+                    (FilesystemMetadataField::Inode, 8, 64),
+                    (FilesystemMetadataField::User, 28, 32),
+                    (FilesystemMetadataField::Group, 32, 32),
+                    (FilesystemMetadataField::ReferencedDevice, 40, 64),
+                    (FilesystemMetadataField::AccessTime, 72, 64),
+                    (FilesystemMetadataField::ModificationTime, 88, 64),
+                    (FilesystemMetadataField::ChangeTime, 104, 64),
+                    (FilesystemMetadataField::BirthTime, 120, 64),
+                    (FilesystemMetadataField::Size, 48, 64),
+                    (FilesystemMetadataField::Blocks512, 64, 64),
+                    (FilesystemMetadataField::PreferredBlockSize, 56, 64),
+                ]
+            } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+                [
+                    (FilesystemMetadataField::Device, 0, 64),
+                    (FilesystemMetadataField::Mode, 16, 32),
+                    (FilesystemMetadataField::LinkCount, 20, 32),
+                    (FilesystemMetadataField::Inode, 8, 64),
+                    (FilesystemMetadataField::User, 24, 32),
+                    (FilesystemMetadataField::Group, 28, 32),
+                    (FilesystemMetadataField::ReferencedDevice, 32, 64),
+                    (FilesystemMetadataField::AccessTime, 72, 64),
+                    (FilesystemMetadataField::ModificationTime, 88, 64),
+                    (FilesystemMetadataField::ChangeTime, 104, 64),
+                    (FilesystemMetadataField::BirthTime, 120, 64),
+                    (FilesystemMetadataField::Size, 48, 64),
+                    (FilesystemMetadataField::Blocks512, 64, 64),
+                    (FilesystemMetadataField::PreferredBlockSize, 56, 32),
+                ]
+            } else if cfg!(target_os = "macos") {
+                [
+                    (FilesystemMetadataField::Device, 0, 32),
+                    (FilesystemMetadataField::Mode, 4, 16),
+                    (FilesystemMetadataField::LinkCount, 6, 16),
+                    (FilesystemMetadataField::Inode, 8, 64),
+                    (FilesystemMetadataField::User, 16, 32),
+                    (FilesystemMetadataField::Group, 20, 32),
+                    (FilesystemMetadataField::ReferencedDevice, 24, 32),
+                    (FilesystemMetadataField::AccessTime, 32, 64),
+                    (FilesystemMetadataField::ModificationTime, 48, 64),
+                    (FilesystemMetadataField::ChangeTime, 64, 64),
+                    (FilesystemMetadataField::BirthTime, 80, 64),
+                    (FilesystemMetadataField::Size, 96, 64),
+                    (FilesystemMetadataField::Blocks512, 104, 64),
+                    (FilesystemMetadataField::PreferredBlockSize, 112, 32),
+                ]
+            } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+                [
+                    (FilesystemMetadataField::Device, 0, 32),
+                    (FilesystemMetadataField::Mode, 6, 16),
+                    (FilesystemMetadataField::LinkCount, 8, 16),
+                    (FilesystemMetadataField::Inode, 64, 64),
+                    (FilesystemMetadataField::User, 72, 32),
+                    (FilesystemMetadataField::Group, 76, 32),
+                    (FilesystemMetadataField::ReferencedDevice, 16, 32),
+                    (FilesystemMetadataField::AccessTime, 32, 64),
+                    (FilesystemMetadataField::ModificationTime, 40, 64),
+                    (FilesystemMetadataField::ChangeTime, 80, 64),
+                    (FilesystemMetadataField::BirthTime, 48, 64),
+                    (FilesystemMetadataField::Size, 24, 64),
+                    (FilesystemMetadataField::Blocks512, 88, 64),
+                    (FilesystemMetadataField::PreferredBlockSize, 96, 32),
+                ]
+            } else {
+                panic!("unsupported host filesystem metadata layout")
+            };
         let record_size = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
             128
         } else {
@@ -411,11 +423,10 @@ impl FilesystemMetadataLayout {
         Self::new(
             record_size,
             fields
-                .into_iter()
                 .map(|(field, offset, width)| {
                     FilesystemMetadataFieldLayout::new(field, offset, width)
                 })
-                .collect(),
+                .into(),
         )
         .expect("host metadata layout is canonical")
     }

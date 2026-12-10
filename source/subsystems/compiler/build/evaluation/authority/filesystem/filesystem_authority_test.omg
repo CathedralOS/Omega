@@ -1,0 +1,173 @@
+// Tests for `build_filesystem_authority`: host operations, framed observation
+// codec, grant root-relative paths, host metadata layouts, canonical metadata
+// index validation, and staging growth admission.
+
+use {wire}/codec_bytes.omg as cb;
+use filesystem_authority.omg as fa;
+use grants.omg as gr;
+use metadata.omg as md;
+use staging.omg as st;
+
+public trait FilesystemAuthorityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_operations_codec_and_grants()
+    satisfies FilesystemAuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Spot-check operation table across every length bucket + result kinds
+    let n_open: [u8; 4] = "open";
+    require_true(|fa|::operation_from_canonical_name(@n_open[..]) == |fa|::OP_OPEN);
+    require_true(|fa|::operation_result_kind(|fa|::OP_OPEN) == |fa|::RESULT_I32);
+
+    let n_read: [u8; 4] = "read";
+    require_true(|fa|::operation_from_canonical_name(@n_read[..]) == |fa|::OP_READ);
+    require_true(|fa|::operation_result_kind(|fa|::OP_READ) == |fa|::RESULT_I64);
+
+    let n_final: [u8; 25] = "final_path_name_by_handle";
+    require_true(|fa|::operation_from_canonical_name(@n_final[..]) == |fa|::OP_FINAL_PATH_NAME_BY_HANDLE);
+    require_true(|fa|::operation_result_kind(|fa|::OP_FINAL_PATH_NAME_BY_HANDLE) == |fa|::RESULT_I64);
+
+    let n_chown: [u8; 22] = "change_owner_no_follow";
+    require_true(|fa|::operation_from_canonical_name(@n_chown[..]) == |fa|::OP_CHANGE_OWNER_NO_FOLLOW);
+    require_true(|fa|::operation_result_kind(|fa|::OP_CHANGE_OWNER_NO_FOLLOW) == |fa|::RESULT_I32);
+
+    let n_errno: [u8; 5] = "errno";
+    require_true(|fa|::operation_from_canonical_name(@n_errno[..]) == |fa|::OP_ERRNO);
+
+    let n_bad: [u8; 7] = "unknown";
+    require_true(|fa|::operation_from_canonical_name(@n_bad[..]) == |fa|::OP_UNKNOWN);
+
+    // Observation framed encoding
+    mutable buf: [u8; 16];
+    let payload: [u8; 5] = "hello";
+    let wr: |cb|::WriteResult = |fa|::push_framed(@mutable buf[..], 0, @payload[..]);
+    require_true(wr.ok && wr.next_pos == 13);
+    require_true(buf[0] == 5u8 && buf[1] == 0u8 && buf[8] == 104u8 && buf[12] == 111u8);
+
+    // Canonical root-relative path checks
+    let empty_b: [u8; 1] = [0u8];
+    require_true(|gr|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], true));
+    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@empty_b[0..0], false));
+    let good_p: [u8; 11] = "src/api.omg";
+    require_true(|gr|::filesystem_root_relative_path_is_canonical(@good_p[..], false));
+    let win_drive: [u8; 5] = "C:foo";
+    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@win_drive[..], false));
+    let dd: [u8; 6] = "a/../b";
+    require_true(!|gr|::filesystem_root_relative_path_is_canonical(@dd[..], false));
+
+    // All 4 canonical target metadata layouts validate cleanly
+    let l_lx64: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_LINUX_X86_64);
+    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_LINUX_X86_64), @l_lx64[..]) == |gr|::LAYOUT_OK);
+    let l_la64: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_LINUX_AARCH64);
+    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_LINUX_AARCH64), @l_la64[..]) == |gr|::LAYOUT_OK);
+    let l_mac: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_MACOS);
+    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_MACOS), @l_mac[..]) == |gr|::LAYOUT_OK);
+    let l_win: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_WINDOWS_X86_64);
+    require_true(|gr|::validate_metadata_layout(|gr|::host_layout_record_size(|gr|::HOST_WINDOWS_X86_64), @l_win[..]) == |gr|::LAYOUT_OK);
+
+    // Reject overlapping layout fields
+    mutable bad_mac: [|gr|::FilesystemMetadataFieldLayout; 14] = |gr|::host_layout_fields(|gr|::HOST_MACOS);
+    bad_mac[1] = |gr|::FilesystemMetadataFieldLayout { field: |gr|::FIELD_MODE, offset: 2, stored_width_bits: 16u16 };
+    require_true(|gr|::validate_metadata_layout(144, @bad_mac[..]) == |gr|::LAYOUT_OVERLAPPING_FIELDS);
+}
+
+public machine test_metadata_index_and_staging()
+    satisfies FilesystemAuthorityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid metadata index: "", "kit", "kit/api.omg"
+    let paths: [u8; 14] = "kitkit/api.omg";
+    let rows: [|md|::MetadataRowRef; 3] = [
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 0,
+            kind: |md|::ROW_DIRECTORY,
+            executable: false,
+            logical_byte_length: 0
+        },
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 3,
+            kind: |md|::ROW_DIRECTORY,
+            executable: false,
+            logical_byte_length: 0
+        },
+        |md|::MetadataRowRef {
+            path_start: 3,
+            path_len: 11,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 31
+        }
+    ];
+    require_true(|md|::validate_metadata_index(1u32, @rows[..], @paths[..]) == |md|::META_OK);
+    require_true(|md|::validate_metadata_index(2u32, @rows[..], @paths[..]) == |md|::META_UNSUPPORTED_POLICY);
+
+    // Lookup finds "kit/api.omg" at index 2
+    let q_file: [u8; 11] = "kit/api.omg";
+    let lk: |md|::RowLookupResult = |md|::lookup_metadata_row(@rows[..], @paths[..], @q_file[..]);
+    require_true(lk.found && lk.index == 2);
+
+    // Reject missing parent directory
+    let no_parent: [|md|::MetadataRowRef; 2] = [rows[0], rows[2]];
+    require_true(|md|::validate_metadata_index(1u32, @no_parent[..], @paths[..]) == |md|::META_MISSING_PARENT_DIRECTORY);
+
+    // Reject non-directory parent
+    let file_parent: [|md|::MetadataRowRef; 3] = [
+        rows[0],
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 3,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 4
+        },
+        rows[2]
+    ];
+    require_true(|md|::validate_metadata_index(1u32, @file_parent[..], @paths[..]) == |md|::META_PARENT_IS_NOT_DIRECTORY);
+
+    // Reject logical_byte_length > i64::MAX
+    let huge_file: [|md|::MetadataRowRef; 2] = [
+        rows[0],
+        |md|::MetadataRowRef {
+            path_start: 0,
+            path_len: 3,
+            kind: |md|::ROW_FILE,
+            executable: false,
+            logical_byte_length: 9223372036854775808
+        }
+    ];
+    require_true(|md|::validate_metadata_index(1u32, @huge_file[..], @paths[..]) == |md|::META_LENGTH_EXCEEDS_I64);
+
+    // Staging sponsor growth admission
+    let lim: |st|::FilesystemSponsorLimits = |st|::default_sponsor_limits();
+    let acct: |st|::StagingAccountState = |st|::StagingAccountState { limits: lim, entries: 4095, logical_bytes: 1000 };
+    require_true(|st|::admit_growth(acct, 1, 512, 512) == |st|::STAGING_OK);
+    require_true(|st|::admit_growth(acct, 2, 0, 0) == |st|::STAGING_ENTRY_LIMIT_EXCEEDED);
+    require_true(|st|::admit_growth(acct, 1, |st|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |st|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
+    require_true(|st|::admit_growth(acct, 0, 0, |st|::COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT + 1) == |st|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
+}
