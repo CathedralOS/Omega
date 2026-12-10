@@ -4337,6 +4337,7 @@ machine lower_field_read_mode(
                     _ -> |lcor|::err_expr_d(ir, 212, pos)
                 }
             },
+            is_bits -> |lcor|::err_expr_d(ir, 212, pos),
             fp.ok && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, fp.type_id) == |fir|::strip_domains(prog, expected_ty)) && cur_ic < 1020 ->
                 finish_fr(
                     src,
@@ -5111,8 +5112,11 @@ public machine apply_cast(
             true -> |lcor|::emit_val_inst(|fir|::OP_BYTE_VIEW_EST, |fir|::TY_SLICE, src_pid, hdr_pid, imm, pos, ir),
             _ -> 0
         };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
+        transition vid > 0 && vid < |fir|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[vid] = ety;
+                |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i }
+            },
             _ -> |lcor|::err_expr_d(ir, 163, pos)
         }
     }
