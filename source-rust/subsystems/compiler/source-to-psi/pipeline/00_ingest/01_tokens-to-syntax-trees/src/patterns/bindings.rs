@@ -73,12 +73,15 @@ pub(crate) fn rewrite_row_bindings(
     expression: ExpressionHandle,
     bindings: &[DestructureBindings],
 ) -> ExpressionHandle {
-    let fields: Vec<_> = bindings
-        .iter()
-        .flat_map(|group| group.fields.iter().map(|field| (group.subject, field)))
-        .collect();
-    if fields.is_empty() {
+    let total: usize = bindings.iter().map(|group| group.fields.len()).sum();
+    if total == 0 {
         return expression;
+    }
+    let mut fields = Vec::with_capacity(total);
+    for group in bindings {
+        for field in &group.fields {
+            fields.push((group.subject, field));
+        }
     }
     rewrite_expression(syntax_trees, expression, &fields, &mut Vec::new())
 }

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use patterns_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_parser_patterns" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../00_source-bytes-to-token-stream/compact" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../token_input" }));
+    _ = builder.tests.group::<|ptest|::PatternsTests::run, |ptest|::with_patterns_bufs>();
+}

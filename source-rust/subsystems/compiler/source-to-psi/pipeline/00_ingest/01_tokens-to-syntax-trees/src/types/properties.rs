@@ -15,12 +15,8 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
     while !input.at_punctuation(PunctuationKind::RightBracket) {
         let (name, next) = input.take_identifier()?;
         match name.as_str(&input) {
-            "copy" | "linear" => {
-                let spelling = if name.as_str(&input) == "copy" {
-                    "copy"
-                } else {
-                    "linear"
-                };
+            spelling @ ("copy" | "linear") => {
+                let spelling = if spelling == "copy" { "copy" } else { "linear" };
                 if let Some(previous) = declared_multiplicity {
                     let message = if previous == spelling {
                         format!("duplicate type property `{spelling}`")

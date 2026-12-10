@@ -1,0 +1,220 @@
+// Unit & parity tests for `positional.omg` and `properties.omg`.
+
+use {source_lexer_compact}/compact.omg as cm;
+use {source_parser_token_input}/token_input.omg as ti;
+use positional.omg as pos;
+use properties.omg as prop;
+
+public data PatternsTestBufs {
+    stream: |cm|::CompactTokenStream;
+    src: [u8; 512];
+    pos_out: |pos|::PositionalPatternResult;
+}
+
+public trait PatternsTests {
+    machine run(
+        bufs: @mutable PatternsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? Trap terminates?;
+
+public machine with_patterns_bufs<const Test: PatternsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PatternsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine push_tok(
+    st: @mutable |cm|::CompactTokenStream,
+    code: u8,
+    start: u32,
+    end: u32
+) {
+    let idx: u64 = st.token_len;
+    match idx < |cm|::COMPACT_MAX_TOKENS {
+        true -> {
+            st.kinds[idx] = code;
+            st.starts[idx] = start;
+            st.starts[idx + 1u64] = end;
+            st.token_len = idx + 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+public machine test_starts_positional_arm_and_parse(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Source slice layout:
+    // 0: 'a', 1: '_', 2: 'b', 3..7: "true"
+    bufs.src[0u64] = 97u8;
+    bufs.src[1u64] = 95u8;
+    bufs.src[2u64] = 98u8;
+    bufs.src[3u64] = 116u8;
+    bufs.src[4u64] = 114u8;
+    bufs.src[5u64] = 117u8;
+    bufs.src[6u64] = 101u8;
+
+    // Case 1: `(a, _, ..) ->` is a positional arm and parses 3 rows (Bind(0), Waive(1), Rest).
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 1u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 1u32, 1u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32, 2u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 2u32, 2u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 2u32, 2u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 2u32, 2u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 2u32, 2u32);
+    require_true(|pos|::starts_positional_arm(@bufs.stream, 0u64));
+    |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+    require_true(bufs.pos_out.status == |pos|::POS_OK);
+    require_true(bufs.pos_out.has_rest);
+    require_true(bufs.pos_out.row_len == 3u64);
+    require_true(bufs.pos_out.rows[0u64].action_kind == |pos|::ACTION_BIND);
+    require_true(bufs.pos_out.rows[0u64].position == 0u32);
+    require_true(bufs.pos_out.rows[1u64].action_kind == |pos|::ACTION_WAIVE);
+    require_true(bufs.pos_out.rows[1u64].position == 1u32);
+    require_true(bufs.pos_out.rows[2u64].selector_kind == |pos|::SELECTOR_REST);
+    require_true(bufs.pos_out.next_pos == 7u64);
+
+    // Case 2: `(a) ->` is NOT a positional arm and parser rejects single name without comma.
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 1u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 1u32, 1u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_ARROW, 1u32, 1u32);
+    require_true(!|pos|::starts_positional_arm(@bufs.stream, 0u64));
+    |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+    require_true(bufs.pos_out.status == |pos|::POS_ERR_SINGLE_NAME_NO_COMMA);
+
+    // Case 3: `(a, a)` rejects duplicate binding name.
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 1u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 1u32, 1u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 1u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 1u32, 1u32);
+    |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+    require_true(bufs.pos_out.status == |pos|::POS_ERR_DUPLICATE_BINDING);
+
+    // Case 4: `(true, b)` rejects boolean literal in positional pattern.
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32, 7u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 7u32, 7u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 2u32, 3u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32, 3u32);
+    |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+    require_true(bufs.pos_out.status == |pos|::POS_ERR_INVALID_COMPONENT);
+
+    // Case 5: `(.., b)` rejects non-trailing rest marker.
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |pos|::PUNCT_DOT_DOT, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 2u32, 3u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32, 3u32);
+    |pos|::parse_positional_pattern(@bufs.stream, @bufs.src, 0u64, @mutable bufs.pos_out);
+    require_true(bufs.pos_out.status == |pos|::POS_ERR_REST_NOT_LAST);
+}
+
+public machine test_type_properties_and_binding_relevance(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0..4: "copy", 4..10: "linear", 10..16: "erased", 16..20: "send"
+    bufs.src[0u64] = 99u8;
+    bufs.src[1u64] = 111u8;
+    bufs.src[2u64] = 112u8;
+    bufs.src[3u64] = 121u8;
+    bufs.src[4u64] = 108u8;
+    bufs.src[5u64] = 105u8;
+    bufs.src[6u64] = 110u8;
+    bufs.src[7u64] = 101u8;
+    bufs.src[8u64] = 97u8;
+    bufs.src[9u64] = 114u8;
+    bufs.src[10u64] = 101u8;
+    bufs.src[11u64] = 114u8;
+    bufs.src[12u64] = 97u8;
+    bufs.src[13u64] = 115u8;
+    bufs.src[14u64] = 101u8;
+    bufs.src[15u64] = 100u8;
+    bufs.src[16u64] = 115u8;
+    bufs.src[17u64] = 101u8;
+    bufs.src[18u64] = 110u8;
+    bufs.src[19u64] = 100u8;
+
+    // `[copy]` -> Unrestricted
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 4u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 4u32, 4u32);
+    let r_copy: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(@bufs.stream, @bufs.src, 0u64);
+    require_true(r_copy.status == |prop|::PROP_OK && r_copy.multiplicity == |prop|::MULT_UNRESTRICTED && r_copy.next_pos == 3u64);
+
+    // `[copy, linear]` -> mutually exclusive error
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32, 4u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 4u32, 4u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 4u32, 10u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 10u32, 10u32);
+    let r_excl: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(@bufs.stream, @bufs.src, 0u64);
+    require_true(r_excl.status == |prop|::PROP_ERR_MUTUALLY_EXCLUSIVE);
+
+    // `[send]` -> retired error
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 16u32, 20u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 20u32, 20u32);
+    let r_send: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(@bufs.stream, @bufs.src, 0u64);
+    require_true(r_send.status == |prop|::PROP_ERR_RETIRED_SEND);
+
+    // `[erased]` -> Erased; `[erased, erased]` -> duplicate error
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 16u32, 16u32);
+    let r_erased: |prop|::BindingRelevanceResult = |prop|::parse_binding_relevance_brackets(@bufs.stream, @bufs.src, 0u64);
+    require_true(r_erased.status == |prop|::PROP_OK && r_erased.relevance == |prop|::REL_ERASED);
+
+    bufs.stream.token_len = 0u64;
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 0u32, 0u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_COMMA, 16u32, 16u32);
+    push_tok(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32, 16u32);
+    push_tok(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 16u32, 16u32);
+    let r_dup: |prop|::BindingRelevanceResult = |prop|::parse_binding_relevance_brackets(@bufs.stream, @bufs.src, 0u64);
+    require_true(r_dup.status == |prop|::PROP_ERR_DUPLICATE);
+}
