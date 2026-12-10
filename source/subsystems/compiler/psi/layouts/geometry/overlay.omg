@@ -1,0 +1,267 @@
+// Overlay bit-interval conflict detection for records.
+// Coordinates are physical, half-open 128-bit bit intervals represented as
+// `(hi, lo)` u64 pairs so this module stays inside the self-host Omega subset.
+// Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/overlay.rs` 1:1.
+
+public data BitPos [copy] {
+    hi: u64;
+    lo: u64;
+}
+
+public data FieldBits [copy] {
+    start: BitPos;
+    end: BitPos;
+    field: u64;
+    has_group: bool;
+    group: u64;
+}
+
+public data ConflictResult [copy] {
+    found: bool;
+    first: u64;
+    second: u64;
+}
+
+public machine bit_pos(
+    hi: u64,
+    lo: u64
+) -> BitPos {
+    BitPos { hi: hi, lo: lo }
+}
+
+public machine bit_pos_u64(
+    lo: u64
+) -> BitPos {
+    BitPos { hi: 0u64, lo: lo }
+}
+
+public machine bit_pos_lt(
+    a: BitPos,
+    b: BitPos
+) -> bool {
+    match a.hi < b.hi {
+        true -> true,
+        _ -> a.hi == b.hi && a.lo < b.lo
+    }
+}
+
+public machine bit_pos_eq(
+    a: BitPos,
+    b: BitPos
+) -> bool {
+    a.hi == b.hi && a.lo == b.lo
+}
+
+public machine field_bits_ungrouped(
+    start: BitPos,
+    end: BitPos,
+    field: u64
+) -> FieldBits {
+    FieldBits {
+        start: start,
+        end: end,
+        field: field,
+        has_group: false,
+        group: 0u64
+    }
+}
+
+public machine field_bits_grouped(
+    start: BitPos,
+    end: BitPos,
+    field: u64,
+    group: u64
+) -> FieldBits {
+    FieldBits {
+        start: start,
+        end: end,
+        field: field,
+        has_group: true,
+        group: group
+    }
+}
+
+machine span_gt(
+    a: FieldBits,
+    b: FieldBits
+) -> bool {
+    match bit_pos_lt(b.start, a.start) {
+        true -> true,
+        _ -> bit_pos_eq(a.start, b.start) && bit_pos_lt(b.end, a.end)
+    }
+}
+
+machine sift_down_bits(
+    bits: @mutable [FieldBits],
+    start: u64,
+    end: u64
+)
+    requires end <= bits.length, start < end
+    terminates?
+{
+    transition start < 4611686018427387904u64 {
+        true -> {
+            let left: u64 = start + start + 1u64;
+            transition left < end {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = pick_larger(bits, start, left, right, end);
+                    transition best != start {
+                        true -> {
+                            let tmp: FieldBits = bits[start];
+                            bits[start] = bits[best];
+                            bits[best] = tmp;
+                            sift_down_bits(bits, best, end)
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+
+    machine pick_larger(
+        bits: @[FieldBits],
+        root: u64,
+        left: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= bits.length, root < end, left < end
+        ensures result < end
+    {
+        let best1: u64 = match span_gt(bits[left], bits[root]) {
+            true -> left,
+            _ -> root
+        };
+        match right < end {
+            true -> check_right(bits, best1, right, end),
+            _ -> best1
+        }
+    }
+
+    machine check_right(
+        bits: @[FieldBits],
+        best1: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= bits.length, best1 < end, right < end
+        ensures result < end
+    {
+        match span_gt(bits[right], bits[best1]) {
+            true -> right,
+            _ -> best1
+        }
+    }
+}
+
+machine sort_field_bits(
+    bits: @mutable [FieldBits]
+)
+    terminates?
+{
+    let n: u64 = bits.length;
+    transition n <= 1u64 {
+        true -> {
+        },
+        _ -> {
+            heapify(bits, n, n / 2u64);
+            extract(bits, n - 1u64);
+        }
+    }
+
+    machine heapify(
+        bits: @mutable [FieldBits],
+        n: u64,
+        rem: u64
+    )
+        requires n <= bits.length, rem <= n
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                sift_down_bits(bits, idx, n);
+                heapify(bits, n, idx)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine extract(
+        bits: @mutable [FieldBits],
+        last: u64
+    )
+        requires last < bits.length
+        terminates?
+    {
+        transition last > 0u64 {
+            true -> {
+                let tmp: FieldBits = bits[0u64];
+                bits[0u64] = bits[last];
+                bits[last] = tmp;
+                sift_down_bits(bits, 0u64, last);
+                extract(bits, last - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine conflicting_fields(
+    bits: @mutable [FieldBits]
+) -> ConflictResult
+    terminates?
+{
+    sort_field_bits(bits);
+    outer_loop(bits, 0u64)
+
+    machine outer_loop(
+        bits: @[FieldBits],
+        i: u64
+    ) -> ConflictResult
+        requires i <= bits.length
+        terminates?
+    {
+        transition i < bits.length {
+            true -> inner_loop(bits, i, bits[i], i + 1u64),
+            _ -> ConflictResult { found: false, first: 0u64, second: 0u64 }
+        }
+    }
+
+    machine inner_loop(
+        bits: @[FieldBits],
+        i: u64,
+        a: FieldBits,
+        j: u64
+    ) -> ConflictResult
+        requires i < bits.length, j <= bits.length
+        terminates?
+    {
+        transition j < bits.length {
+            true -> {
+                let b: FieldBits = bits[j];
+                transition bit_pos_lt(b.start, a.end) {
+                    true -> {
+                        let non_empty_b: bool = bit_pos_lt(b.start, b.end);
+                        let same_group: bool = a.has_group && b.has_group && a.group == b.group;
+                        transition non_empty_b && (a.field == b.field || !same_group) {
+                            true -> ConflictResult { found: true, first: a.field, second: b.field },
+                            _ -> inner_loop(bits, i, a, j + 1u64)
+                        }
+                    },
+                    _ -> outer_loop(bits, i + 1u64)
+                }
+            },
+            _ -> outer_loop(bits, i + 1u64)
+        }
+    }
+}

@@ -243,12 +243,17 @@ fn has_repeated_member<Member>(
 ) -> bool {
     let key = |item| {
         let (identity, name) = member(item);
-        (identity, identity.is_none().then_some(name))
+        (identity, identity.is_none().then_some(name.as_str()))
     };
-    members
-        .iter()
-        .enumerate()
-        .any(|(index, item)| members[..index].iter().any(|prior| key(prior) == key(item)))
+    if members.len() <= 16 {
+        return members
+            .iter()
+            .enumerate()
+            .any(|(index, item)| members[..index].iter().any(|prior| key(prior) == key(item)));
+    }
+    let mut keys: Vec<_> = members.iter().map(key).collect();
+    keys.sort_unstable();
+    keys.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 fn hash_optional_member_identity(hash: &mut wire::fnv1a::Fnv1a, identity: Option<u64>, name: &str) {
@@ -292,6 +297,7 @@ pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
     hash.bytes(b"omega.native-layout-plan.v2");
     hash.u64(normalized_layout_plan_report_fingerprint(&layout.layout));
     hash.u64(demands.len() as u64);
+    let mut placements = Vec::new();
     for demand in demands {
         for identity in [
             demand.slot_identity.as_bytes(),
@@ -301,10 +307,11 @@ pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
             hash.u64(identity.len() as u64);
             hash.bytes(identity);
         }
-        let mut placements = demand.placements.iter().collect::<Vec<_>>();
-        placements.sort_unstable_by_key(|placement| layout_placement_sort_key(placement));
+        placements.clear();
+        placements.extend(demand.placements.iter().copied());
+        placements.sort_unstable_by_key(layout_placement_sort_key);
         hash.u64(placements.len() as u64);
-        for placement in placements {
+        for placement in &placements {
             let (tag, first, second, third, fourth, fifth) = layout_placement_sort_key(placement);
             hash.u64(u64::from(tag));
             for value in [first, second, third, fourth, fifth] {
@@ -366,5 +373,130 @@ pub fn layout_placement_sort_key(
             source_lsb,
             width,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_member_checks_work_across_linear_and_sorted_paths() {
+        let make_sum = |case_count: usize, dup_last: bool| ConventionalSumLayoutReport {
+            schema_report_fingerprint: 7,
+            tag_offset: 0,
+            tag_size: 4,
+            tag_align: 4,
+            common_fields: vec![],
+            cases: (0..case_count)
+                .map(|i| {
+                    let id = if dup_last && i + 1 == case_count {
+                        0
+                    } else {
+                        i as u64
+                    };
+                    ConventionalSumCaseLayoutReport {
+                        case: format!("c{i}"),
+                        member_identity: Some(id),
+                        ordinal: i as u32,
+                        payload_fields: vec![],
+                    }
+                })
+                .collect(),
+            size: 4,
+            align: 4,
+        };
+        let small_ok = make_sum(4, false);
+        assert!(conventional_sum_layout_reports_match_for_replay(
+            &small_ok, &small_ok
+        ));
+        let small_dup = make_sum(4, true);
+        assert!(!conventional_sum_layout_reports_match_for_replay(
+            &small_dup, &small_dup
+        ));
+        let large_ok = make_sum(20, false);
+        assert!(conventional_sum_layout_reports_match_for_replay(
+            &large_ok, &large_ok
+        ));
+        let large_dup = make_sum(20, true);
+        assert!(!conventional_sum_layout_reports_match_for_replay(
+            &large_dup, &large_dup
+        ));
+    }
+
+    #[test]
+    fn normalized_fingerprints_are_order_independent_and_deterministic() {
+        let alpha = LayoutFieldEntryReport {
+            field: "alpha".into(),
+            member_identity: Some(10),
+            placement: LayoutPlacementReport::At { offset: 0 },
+        };
+        let beta = LayoutFieldEntryReport {
+            field: "beta".into(),
+            member_identity: Some(20),
+            placement: LayoutPlacementReport::At { offset: 8 },
+        };
+        let plan_ab = LayoutPlanReport {
+            schema_report_fingerprint: 1,
+            entries: vec![alpha.clone(), beta.clone()],
+            offsets: None,
+            size: Some(16),
+            align: 8,
+        };
+        let plan_ba = LayoutPlanReport {
+            entries: vec![beta, alpha],
+            ..plan_ab.clone()
+        };
+        let plan_fp = normalized_layout_plan_report_fingerprint(&plan_ab);
+        assert_eq!(plan_fp, normalized_layout_plan_report_fingerprint(&plan_ba));
+        assert_ne!(plan_fp, 0);
+
+        let d0 = PrivateCallbackLayoutDemandReport {
+            slot_application: (),
+            slot_identity: "slot_a".into(),
+            layout_subject_identity: "subj".into(),
+            callback_requirement_identity: "req_a".into(),
+            placements: vec![
+                LayoutPlacementReport::At { offset: 8 },
+                LayoutPlacementReport::At { offset: 0 },
+            ],
+        };
+        let d1 = PrivateCallbackLayoutDemandReport {
+            slot_application: (),
+            slot_identity: "slot_b".into(),
+            layout_subject_identity: "subj".into(),
+            callback_requirement_identity: "req_b".into(),
+            placements: vec![LayoutPlacementReport::Bits {
+                container: 0,
+                container_width: 64,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 64,
+            }],
+        };
+        let native_a = NativeLayoutPlanReport {
+            layout: plan_ab,
+            private_callback_demands: vec![d0.clone(), d1.clone()],
+        };
+        let native_b = NativeLayoutPlanReport {
+            layout: plan_ba,
+            private_callback_demands: vec![
+                d1,
+                PrivateCallbackLayoutDemandReport {
+                    placements: vec![
+                        LayoutPlacementReport::At { offset: 0 },
+                        LayoutPlacementReport::At { offset: 8 },
+                    ],
+                    ..d0
+                },
+            ],
+        };
+        let native_fp = normalized_native_layout_plan_report_fingerprint(&native_a);
+        assert_eq!(
+            native_fp,
+            normalized_native_layout_plan_report_fingerprint(&native_b)
+        );
+        assert_ne!(native_fp, 0);
+        assert_ne!(native_fp, plan_fp);
     }
 }

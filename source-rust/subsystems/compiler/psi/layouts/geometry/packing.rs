@@ -75,9 +75,10 @@ fn pack_fields_at(
     fields: impl IntoIterator<Item = StorageGeometry>,
     base: u64,
 ) -> Result<(Vec<u64>, StorageGeometry), AggregateGeometryError> {
+    let fields = fields.into_iter();
     let mut end = base;
     let mut alignment = 1;
-    let mut offsets = Vec::new();
+    let mut offsets = Vec::with_capacity(fields.size_hint().0);
     for field in fields {
         valid_alignment(field.byte_alignment)?;
         end = align_up(end, field.byte_alignment)?;
@@ -114,6 +115,13 @@ fn valid_alignment(alignment: u64) -> Result<(), AggregateGeometryError> {
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, AggregateGeometryError> {
     valid_alignment(alignment)?;
+    if alignment.is_power_of_two() {
+        let mask = alignment - 1;
+        return value
+            .checked_add(mask)
+            .map(|rounded| rounded & !mask)
+            .ok_or(AggregateGeometryError::SizeOverflow);
+    }
     let remainder = value % alignment;
     if remainder == 0 {
         Ok(value)

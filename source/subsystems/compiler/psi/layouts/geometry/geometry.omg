@@ -1,0 +1,487 @@
+// Core storage geometry records, discriminant encodings, and tag byte-image
+// reading and writing.
+// Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/geometry.rs` 1:1.
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public const SUM_DISC_TAGGED: u8 = 0u8;
+public const SUM_DISC_ZERO_SENTINEL: u8 = 1u8;
+
+public const BYTE_ORDER_LE: u8 = 0u8;
+public const BYTE_ORDER_BE: u8 = 1u8;
+
+public const AGG_ERR_NONE: u8 = 0u8;
+public const AGG_ERR_EMPTY_CASE_SET: u8 = 1u8;
+public const AGG_ERR_ZERO_ALIGNMENT: u8 = 2u8;
+public const AGG_ERR_SIZE_OVERFLOW: u8 = 3u8;
+public const AGG_ERR_OUTPUT_TOO_SMALL: u8 = 4u8;
+
+public const TAG_ERR_NONE: u8 = 0u8;
+public const TAG_ERR_INVALID_PLACEMENT: u8 = 1u8;
+public const TAG_ERR_UNKNOWN_CASE: u8 = 2u8;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data StorageGeometry [copy] {
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public data U64SliceRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data TagLookupResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data TagReadResult [copy] {
+    error: u8;
+    ordinal: u64;
+}
+
+public data ConventionalSumHeader [copy] {
+    tag_byte_offset: u64;
+    tag: StorageGeometry;
+    storage: StorageGeometry;
+    common_offset_count: u64;
+    payload_byte_offset: u64;
+    case_count: u64;
+    discriminant: u8;
+    has_case_tag_values: bool;
+}
+
+public machine storage_geometry(
+    byte_size: u64,
+    byte_alignment: u64
+) -> StorageGeometry {
+    StorageGeometry { byte_size: byte_size, byte_alignment: byte_alignment }
+}
+
+public machine slice_range(
+    start: u64,
+    len: u64
+) -> U64SliceRange {
+    U64SliceRange { start: start, len: len }
+}
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool
+    ensures !result || value > 0u64
+{
+    match value == 0u64 {
+        true -> false,
+        _ -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+public machine is_aligned_pow2(
+    value: u64,
+    alignment: u64
+) -> bool
+    ensures !result || alignment > 0u64
+{
+    match alignment == 0u64 {
+        true -> false,
+        _ -> (alignment & (alignment - 1u64)) == 0u64 && (value & (alignment - 1u64)) == 0u64
+    }
+}
+
+public machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    match b <= U64_MAX - a {
+        true -> CheckedU64 { ok: true, value: a + b },
+        _ -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+public machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    match a == 0u64 || b == 0u64 {
+        true -> CheckedU64 { ok: true, value: 0u64 },
+        _ -> check_nonzero(a, b)
+    }
+
+    machine check_nonzero(
+        a: u64,
+        b: u64
+    ) -> CheckedU64
+        requires a > 0u64, b > 0u64
+    {
+        match a <= U64_MAX / b {
+            true -> {
+                let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+                let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+                let prod: u64 in |numeric_policy|::Wrapping = aw * bw;
+                CheckedU64 { ok: true, value: prod as - |numeric_policy|::Wrapping }
+            },
+            _ -> CheckedU64 { ok: false, value: 0u64 }
+        }
+    }
+}
+
+public machine tag_fits_width(
+    tag: u64,
+    tag_bytes: u64
+) -> bool
+    requires tag_bytes >= 1u64, tag_bytes <= 8u64
+{
+    match tag_bytes {
+        8u64 -> true,
+        7u64 -> tag < 72057594037927936u64,
+        6u64 -> tag < 281474976710656u64,
+        5u64 -> tag < 1099511627776u64,
+        4u64 -> tag < 4294967296u64,
+        3u64 -> tag < 16777216u64,
+        2u64 -> tag < 65536u64,
+        _ -> tag < 256u64
+    }
+}
+
+public machine tag_for_case(
+    header: ConventionalSumHeader,
+    case_tag_values: @[u64],
+    ordinal: u64
+) -> TagLookupResult {
+    transition header.discriminant == SUM_DISC_TAGGED && ordinal < header.case_count {
+        true -> lookup(header, case_tag_values, ordinal),
+        _ -> TagLookupResult { found: false, value: 0u64 }
+    }
+
+    machine lookup(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        ordinal: u64
+    ) -> TagLookupResult {
+        transition header.has_case_tag_values {
+            true -> lookup_authored(case_tag_values, ordinal),
+            _ -> TagLookupResult { found: true, value: ordinal }
+        }
+    }
+
+    machine lookup_authored(
+        case_tag_values: @[u64],
+        ordinal: u64
+    ) -> TagLookupResult {
+        transition ordinal < case_tag_values.length {
+            true -> TagLookupResult { found: true, value: case_tag_values[ordinal] },
+            _ -> TagLookupResult { found: false, value: 0u64 }
+        }
+    }
+}
+
+public machine case_for_tag(
+    header: ConventionalSumHeader,
+    case_tag_values: @[u64],
+    value: u64
+) -> TagLookupResult
+    terminates?
+{
+    transition header.discriminant == SUM_DISC_TAGGED {
+        true -> lookup(header, case_tag_values, value),
+        _ -> TagLookupResult { found: false, value: 0u64 }
+    }
+
+    machine lookup(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        value: u64
+    ) -> TagLookupResult
+        terminates?
+    {
+        transition header.has_case_tag_values {
+            true -> scan_tags(case_tag_values, header.case_count, value, 0u64),
+            _ -> lookup_ordinal(header.case_count, value)
+        }
+    }
+
+    machine lookup_ordinal(
+        case_count: u64,
+        value: u64
+    ) -> TagLookupResult {
+        match value < case_count {
+            true -> TagLookupResult { found: true, value: value },
+            _ -> TagLookupResult { found: false, value: 0u64 }
+        }
+    }
+
+    machine scan_tags(
+        case_tag_values: @[u64],
+        case_count: u64,
+        value: u64,
+        i: u64
+    ) -> TagLookupResult
+        terminates?
+    {
+        transition i < case_count && i < case_tag_values.length {
+            true -> check_tag(case_tag_values, case_count, value, i),
+            _ -> TagLookupResult { found: false, value: 0u64 }
+        }
+    }
+
+    machine check_tag(
+        case_tag_values: @[u64],
+        case_count: u64,
+        value: u64,
+        i: u64
+    ) -> TagLookupResult
+        requires i < case_tag_values.length
+        terminates?
+    {
+        transition case_tag_values[i] == value {
+            true -> TagLookupResult { found: true, value: i },
+            _ -> scan_tags(case_tag_values, case_count, value, i + 1u64)
+        }
+    }
+}
+
+public machine read_tag(
+    header: ConventionalSumHeader,
+    case_tag_values: @[u64],
+    image: @[u8],
+    order: u8
+) -> TagReadResult
+    terminates?
+{
+    let width: u64 = header.tag.byte_size;
+    transition width >= 1u64 && width <= 8u64 {
+        true -> check_bounds(header, case_tag_values, image, order, width),
+        _ -> TagReadResult { error: TAG_ERR_INVALID_PLACEMENT, ordinal: 0u64 }
+    }
+
+    machine check_bounds(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        image: @[u8],
+        order: u8,
+        width: u64
+    ) -> TagReadResult
+        requires width >= 1u64, width <= 8u64
+        terminates?
+    {
+        let offset: u64 = header.tag_byte_offset;
+        transition offset <= image.length && width <= image.length - offset {
+            true -> decode(header, case_tag_values, image, order, offset, width),
+            _ -> TagReadResult { error: TAG_ERR_INVALID_PLACEMENT, ordinal: 0u64 }
+        }
+    }
+
+    machine decode(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        image: @[u8],
+        order: u8,
+        offset: u64,
+        width: u64
+    ) -> TagReadResult
+        requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
+        terminates?
+    {
+        let tag_val: u64 = match order == BYTE_ORDER_LE {
+            true -> decode_le(image, offset, width, 0u64, 0u64),
+            _ -> decode_be(image, offset, width, 0u64, 0u64)
+        };
+        let found: TagLookupResult = case_for_tag(header, case_tag_values, tag_val);
+        match found.found {
+            true -> TagReadResult { error: TAG_ERR_NONE, ordinal: found.value },
+            _ -> TagReadResult { error: TAG_ERR_UNKNOWN_CASE, ordinal: 0u64 }
+        }
+    }
+
+    machine decode_le(
+        image: @[u8],
+        offset: u64,
+        width: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
+        terminates?
+    {
+        transition i < width {
+            true -> {
+                let b: u64 = image[offset + i] as u64;
+                let shift: u64 = i * 8u64;
+                decode_le(image, offset, width, i + 1u64, acc | (b << shift))
+            },
+            _ -> acc
+        }
+    }
+
+    machine decode_be(
+        image: @[u8],
+        offset: u64,
+        width: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
+        terminates?
+    {
+        transition i < width {
+            true -> {
+                let b: u64 = image[offset + i] as u64;
+                let shift: u64 = (width - 1u64 - i) * 8u64;
+                decode_be(image, offset, width, i + 1u64, acc | (b << shift))
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine write_tag(
+    header: ConventionalSumHeader,
+    case_tag_values: @[u64],
+    image: @mutable [u8],
+    order: u8,
+    ordinal: u64
+) -> u8
+    terminates?
+{
+    let width: u64 = header.tag.byte_size;
+    transition width >= 1u64 && width <= 8u64 {
+        true -> check_bounds(header, case_tag_values, image, order, ordinal, width),
+        _ -> TAG_ERR_INVALID_PLACEMENT
+    }
+
+    machine check_bounds(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        image: @mutable [u8],
+        order: u8,
+        ordinal: u64,
+        width: u64
+    ) -> u8
+        requires width >= 1u64, width <= 8u64
+        terminates?
+    {
+        let offset: u64 = header.tag_byte_offset;
+        transition offset <= image.length && width <= image.length - offset {
+            true -> lookup_and_encode(header, case_tag_values, image, order, ordinal, offset, width),
+            _ -> TAG_ERR_INVALID_PLACEMENT
+        }
+    }
+
+    machine lookup_and_encode(
+        header: ConventionalSumHeader,
+        case_tag_values: @[u64],
+        image: @mutable [u8],
+        order: u8,
+        ordinal: u64,
+        offset: u64,
+        width: u64
+    ) -> u8
+        requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
+        terminates?
+    {
+        let found: TagLookupResult = tag_for_case(header, case_tag_values, ordinal);
+        transition found.found {
+            true -> check_width_and_write(found.value, image, order, offset, width),
+            _ -> TAG_ERR_UNKNOWN_CASE
+        }
+    }
+
+    machine check_width_and_write(
+        tag: u64,
+        image: @mutable [u8],
+        order: u8,
+        offset: u64,
+        width: u64
+    ) -> u8
+        requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
+        terminates?
+    {
+        transition tag_fits_width(tag, width) {
+            true -> do_write(tag, image, order, offset, width),
+            _ -> TAG_ERR_INVALID_PLACEMENT
+        }
+    }
+
+    machine do_write(
+        tag: u64,
+        image: @mutable [u8],
+        order: u8,
+        offset: u64,
+        width: u64
+    ) -> u8
+        requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
+        terminates?
+    {
+        transition order == BYTE_ORDER_LE {
+            true -> {
+                encode_le(tag, image, offset, width, 0u64);
+                TAG_ERR_NONE
+            },
+            _ -> {
+                encode_be(tag, image, offset, width, 0u64);
+                TAG_ERR_NONE
+            }
+        }
+    }
+
+    machine encode_le(
+        tag: u64,
+        image: @mutable [u8],
+        offset: u64,
+        width: u64,
+        i: u64
+    )
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
+        terminates?
+    {
+        transition i < width {
+            true -> {
+                let shift: u64 = i * 8u64;
+                let byte_val: u8 = ((tag >> shift) & 255u64) as u8;
+                image[offset + i] = byte_val;
+                encode_le(tag, image, offset, width, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine encode_be(
+        tag: u64,
+        image: @mutable [u8],
+        offset: u64,
+        width: u64,
+        i: u64
+    )
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
+        terminates?
+    {
+        transition i < width {
+            true -> {
+                let shift: u64 = (width - 1u64 - i) * 8u64;
+                let byte_val: u8 = ((tag >> shift) & 255u64) as u8;
+                image[offset + i] = byte_val;
+                encode_be(tag, image, offset, width, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

@@ -1,0 +1,714 @@
+// Resolve the simultaneously live byte ranges of an authored tagged sum.
+// Cases arrive in semantic declaration order; wire tags need not follow it.
+// Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/tagged.rs` 1:1.
+
+use layouts/geometry/geometry.omg as geom;
+
+public const TAGGED_ERR_NONE: u8 = 0u8;
+public const TAGGED_ERR_MISSING_CASES: u8 = 1u8;
+public const TAGGED_ERR_INVALID_EXTENT: u8 = 2u8;
+public const TAGGED_ERR_INVALID_ALIGNMENT: u8 = 3u8;
+public const TAGGED_ERR_OUT_OF_BOUNDS: u8 = 4u8;
+public const TAGGED_ERR_OVERLAPPING_FIELDS: u8 = 5u8;
+public const TAGGED_ERR_INVALID_TAG_WIDTH: u8 = 6u8;
+public const TAGGED_ERR_UNREPRESENTABLE_TAG: u8 = 7u8;
+public const TAGGED_ERR_DUPLICATE_TAG: u8 = 8u8;
+public const TAGGED_ERR_SCRATCH_TOO_SMALL: u8 = 9u8;
+
+public data FieldRegion [copy] {
+    offset: u64;
+    geometry: |geom|::StorageGeometry;
+}
+
+public data CaseLayoutSlice [copy] {
+    tag: u64;
+    payload_start: u64;
+    payload_len: u64;
+}
+
+public data ByteRange [copy] {
+    start: u64;
+    stop: u64;
+}
+
+public data PlaceResult [copy] {
+    error: u8;
+    live_count: u64;
+}
+
+public machine field_region(
+    offset: u64,
+    byte_size: u64,
+    byte_alignment: u64
+) -> FieldRegion {
+    FieldRegion {
+        offset: offset,
+        geometry: |geom|::storage_geometry(byte_size, byte_alignment)
+    }
+}
+
+public machine case_layout_slice(
+    tag: u64,
+    payload_start: u64,
+    payload_len: u64
+) -> CaseLayoutSlice {
+    CaseLayoutSlice {
+        tag: tag,
+        payload_start: payload_start,
+        payload_len: payload_len
+    }
+}
+
+public machine byte_range(
+    start: u64,
+    stop: u64
+) -> ByteRange {
+    ByteRange { start: start, stop: stop }
+}
+
+public machine tagged_layout_error_message(
+    error: u8
+) -> @[u8] {
+    match error {
+        1u8 -> "tagged layout has no represented cases",
+        2u8 -> "layout size and alignment do not describe aligned fixed storage",
+        3u8 -> "layout placement violates its alignment",
+        4u8 -> "layout placement extends past the fixed storage size",
+        5u8 -> "simultaneously live layout placements overlap",
+        6u8 -> "layout tag has no supported unsigned integer carrier",
+        7u8 -> "layout case value exceeds the tag width",
+        8u8 -> "layout cases share a tag value",
+        _ -> "tagged layout scratch buffer is too small"
+    }
+}
+
+machine place_region(
+    storage: |geom|::StorageGeometry,
+    field: FieldRegion,
+    live: @mutable [ByteRange],
+    live_count: u64
+) -> PlaceResult
+    requires live_count <= live.length
+    terminates?
+{
+    let align: u64 = field.geometry.byte_alignment;
+    let align_ok: bool = align <= storage.byte_alignment && |geom|::is_aligned_pow2(field.offset, align);
+    transition align_ok {
+        true -> check_extent(storage, field, live, live_count),
+        _ -> PlaceResult { error: TAGGED_ERR_INVALID_ALIGNMENT, live_count: live_count }
+    }
+
+    machine check_extent(
+        storage: |geom|::StorageGeometry,
+        field: FieldRegion,
+        live: @mutable [ByteRange],
+        live_count: u64
+    ) -> PlaceResult
+        requires live_count <= live.length
+        terminates?
+    {
+        let end_res: |geom|::CheckedU64 = |geom|::checked_add_u64(field.offset, field.geometry.byte_size);
+        transition end_res.ok && end_res.value <= storage.byte_size {
+            true -> check_nonempty(field.offset, end_res.value, live, live_count),
+            _ -> PlaceResult { error: TAGGED_ERR_OUT_OF_BOUNDS, live_count: live_count }
+        }
+    }
+
+    machine check_nonempty(
+        start: u64,
+        end: u64,
+        live: @mutable [ByteRange],
+        live_count: u64
+    ) -> PlaceResult
+        requires live_count <= live.length
+        terminates?
+    {
+        transition end == start {
+            true -> PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count },
+            _ -> scan_overlap(start, end, live, live_count, 0u64)
+        }
+    }
+
+    machine scan_overlap(
+        start: u64,
+        end: u64,
+        live: @mutable [ByteRange],
+        live_count: u64,
+        i: u64
+    ) -> PlaceResult
+        requires live_count <= live.length, i <= live_count
+        terminates?
+    {
+        transition i < live_count {
+            true -> {
+                let existing: ByteRange = live[i];
+                transition existing.start < end && start < existing.stop {
+                    true -> PlaceResult { error: TAGGED_ERR_OVERLAPPING_FIELDS, live_count: live_count },
+                    _ -> scan_overlap(start, end, live, live_count, i + 1u64)
+                }
+            },
+            _ -> push_live(start, end, live, live_count)
+        }
+    }
+
+    machine push_live(
+        start: u64,
+        end: u64,
+        live: @mutable [ByteRange],
+        live_count: u64
+    ) -> PlaceResult
+        requires live_count <= live.length
+    {
+        transition live_count < live.length {
+            true -> {
+                live[live_count] = byte_range(start, end);
+                PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count + 1u64 }
+            },
+            _ -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
+        }
+    }
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    count: u64,
+    needle: u64,
+    i: u64
+) -> bool
+    requires count <= values.length, i <= count
+    terminates?
+{
+    transition i < count {
+        true -> {
+            transition values[i] == needle {
+                true -> true,
+                _ -> u64_slice_contains(values, count, needle, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+// In-place O(N log N) heapsort for u64 duplicate-tag detection above 16 cases.
+machine sift_down_u64(
+    arr: @mutable [u64],
+    start: u64,
+    end: u64
+)
+    requires end <= arr.length, start < end
+    terminates?
+{
+    transition start < 4611686018427387904u64 {
+        true -> {
+            let left: u64 = start + start + 1u64;
+            transition left < end {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = pick_larger(arr, start, left, right, end);
+                    transition best != start {
+                        true -> {
+                            let tmp: u64 = arr[start];
+                            arr[start] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, best, end)
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+
+    machine pick_larger(
+        arr: @[u64],
+        root: u64,
+        left: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= arr.length, root < end, left < end
+        ensures result < end
+    {
+        let best1: u64 = match arr[left] > arr[root] {
+            true -> left,
+            _ -> root
+        };
+        match right < end {
+            true -> check_right(arr, best1, right, end),
+            _ -> best1
+        }
+    }
+
+    machine check_right(
+        arr: @[u64],
+        best1: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= arr.length, best1 < end, right < end
+        ensures result < end
+    {
+        match arr[right] > arr[best1] {
+            true -> right,
+            _ -> best1
+        }
+    }
+}
+
+machine heapsort_u64(
+    arr: @mutable [u64],
+    count: u64
+)
+    requires count <= arr.length
+    terminates?
+{
+    transition count <= 1u64 {
+        true -> {
+        },
+        _ -> {
+            heapify_loop(arr, count, count / 2u64);
+            extract_loop(arr, count - 1u64);
+        }
+    }
+
+    machine heapify_loop(
+        arr: @mutable [u64],
+        count: u64,
+        rem: u64
+    )
+        requires count <= arr.length, rem <= count
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                sift_down_u64(arr, idx, count);
+                heapify_loop(arr, count, idx)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine extract_loop(
+        arr: @mutable [u64],
+        last: u64
+    )
+        requires last < arr.length
+        terminates?
+    {
+        transition last > 0u64 {
+            true -> {
+                let tmp: u64 = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_u64(arr, 0u64, last);
+                extract_loop(arr, last - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine has_adjacent_dup_u64(
+    arr: @[u64],
+    count: u64,
+    i: u64
+) -> bool
+    requires count <= arr.length, i <= count
+    terminates?
+{
+    transition count > 0u64 && i < count - 1u64 {
+        true -> {
+            transition arr[i] == arr[i + 1u64] {
+                true -> true,
+                _ -> has_adjacent_dup_u64(arr, count, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine tagged_sum_layout_validate(
+    storage: |geom|::StorageGeometry,
+    tag: FieldRegion,
+    common: @[FieldRegion],
+    cases: @[CaseLayoutSlice],
+    all_payloads: @[FieldRegion],
+    live_scratch: @mutable [ByteRange],
+    tag_scratch: @mutable [u64]
+) -> u8
+    terminates?
+{
+    transition cases.length == 0u64 {
+        true -> TAGGED_ERR_MISSING_CASES,
+        _ -> check_extent(storage, tag, common, cases, all_payloads, live_scratch, tag_scratch)
+    }
+
+    machine check_extent(
+        storage: |geom|::StorageGeometry,
+        tag: FieldRegion,
+        common: @[FieldRegion],
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        tag_scratch: @mutable [u64]
+    ) -> u8
+        terminates?
+    {
+        let extent_ok: bool = |geom|::is_aligned_pow2(storage.byte_size, storage.byte_alignment);
+        transition extent_ok {
+            true -> check_tag_width(storage, tag, common, cases, all_payloads, live_scratch, tag_scratch),
+            _ -> TAGGED_ERR_INVALID_EXTENT
+        }
+    }
+
+    machine check_tag_width(
+        storage: |geom|::StorageGeometry,
+        tag: FieldRegion,
+        common: @[FieldRegion],
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        tag_scratch: @mutable [u64]
+    ) -> u8
+        terminates?
+    {
+        let tag_bytes: u64 = tag.geometry.byte_size;
+        transition tag_bytes >= 1u64 && tag_bytes <= 8u64 {
+            true -> check_tag_scratch(storage, tag, tag_bytes, common, cases, all_payloads, live_scratch, tag_scratch),
+            _ -> TAGGED_ERR_INVALID_TAG_WIDTH
+        }
+    }
+
+    machine check_tag_scratch(
+        storage: |geom|::StorageGeometry,
+        tag: FieldRegion,
+        tag_bytes: u64,
+        common: @[FieldRegion],
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        tag_scratch: @mutable [u64]
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64
+        terminates?
+    {
+        transition cases.length <= tag_scratch.length {
+            true -> place_tag_and_common(storage, tag, tag_bytes, common, cases, all_payloads, live_scratch, tag_scratch),
+            _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
+        }
+    }
+
+    machine place_tag_and_common(
+        storage: |geom|::StorageGeometry,
+        tag: FieldRegion,
+        tag_bytes: u64,
+        common: @[FieldRegion],
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        tag_scratch: @mutable [u64]
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length
+        terminates?
+    {
+        let res: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
+        transition res.error == TAGGED_ERR_NONE {
+            true -> place_common_loop(storage, tag_bytes, common, cases, all_payloads, live_scratch, res.live_count, tag_scratch, 0u64),
+            _ -> res.error
+        }
+    }
+
+    machine place_common_loop(
+        storage: |geom|::StorageGeometry,
+        tag_bytes: u64,
+        common: @[FieldRegion],
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        live_count: u64,
+        tag_scratch: @mutable [u64],
+        i: u64
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, i <= common.length
+        terminates?
+    {
+        transition i < common.length {
+            true -> {
+                transition live_count <= live_scratch.length {
+                    true -> {
+                        let res: PlaceResult = place_region(storage, common[i], live_scratch, live_count);
+                        transition res.error == TAGGED_ERR_NONE {
+                            true -> place_common_loop(storage, tag_bytes, common, cases, all_payloads, live_scratch, res.live_count, tag_scratch, i + 1u64),
+                            _ -> res.error
+                        }
+                    },
+                    _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
+                }
+            },
+            _ -> validate_cases_loop(storage, tag_bytes, cases, all_payloads, live_scratch, live_count, tag_scratch, cases.length <= 16u64, 0u64)
+        }
+    }
+
+    machine validate_cases_loop(
+        storage: |geom|::StorageGeometry,
+        tag_bytes: u64,
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        shared_count: u64,
+        tag_scratch: @mutable [u64],
+        check_linear: bool,
+        ci: u64
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, ci <= cases.length
+        terminates?
+    {
+        transition ci < cases.length {
+            true -> validate_one_case(storage, tag_bytes, cases, all_payloads, live_scratch, shared_count, tag_scratch, check_linear, ci),
+            _ -> finish_duplicate_check(tag_scratch, cases.length, check_linear)
+        }
+    }
+
+    machine validate_one_case(
+        storage: |geom|::StorageGeometry,
+        tag_bytes: u64,
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        shared_count: u64,
+        tag_scratch: @mutable [u64],
+        check_linear: bool,
+        ci: u64
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, ci < cases.length
+        terminates?
+    {
+        let c: CaseLayoutSlice = cases[ci];
+        transition |geom|::tag_fits_width(c.tag, tag_bytes) {
+            true -> check_dup_and_payload(storage, tag_bytes, cases, all_payloads, live_scratch, shared_count, tag_scratch, check_linear, ci, c),
+            _ -> TAGGED_ERR_UNREPRESENTABLE_TAG
+        }
+    }
+
+    machine check_dup_and_payload(
+        storage: |geom|::StorageGeometry,
+        tag_bytes: u64,
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        shared_count: u64,
+        tag_scratch: @mutable [u64],
+        check_linear: bool,
+        ci: u64,
+        c: CaseLayoutSlice
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, ci < cases.length
+        terminates?
+    {
+        let dup_hit: bool = match check_linear {
+            true -> u64_slice_contains(tag_scratch, ci, c.tag, 0u64),
+            _ -> false
+        };
+        transition dup_hit {
+            true -> TAGGED_ERR_DUPLICATE_TAG,
+            _ -> {
+                tag_scratch[ci] = c.tag;
+                place_case_payloads(storage, tag_bytes, cases, all_payloads, live_scratch, shared_count, shared_count, tag_scratch, check_linear, ci, c, 0u64)
+            }
+        }
+    }
+
+    machine place_case_payloads(
+        storage: |geom|::StorageGeometry,
+        tag_bytes: u64,
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        live_scratch: @mutable [ByteRange],
+        shared_count: u64,
+        live_count: u64,
+        tag_scratch: @mutable [u64],
+        check_linear: bool,
+        ci: u64,
+        c: CaseLayoutSlice,
+        pi: u64
+    ) -> u8
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, ci < cases.length
+        terminates?
+    {
+        transition pi < c.payload_len {
+            true -> {
+                transition c.payload_start <= all_payloads.length && pi < all_payloads.length - c.payload_start && live_count <= live_scratch.length {
+                    true -> {
+                        let res: PlaceResult = place_region(storage, all_payloads[c.payload_start + pi], live_scratch, live_count);
+                        transition res.error == TAGGED_ERR_NONE {
+                            true ->
+                                place_case_payloads(
+                                    storage,
+                                    tag_bytes,
+                                    cases,
+                                    all_payloads,
+                                    live_scratch,
+                                    shared_count,
+                                    res.live_count,
+                                    tag_scratch,
+                                    check_linear,
+                                    ci,
+                                    c,
+                                    pi + 1u64
+                                ),
+                            _ -> res.error
+                        }
+                    },
+                    _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
+                }
+            },
+            _ -> validate_cases_loop(storage, tag_bytes, cases, all_payloads, live_scratch, shared_count, tag_scratch, check_linear, ci + 1u64)
+        }
+    }
+
+    machine finish_duplicate_check(
+        tag_scratch: @mutable [u64],
+        case_count: u64,
+        check_linear: bool
+    ) -> u8
+        requires case_count <= tag_scratch.length
+        terminates?
+    {
+        transition check_linear {
+            true -> TAGGED_ERR_NONE,
+            _ -> {
+                heapsort_u64(tag_scratch, case_count);
+                match has_adjacent_dup_u64(tag_scratch, case_count, 0u64) {
+                    true -> TAGGED_ERR_DUPLICATE_TAG,
+                    _ -> TAGGED_ERR_NONE
+                }
+            }
+        }
+    }
+}
+
+public machine tagged_sum_geometry(
+    storage: |geom|::StorageGeometry,
+    tag: FieldRegion,
+    common: @[FieldRegion],
+    cases: @[CaseLayoutSlice],
+    all_payloads: @[FieldRegion],
+    out_common_offsets: @mutable [u64],
+    out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+    out_case_offsets: @mutable [u64],
+    out_case_tags: @mutable [u64]
+) -> |geom|::ConventionalSumHeader
+    requires common.length <= out_common_offsets.length, cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length
+    terminates?
+{
+    copy_common(common, out_common_offsets, 0u64);
+    let min_payload: u64 = copy_cases(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, 0u64, 0u64, false, 0u64);
+    |geom|::ConventionalSumHeader {
+        tag_byte_offset: tag.offset,
+        tag: tag.geometry,
+        storage: storage,
+        common_offset_count: common.length,
+        payload_byte_offset: min_payload,
+        case_count: cases.length,
+        discriminant: |geom|::SUM_DISC_TAGGED,
+        has_case_tag_values: true
+    }
+
+    machine copy_common(
+        common: @[FieldRegion],
+        out_common_offsets: @mutable [u64],
+        i: u64
+    )
+        requires common.length <= out_common_offsets.length, i <= common.length
+        terminates?
+    {
+        transition i < common.length {
+            true -> {
+                out_common_offsets[i] = common[i].offset;
+                copy_common(common, out_common_offsets, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_cases(
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        out_case_tags: @mutable [u64],
+        ci: u64,
+        cursor: u64,
+        has_min: bool,
+        cur_min: u64
+    ) -> u64
+        requires cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length, ci <= cases.length
+        terminates?
+    {
+        transition ci < cases.length {
+            true -> {
+                let c: CaseLayoutSlice = cases[ci];
+                out_case_tags[ci] = c.tag;
+                out_case_offset_ranges[ci] = |geom|::slice_range(cursor, c.payload_len);
+                copy_case_payloads(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, ci, c, 0u64, cursor, has_min, cur_min)
+            },
+            _ -> cur_min
+        }
+    }
+
+    machine copy_case_payloads(
+        cases: @[CaseLayoutSlice],
+        all_payloads: @[FieldRegion],
+        out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
+        out_case_offsets: @mutable [u64],
+        out_case_tags: @mutable [u64],
+        ci: u64,
+        c: CaseLayoutSlice,
+        pi: u64,
+        cursor: u64,
+        has_min: bool,
+        cur_min: u64
+    ) -> u64
+        requires cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length, ci < cases.length
+        terminates?
+    {
+        transition pi < c.payload_len {
+            true -> {
+                transition c.payload_start <= all_payloads.length && pi < all_payloads.length - c.payload_start && cursor < out_case_offsets.length {
+                    true -> {
+                        let off: u64 = all_payloads[c.payload_start + pi].offset;
+                        out_case_offsets[cursor] = off;
+                        let next_min: u64 = match has_min && cur_min <= off {
+                            true -> cur_min,
+                            _ -> off
+                        };
+                        copy_case_payloads(
+                            cases,
+                            all_payloads,
+                            out_case_offset_ranges,
+                            out_case_offsets,
+                            out_case_tags,
+                            ci,
+                            c,
+                            pi + 1u64,
+                            cursor + 1u64,
+                            true,
+                            next_min
+                        )
+                    },
+                    _ -> copy_cases(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, ci + 1u64, cursor, has_min, cur_min)
+                }
+            },
+            _ -> copy_cases(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, ci + 1u64, cursor, has_min, cur_min)
+        }
+    }
+}

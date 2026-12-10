@@ -1,0 +1,923 @@
+// Layout placements, scalar bit-field fragments, target facts, schema checks,
+// and private-callback placement validation.
+// Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs` and
+// `materialization_records.rs` (`field_values`, `scalar_fragments`) 1:1.
+
+use layouts/geometry/geometry.omg as geom;
+use layouts/geometry/tagged.omg as tag;
+
+public const PLACEMENT_AT: u8 = 0u8;
+public const PLACEMENT_BITS: u8 = 1u8;
+
+public const MAT_ERR_NONE: u8 = 0u8;
+public const MAT_ERR_INVALID_WIDTH: u8 = 1u8;
+public const MAT_ERR_VALUE_OVERFLOW: u8 = 2u8;
+public const MAT_ERR_ZERO_EXTENT: u8 = 3u8;
+public const MAT_ERR_INVALID_ALIGN: u8 = 4u8;
+public const MAT_ERR_EXTENT_OVERFLOW: u8 = 5u8;
+public const MAT_ERR_INCOMPATIBLE_PLACEMENT: u8 = 6u8;
+public const MAT_ERR_SOURCE_RANGE_OVERFLOW: u8 = 7u8;
+public const MAT_ERR_SOURCE_OUT_OF_BOUNDS: u8 = 8u8;
+public const MAT_ERR_DEST_RANGE_OVERFLOW: u8 = 9u8;
+public const MAT_ERR_DEST_OUT_OF_BOUNDS: u8 = 10u8;
+public const MAT_ERR_INVALID_CONTAINER: u8 = 11u8;
+public const MAT_ERR_INVALID_BIT_RANGE: u8 = 12u8;
+public const MAT_ERR_CONTAINER_OVERFLOW: u8 = 13u8;
+public const MAT_ERR_MATERIALIZATION_OOB: u8 = 14u8;
+
+public const CB_ERR_NONE: u8 = 0u8;
+public const CB_ERR_INVALID_POINTER_GEOMETRY: u8 = 1u8;
+public const CB_ERR_UNALIGNED_WHOLE_POINTER: u8 = 2u8;
+public const CB_ERR_WHOLE_POINTER_EXCEEDS_STORAGE: u8 = 3u8;
+public const CB_ERR_BIT_OVERFLOW: u8 = 4u8;
+public const CB_ERR_NO_PLACEMENTS: u8 = 5u8;
+public const CB_ERR_MIXED_PLACEMENT_KINDS: u8 = 6u8;
+public const CB_ERR_FRAGMENT_WIDTH_RANGE: u8 = 7u8;
+public const CB_ERR_INVALID_FRAGMENT: u8 = 8u8;
+public const CB_ERR_EXCEEDS_POINTER_WIDTH: u8 = 9u8;
+public const CB_ERR_SOURCE_GAP_OR_OVERLAP: u8 = 10u8;
+public const CB_ERR_INCOMPLETE_COVERAGE: u8 = 11u8;
+public const CB_ERR_DESTINATION_OVERLAP: u8 = 12u8;
+public const CB_ERR_SCRATCH_TOO_SMALL: u8 = 13u8;
+public const CB_ERR_COMPOSED_OFFSET_OVERFLOW: u8 = 14u8;
+
+public data LayoutPlacementReport [copy] {
+    kind: u8;
+    offset: u64;
+    container_width: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data ScalarFragment [copy] {
+    container_byte_offset: u64;
+    container_width_bits: u16;
+    destination_lsb: u16;
+    source_lsb: u16;
+    width: u16;
+}
+
+public data LayoutTargetFactsHeader [copy] {
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data RepeatedSchemaResult [copy] {
+    error: u8;
+    byte_size: u64;
+}
+
+public data ScalarWindowResult [copy] {
+    error: u8;
+    fragment: ScalarFragment;
+}
+
+public data PrivateAddressResult [copy] {
+    ok: bool;
+    fragment: ScalarFragment;
+}
+
+public data PrivateCallbackResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+public data ComposeResult [copy] {
+    error: u8;
+    count: u64;
+}
+
+public machine placement_at(
+    offset: u64
+) -> LayoutPlacementReport {
+    LayoutPlacementReport {
+        kind: PLACEMENT_AT,
+        offset: offset,
+        container_width: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    }
+}
+
+public machine placement_bits(
+    container: u64,
+    container_width: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+) -> LayoutPlacementReport {
+    LayoutPlacementReport {
+        kind: PLACEMENT_BITS,
+        offset: container,
+        container_width: container_width,
+        destination_lsb: destination_lsb,
+        source_lsb: source_lsb,
+        width: width
+    }
+}
+
+public machine placement_eq(
+    a: LayoutPlacementReport,
+    b: LayoutPlacementReport
+) -> bool {
+    match a.kind == b.kind {
+        true ->
+            match a.kind == PLACEMENT_AT {
+                true -> a.offset == b.offset,
+                _ ->
+                    a.offset == b.offset && a.container_width == b.container_width && a.destination_lsb == b.destination_lsb && a.source_lsb == b.source_lsb
+                        && a.width == b.width
+            },
+        _ -> false
+    }
+}
+
+public machine empty_scalar_fragment(
+) -> ScalarFragment {
+    ScalarFragment {
+        container_byte_offset: 0u64,
+        container_width_bits: 0u16,
+        destination_lsb: 0u16,
+        source_lsb: 0u16,
+        width: 0u16
+    }
+}
+
+public machine layout_target_facts_validate(
+    profile: @[u8],
+    facts: LayoutTargetFactsHeader
+) -> bool {
+    let ptr_ok: bool = facts.pointer_size > 0u64 && |geom|::is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
+    let tag_ok: bool = facts.case_tag_size > 0u64 && |geom|::is_aligned_pow2(facts.case_tag_size, facts.case_tag_alignment);
+    profile.length > 0u64 && ptr_ok && tag_ok
+}
+
+public machine low_mask(
+    width: u16
+) -> u64
+    requires width <= 64u16
+{
+    match width == 64u16 {
+        true -> |geom|::U64_MAX,
+        _ -> (1u64 << (width as u64)) - 1u64
+    }
+}
+
+public machine validate_authored_width(
+    width_bits: u16
+) -> bool {
+    width_bits >= 1u16 && width_bits <= 64u16
+}
+
+public machine validate_scalar_value(
+    width_bits: u16,
+    value: u64
+) -> u8 {
+    transition width_bits >= 1u16 && width_bits <= 64u16 {
+        true -> check_fit(width_bits, value),
+        _ -> MAT_ERR_INVALID_WIDTH
+    }
+
+    machine check_fit(
+        width_bits: u16,
+        value: u64
+    ) -> u8
+        requires width_bits >= 1u16, width_bits <= 64u16
+    {
+        match width_bits < 64u16 && value > low_mask(width_bits) {
+            true -> MAT_ERR_VALUE_OVERFLOW,
+            _ -> MAT_ERR_NONE
+        }
+    }
+}
+
+public machine validate_aggregate_schema(
+    byte_size: u64
+) -> u8 {
+    match byte_size == 0u64 {
+        true -> MAT_ERR_ZERO_EXTENT,
+        _ -> MAT_ERR_NONE
+    }
+}
+
+public machine validate_repeated_aggregate_schema(
+    element_byte_size: u64,
+    element_align: u64,
+    element_count: u64
+) -> RepeatedSchemaResult {
+    transition element_byte_size == 0u64 || element_count == 0u64 {
+        true -> RepeatedSchemaResult { error: MAT_ERR_ZERO_EXTENT, byte_size: 0u64 },
+        _ -> check_align(element_byte_size, element_align, element_count)
+    }
+
+    machine check_align(
+        element_byte_size: u64,
+        element_align: u64,
+        element_count: u64
+    ) -> RepeatedSchemaResult {
+        transition |geom|::is_power_of_two_u64(element_align) {
+            true -> compute_extent(element_byte_size, element_count),
+            _ -> RepeatedSchemaResult { error: MAT_ERR_INVALID_ALIGN, byte_size: 0u64 }
+        }
+    }
+
+    machine compute_extent(
+        element_byte_size: u64,
+        element_count: u64
+    ) -> RepeatedSchemaResult {
+        let total: |geom|::CheckedU64 = |geom|::checked_mul_u64(element_byte_size, element_count);
+        match total.ok {
+            true -> RepeatedSchemaResult { error: MAT_ERR_NONE, byte_size: total.value },
+            _ -> RepeatedSchemaResult { error: MAT_ERR_EXTENT_OVERFLOW, byte_size: 0u64 }
+        }
+    }
+}
+
+public machine materializer_scalar_window(
+    placement: LayoutPlacementReport,
+    access_width_bits: u16
+) -> ScalarWindowResult {
+    let container: u64 = placement.offset;
+    let container_width: u64 = match placement.kind == PLACEMENT_AT {
+        true -> access_width_bits as u64,
+        _ -> placement.container_width
+    };
+    let dest_lsb: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 0u64,
+        _ -> placement.destination_lsb
+    };
+    let src_lsb: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 0u64,
+        _ -> placement.source_lsb
+    };
+    let width: u64 = match placement.kind == PLACEMENT_AT {
+        true -> access_width_bits as u64,
+        _ -> placement.width
+    };
+
+    let container_ok: bool = container_width > 0u64 && container_width <= 64u64 && (container_width & 7u64) == 0u64 && width > 0u64;
+    transition container_ok {
+        true -> check_source(container, container_width, dest_lsb, src_lsb, width, access_width_bits),
+        _ -> ScalarWindowResult {
+                error: MAT_ERR_INCOMPATIBLE_PLACEMENT,
+                fragment: empty_scalar_fragment()
+            }
+    }
+
+    machine check_source(
+        container: u64,
+        container_width: u64,
+        dest_lsb: u64,
+        src_lsb: u64,
+        width: u64,
+        access_width_bits: u16
+    ) -> ScalarWindowResult
+        requires container_width <= 64u64
+    {
+        let src_end: |geom|::CheckedU64 = |geom|::checked_add_u64(src_lsb, width);
+        transition src_end.ok {
+            true -> check_source_bound(container, container_width, dest_lsb, src_lsb, width, src_end.value, access_width_bits),
+            _ -> ScalarWindowResult {
+                    error: MAT_ERR_SOURCE_RANGE_OVERFLOW,
+                    fragment: empty_scalar_fragment()
+                }
+        }
+    }
+
+    machine check_source_bound(
+        container: u64,
+        container_width: u64,
+        dest_lsb: u64,
+        src_lsb: u64,
+        width: u64,
+        src_end: u64,
+        access_width_bits: u16
+    ) -> ScalarWindowResult
+        requires container_width <= 64u64
+    {
+        transition src_end <= (access_width_bits as u64) {
+            true -> check_dest(container, container_width, dest_lsb, src_lsb, width),
+            _ -> ScalarWindowResult {
+                    error: MAT_ERR_SOURCE_OUT_OF_BOUNDS,
+                    fragment: empty_scalar_fragment()
+                }
+        }
+    }
+
+    machine check_dest(
+        container: u64,
+        container_width: u64,
+        dest_lsb: u64,
+        src_lsb: u64,
+        width: u64
+    ) -> ScalarWindowResult
+        requires container_width <= 64u64
+    {
+        let dest_end: |geom|::CheckedU64 = |geom|::checked_add_u64(dest_lsb, width);
+        transition dest_end.ok {
+            true -> check_dest_bound(container, container_width, dest_lsb, src_lsb, width, dest_end.value),
+            _ -> ScalarWindowResult {
+                    error: MAT_ERR_DEST_RANGE_OVERFLOW,
+                    fragment: empty_scalar_fragment()
+                }
+        }
+    }
+
+    machine check_dest_bound(
+        container: u64,
+        container_width: u64,
+        dest_lsb: u64,
+        src_lsb: u64,
+        width: u64,
+        dest_end: u64
+    ) -> ScalarWindowResult
+        requires container_width <= 64u64
+    {
+        transition dest_end <= container_width && src_lsb <= 65535u64 && dest_lsb <= 65535u64 && width <= 65535u64 {
+            true ->
+                ScalarWindowResult {
+                    error: MAT_ERR_NONE,
+                    fragment: ScalarFragment {
+                        container_byte_offset: container,
+                        container_width_bits: container_width as u16,
+                        destination_lsb: dest_lsb as u16,
+                        source_lsb: src_lsb as u16,
+                        width: width as u16
+                    }
+                },
+            _ -> ScalarWindowResult {
+                    error: MAT_ERR_DEST_OUT_OF_BOUNDS,
+                    fragment: empty_scalar_fragment()
+                }
+        }
+    }
+}
+
+public machine validate_fragment(
+    materialization_len: u64,
+    container_byte_offset: u64,
+    container_width_bits: u16,
+    destination_lsb: u16,
+    source_lsb: u16,
+    width: u16
+) -> u8 {
+    let cw_ok: bool = container_width_bits > 0u16 && container_width_bits <= 64u16 && (container_width_bits & 7u16) == 0u16;
+    transition cw_ok {
+        true -> check_bits(materialization_len, container_byte_offset, container_width_bits, destination_lsb, source_lsb, width),
+        _ -> MAT_ERR_INVALID_CONTAINER
+    }
+
+    machine check_bits(
+        materialization_len: u64,
+        container_byte_offset: u64,
+        container_width_bits: u16,
+        destination_lsb: u16,
+        source_lsb: u16,
+        width: u16
+    ) -> u8
+        requires container_width_bits <= 64u16
+    {
+        let width_ok: bool = width > 0u16 && width <= 64u16 && (source_lsb as u64) + (width as u64) <= 64u64 && (destination_lsb as u64) + (width as u64) <= (container_width_bits as u64);
+        transition width_ok {
+            true -> check_extent(materialization_len, container_byte_offset, (container_width_bits / 8u16) as u64),
+            _ -> MAT_ERR_INVALID_BIT_RANGE
+        }
+    }
+
+    machine check_extent(
+        materialization_len: u64,
+        container_byte_offset: u64,
+        container_bytes: u64
+    ) -> u8 {
+        let end: |geom|::CheckedU64 = |geom|::checked_add_u64(container_byte_offset, container_bytes);
+        transition end.ok {
+            true ->
+                match end.value <= materialization_len {
+                    true -> MAT_ERR_NONE,
+                    _ -> MAT_ERR_MATERIALIZATION_OOB
+                },
+            _ -> MAT_ERR_CONTAINER_OVERFLOW
+        }
+    }
+}
+
+public machine private_address_fragment(
+    placement: LayoutPlacementReport,
+    materialization_len: u64
+) -> PrivateAddressResult {
+    let container: u64 = placement.offset;
+    let cw: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 64u64,
+        _ -> placement.container_width
+    };
+    let d_lsb: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 0u64,
+        _ -> placement.destination_lsb
+    };
+    let s_lsb: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 0u64,
+        _ -> placement.source_lsb
+    };
+    let w: u64 = match placement.kind == PLACEMENT_AT {
+        true -> 64u64,
+        _ -> placement.width
+    };
+
+    transition cw <= 65535u64 && d_lsb <= 65535u64 && s_lsb <= 65535u64 && w <= 65535u64 {
+        true -> {
+            let frag: ScalarFragment = ScalarFragment {
+                container_byte_offset: container,
+                container_width_bits: cw as u16,
+                destination_lsb: d_lsb as u16,
+                source_lsb: s_lsb as u16,
+                width: w as u16
+            };
+            let err: u8 = validate_fragment(
+                materialization_len,
+                frag.container_byte_offset,
+                frag.container_width_bits,
+                frag.destination_lsb,
+                frag.source_lsb,
+                frag.width
+            );
+            match err == MAT_ERR_NONE {
+                true -> PrivateAddressResult { ok: true, fragment: frag },
+                _ -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
+            }
+        },
+        _ -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
+    }
+}
+
+machine range_gt(
+    a: |tag|::ByteRange,
+    b: |tag|::ByteRange
+) -> bool {
+    match a.start > b.start {
+        true -> true,
+        _ -> a.start == b.start && a.stop > b.stop
+    }
+}
+
+machine sift_down_ranges(
+    arr: @mutable [|tag|::ByteRange],
+    start: u64,
+    end: u64
+)
+    requires end <= arr.length, start < end
+    terminates?
+{
+    transition start < 4611686018427387904u64 {
+        true -> {
+            let left: u64 = start + start + 1u64;
+            transition left < end {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = pick_larger(arr, start, left, right, end);
+                    transition best != start {
+                        true -> {
+                            let tmp: |tag|::ByteRange = arr[start];
+                            arr[start] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_ranges(arr, best, end)
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+
+    machine pick_larger(
+        arr: @[|tag|::ByteRange],
+        root: u64,
+        left: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= arr.length, root < end, left < end
+        ensures result < end
+    {
+        let best1: u64 = match range_gt(arr[left], arr[root]) {
+            true -> left,
+            _ -> root
+        };
+        match right < end {
+            true -> check_right(arr, best1, right, end),
+            _ -> best1
+        }
+    }
+
+    machine check_right(
+        arr: @[|tag|::ByteRange],
+        best1: u64,
+        right: u64,
+        end: u64
+    ) -> u64
+        requires end <= arr.length, best1 < end, right < end
+        ensures result < end
+    {
+        match range_gt(arr[right], arr[best1]) {
+            true -> right,
+            _ -> best1
+        }
+    }
+}
+
+machine sort_ranges(
+    arr: @mutable [|tag|::ByteRange],
+    count: u64
+)
+    requires count <= arr.length
+    terminates?
+{
+    transition count <= 1u64 {
+        true -> {
+        },
+        _ -> {
+            heapify(arr, count, count / 2u64);
+            extract(arr, count - 1u64);
+        }
+    }
+
+    machine heapify(
+        arr: @mutable [|tag|::ByteRange],
+        count: u64,
+        rem: u64
+    )
+        requires count <= arr.length, rem <= count
+        terminates?
+    {
+        transition rem > 0u64 {
+            true -> {
+                let idx: u64 = rem - 1u64;
+                sift_down_ranges(arr, idx, count);
+                heapify(arr, count, idx)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine extract(
+        arr: @mutable [|tag|::ByteRange],
+        last: u64
+    )
+        requires last < arr.length
+        terminates?
+    {
+        transition last > 0u64 {
+            true -> {
+                let tmp: |tag|::ByteRange = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_ranges(arr, 0u64, last);
+                extract(arr, last - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine validate_private_callback_placements(
+    placements: @[LayoutPlacementReport],
+    pointer_size: u64,
+    pointer_alignment: u64,
+    storage_size: u64,
+    storage_alignment: u64,
+    source_scratch: @mutable [|tag|::ByteRange],
+    out_destinations: @mutable [|tag|::ByteRange]
+) -> PrivateCallbackResult
+    terminates?
+{
+    let ptr_ok: bool = pointer_size > 0u64 && pointer_size <= 8u64 && pointer_alignment > 0u64 && |geom|::is_power_of_two_u64(pointer_alignment);
+    transition ptr_ok {
+        true -> check_nonempty(placements, pointer_size, pointer_alignment, storage_size, storage_alignment, source_scratch, out_destinations),
+        _ -> PrivateCallbackResult { error: CB_ERR_INVALID_POINTER_GEOMETRY, count: 0u64 }
+    }
+
+    machine check_nonempty(
+        placements: @[LayoutPlacementReport],
+        pointer_size: u64,
+        pointer_alignment: u64,
+        storage_size: u64,
+        storage_alignment: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult
+        requires pointer_size > 0u64, pointer_size <= 8u64, pointer_alignment > 0u64
+        terminates?
+    {
+        transition placements.length == 0u64 {
+            true -> PrivateCallbackResult { error: CB_ERR_NO_PLACEMENTS, count: 0u64 },
+            _ -> dispatch(placements, pointer_size, pointer_alignment, storage_size, storage_alignment, source_scratch, out_destinations)
+        }
+    }
+
+    machine dispatch(
+        placements: @[LayoutPlacementReport],
+        pointer_size: u64,
+        pointer_alignment: u64,
+        storage_size: u64,
+        storage_alignment: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult
+        requires pointer_size > 0u64, pointer_size <= 8u64, pointer_alignment > 0u64, placements.length > 0u64
+        terminates?
+    {
+        transition placements.length == 1u64 && placements[0u64].kind == PLACEMENT_AT {
+            true -> validate_whole_pointer(placements[0u64].offset, pointer_size, pointer_alignment, storage_size, storage_alignment, out_destinations),
+            _ -> validate_bits_fragments(placements, pointer_size * 8u64, storage_size, source_scratch, out_destinations)
+        }
+    }
+
+    machine validate_whole_pointer(
+        offset: u64,
+        pointer_size: u64,
+        pointer_alignment: u64,
+        storage_size: u64,
+        storage_alignment: u64,
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult
+        requires pointer_alignment > 0u64
+    {
+        transition storage_alignment < pointer_alignment || (offset & (pointer_alignment - 1u64)) != 0u64 {
+            true -> PrivateCallbackResult { error: CB_ERR_UNALIGNED_WHOLE_POINTER, count: 0u64 },
+            _ -> check_whole_extent(offset, pointer_size, storage_size, out_destinations)
+        }
+    }
+
+    machine check_whole_extent(
+        offset: u64,
+        pointer_size: u64,
+        storage_size: u64,
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult {
+        let end_res: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, pointer_size);
+        transition end_res.ok && end_res.value <= storage_size {
+            true -> write_whole_bits(offset, end_res.value, out_destinations),
+            _ -> PrivateCallbackResult { error: CB_ERR_WHOLE_POINTER_EXCEEDS_STORAGE, count: 0u64 }
+        }
+    }
+
+    machine write_whole_bits(
+        offset: u64,
+        end: u64,
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult {
+        let start_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(offset, 8u64);
+        let end_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(end, 8u64);
+        transition start_bits.ok && end_bits.ok {
+            true -> {
+                transition out_destinations.length >= 1u64 {
+                    true -> {
+                        out_destinations[0u64] = |tag|::byte_range(start_bits.value, end_bits.value);
+                        PrivateCallbackResult { error: CB_ERR_NONE, count: 1u64 }
+                    },
+                    _ -> PrivateCallbackResult { error: CB_ERR_SCRATCH_TOO_SMALL, count: 0u64 }
+                }
+            },
+            _ -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 }
+        }
+    }
+
+    machine validate_bits_fragments(
+        placements: @[LayoutPlacementReport],
+        source_bits: u64,
+        storage_size: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult
+        terminates?
+    {
+        transition placements.length <= source_scratch.length && placements.length <= out_destinations.length {
+            true -> collect_loop(placements, source_bits, storage_size, source_scratch, out_destinations, 0u64),
+            _ -> PrivateCallbackResult { error: CB_ERR_SCRATCH_TOO_SMALL, count: 0u64 }
+        }
+    }
+
+    machine collect_loop(
+        placements: @[LayoutPlacementReport],
+        source_bits: u64,
+        storage_size: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange],
+        i: u64
+    ) -> PrivateCallbackResult
+        requires placements.length <= source_scratch.length, placements.length <= out_destinations.length, i <= placements.length
+        terminates?
+    {
+        transition i < placements.length {
+            true -> collect_one(placements, source_bits, storage_size, source_scratch, out_destinations, i),
+            _ -> verify_coverage_and_disjoint(placements.length, source_bits, source_scratch, out_destinations)
+        }
+    }
+
+    machine collect_one(
+        placements: @[LayoutPlacementReport],
+        source_bits: u64,
+        storage_size: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange],
+        i: u64
+    ) -> PrivateCallbackResult
+        requires placements.length <= source_scratch.length, placements.length <= out_destinations.length, i < placements.length
+        terminates?
+    {
+        let p: LayoutPlacementReport = placements[i];
+        transition p.kind == PLACEMENT_BITS {
+            true -> check_narrow(placements, source_bits, storage_size, source_scratch, out_destinations, i, p),
+            _ -> PrivateCallbackResult { error: CB_ERR_MIXED_PLACEMENT_KINDS, count: 0u64 }
+        }
+    }
+
+    machine check_narrow(
+        placements: @[LayoutPlacementReport],
+        source_bits: u64,
+        storage_size: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange],
+        i: u64,
+        p: LayoutPlacementReport
+    ) -> PrivateCallbackResult
+        requires placements.length <= source_scratch.length, placements.length <= out_destinations.length, i < placements.length
+        terminates?
+    {
+        transition p.container_width <= 65535u64 && p.destination_lsb <= 65535u64 && p.source_lsb <= 65535u64 && p.width <= 65535u64 {
+            true -> {
+                let err: u8 = validate_fragment(storage_size, p.offset, p.container_width as u16, p.destination_lsb as u16, p.source_lsb as u16, p.width as u16);
+                transition err == MAT_ERR_NONE {
+                    true -> record_ranges(placements, source_bits, storage_size, source_scratch, out_destinations, i, p),
+                    _ -> PrivateCallbackResult { error: CB_ERR_INVALID_FRAGMENT, count: 0u64 }
+                }
+            },
+            _ -> PrivateCallbackResult { error: CB_ERR_FRAGMENT_WIDTH_RANGE, count: 0u64 }
+        }
+    }
+
+    machine record_ranges(
+        placements: @[LayoutPlacementReport],
+        source_bits: u64,
+        storage_size: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange],
+        i: u64,
+        p: LayoutPlacementReport
+    ) -> PrivateCallbackResult
+        requires placements.length <= source_scratch.length, placements.length <= out_destinations.length, i < placements.length
+        terminates?
+    {
+        let src_end: |geom|::CheckedU64 = |geom|::checked_add_u64(p.source_lsb, p.width);
+        transition src_end.ok && src_end.value <= source_bits {
+            true -> {
+                let base_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(p.offset, 8u64);
+                transition base_bits.ok {
+                    true -> {
+                        let dest_start: |geom|::CheckedU64 = |geom|::checked_add_u64(base_bits.value, p.destination_lsb);
+                        transition dest_start.ok {
+                            true -> {
+                                let dest_end: |geom|::CheckedU64 = |geom|::checked_add_u64(dest_start.value, p.width);
+                                transition dest_end.ok {
+                                    true -> {
+                                        source_scratch[i] = |tag|::byte_range(p.source_lsb, src_end.value);
+                                        out_destinations[i] = |tag|::byte_range(dest_start.value, dest_end.value);
+                                        collect_loop(placements, source_bits, storage_size, source_scratch, out_destinations, i + 1u64)
+                                    },
+                                    _ -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 }
+                                }
+                            },
+                            _ -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 }
+                        }
+                    },
+                    _ -> PrivateCallbackResult { error: CB_ERR_BIT_OVERFLOW, count: 0u64 }
+                }
+            },
+            _ -> PrivateCallbackResult { error: CB_ERR_EXCEEDS_POINTER_WIDTH, count: 0u64 }
+        }
+    }
+
+    machine verify_coverage_and_disjoint(
+        count: u64,
+        source_bits: u64,
+        source_scratch: @mutable [|tag|::ByteRange],
+        out_destinations: @mutable [|tag|::ByteRange]
+    ) -> PrivateCallbackResult
+        requires count <= source_scratch.length, count <= out_destinations.length
+        terminates?
+    {
+        sort_ranges(source_scratch, count);
+        let cov_err: u8 = check_source_coverage(source_scratch, count, source_bits, 0u64, 0u64);
+        transition cov_err == CB_ERR_NONE {
+            true -> {
+                sort_ranges(out_destinations, count);
+                transition has_dest_overlap(out_destinations, count, 0u64) {
+                    true -> PrivateCallbackResult { error: CB_ERR_DESTINATION_OVERLAP, count: 0u64 },
+                    _ -> PrivateCallbackResult { error: CB_ERR_NONE, count: count }
+                }
+            },
+            _ -> PrivateCallbackResult { error: cov_err, count: 0u64 }
+        }
+    }
+
+    machine check_source_coverage(
+        sources: @[|tag|::ByteRange],
+        count: u64,
+        source_bits: u64,
+        i: u64,
+        covered: u64
+    ) -> u8
+        requires count <= sources.length, i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let r: |tag|::ByteRange = sources[i];
+                transition r.start == covered {
+                    true -> check_source_coverage(sources, count, source_bits, i + 1u64, r.stop),
+                    _ -> CB_ERR_SOURCE_GAP_OR_OVERLAP
+                }
+            },
+            _ ->
+                match covered == source_bits {
+                    true -> CB_ERR_NONE,
+                    _ -> CB_ERR_INCOMPLETE_COVERAGE
+                }
+        }
+    }
+
+    machine has_dest_overlap(
+        dests: @[|tag|::ByteRange],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires count <= dests.length, i <= count
+        terminates?
+    {
+        transition count > 0u64 && i < count - 1u64 {
+            true -> {
+                transition dests[i].stop > dests[i + 1u64].start {
+                    true -> true,
+                    _ -> has_dest_overlap(dests, count, i + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine compose_private_callback_placements(
+    placements: @[LayoutPlacementReport],
+    base: u64,
+    out_placements: @mutable [LayoutPlacementReport]
+) -> ComposeResult
+    terminates?
+{
+    transition placements.length <= out_placements.length {
+        true -> step(placements, base, out_placements, 0u64),
+        _ -> ComposeResult { error: CB_ERR_SCRATCH_TOO_SMALL, count: 0u64 }
+    }
+
+    machine step(
+        placements: @[LayoutPlacementReport],
+        base: u64,
+        out_placements: @mutable [LayoutPlacementReport],
+        i: u64
+    ) -> ComposeResult
+        requires placements.length <= out_placements.length, i <= placements.length
+        terminates?
+    {
+        transition i < placements.length {
+            true -> {
+                let p: LayoutPlacementReport = placements[i];
+                let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(p.offset, base);
+                transition sum.ok {
+                    true -> {
+                        out_placements[i] = LayoutPlacementReport {
+                            kind: p.kind,
+                            offset: sum.value,
+                            container_width: p.container_width,
+                            destination_lsb: p.destination_lsb,
+                            source_lsb: p.source_lsb,
+                            width: p.width
+                        };
+                        step(placements, base, out_placements, i + 1u64)
+                    },
+                    _ -> ComposeResult { error: CB_ERR_COMPOSED_OFFSET_OVERFLOW, count: 0u64 }
+                }
+            },
+            _ -> ComposeResult { error: CB_ERR_NONE, count: placements.length }
+        }
+    }
+}
