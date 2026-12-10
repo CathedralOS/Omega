@@ -876,9 +876,26 @@ fn handles_loop_swap_and_critical_branch_interference_safely() {
         let rewritten = validate_promotion_run(&env, target, vec![func]);
         let out = &rewritten.plan.functions[0];
         let body_kinds: Vec<_> = out.blocks[2].instructions.iter().map(|i| i.kind).collect();
+        // Both vector additions stay in registers with zero stack traffic; `aegraph`
+        // may fold the swap's `PackedCopy128Reg` directly into the `PackedAddI16x8Reg`
+        // destination registers on the backedge.
+        assert_eq!(
+            body_kinds
+                .iter()
+                .filter(|k| **k == SelectedInstructionKind::PackedAddI16x8Reg)
+                .count(),
+            2,
+            "expected two register-promoted PackedAddI16x8Reg ops on loop swap on {target:?}, body={body_kinds:?}"
+        );
         assert!(
-            body_kinds.contains(&SelectedInstructionKind::PackedCopy128Reg),
-            "expected PackedCopy128Reg on loop swap backedge on {target:?}, body={body_kinds:?}"
+            !body_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::PackedStore128 { .. }
+            )),
+            "expected zero stack round-trips on loop swap on {target:?}, body={body_kinds:?}"
         );
 
         // Synthetic target lacking `packed_copy_128_reg` falls back cleanly to local slot.

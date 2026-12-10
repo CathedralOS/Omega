@@ -17,7 +17,16 @@
 */
 
 use operation_evidence::value_ranges::ValueRange;
-use selected_instructions::{ShiftDirection, ShiftedAluOp, VirtualRegisterId};
+use selected_instructions::{
+    SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId,
+};
+
+/// Physical register file class tracked independently by the Sethi-Ullman DP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RegFileClass {
+    Gpr,
+    Vec128,
+}
 
 /// Identifier for an equivalence class in [`AeGraph`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -90,15 +99,153 @@ pub(crate) enum ENode {
     Zext(EClassId, u8),
     /// Sign-extend low `bits` (`8`, `16`, or `32`) to 64 bits.
     Sext(EClassId, u8),
+    /// Conditional select (`csel` on AArch64, `cmovcc` on x86-64) reading the
+    /// region's architectural condition flags: `if cond { true_val } else { false_val }`.
+    Select {
+        cond: SelectI64Condition,
+        true_val: EClassId,
+        false_val: EClassId,
+    },
+    /// Leaf 128-bit vector register defined outside the current pure DAG.
+    ExternalVec(VirtualRegisterId),
+    /// 128-bit all-zero vector (`PackedMaterializeZero`: `movi v, #0` / `pxor xmm, xmm`).
+    VecZero,
+    /// 128-bit `i16x8` lane addition (commutative).
+    VecAddI16x8(EClassId, EClassId),
+    /// 128-bit `i16x8` lane subtraction (`lhs - rhs`).
+    VecSubI16x8(EClassId, EClassId),
+    /// 128-bit `i16x8` lane multiplication (commutative).
+    VecMulI16x8(EClassId, EClassId),
+    /// 128-bit `i16x8` fused multiply-add: `addend + (lhs * rhs)` (`mla.8h`).
+    VecMulAddI16x8 {
+        lhs: EClassId,
+        rhs: EClassId,
+        addend: EClassId,
+    },
+    /// 128-bit `i16x8` fused multiply-subtract: `minuend - (lhs * rhs)` (`mls.8h`).
+    VecMulSubI16x8 {
+        lhs: EClassId,
+        rhs: EClassId,
+        minuend: EClassId,
+    },
+    /// 128-bit `i16x8` arithmetic shift right by immediate (`1..=16`).
+    VecSraI16x8(EClassId, u8),
+    /// Narrow `i16x8` to `u8x8` unsigned saturating (`sqxtun.8b`).
+    VecNarrowI16x8ToU8x8Sat(EClassId),
+    /// Fused shift-right + narrow `i16x8` to `u8x8` unsigned saturating (`sqshrun.8b`, `1..=8`).
+    VecSraNarrowI16x8ToU8x8Sat(EClassId, u8),
+    /// 128-bit `u32x4` lane addition (commutative).
+    VecAddU32x4(EClassId, EClassId),
+    /// 128-bit `i32x4` lane subtraction (`lhs - rhs`).
+    VecSubI32x4(EClassId, EClassId),
+    /// 128-bit `i32x4` lane multiplication (commutative).
+    VecMulI32x4(EClassId, EClassId),
+    /// 128-bit `i32x4` fused multiply-add: `addend + (lhs * rhs)` (`mla.4s`).
+    VecMulAddI32x4 {
+        lhs: EClassId,
+        rhs: EClassId,
+        addend: EClassId,
+    },
+    /// 128-bit `f32x4` lane addition (commutative).
+    VecAddF32x4(EClassId, EClassId),
+    /// 128-bit `f32x4` lane subtraction (`lhs - rhs`).
+    VecSubF32x4(EClassId, EClassId),
+    /// 128-bit `f32x4` lane multiplication (commutative).
+    VecMulF32x4(EClassId, EClassId),
+    /// 128-bit `f32x4` fused multiply-add: `acc + (lhs * rhs)` (`fmla.4s` / `vfmadd231ps`).
+    VecFmaF32x4 {
+        lhs: EClassId,
+        rhs: EClassId,
+        acc: EClassId,
+    },
+    /// 128-bit `f64x2` lane addition (commutative).
+    VecAddF64x2(EClassId, EClassId),
+    /// 128-bit `f64x2` lane subtraction (`lhs - rhs`).
+    VecSubF64x2(EClassId, EClassId),
+    /// 128-bit `f64x2` lane multiplication (commutative).
+    VecMulF64x2(EClassId, EClassId),
+    /// 128-bit `f64x2` fused multiply-add: `acc + (lhs * rhs)` (`fmla.2d` / `vfmadd231pd`).
+    VecFmaF64x2 {
+        lhs: EClassId,
+        rhs: EClassId,
+        acc: EClassId,
+    },
+    /// 128-bit `u64x2` bitwise XOR (commutative).
+    VecXorU64x2(EClassId, EClassId),
+    /// 128-bit `u32x4` bitwise XOR (commutative).
+    VecXorU32x4(EClassId, EClassId),
+    /// 128-bit `u32x4` bitwise AND (commutative).
+    VecAndU32x4(EClassId, EClassId),
+    /// 128-bit `u32x4` bitwise OR (commutative).
+    VecOrU32x4(EClassId, EClassId),
+    /// 128-bit `i16x8` bitwise AND (commutative).
+    VecAndI16x8(EClassId, EClassId),
 }
 
 impl ENode {
+    /// Returns the physical register file class of this node's output value.
+    #[inline]
+    pub(crate) const fn reg_class(&self) -> RegFileClass {
+        match *self {
+            Self::External(_)
+            | Self::Const(_)
+            | Self::Add(..)
+            | Self::Sub(..)
+            | Self::Mul(..)
+            | Self::AddImm(..)
+            | Self::SubImm(..)
+            | Self::AddShiftedLeft { .. }
+            | Self::ShiftedAlu { .. }
+            | Self::Madd { .. }
+            | Self::ShlImm(..)
+            | Self::ShrUImm(..)
+            | Self::ShrSImm(..)
+            | Self::And(..)
+            | Self::Or(..)
+            | Self::Xor(..)
+            | Self::Not(_)
+            | Self::AndMask(..)
+            | Self::Zext(..)
+            | Self::Sext(..)
+            | Self::Select { .. } => RegFileClass::Gpr,
+            Self::ExternalVec(_)
+            | Self::VecZero
+            | Self::VecAddI16x8(..)
+            | Self::VecSubI16x8(..)
+            | Self::VecMulI16x8(..)
+            | Self::VecMulAddI16x8 { .. }
+            | Self::VecMulSubI16x8 { .. }
+            | Self::VecSraI16x8(..)
+            | Self::VecNarrowI16x8ToU8x8Sat(_)
+            | Self::VecSraNarrowI16x8ToU8x8Sat(..)
+            | Self::VecAddU32x4(..)
+            | Self::VecSubI32x4(..)
+            | Self::VecMulI32x4(..)
+            | Self::VecMulAddI32x4 { .. }
+            | Self::VecAddF32x4(..)
+            | Self::VecSubF32x4(..)
+            | Self::VecMulF32x4(..)
+            | Self::VecFmaF32x4 { .. }
+            | Self::VecAddF64x2(..)
+            | Self::VecSubF64x2(..)
+            | Self::VecMulF64x2(..)
+            | Self::VecFmaF64x2 { .. }
+            | Self::VecXorU64x2(..)
+            | Self::VecXorU32x4(..)
+            | Self::VecAndU32x4(..)
+            | Self::VecOrU32x4(..)
+            | Self::VecAndI16x8(..) => RegFileClass::Vec128,
+        }
+    }
+
     /// Returns up to 3 child e-classes of this node in operand order.
     #[inline]
     pub(crate) fn children(&self) -> ([EClassId; 3], usize) {
         let z = EClassId(0);
         match *self {
-            Self::External(_) | Self::Const(_) => ([z, z, z], 0),
+            Self::External(_) | Self::Const(_) | Self::ExternalVec(_) | Self::VecZero => {
+                ([z, z, z], 0)
+            }
             Self::AddImm(a, _)
             | Self::SubImm(a, _)
             | Self::ShlImm(a, _)
@@ -107,16 +254,47 @@ impl ENode {
             | Self::Not(a)
             | Self::AndMask(a, _)
             | Self::Zext(a, _)
-            | Self::Sext(a, _) => ([a, z, z], 1),
+            | Self::Sext(a, _)
+            | Self::VecSraI16x8(a, _)
+            | Self::VecNarrowI16x8ToU8x8Sat(a)
+            | Self::VecSraNarrowI16x8ToU8x8Sat(a, _) => ([a, z, z], 1),
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
             | Self::And(a, b)
             | Self::Or(a, b)
-            | Self::Xor(a, b) => ([a, b, z], 2),
+            | Self::Xor(a, b)
+            | Self::VecAddI16x8(a, b)
+            | Self::VecSubI16x8(a, b)
+            | Self::VecMulI16x8(a, b)
+            | Self::VecAddU32x4(a, b)
+            | Self::VecSubI32x4(a, b)
+            | Self::VecMulI32x4(a, b)
+            | Self::VecAddF32x4(a, b)
+            | Self::VecSubF32x4(a, b)
+            | Self::VecMulF32x4(a, b)
+            | Self::VecAddF64x2(a, b)
+            | Self::VecSubF64x2(a, b)
+            | Self::VecMulF64x2(a, b)
+            | Self::VecXorU64x2(a, b)
+            | Self::VecXorU32x4(a, b)
+            | Self::VecAndU32x4(a, b)
+            | Self::VecOrU32x4(a, b)
+            | Self::VecAndI16x8(a, b) => ([a, b, z], 2),
+            Self::Select {
+                true_val,
+                false_val,
+                ..
+            } => ([true_val, false_val, z], 2),
             Self::AddShiftedLeft { base, index, .. } => ([base, index, z], 2),
             Self::ShiftedAlu { lhs, rhs, .. } => ([lhs, rhs, z], 2),
-            Self::Madd { lhs, rhs, addend } => ([lhs, rhs, addend], 3),
+            Self::Madd { lhs, rhs, addend }
+            | Self::VecMulAddI16x8 { lhs, rhs, addend }
+            | Self::VecMulAddI32x4 { lhs, rhs, addend } => ([lhs, rhs, addend], 3),
+            Self::VecMulSubI16x8 { lhs, rhs, minuend } => ([lhs, rhs, minuend], 3),
+            Self::VecFmaF32x4 { lhs, rhs, acc } | Self::VecFmaF64x2 { lhs, rhs, acc } => {
+                ([lhs, rhs, acc], 3)
+            }
         }
     }
 
@@ -187,6 +365,116 @@ impl ENode {
             Self::AndMask(a, w) => Self::AndMask(find(a), w),
             Self::Zext(a, b) => Self::Zext(find(a), b),
             Self::Sext(a, b) => Self::Sext(find(a), b),
+            Self::Select {
+                cond,
+                true_val,
+                false_val,
+            } => Self::Select {
+                cond,
+                true_val: find(true_val),
+                false_val: find(false_val),
+            },
+            Self::ExternalVec(v) => Self::ExternalVec(v),
+            Self::VecZero => Self::VecZero,
+            Self::VecAddI16x8(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAddI16x8(x, y)
+            }
+            Self::VecSubI16x8(a, b) => Self::VecSubI16x8(find(a), find(b)),
+            Self::VecMulI16x8(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecMulI16x8(x, y)
+            }
+            Self::VecMulAddI16x8 { lhs, rhs, addend } => {
+                let (x, y) = ord_pair(lhs, rhs);
+                Self::VecMulAddI16x8 {
+                    lhs: x,
+                    rhs: y,
+                    addend: find(addend),
+                }
+            }
+            Self::VecMulSubI16x8 { lhs, rhs, minuend } => {
+                let (x, y) = ord_pair(lhs, rhs);
+                Self::VecMulSubI16x8 {
+                    lhs: x,
+                    rhs: y,
+                    minuend: find(minuend),
+                }
+            }
+            Self::VecSraI16x8(a, c) => Self::VecSraI16x8(find(a), c),
+            Self::VecNarrowI16x8ToU8x8Sat(a) => Self::VecNarrowI16x8ToU8x8Sat(find(a)),
+            Self::VecSraNarrowI16x8ToU8x8Sat(a, c) => Self::VecSraNarrowI16x8ToU8x8Sat(find(a), c),
+            Self::VecAddU32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAddU32x4(x, y)
+            }
+            Self::VecSubI32x4(a, b) => Self::VecSubI32x4(find(a), find(b)),
+            Self::VecMulI32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecMulI32x4(x, y)
+            }
+            Self::VecMulAddI32x4 { lhs, rhs, addend } => {
+                let (x, y) = ord_pair(lhs, rhs);
+                Self::VecMulAddI32x4 {
+                    lhs: x,
+                    rhs: y,
+                    addend: find(addend),
+                }
+            }
+            Self::VecAddF32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAddF32x4(x, y)
+            }
+            Self::VecSubF32x4(a, b) => Self::VecSubF32x4(find(a), find(b)),
+            Self::VecMulF32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecMulF32x4(x, y)
+            }
+            Self::VecFmaF32x4 { lhs, rhs, acc } => {
+                let (x, y) = ord_pair(lhs, rhs);
+                Self::VecFmaF32x4 {
+                    lhs: x,
+                    rhs: y,
+                    acc: find(acc),
+                }
+            }
+            Self::VecAddF64x2(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAddF64x2(x, y)
+            }
+            Self::VecSubF64x2(a, b) => Self::VecSubF64x2(find(a), find(b)),
+            Self::VecMulF64x2(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecMulF64x2(x, y)
+            }
+            Self::VecFmaF64x2 { lhs, rhs, acc } => {
+                let (x, y) = ord_pair(lhs, rhs);
+                Self::VecFmaF64x2 {
+                    lhs: x,
+                    rhs: y,
+                    acc: find(acc),
+                }
+            }
+            Self::VecXorU64x2(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecXorU64x2(x, y)
+            }
+            Self::VecXorU32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecXorU32x4(x, y)
+            }
+            Self::VecAndU32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAndU32x4(x, y)
+            }
+            Self::VecOrU32x4(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecOrU32x4(x, y)
+            }
+            Self::VecAndI16x8(a, b) => {
+                let (x, y) = ord_pair(a, b);
+                Self::VecAndI16x8(x, y)
+            }
         }
     }
 
@@ -307,6 +595,152 @@ impl ENode {
                 mix(u64::from(a.0));
                 mix(u64::from(b));
             }
+            Self::Select {
+                cond,
+                true_val,
+                false_val,
+            } => {
+                mix(21);
+                mix(cond as u64);
+                mix(u64::from(true_val.0));
+                mix(u64::from(false_val.0));
+            }
+            Self::ExternalVec(v) => {
+                mix(22);
+                mix(u64::from(v.0));
+            }
+            Self::VecZero => {
+                mix(23);
+            }
+            Self::VecAddI16x8(a, b) => {
+                mix(24);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecSubI16x8(a, b) => {
+                mix(25);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulI16x8(a, b) => {
+                mix(26);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulAddI16x8 { lhs, rhs, addend } => {
+                mix(27);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(addend.0));
+            }
+            Self::VecMulSubI16x8 { lhs, rhs, minuend } => {
+                mix(28);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(minuend.0));
+            }
+            Self::VecSraI16x8(a, c) => {
+                mix(29);
+                mix(u64::from(a.0));
+                mix(u64::from(c));
+            }
+            Self::VecNarrowI16x8ToU8x8Sat(a) => {
+                mix(30);
+                mix(u64::from(a.0));
+            }
+            Self::VecSraNarrowI16x8ToU8x8Sat(a, c) => {
+                mix(31);
+                mix(u64::from(a.0));
+                mix(u64::from(c));
+            }
+            Self::VecAddU32x4(a, b) => {
+                mix(32);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecSubI32x4(a, b) => {
+                mix(33);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulI32x4(a, b) => {
+                mix(34);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulAddI32x4 { lhs, rhs, addend } => {
+                mix(35);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(addend.0));
+            }
+            Self::VecAddF32x4(a, b) => {
+                mix(36);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecSubF32x4(a, b) => {
+                mix(37);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulF32x4(a, b) => {
+                mix(38);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecFmaF32x4 { lhs, rhs, acc } => {
+                mix(39);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(acc.0));
+            }
+            Self::VecAddF64x2(a, b) => {
+                mix(40);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecSubF64x2(a, b) => {
+                mix(41);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecMulF64x2(a, b) => {
+                mix(42);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecFmaF64x2 { lhs, rhs, acc } => {
+                mix(43);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(acc.0));
+            }
+            Self::VecXorU64x2(a, b) => {
+                mix(44);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecXorU32x4(a, b) => {
+                mix(45);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecAndU32x4(a, b) => {
+                mix(46);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecOrU32x4(a, b) => {
+                mix(47);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
+            Self::VecAndI16x8(a, b) => {
+                mix(48);
+                mix(u64::from(a.0));
+                mix(u64::from(b.0));
+            }
         }
         h
     }
@@ -408,6 +842,8 @@ pub(crate) struct AeGraph {
     class_nodes: Vec<Vec<ENodeId>>,
     /// Known constant value for each canonical e-class, if any.
     const_val: Vec<Option<u64>>,
+    /// Whether this canonical e-class is known to equal the 128-bit all-zero vector.
+    is_vec_zero: Vec<bool>,
     /// Stage-03 proved integer range for each canonical e-class, if any.
     value_range: Vec<Option<ValueRange>>,
     /// Open-addressed hash-cons table from canonical `ENode` to `ENodeId`.
@@ -422,6 +858,7 @@ impl AeGraph {
             parent: Vec::with_capacity(estimated_nodes),
             class_nodes: Vec::with_capacity(estimated_nodes),
             const_val: Vec::with_capacity(estimated_nodes),
+            is_vec_zero: Vec::with_capacity(estimated_nodes),
             value_range: Vec::with_capacity(estimated_nodes),
             hashcons: FlatHashCons::with_capacity(estimated_nodes),
         }
@@ -483,6 +920,12 @@ impl AeGraph {
     }
 
     #[inline]
+    pub(crate) fn is_vec_zero(&self, id: EClassId) -> bool {
+        let root = self.find_const(id);
+        self.is_vec_zero[root.0 as usize]
+    }
+
+    #[inline]
     pub(crate) fn value_range(&self, id: EClassId) -> Option<ValueRange> {
         let root = self.find_const(id);
         self.value_range[root.0 as usize]
@@ -510,6 +953,7 @@ impl AeGraph {
         } else {
             None
         };
+        let is_vec_zero = matches!(canon, ENode::VecZero);
         let derived_range = self.derive_node_range(&canon);
 
         self.nodes.push(canon);
@@ -517,6 +961,7 @@ impl AeGraph {
         self.parent.push(class_id.0);
         self.class_nodes.push(vec![node_id]);
         self.const_val.push(const_val);
+        self.is_vec_zero.push(is_vec_zero);
         self.value_range.push(derived_range);
         self.hashcons.insert(node_id, &self.nodes);
         class_id
@@ -553,6 +998,9 @@ impl AeGraph {
         self.class_nodes[target.0 as usize].push(node_id);
         if let ENode::Const(c) = canon {
             self.const_val[target.0 as usize] = Some(c);
+        }
+        if matches!(canon, ENode::VecZero) {
+            self.is_vec_zero[target.0 as usize] = true;
         }
         if let Some(r) = self.derive_node_range(&canon) {
             self.refine_value_range(target, r);
@@ -608,6 +1056,9 @@ impl AeGraph {
         self.class_nodes[keep.0 as usize].extend(kept_from_drop);
         if self.const_val[keep.0 as usize].is_none() {
             self.const_val[keep.0 as usize] = self.const_val[drop.0 as usize];
+        }
+        if self.is_vec_zero[drop.0 as usize] {
+            self.is_vec_zero[keep.0 as usize] = true;
         }
         if let Some(r) = self.value_range[drop.0 as usize] {
             self.refine_value_range(keep, r);
@@ -760,6 +1211,19 @@ impl AeGraph {
                     None
                 }
             }
+            ENode::Select {
+                true_val,
+                false_val,
+                ..
+            } => {
+                if let (Some(rt), Some(rf)) =
+                    (self.value_range(true_val), self.value_range(false_val))
+                {
+                    ValueRange::new(rt.min.min(rf.min), rt.max.max(rf.max))
+                } else {
+                    None
+                }
+            }
             ENode::External(_)
             | ENode::Add(..)
             | ENode::Sub(..)
@@ -778,7 +1242,34 @@ impl AeGraph {
             | ENode::Zext(..)
             | ENode::Sext(..)
             | ENode::ShrUImm(..)
-            | ENode::ShrSImm(..) => None,
+            | ENode::ShrSImm(..)
+            | ENode::ExternalVec(_)
+            | ENode::VecZero
+            | ENode::VecAddI16x8(..)
+            | ENode::VecSubI16x8(..)
+            | ENode::VecMulI16x8(..)
+            | ENode::VecMulAddI16x8 { .. }
+            | ENode::VecMulSubI16x8 { .. }
+            | ENode::VecSraI16x8(..)
+            | ENode::VecNarrowI16x8ToU8x8Sat(_)
+            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+            | ENode::VecAddU32x4(..)
+            | ENode::VecSubI32x4(..)
+            | ENode::VecMulI32x4(..)
+            | ENode::VecMulAddI32x4 { .. }
+            | ENode::VecAddF32x4(..)
+            | ENode::VecSubF32x4(..)
+            | ENode::VecMulF32x4(..)
+            | ENode::VecFmaF32x4 { .. }
+            | ENode::VecAddF64x2(..)
+            | ENode::VecSubF64x2(..)
+            | ENode::VecMulF64x2(..)
+            | ENode::VecFmaF64x2 { .. }
+            | ENode::VecXorU64x2(..)
+            | ENode::VecXorU32x4(..)
+            | ENode::VecAndU32x4(..)
+            | ENode::VecOrU32x4(..)
+            | ENode::VecAndI16x8(..) => None,
         }
     }
 }

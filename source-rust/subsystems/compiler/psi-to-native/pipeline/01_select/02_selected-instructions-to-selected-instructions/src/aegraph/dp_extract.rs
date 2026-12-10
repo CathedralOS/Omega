@@ -15,18 +15,169 @@
         descending `r_0 >= r_1 >= ... >= r_{k-1}`, then
         `regs = max_i (r_i + i)`.
 
-  - Register-pressure-aware objective:
-      `total_cost = cycle_cost + max(0, regs_needed - target_reg_budget) * spill_penalty_per_reg`
+  - Register-pressure-aware objective (tracked independently for GPR and Vec128
+    register files):
+      `total_cost = cycle_cost
+                  + max(0, gpr_regs_needed - target_reg_budget) * spill_penalty_per_reg
+                  + max(0, vec_regs_needed - target_vec_reg_budget) * vec_spill_penalty_per_reg`
+
+  - Calibrated per-ISA latency + reciprocal-throughput tables:
+      - `AArch64` (Apple M4 / Arm Neoverse V2): 24 GPR / 24 Vec128 budget,
+        1-cycle ALU / shifted-ALU / `csel`, 3-cycle `mul`/`madd`/`msub`,
+        2-cycle vector integer ALU, 3-cycle vector `mla`/`mls`, 4-cycle `fmla`.
+      - `X86_64` (AMD Zen 4 / Intel Skylake): 12 GPR / 14 Vec128 budget,
+        1-cycle ALU / 3-op `lea`, 3-cycle `imul`, 2-cycle `cmov`,
+        2–3-cycle vector ALU, 4-cycle `vfmadd`.
 
   - Schedule reconstruction:
       Children of each selected e-node are scheduled in descending order of
-      `regs_needed` (classic Sethi-Ullman ordering) to minimize peak live
-      register pressure before physical register allocation.
+      `regs_needed` in the parent's register file class (classic Sethi-Ullman
+      ordering) to minimize peak live register pressure before physical
+      register allocation.
 */
 
 use target::Architecture;
 
-use super::egraph::{AeGraph, EClassId, ENode, ENodeId};
+use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
+
+/// Calibrated latency (in CPU cycles) and reciprocal throughput (in quarter-cycles:
+/// `1` = 0.25 cyc/op = 4 ops/cyc, `2` = 0.50 cyc/op = 2 ops/cyc, `4` = 1.0 cyc/op).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpCost {
+    pub(crate) latency: u32,
+    pub(crate) recip_throughput_q4: u16,
+}
+
+impl OpCost {
+    pub(crate) const fn new(latency: u32, recip_throughput_q4: u16) -> Self {
+        Self {
+            latency,
+            recip_throughput_q4,
+        }
+    }
+}
+
+/// Calibrated per-ISA instruction latency, reciprocal-throughput, and register
+/// file budget table for bottom-up Sethi-Ullman DP extraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IsaCostTable {
+    /// Available general-purpose register budget before spills occur.
+    pub(crate) gpr_reg_budget: u16,
+    /// Available 128-bit vector register budget before spills occur.
+    pub(crate) vec_reg_budget: u16,
+    /// Penalty in cycles per GPR exceeding `gpr_reg_budget`.
+    pub(crate) gpr_spill_penalty_per_reg: u32,
+    /// Penalty in cycles per vector register exceeding `vec_reg_budget`.
+    pub(crate) vec_spill_penalty_per_reg: u32,
+    /// Simple scalar ALU (`add`, `sub`, `and`, `or`, `xor`, `not`, `zext`, `sext`).
+    pub(crate) alu: OpCost,
+    /// Scalar immediate shift / bitfield mask (`lsl`, `lsr`, `asr`, `shl`, `shr`, `and mask`).
+    pub(crate) shift_bitwise: OpCost,
+    /// AArch64 shifted-operand ALU (`add/sub/and/orr/eor Xd, Xn, Xm, shift #k`).
+    pub(crate) shifted_alu: OpCost,
+    /// Scaled-add / 3-operand `lea` (`add Xd, Xn, Xm, lsl #k` or `lea dst, [base + idx*scale]`).
+    pub(crate) lea_3op: OpCost,
+    /// Scalar 64-bit multiply (`mul` / `imul`).
+    pub(crate) mul: OpCost,
+    /// Scalar fused multiply-add (`madd`: 3 cycles on AArch64, beating `mul`+`add` = 4).
+    pub(crate) madd: OpCost,
+    /// Scalar fused multiply-subtract (`msub`: 3 cycles on AArch64, beating `mul`+`sub` = 4).
+    pub(crate) msub: OpCost,
+    /// Conditional select (`csel` = 1 cyc on AArch64; `cmovcc` = 2 cyc on x86-64).
+    pub(crate) select: OpCost,
+    /// 128-bit all-zero vector materialization (`movi v, #0` / `pxor xmm, xmm`).
+    pub(crate) vec_zero: OpCost,
+    /// 128-bit integer vector ALU (`add`/`sub`/`xor`/`and`/`or`/`sshr`).
+    pub(crate) vec_int_alu: OpCost,
+    /// 128-bit integer vector multiply (`mul.8h`, `mul.4s`, `pmullw`, `pmulld`).
+    pub(crate) vec_int_mul: OpCost,
+    /// 128-bit integer vector multiply-accumulate / subtract (`mla.8h`, `mls.8h`, `mla.4s`).
+    pub(crate) vec_int_fma: OpCost,
+    /// 128-bit floating-point vector ALU (`fadd`, `fsub`, `addps`, `subps`).
+    pub(crate) vec_fp_alu: OpCost,
+    /// 128-bit floating-point vector multiply (`fmul`, `mulps`, `mulpd`).
+    pub(crate) vec_fp_mul: OpCost,
+    /// 128-bit floating-point vector FMA (`fmla`, `vfmadd231ps`/`pd`).
+    pub(crate) vec_fp_fma: OpCost,
+    /// 128-bit vector narrowing / fused shift-narrow (`sqxtun`, `sqshrun`).
+    pub(crate) vec_narrow: OpCost,
+}
+
+impl IsaCostTable {
+    /// Calibrated for **Apple M4 / Arm Neoverse V2/N2** (AArch64):
+    /// - 24 allocatable GPR64, 24 allocatable V128 registers.
+    /// - 1-cycle integer ALU, shifted-ALU, `csel`, and `movi #0`.
+    /// - 3-cycle `mul`, `madd`, `msub` (fused `madd`/`msub` beats `mul`+`add/sub` 3 vs 4).
+    /// - 2-cycle NEON int ALU & narrow (`sqshrun` = 2 beats `sshr`+`sqxtun` = 4),
+    ///   3-cycle NEON int `mla`/`mls` (beats `mul`+`add/sub` = 5), 4-cycle `fmla`.
+    pub(crate) const AARCH64_M4_NEOVERSE: Self = Self {
+        gpr_reg_budget: 24,
+        vec_reg_budget: 24,
+        gpr_spill_penalty_per_reg: 5,
+        vec_spill_penalty_per_reg: 6,
+        alu: OpCost::new(1, 1),
+        shift_bitwise: OpCost::new(1, 1),
+        shifted_alu: OpCost::new(1, 2),
+        lea_3op: OpCost::new(1, 2),
+        mul: OpCost::new(3, 4),
+        madd: OpCost::new(3, 4),
+        msub: OpCost::new(3, 4),
+        select: OpCost::new(1, 2),
+        vec_zero: OpCost::new(1, 1),
+        vec_int_alu: OpCost::new(2, 2),
+        vec_int_mul: OpCost::new(3, 2),
+        vec_int_fma: OpCost::new(3, 2),
+        vec_fp_alu: OpCost::new(2, 2),
+        vec_fp_mul: OpCost::new(3, 2),
+        vec_fp_fma: OpCost::new(4, 2),
+        vec_narrow: OpCost::new(2, 2),
+    };
+
+    /// Calibrated for **AMD Zen 4 / Intel Skylake** (x86-64):
+    /// - 12 allocatable GPR64, 14 allocatable XMM128 registers (tighter file -> higher spill penalty).
+    /// - 1-cycle integer ALU and 3-op `lea` (`[base + idx*scale]`, `[base + disp]`).
+    /// - 3-cycle `imul`; 2-cycle `cmovcc`; no scalar `madd`/`msub`.
+    /// - 2-cycle int SIMD ALU, 3-cycle FP SIMD add/sub, 4-cycle FP SIMD mul/FMA.
+    pub(crate) const X86_64_ZEN4_SKYLAKE: Self = Self {
+        gpr_reg_budget: 12,
+        vec_reg_budget: 14,
+        gpr_spill_penalty_per_reg: 6,
+        vec_spill_penalty_per_reg: 7,
+        alu: OpCost::new(1, 1),
+        shift_bitwise: OpCost::new(1, 2),
+        shifted_alu: OpCost::new(2, 4),
+        lea_3op: OpCost::new(1, 2),
+        mul: OpCost::new(3, 4),
+        madd: OpCost::new(4, 4),
+        msub: OpCost::new(4, 4),
+        select: OpCost::new(2, 2),
+        vec_zero: OpCost::new(1, 1),
+        vec_int_alu: OpCost::new(2, 2),
+        vec_int_mul: OpCost::new(3, 4),
+        vec_int_fma: OpCost::new(4, 4),
+        vec_fp_alu: OpCost::new(3, 2),
+        vec_fp_mul: OpCost::new(4, 2),
+        vec_fp_fma: OpCost::new(4, 2),
+        vec_narrow: OpCost::new(3, 4),
+    };
+
+    /// Fallback conservative table for non-native targets.
+    pub(crate) const GENERIC: Self = Self {
+        gpr_reg_budget: 16,
+        vec_reg_budget: 16,
+        gpr_spill_penalty_per_reg: 5,
+        vec_spill_penalty_per_reg: 6,
+        ..Self::AARCH64_M4_NEOVERSE
+    };
+
+    pub(crate) const fn for_architecture(arch: Architecture) -> Self {
+        match arch {
+            Architecture::Aarch64 => Self::AARCH64_M4_NEOVERSE,
+            Architecture::X86_64 => Self::X86_64_ZEN4_SKYLAKE,
+            Architecture::Wasm32 | Architecture::Wasm64 => Self::GENERIC,
+        }
+    }
+}
 
 /// Hardware cost model for bottom-up Sethi-Ullman DP extraction.
 #[derive(Debug, Clone, Copy)]
@@ -35,49 +186,90 @@ pub(crate) struct TargetCostModel {
     /// Available general-purpose register budget before spills occur
     /// (defaults: `24` on AArch64, `12` on x86-64).
     pub(crate) target_reg_budget: u16,
-    /// Penalty in cycles per register exceeding `target_reg_budget`.
+    /// Penalty in cycles per GPR exceeding `target_reg_budget`.
     pub(crate) spill_penalty_per_reg: u32,
+    /// Available 128-bit vector register budget before spills occur
+    /// (defaults: `24` on AArch64, `14` on x86-64).
+    pub(crate) target_vec_reg_budget: u16,
+    /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
+    pub(crate) vec_spill_penalty_per_reg: u32,
+    /// Per-ISA calibrated latency and reciprocal-throughput table.
+    pub(crate) table: IsaCostTable,
 }
 
 impl TargetCostModel {
     pub(crate) const fn for_architecture(arch: Architecture) -> Self {
-        let target_reg_budget = match arch {
-            Architecture::Aarch64 => 24,
-            Architecture::X86_64 => 12,
-            Architecture::Wasm32 | Architecture::Wasm64 => 16,
-        };
+        let table = IsaCostTable::for_architecture(arch);
         Self {
             arch,
-            target_reg_budget,
-            spill_penalty_per_reg: 5,
+            target_reg_budget: table.gpr_reg_budget,
+            spill_penalty_per_reg: table.gpr_spill_penalty_per_reg,
+            target_vec_reg_budget: table.vec_reg_budget,
+            vec_spill_penalty_per_reg: table.vec_spill_penalty_per_reg,
+            table,
+        }
+    }
+
+    /// Calibrated `(latency, recip_throughput_q4)` of executing a single `ENode`
+    /// on the target ISA.
+    #[inline]
+    pub(crate) fn node_cost(&self, node: ENode) -> OpCost {
+        let t = &self.table;
+        match node {
+            ENode::External(_) | ENode::ExternalVec(_) => OpCost::new(0, 0),
+            ENode::Const(c) => {
+                let lat = self.const_materialize_cost(c);
+                OpCost::new(lat, (lat as u16).saturating_mul(2))
+            }
+            ENode::Add(_, _)
+            | ENode::Sub(_, _)
+            | ENode::SubImm(_, _)
+            | ENode::And(_, _)
+            | ENode::Or(_, _)
+            | ENode::Xor(_, _)
+            | ENode::Not(_)
+            | ENode::Zext(_, _)
+            | ENode::Sext(_, _) => t.alu,
+            ENode::AddImm(_, _) | ENode::AddShiftedLeft { .. } => t.lea_3op,
+            ENode::ShiftedAlu { .. } => t.shifted_alu,
+            ENode::ShlImm(_, _)
+            | ENode::ShrUImm(_, _)
+            | ENode::ShrSImm(_, _)
+            | ENode::AndMask(_, _) => t.shift_bitwise,
+            ENode::Mul(_, _) => t.mul,
+            ENode::Madd { .. } => t.madd,
+            ENode::Select { .. } => t.select,
+            ENode::VecZero => t.vec_zero,
+            ENode::VecAddI16x8(..)
+            | ENode::VecSubI16x8(..)
+            | ENode::VecSraI16x8(..)
+            | ENode::VecAddU32x4(..)
+            | ENode::VecSubI32x4(..)
+            | ENode::VecXorU64x2(..)
+            | ENode::VecXorU32x4(..)
+            | ENode::VecAndU32x4(..)
+            | ENode::VecOrU32x4(..)
+            | ENode::VecAndI16x8(..) => t.vec_int_alu,
+            ENode::VecMulI16x8(..) | ENode::VecMulI32x4(..) => t.vec_int_mul,
+            ENode::VecMulAddI16x8 { .. }
+            | ENode::VecMulSubI16x8 { .. }
+            | ENode::VecMulAddI32x4 { .. } => t.vec_int_fma,
+            ENode::VecNarrowI16x8ToU8x8Sat(_) | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => {
+                t.vec_narrow
+            }
+            ENode::VecAddF32x4(..)
+            | ENode::VecSubF32x4(..)
+            | ENode::VecAddF64x2(..)
+            | ENode::VecSubF64x2(..) => t.vec_fp_alu,
+            ENode::VecMulF32x4(..) | ENode::VecMulF64x2(..) => t.vec_fp_mul,
+            ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => t.vec_fp_fma,
         }
     }
 
     /// Cycle latency of executing a single `ENode` on the target ISA.
     #[inline]
     pub(crate) fn node_latency(&self, node: ENode) -> u32 {
-        match node {
-            ENode::External(_) => 0,
-            ENode::Const(c) => self.const_materialize_cost(c),
-            ENode::Add(_, _)
-            | ENode::Sub(_, _)
-            | ENode::AddImm(_, _)
-            | ENode::SubImm(_, _)
-            | ENode::AddShiftedLeft { .. }
-            | ENode::ShiftedAlu { .. }
-            | ENode::ShlImm(_, _)
-            | ENode::ShrUImm(_, _)
-            | ENode::ShrSImm(_, _)
-            | ENode::And(_, _)
-            | ENode::Or(_, _)
-            | ENode::Xor(_, _)
-            | ENode::Not(_)
-            | ENode::AndMask(_, _)
-            | ENode::Zext(_, _)
-            | ENode::Sext(_, _) => 1,
-            ENode::Mul(_, _) => 3,
-            ENode::Madd { .. } => 3,
-        }
+        self.node_cost(node).latency
     }
 
     #[inline]
@@ -116,7 +308,11 @@ impl TargetCostModel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClassCost {
     pub(crate) cycle_cost: u32,
+    pub(crate) throughput_q4: u32,
+    /// Peak register need in the winning node's own register file class.
     pub(crate) regs_needed: u16,
+    pub(crate) gpr_regs_needed: u16,
+    pub(crate) vec_regs_needed: u16,
     pub(crate) total_cost: u32,
     pub(crate) best_node: ENodeId,
 }
@@ -135,7 +331,7 @@ impl DpExtraction {
         let order = eg.topological_order();
 
         for class in order {
-            let mut best: Option<(u32, u32, u16, u8, ClassCost)> = None;
+            let mut best: Option<(u32, u32, u32, u16, u8, ClassCost)> = None;
             for &nid in eg.class_nodes(class) {
                 let node = eg.node(nid);
                 let (raw_children, arity) = node.children();
@@ -159,32 +355,65 @@ impl DpExtraction {
                     continue;
                 }
 
-                let mut cycle_cost = model.node_latency(node);
-                let mut child_regs = [0u16; 3];
+                let op_cost = model.node_cost(node);
+                let mut cycle_cost = op_cost.latency;
+                let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);
+                let mut child_gpr_regs = [0u16; 3];
+                let mut child_vec_regs = [0u16; 3];
+                let mut max_child_gpr = 0u16;
+                let mut max_child_vec = 0u16;
                 for i in 0..uniq_len {
                     let cc = costs[uniq_children[i].0 as usize].expect("checked ready");
                     cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
-                    child_regs[i] = cc.regs_needed;
+                    throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
+                    child_gpr_regs[i] = cc.gpr_regs_needed;
+                    child_vec_regs[i] = cc.vec_regs_needed;
+                    max_child_gpr = max_child_gpr.max(cc.gpr_regs_needed);
+                    max_child_vec = max_child_vec.max(cc.vec_regs_needed);
                 }
 
-                let regs_needed = sethi_ullman_regs(&mut child_regs[..uniq_len]);
-                let excess = regs_needed.saturating_sub(model.target_reg_budget);
-                let spill_penalty = u32::from(excess).saturating_mul(model.spill_penalty_per_reg);
+                let (gpr_regs_needed, vec_regs_needed, regs_needed) = match node.reg_class() {
+                    RegFileClass::Gpr => {
+                        let gpr = sethi_ullman_regs(&mut child_gpr_regs[..uniq_len]);
+                        (gpr, max_child_vec, gpr)
+                    }
+                    RegFileClass::Vec128 => {
+                        let vec = sethi_ullman_regs(&mut child_vec_regs[..uniq_len]);
+                        (max_child_gpr, vec, vec)
+                    }
+                };
+                let gpr_excess = gpr_regs_needed.saturating_sub(model.target_reg_budget);
+                let vec_excess = vec_regs_needed.saturating_sub(model.target_vec_reg_budget);
+                let spill_penalty = u32::from(gpr_excess)
+                    .saturating_mul(model.spill_penalty_per_reg)
+                    .saturating_add(
+                        u32::from(vec_excess).saturating_mul(model.vec_spill_penalty_per_reg),
+                    );
                 let total_cost = cycle_cost.saturating_add(spill_penalty);
                 let tie_rank = node_tie_rank(node);
 
                 let candidate = ClassCost {
                     cycle_cost,
+                    throughput_q4,
                     regs_needed,
+                    gpr_regs_needed,
+                    vec_regs_needed,
                     total_cost,
                     best_node: nid,
                 };
-                let key = (total_cost, cycle_cost, regs_needed, tie_rank);
-                if best.is_none_or(|(bt, bc, br, bk, _)| key < (bt, bc, br, bk)) {
-                    best = Some((total_cost, cycle_cost, regs_needed, tie_rank, candidate));
+                let key = (total_cost, cycle_cost, throughput_q4, regs_needed, tie_rank);
+                if best.is_none_or(|(bt, bc, bq, br, bk, _)| key < (bt, bc, bq, br, bk)) {
+                    best = Some((
+                        total_cost,
+                        cycle_cost,
+                        throughput_q4,
+                        regs_needed,
+                        tie_rank,
+                        candidate,
+                    ));
                 }
             }
-            if let Some((_, _, _, _, chosen)) = best {
+            if let Some((_, _, _, _, _, chosen)) = best {
                 costs[class.0 as usize] = Some(chosen);
             }
         }
@@ -228,14 +457,19 @@ impl DpExtraction {
         let node = eg.node(cost.best_node);
         let (raw_children, arity) = node.children();
 
-        // Sort children by descending `regs_needed` (Sethi-Ullman order) so
-        // the heavier subexpression executes first with minimal live siblings.
+        // Sort children by descending `regs_needed` in the parent's register
+        // file class (Sethi-Ullman order) so the heavier subexpression executes
+        // first with minimal live siblings.
+        let parent_class = node.reg_class();
         let mut ordered = [(EClassId(0), 0u16); 3];
         let mut count = 0usize;
         for &child in &raw_children[..arity] {
             let cc = eg.find_const(child);
             if !ordered[..count].iter().any(|&(id, _)| id == cc) {
-                let r = self.costs[cc.0 as usize].map_or(1, |c| c.regs_needed);
+                let r = self.costs[cc.0 as usize].map_or(1, |c| match parent_class {
+                    RegFileClass::Gpr => c.gpr_regs_needed,
+                    RegFileClass::Vec128 => c.vec_regs_needed,
+                });
                 ordered[count] = (cc, r);
                 count += 1;
             }
@@ -289,20 +523,31 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
     }
 }
 
-/// Deterministic tie-breaker when two e-nodes have identical `(total_cost, cycle_cost, regs_needed)`.
-/// Prefers already-live `External` values, then `Const`, then fused ISA ops.
+/// Deterministic tie-breaker when two e-nodes have identical `(total_cost, cycle_cost, throughput_q4, regs_needed)`.
+/// Prefers already-live `External` values, then `Const`/`VecZero`, then fused ISA ops.
 #[inline]
 const fn node_tie_rank(node: ENode) -> u8 {
     match node {
-        ENode::External(_) => 0,
-        ENode::Const(_) => 1,
-        ENode::AddShiftedLeft { .. } | ENode::ShiftedAlu { .. } | ENode::Madd { .. } => 2,
+        ENode::External(_) | ENode::ExternalVec(_) => 0,
+        ENode::Const(_) | ENode::VecZero => 1,
+        ENode::AddShiftedLeft { .. }
+        | ENode::ShiftedAlu { .. }
+        | ENode::Madd { .. }
+        | ENode::VecMulAddI16x8 { .. }
+        | ENode::VecMulSubI16x8 { .. }
+        | ENode::VecMulAddI32x4 { .. }
+        | ENode::VecFmaF32x4 { .. }
+        | ENode::VecFmaF64x2 { .. }
+        | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => 2,
         ENode::AddImm(_, _)
         | ENode::SubImm(_, _)
         | ENode::ShlImm(_, _)
         | ENode::ShrUImm(_, _)
         | ENode::ShrSImm(_, _)
-        | ENode::AndMask(_, _) => 3,
+        | ENode::AndMask(_, _)
+        | ENode::Select { .. }
+        | ENode::VecSraI16x8(..)
+        | ENode::VecNarrowI16x8ToU8x8Sat(_) => 3,
         ENode::Add(..)
         | ENode::Sub(..)
         | ENode::Mul(..)
@@ -311,7 +556,24 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::Xor(..)
         | ENode::Not(_)
         | ENode::Zext(..)
-        | ENode::Sext(..) => 4,
+        | ENode::Sext(..)
+        | ENode::VecAddI16x8(..)
+        | ENode::VecSubI16x8(..)
+        | ENode::VecMulI16x8(..)
+        | ENode::VecAddU32x4(..)
+        | ENode::VecSubI32x4(..)
+        | ENode::VecMulI32x4(..)
+        | ENode::VecAddF32x4(..)
+        | ENode::VecSubF32x4(..)
+        | ENode::VecMulF32x4(..)
+        | ENode::VecAddF64x2(..)
+        | ENode::VecSubF64x2(..)
+        | ENode::VecMulF64x2(..)
+        | ENode::VecXorU64x2(..)
+        | ENode::VecXorU32x4(..)
+        | ENode::VecAndU32x4(..)
+        | ENode::VecOrU32x4(..)
+        | ENode::VecAndI16x8(..) => 4,
     }
 }
 

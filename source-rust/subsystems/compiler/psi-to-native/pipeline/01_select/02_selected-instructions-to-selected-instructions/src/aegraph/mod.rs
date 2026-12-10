@@ -40,8 +40,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::Architecture;
 
 use self::dp_extract::{DpExtraction, TargetCostModel};
-use self::egraph::{AeGraph, EClassId, ENode};
-use self::rewrites::TargetRewriteCaps;
+use self::egraph::{AeGraph, EClassId, ENode, RegFileClass};
+use self::rewrites::{KnownFlagOutcome, TargetRewriteCaps};
 
 const MAX_SATURATION_ITERS: usize = 3;
 
@@ -100,8 +100,10 @@ pub(crate) fn optimize_function_aegraph_with_model(
     }
 
     // Dense per-vreg tables (zero HashMap/BTreeMap).
+    let vec128_class = emit_rows.vec128_class;
     let mut def_count = vec![0u32; vreg_cap];
     let mut is_gpr64 = vec![false; vreg_cap];
+    let mut is_vec128 = vec![false; vreg_cap];
     let mut known_consts: Vec<Option<u64>> = vec![None; vreg_cap];
     let mut entry_ranges: Vec<Option<operation_evidence::value_ranges::ValueRange>> =
         vec![None; vreg_cap];
@@ -109,6 +111,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     for vr in &function.virtual_registers {
         let idx = vr.id.0 as usize;
         is_gpr64[idx] = vr.class == gpr64_class;
+        is_vec128[idx] = vec128_class.is_some_and(|vc| vr.class == vc);
         if vr.entry_fixed_view.is_some()
             || matches!(
                 vr.origin,
@@ -236,8 +239,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
             continue;
         }
 
-        // Backward scan for live implicit condition-flag units at each instruction.
-        let flags_live = compute_flags_live(&function.blocks[block_idx]);
+        // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
+        // ABI-preserved units) at each instruction.
+        let live_implicit = compute_live_implicit_units(&function.blocks[block_idx]);
 
         // Partition block into maximal pure regions separated by barriers.
         let mut new_block_insts: Vec<SelectedInstruction> = Vec::with_capacity(block_len);
@@ -249,7 +253,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &function.blocks[block_idx].instructions[i],
                 &def_count,
                 &is_gpr64,
+                &is_vec128,
                 &mem_inst_ids,
+                &emit_rows,
             ) {
                 new_block_insts.push(function.blocks[block_idx].instructions[i].clone());
                 i += 1;
@@ -257,28 +263,74 @@ pub(crate) fn optimize_function_aegraph_with_model(
             }
 
             let start = i;
+            let mut region_has_select = matches!(
+                function.blocks[block_idx].instructions[i].kind,
+                SelectedInstructionKind::SelectI64 { .. }
+            );
+            let mut region_has_clobber =
+                !function.blocks[block_idx].instructions[i].clobbers.is_empty();
+            i += 1;
             while i < block_len
                 && is_pure_aegraph_inst(
                     &function.blocks[block_idx].instructions[i],
                     &def_count,
                     &is_gpr64,
+                    &is_vec128,
                     &mem_inst_ids,
+                    &emit_rows,
                 )
             {
+                let next_is_select = matches!(
+                    function.blocks[block_idx].instructions[i].kind,
+                    SelectedInstructionKind::SelectI64 { .. }
+                );
+                let next_clobbers = !function.blocks[block_idx].instructions[i].clobbers.is_empty();
+                // Never mix flag-reading SelectI64 with flag-clobbering instructions
+                // in the same region so scheduling can never reorder across a clobber.
+                if (region_has_select && next_clobbers) || (region_has_clobber && next_is_select) {
+                    break;
+                }
+                region_has_select |= next_is_select;
+                region_has_clobber |= next_clobbers;
                 i += 1;
             }
             let end = i;
 
             let region_slice = &function.blocks[block_idx].instructions[start..end];
-            let region_flags_live = flags_live[start..end].iter().any(|&live| live);
+            let mut region_live_units: Vec<RegisterUnitId> = Vec::new();
+            for units in &live_implicit[start..end] {
+                for &u in units {
+                    if !region_live_units.contains(&u) {
+                        region_live_units.push(u);
+                    }
+                }
+            }
+            for inst in region_slice {
+                for &u in &inst.implicit_uses {
+                    if !region_live_units.contains(&u) {
+                        region_live_units.push(u);
+                    }
+                }
+            }
+            let known_flags = if region_has_select && start > 0 {
+                known_flag_outcome_from_compare(
+                    &function.blocks[block_idx].instructions[start - 1],
+                    &known_consts,
+                    &def_count,
+                )
+            } else {
+                None
+            };
 
             if let Some(rewritten) = optimize_pure_region(
                 region_slice,
-                region_flags_live,
+                &region_live_units,
+                known_flags,
                 vreg_cap,
                 &total_uses,
                 &known_consts,
                 &entry_ranges,
+                &is_vec128,
                 &emit_rows,
                 model,
                 gpr64_class,
@@ -299,25 +351,65 @@ pub(crate) fn optimize_function_aegraph_with_model(
         }
     }
 
-    if any_changed && !new_scratch_vregs.is_empty() {
-        std::sync::Arc::make_mut(&mut function.contracts)
-            .virtual_registers
-            .extend(new_scratch_vregs);
+    if any_changed {
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        if !new_scratch_vregs.is_empty() {
+            contracts.virtual_registers.extend(new_scratch_vregs);
+        }
+        // Sync every instruction-origin virtual register to its surviving defining
+        // instruction ID so downstream compaction (`compact_selected_function`)
+        // never drops a live virtual register whose original instruction was
+        // rewritten or replaced.
+        let total_vregs = next_vreg_id as usize;
+        let mut defining_inst: Vec<Option<SelectedInstructionId>> = vec![None; total_vregs];
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                for op in &inst.operands {
+                    if op.access.writes() {
+                        let idx = op.virtual_register.0 as usize;
+                        if idx < total_vregs {
+                            defining_inst[idx] = Some(inst.id);
+                        }
+                    }
+                }
+            }
+        }
+        for vr in &mut contracts.virtual_registers {
+            let idx = vr.id.0 as usize;
+            if let Some(def_id) = defining_inst.get(idx).copied().flatten() {
+                match &mut vr.origin {
+                    VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                    | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                    | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                    | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                    | VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
+                        *instruction = def_id;
+                    }
+                    VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. } => {}
+                }
+            }
+        }
     }
     any_changed
 }
 
-/// Computes `flags_live[i] == true` if any implicit register unit (e.g. NZCV /
-/// RFLAGS) is read by a later instruction or terminator without being
+/// Computes `live_after[i]`, the set of implicit register units (e.g. NZCV /
+/// RFLAGS / ABI units) read by a later instruction or terminator without being
 /// overwritten in between.
-fn compute_flags_live(block: &selected_instructions::SelectedBlock) -> Vec<bool> {
+fn compute_live_implicit_units(
+    block: &selected_instructions::SelectedBlock,
+) -> Vec<Vec<RegisterUnitId>> {
     let n = block.instructions.len();
-    let mut live_after = vec![false; n];
+    let mut live_after: Vec<Vec<RegisterUnitId>> = vec![Vec::new(); n];
     let term = terminator_instruction(&block.terminator);
     let mut live_units: Vec<RegisterUnitId> = term.implicit_uses.clone();
 
     for i in (0..n).rev() {
-        live_after[i] = !live_units.is_empty();
+        live_after[i] = live_units.clone();
         let inst = &block.instructions[i];
         if !live_units.is_empty() {
             live_units.retain(|u| !inst.implicit_defs.contains(u) && !inst.clobbers.contains(u));
@@ -331,15 +423,69 @@ fn compute_flags_live(block: &selected_instructions::SelectedBlock) -> Vec<bool>
     live_after
 }
 
+#[inline]
+fn row_safe_for_live_units(
+    row: &RegisterInstructionConstraint,
+    live_units: &[RegisterUnitId],
+) -> bool {
+    !row.clobbers.iter().any(|u| live_units.contains(u))
+}
+
+/// Extracts a statically known flag outcome from a compare instruction
+/// immediately preceding a pure region (constant operands or self-comparison
+/// of a single-def virtual register).
+fn known_flag_outcome_from_compare(
+    inst: &SelectedInstruction,
+    known_consts: &[Option<u64>],
+    def_count: &[u32],
+) -> Option<KnownFlagOutcome> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Only scalar compare instructions define the architectural flags read by SelectI64.
+    match inst.kind {
+        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+            let l = inst.operands[0].virtual_register;
+            let r = inst.operands[1].virtual_register;
+            let l_idx = l.0 as usize;
+            let r_idx = r.0 as usize;
+            if let (Some(cl), Some(cr)) = (
+                known_consts.get(l_idx).copied().flatten(),
+                known_consts.get(r_idx).copied().flatten(),
+            ) {
+                return Some(KnownFlagOutcome { lhs: cl, rhs: cr });
+            }
+            if l == r && def_count.get(l_idx).copied() == Some(1) {
+                // `cmp x, x` always sets Z=1, C=1, N=0, V=0 (same as `cmp 0, 0`).
+                return Some(KnownFlagOutcome { lhs: 0, rhs: 0 });
+            }
+            None
+        }
+        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
+            let idx = inst.operands[0].virtual_register.0 as usize;
+            let c = known_consts.get(idx).copied().flatten()?;
+            Some(KnownFlagOutcome { lhs: c, rhs: 0 })
+        }
+        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
+            let idx = inst.operands[0].virtual_register.0 as usize;
+            let c = known_consts.get(idx).copied().flatten()?;
+            let imm = integer_value_to_u64(immediate)?;
+            Some(KnownFlagOutcome { lhs: c, rhs: imm })
+        }
+        _ => None,
+    }
+}
+
 /// Returns `true` iff `inst` is a pure, side-effect-free, non-trapping 64-bit
-/// scalar operation eligible for `AeGraph` construction.
+/// scalar or 128-bit vector operation eligible for `AeGraph` construction.
 fn is_pure_aegraph_inst(
     inst: &SelectedInstruction,
     def_count: &[u32],
     is_gpr64: &[bool],
+    is_vec128: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
+    emit_rows: &EmitRows<'_>,
 ) -> bool {
-    if !inst.implicit_uses.is_empty()
+    let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
+    if (!is_select && !inst.implicit_uses.is_empty())
         || !inst.implicit_defs.is_empty()
         || !inst.provenance.edges.is_empty()
         || mem_inst_ids.binary_search(&inst.id).is_ok()
@@ -347,14 +493,26 @@ fn is_pure_aegraph_inst(
         return false;
     }
 
-    // Check operand shape: all uses first, single Def last, all GPR64, untied & unpinned.
     let n_ops = inst.operands.len();
     if n_ops == 0 {
         return false;
     }
+    let dst_idx = inst.operands[n_ops - 1].virtual_register.0 as usize;
+    if dst_idx >= def_count.len() || def_count[dst_idx] != 1 {
+        return false;
+    }
+
+    let expect_vec = is_vec128[dst_idx];
     for (idx, op) in inst.operands.iter().enumerate() {
         let v_idx = op.virtual_register.0 as usize;
-        if v_idx >= def_count.len() || !is_gpr64[v_idx] {
+        if v_idx >= def_count.len() {
+            return false;
+        }
+        if expect_vec {
+            if !is_vec128[v_idx] {
+                return false;
+            }
+        } else if !is_gpr64[v_idx] {
             return false;
         }
         if op.fixed_view.is_some() || op.tied_to.is_some() {
@@ -369,9 +527,96 @@ fn is_pure_aegraph_inst(
             return false;
         }
     }
-    let dst_idx = inst.operands[n_ops - 1].virtual_register.0 as usize;
-    if def_count[dst_idx] != 1 {
-        return false;
+
+    if expect_vec {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Conservative whitelist of pure, untied 128-bit vector register forms.
+        return match inst.kind {
+            SelectedInstructionKind::PackedMaterializeZero => {
+                n_ops == 1 && emit_rows.vec.zero.is_some()
+            }
+            SelectedInstructionKind::PackedCopy128Reg => {
+                n_ops == 2 && emit_rows.vec.copy_128.is_some()
+            }
+            SelectedInstructionKind::PackedAddI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.add_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedSubI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.sub_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedMulI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.mul_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedMulAddI16x8Reg
+            | SelectedInstructionKind::PackedMulSubI16x8Reg => {
+                n_ops == 4 && emit_rows.vec.mul_add_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => {
+                n_ops == 2 && (1..=16).contains(&count) && emit_rows.vec.sra_i16x8.is_some()
+            }
+            SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
+                n_ops == 2 && emit_rows.vec.narrow_i16x8_u8x8.is_some()
+            }
+            SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                count,
+            } => {
+                n_ops == 2
+                    && (1..=8).contains(&count)
+                    && emit_rows.vec.narrow_i16x8_u8x8.is_some()
+            }
+            SelectedInstructionKind::PackedAddU32x4Reg => {
+                n_ops == 3 && emit_rows.vec.add_u32x4.is_some()
+            }
+            SelectedInstructionKind::PackedSubI32x4Reg => {
+                n_ops == 3 && emit_rows.vec.sub_i32x4.is_some()
+            }
+            SelectedInstructionKind::PackedMulI32x4Reg => {
+                n_ops == 3 && emit_rows.vec.mul_i32x4.is_some()
+            }
+            SelectedInstructionKind::PackedMulAddI32x4Reg => {
+                n_ops == 4 && emit_rows.vec.fma_f32x4.is_some()
+            }
+            SelectedInstructionKind::PackedAddF32x4Reg => {
+                n_ops == 3 && emit_rows.vec.add_f32x4.is_some()
+            }
+            SelectedInstructionKind::PackedSubF32x4Reg => {
+                n_ops == 3 && emit_rows.vec.sub_f32x4.is_some()
+            }
+            SelectedInstructionKind::PackedMulF32x4Reg => {
+                n_ops == 3 && emit_rows.vec.mul_f32x4.is_some()
+            }
+            SelectedInstructionKind::PackedFmaF32x4Reg => {
+                n_ops == 4 && emit_rows.vec.fma_f32x4.is_some()
+            }
+            SelectedInstructionKind::PackedAddF64x2Reg => {
+                n_ops == 3 && emit_rows.vec.add_f64x2.is_some()
+            }
+            SelectedInstructionKind::PackedSubF64x2Reg => {
+                n_ops == 3 && emit_rows.vec.sub_f64x2.is_some()
+            }
+            SelectedInstructionKind::PackedMulF64x2Reg => {
+                n_ops == 3 && emit_rows.vec.mul_f64x2.is_some()
+            }
+            SelectedInstructionKind::PackedFmaF64x2Reg => {
+                n_ops == 4 && emit_rows.vec.fma_f64x2.is_some()
+            }
+            SelectedInstructionKind::PackedBitXorU64x2Reg => {
+                n_ops == 3 && emit_rows.vec.xor_u64x2.is_some()
+            }
+            SelectedInstructionKind::PackedBitXorU32x4Reg => {
+                n_ops == 3 && emit_rows.vec.xor_u32x4.is_some()
+            }
+            SelectedInstructionKind::PackedBitAndU32x4Reg => {
+                n_ops == 3 && emit_rows.vec.and_u32x4.is_some()
+            }
+            SelectedInstructionKind::PackedBitOrU32x4Reg => {
+                n_ops == 3 && emit_rows.vec.or_u32x4.is_some()
+            }
+            SelectedInstructionKind::PackedBitAndI16x8Reg => {
+                n_ops == 3 && emit_rows.vec.and_i16x8.is_some()
+            }
+            _ => false,
+        };
     }
 
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -417,6 +662,9 @@ fn is_pure_aegraph_inst(
             n_ops == 3 && (1..=63).contains(&shift)
         }
         SelectedInstructionKind::MultiplyAddI64 => n_ops == 4,
+        SelectedInstructionKind::SelectI64 { .. } => {
+            n_ops == 3 && emit_rows.select_key.is_some() && inst.clobbers.is_empty()
+        }
         _ => false,
     }
 }
@@ -427,11 +675,13 @@ fn is_pure_aegraph_inst(
 #[allow(clippy::too_many_arguments)]
 fn optimize_pure_region(
     region: &[SelectedInstruction],
-    region_flags_live: bool,
+    region_live_units: &[RegisterUnitId],
+    known_flags: Option<KnownFlagOutcome>,
     vreg_cap: usize,
     total_uses: &[u32],
     known_consts: &[Option<u64>],
     entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
+    is_vec128: &[bool],
     emit_rows: &EmitRows<'_>,
     model: &TargetCostModel,
     gpr64_class: RegisterClassId,
@@ -478,12 +728,19 @@ fn optimize_pure_region(
         if let Some(c) = vreg_to_class[idx] {
             return eg.find(c);
         }
-        let c = eg.add(ENode::External(v));
-        if let Some(val) = known_consts[idx] {
-            eg.add_equivalent(c, ENode::Const(val));
-        }
-        if let Some(range) = entry_ranges[idx] {
-            eg.refine_value_range(c, range);
+        let leaf = if is_vec128[idx] {
+            ENode::ExternalVec(v)
+        } else {
+            ENode::External(v)
+        };
+        let c = eg.add(leaf);
+        if !is_vec128[idx] {
+            if let Some(val) = known_consts[idx] {
+                eg.add_equivalent(c, ENode::Const(val));
+            }
+            if let Some(range) = entry_ranges[idx] {
+                eg.refine_value_range(c, range);
+            }
         }
         let canon = eg.find(c);
         vreg_to_class[idx] = Some(canon);
@@ -671,12 +928,226 @@ fn optimize_pure_region(
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
                 eg.add(n)
             }
+            SelectedInstructionKind::SelectI64 { condition } => {
+                let t = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let f = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::Select {
+                    cond: condition,
+                    true_val: t,
+                    false_val: f,
+                };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMaterializeZero => {
+                let n = ENode::VecZero;
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedCopy128Reg => {
+                baseline_cycles = baseline_cycles.saturating_add(1);
+                get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register)
+            }
+            SelectedInstructionKind::PackedAddI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAddI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSubI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSubI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecMulI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulAddI16x8Reg => {
+                let lhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let addend =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                let n = ENode::VecMulAddI16x8 { lhs, rhs, addend };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulSubI16x8Reg => {
+                let lhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let minuend =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                let n = ENode::VecMulSubI16x8 { lhs, rhs, minuend };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecSraI16x8(a, count);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecNarrowI16x8ToU8x8Sat(a);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                count,
+            } => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let n = ENode::VecSraNarrowI16x8ToU8x8Sat(a, count);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedAddU32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAddU32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSubI32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSubI32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulI32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecMulI32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulAddI32x4Reg => {
+                let lhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let addend =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                let n = ENode::VecMulAddI32x4 { lhs, rhs, addend };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedAddF32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAddF32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSubF32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSubF32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulF32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecMulF32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedFmaF32x4Reg => {
+                let lhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let acc =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                let n = ENode::VecFmaF32x4 { lhs, rhs, acc };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedAddF64x2Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAddF64x2(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedSubF64x2Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecSubF64x2(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedMulF64x2Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecMulF64x2(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedFmaF64x2Reg => {
+                let lhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let acc =
+                    get_or_external(&mut eg, &mut vreg_to_class, inst.operands[2].virtual_register);
+                let n = ENode::VecFmaF64x2 { lhs, rhs, acc };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedBitXorU64x2Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecXorU64x2(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedBitXorU32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecXorU32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedBitAndU32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAndU32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedBitOrU32x4Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecOrU32x4(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
+            SelectedInstructionKind::PackedBitAndI16x8Reg => {
+                let a = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[0].virtual_register);
+                let b = get_or_external(&mut eg, &mut vreg_to_class, inst.operands[1].virtual_register);
+                let n = ENode::VecAndI16x8(a, b);
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
+                eg.add(n)
+            }
             _ => return None,
         };
         vreg_to_class[dst.0 as usize] = Some(class);
     }
 
-    let caps = emit_rows.rewrite_caps(region_flags_live);
+    let caps = emit_rows.rewrite_caps(region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
 
     let dp = DpExtraction::solve(&eg, model);
@@ -693,32 +1164,40 @@ fn optimize_pure_region(
     for &c in &schedule {
         let cost = dp.class_cost(&eg, c)?;
         let node = eg.node(cost.best_node);
-        if matches!(node, ENode::External(_)) {
+        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
             continue;
         }
-        // Verify we can legally emit this node without clobbering live flags.
-        if !emit_rows.can_emit_node(node, region_flags_live) {
+        // Verify we can legally emit this node without clobbering live implicit units.
+        if !emit_rows.can_emit_node(node, region_live_units) {
             return None;
         }
         new_cycles = new_cycles.saturating_add(model.node_latency(node));
         new_inst_count += 1;
     }
 
-    // Account for any CopyI64 needed when a live-out root simplifies to an
-    // External vreg or shares an e-class with an earlier live-out root.
+    // Account for any CopyI64 / PackedCopy128Reg needed when a live-out root
+    // simplifies to an External vreg or shares an e-class with an earlier live-out root.
     let mut primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>> =
         vec![None; eg.class_count()];
     let mut extra_copies = 0usize;
     for &(dst_vreg, orig_pos) in &live_out_vregs {
         let rc = eg.find_const(vreg_to_class[dst_vreg.0 as usize]?);
         let cost = dp.class_cost(&eg, rc)?;
-        let is_external = matches!(eg.node(cost.best_node), ENode::External(_));
+        let is_external = matches!(
+            eg.node(cost.best_node),
+            ENode::External(_) | ENode::ExternalVec(_)
+        );
         if is_external {
-            // Root simplified to an external vreg -> needs a CopyI64 (0-byte coalesced).
+            if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
+                return None;
+            }
             extra_copies += 1;
         } else if primary_root_for_class[rc.0 as usize].is_none() {
             primary_root_for_class[rc.0 as usize] = Some((dst_vreg, orig_pos));
         } else {
+            if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
+                return None;
+            }
             extra_copies += 1;
         }
     }
@@ -754,7 +1233,7 @@ fn optimize_pure_region(
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
         let node = eg.node(cost.best_node);
-        if let ENode::External(v) = node {
+        if let ENode::External(v) | ENode::ExternalVec(v) = node {
             class_vreg[root.0 as usize] = Some(v);
             continue;
         }
@@ -765,7 +1244,18 @@ fn optimize_pure_region(
                 (root_vreg, orig.id, orig.provenance.clone())
             } else {
                 let id = alloc_inst_id(next_inst_id);
-                let v = alloc_scratch_vreg(next_vreg_id, gpr64_class, id, new_scratch_vregs);
+                let v = match node.reg_class() {
+                    RegFileClass::Gpr => {
+                        alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
+                    }
+                    RegFileClass::Vec128 => alloc_scratch_vreg(
+                        next_vreg_id,
+                        emit_rows.vec128_class?,
+                        true,
+                        id,
+                        new_scratch_vregs,
+                    ),
+                };
                 (v, id, SelectedInstructionProvenance::default())
             };
 
@@ -799,7 +1289,11 @@ fn optimize_pure_region(
             merge_provenance_into(&mut prov, &merged_region_prov);
             attached_merged_prov = true;
         }
-        let copy_inst = emit_rows.build_copy(src_vreg, dst_vreg, orig.id, prov);
+        let copy_inst = if is_vec128[dst_vreg.0 as usize] {
+            emit_rows.build_vec_copy(src_vreg, dst_vreg, orig.id, prov)?
+        } else {
+            emit_rows.build_copy(src_vreg, dst_vreg, orig.id, prov)
+        };
         emitted.push(copy_inst);
     }
 
@@ -860,7 +1354,10 @@ fn schedule_peak_live_regs(
     let mut is_computed = vec![false; n];
     for &c in schedule {
         if let Some(cost) = dp.class_cost(eg, c)
-            && !matches!(eg.node(cost.best_node), ENode::External(_))
+            && !matches!(
+                eg.node(cost.best_node),
+                ENode::External(_) | ENode::ExternalVec(_)
+            )
         {
             is_computed[eg.find_const(c).0 as usize] = true;
         }
@@ -923,9 +1420,40 @@ fn schedule_peak_live_regs(
     peak
 }
 
+type KeyRow<'env> = (RegisterConstraintKey, &'env RegisterInstructionConstraint);
+
+/// Resolved 128-bit vector constraint rows for pure SIMD e-node emission.
+struct VecEmitRows<'env> {
+    zero: Option<KeyRow<'env>>,
+    copy_128: Option<KeyRow<'env>>,
+    add_i16x8: Option<KeyRow<'env>>,
+    sub_i16x8: Option<KeyRow<'env>>,
+    mul_i16x8: Option<KeyRow<'env>>,
+    mul_add_i16x8: Option<KeyRow<'env>>,
+    sra_i16x8: Option<KeyRow<'env>>,
+    narrow_i16x8_u8x8: Option<KeyRow<'env>>,
+    add_u32x4: Option<KeyRow<'env>>,
+    sub_i32x4: Option<KeyRow<'env>>,
+    mul_i32x4: Option<KeyRow<'env>>,
+    add_f32x4: Option<KeyRow<'env>>,
+    sub_f32x4: Option<KeyRow<'env>>,
+    mul_f32x4: Option<KeyRow<'env>>,
+    fma_f32x4: Option<KeyRow<'env>>,
+    add_f64x2: Option<KeyRow<'env>>,
+    sub_f64x2: Option<KeyRow<'env>>,
+    mul_f64x2: Option<KeyRow<'env>>,
+    fma_f64x2: Option<KeyRow<'env>>,
+    xor_u64x2: Option<KeyRow<'env>>,
+    xor_u32x4: Option<KeyRow<'env>>,
+    and_u32x4: Option<KeyRow<'env>>,
+    or_u32x4: Option<KeyRow<'env>>,
+    and_i16x8: Option<KeyRow<'env>>,
+}
+
 /// Resolved target constraint rows used when emitting extracted `ENode`s.
 struct EmitRows<'env> {
     arch: Architecture,
+    vec128_class: Option<RegisterClassId>,
     mat_key: RegisterConstraintKey,
     mat_row: &'env RegisterInstructionConstraint,
     copy_key: RegisterConstraintKey,
@@ -938,9 +1466,11 @@ struct EmitRows<'env> {
     mul_row: &'env RegisterInstructionConstraint,
     ext_key: RegisterConstraintKey,
     ext_row: &'env RegisterInstructionConstraint,
-    add_imm_key: Option<(RegisterConstraintKey, &'env RegisterInstructionConstraint)>,
-    sub_imm_key: Option<(RegisterConstraintKey, &'env RegisterInstructionConstraint)>,
-    madd_key: Option<(RegisterConstraintKey, &'env RegisterInstructionConstraint)>,
+    add_imm_key: Option<KeyRow<'env>>,
+    sub_imm_key: Option<KeyRow<'env>>,
+    madd_key: Option<KeyRow<'env>>,
+    select_key: Option<KeyRow<'env>>,
+    vec: VecEmitRows<'env>,
 }
 
 impl<'env> EmitRows<'env> {
@@ -949,6 +1479,9 @@ impl<'env> EmitRows<'env> {
         keys: &SelectedConstraintKeys,
         arch: Architecture,
     ) -> Option<Self> {
+        let resolve_opt = |key: Option<RegisterConstraintKey>, arity: usize| -> Option<KeyRow<'env>> {
+            key.and_then(|k| env.constraint(k).filter(|r| is_untied(r, arity)).map(|r| (k, r)))
+        };
         let mat_row = env.constraint(keys.materialize_i64)?;
         let copy_row = env.constraint(keys.copy_i64)?;
         let add_row = env.constraint(keys.add_i64)?;
@@ -976,16 +1509,42 @@ impl<'env> EmitRows<'env> {
             .filter(|r| is_untied(r, 2))
             .map(|r| (keys.subtract_i64_immediate, r));
         let madd_key = (arch == Architecture::Aarch64)
-            .then(|| {
-                keys.multiply_add_i64.and_then(|k| {
-                    env.constraint(k)
-                        .filter(|r| is_untied(r, 4))
-                        .map(|r| (k, r))
-                })
-            })
+            .then(|| resolve_opt(keys.multiply_add_i64, 4))
             .flatten();
+        let select_key = resolve_opt(keys.select_i64, 3);
+        let vec = VecEmitRows {
+            zero: resolve_opt(keys.packed_materialize_zero, 1),
+            copy_128: resolve_opt(keys.packed_copy_128_reg, 2),
+            add_i16x8: resolve_opt(keys.packed_add_i16x8_reg, 3),
+            sub_i16x8: resolve_opt(keys.packed_sub_i16x8_reg, 3),
+            mul_i16x8: resolve_opt(keys.packed_mul_i16x8_reg, 3),
+            mul_add_i16x8: resolve_opt(keys.packed_mul_add_i16x8_reg, 4),
+            sra_i16x8: resolve_opt(keys.packed_shift_right_i16x8_reg, 2),
+            narrow_i16x8_u8x8: resolve_opt(keys.packed_narrow_i16x8_to_u8x8_saturating_reg, 2),
+            add_u32x4: resolve_opt(keys.packed_add_u32x4_reg, 3),
+            sub_i32x4: resolve_opt(keys.packed_sub_i32x4_reg, 3),
+            mul_i32x4: resolve_opt(keys.packed_mul_i32x4_reg, 3),
+            add_f32x4: resolve_opt(keys.packed_add_f32x4_reg, 3),
+            sub_f32x4: resolve_opt(keys.packed_sub_f32x4_reg, 3),
+            mul_f32x4: resolve_opt(keys.packed_mul_f32x4_reg, 3),
+            fma_f32x4: resolve_opt(keys.packed_fma_f32x4_reg, 4),
+            add_f64x2: resolve_opt(keys.packed_add_f64x2_reg, 3),
+            sub_f64x2: resolve_opt(keys.packed_sub_f64x2_reg, 3),
+            mul_f64x2: resolve_opt(keys.packed_mul_f64x2_reg, 3),
+            fma_f64x2: resolve_opt(keys.packed_fma_f64x2_reg, 4),
+            xor_u64x2: resolve_opt(keys.packed_bit_xor_u64x2_reg, 3),
+            xor_u32x4: resolve_opt(keys.packed_bit_xor_u32x4_reg, 3),
+            and_u32x4: resolve_opt(keys.packed_bit_and_u32x4_reg, 3),
+            or_u32x4: resolve_opt(keys.packed_bit_or_u32x4_reg, 3),
+            and_i16x8: resolve_opt(keys.packed_bit_and_i16x8_reg, 3),
+        };
+        let vec128_class = vec
+            .copy_128
+            .map(|(_, r)| r.operands[0].class)
+            .or_else(|| vec.zero.map(|(_, r)| r.operands[0].class));
         Some(Self {
             arch,
+            vec128_class,
             mat_key: keys.materialize_i64,
             mat_row,
             copy_key: keys.copy_i64,
@@ -1001,12 +1560,18 @@ impl<'env> EmitRows<'env> {
             add_imm_key,
             sub_imm_key,
             madd_key,
+            select_key,
+            vec,
         })
     }
 
-    fn rewrite_caps(&self, flags_live: bool) -> TargetRewriteCaps {
-        let add_safe = !flags_live || self.add_row.clobbers.is_empty();
-        let ext_safe = !flags_live || self.ext_row.clobbers.is_empty();
+    fn rewrite_caps(
+        &self,
+        live_units: &[RegisterUnitId],
+        known_flags: Option<KnownFlagOutcome>,
+    ) -> TargetRewriteCaps {
+        let add_safe = row_safe_for_live_units(self.add_row, live_units);
+        let ext_safe = row_safe_for_live_units(self.ext_row, live_units);
         let max_add_shifted_left = if !add_safe {
             0
         } else {
@@ -1020,21 +1585,41 @@ impl<'env> EmitRows<'env> {
             max_add_shifted_left,
             has_madd: self
                 .madd_key
-                .is_some_and(|(_, r)| !flags_live || r.clobbers.is_empty()),
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
             has_add_imm: self
                 .add_imm_key
-                .is_some_and(|(_, r)| !flags_live || r.clobbers.is_empty()),
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_sub_imm_u12: self
                 .sub_imm_key
-                .is_some_and(|(_, r)| !flags_live || r.clobbers.is_empty()),
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             can_introduce_shift_or_mask: ext_safe,
+            has_vec_mul_add_i16x8: self.arch == Architecture::Aarch64
+                && self
+                    .vec
+                    .mul_add_i16x8
+                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_mul_add_i32x4: self.arch == Architecture::Aarch64
+                && self
+                    .vec
+                    .fma_f32x4
+                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_sra_narrow_u8x8: self.arch == Architecture::Aarch64
+                && self
+                    .vec
+                    .narrow_i16x8_u8x8
+                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            has_vec_zero: self
+                .vec
+                .zero
+                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+            known_flags,
         }
     }
 
-    fn can_emit_node(&self, node: ENode, flags_live: bool) -> bool {
+    fn can_emit_node(&self, node: ENode, live_units: &[RegisterUnitId]) -> bool {
         let row = match node {
-            ENode::External(_) => return true,
+            ENode::External(_) | ENode::ExternalVec(_) => return true,
             ENode::Const(_) => self.mat_row,
             ENode::Add(_, _) => self.add_row,
             ENode::Sub(_, _) | ENode::And(_, _) | ENode::Or(_, _) | ENode::Xor(_, _) => {
@@ -1082,9 +1667,130 @@ impl<'env> EmitRows<'env> {
                 }
                 self.ext_row
             }
-            ENode::Not(_) | ENode::Zext(_, _) | ENode::Sext(_, _) => self.ext_row,
+            ENode::Not(_) | ENode::Zext(_, _) | ENode::Sext(_, _) => self.copy_row,
+            ENode::Select { .. } => match self.select_key {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecZero => match self.vec.zero {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecAddI16x8(..) => match self.vec.add_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSubI16x8(..) => match self.vec.sub_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulI16x8(..) => match self.vec.mul_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => {
+                match self.vec.mul_add_i16x8 {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
+            ENode::VecSraI16x8(_, count) => {
+                if !(1..=16).contains(&count) {
+                    return false;
+                }
+                match self.vec.sra_i16x8 {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
+            ENode::VecNarrowI16x8ToU8x8Sat(_) => match self.vec.narrow_i16x8_u8x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSraNarrowI16x8ToU8x8Sat(_, count) => {
+                if self.arch != Architecture::Aarch64 || !(1..=8).contains(&count) {
+                    return false;
+                }
+                match self.vec.narrow_i16x8_u8x8 {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
+            ENode::VecAddU32x4(..) => match self.vec.add_u32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSubI32x4(..) => match self.vec.sub_i32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulI32x4(..) => match self.vec.mul_i32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulAddI32x4 { .. } => {
+                if self.arch != Architecture::Aarch64 {
+                    return false;
+                }
+                match self.vec.fma_f32x4 {
+                    Some((_, r)) => r,
+                    None => return false,
+                }
+            }
+            ENode::VecAddF32x4(..) => match self.vec.add_f32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSubF32x4(..) => match self.vec.sub_f32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulF32x4(..) => match self.vec.mul_f32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecFmaF32x4 { .. } => match self.vec.fma_f32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecAddF64x2(..) => match self.vec.add_f64x2 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecSubF64x2(..) => match self.vec.sub_f64x2 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecMulF64x2(..) => match self.vec.mul_f64x2 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecFmaF64x2 { .. } => match self.vec.fma_f64x2 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecXorU64x2(..) => match self.vec.xor_u64x2 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecXorU32x4(..) => match self.vec.xor_u32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecAndU32x4(..) => match self.vec.and_u32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecOrU32x4(..) => match self.vec.or_u32x4 {
+                Some((_, r)) => r,
+                None => return false,
+            },
+            ENode::VecAndI16x8(..) => match self.vec.and_i16x8 {
+                Some((_, r)) => r,
+                None => return false,
+            },
         };
-        !flags_live || row.clobbers.is_empty()
+        row_safe_for_live_units(row, live_units)
     }
 
     fn build_copy(
@@ -1104,6 +1810,26 @@ impl<'env> EmitRows<'env> {
             clobbers: self.copy_row.clobbers.clone(),
             provenance,
         }
+    }
+
+    fn build_vec_copy(
+        &self,
+        src: VirtualRegisterId,
+        dst: VirtualRegisterId,
+        id: SelectedInstructionId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Option<SelectedInstruction> {
+        let (key, row) = self.vec.copy_128?;
+        Some(SelectedInstruction {
+            id,
+            kind: SelectedInstructionKind::PackedCopy128Reg,
+            constraint: key,
+            operands: make_operands(row, &[src, dst]),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance,
+        })
     }
 
     fn build_instruction(
@@ -1131,7 +1857,7 @@ impl<'env> EmitRows<'env> {
         };
 
         Some(match node {
-            ENode::External(_) => return None,
+            ENode::External(_) | ENode::ExternalVec(_) => return None,
             ENode::Const(c) => make(
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(u128::from(c)),
@@ -1247,8 +1973,8 @@ impl<'env> EmitRows<'env> {
             ),
             ENode::Not(a) => make(
                 SelectedInstructionKind::BitwiseNotI64,
-                self.ext_key,
-                self.ext_row,
+                self.copy_key,
+                self.copy_row,
                 &[resolve(a)?, dst],
             ),
             ENode::AndMask(a, width) => make(
@@ -1264,7 +1990,7 @@ impl<'env> EmitRows<'env> {
                     32 => SelectedInstructionKind::ZeroExtendU32,
                     _ => return None,
                 };
-                make(kind, self.ext_key, self.ext_row, &[resolve(a)?, dst])
+                make(kind, self.copy_key, self.copy_row, &[resolve(a)?, dst])
             }
             ENode::Sext(a, bits) => {
                 let kind = match bits {
@@ -1273,7 +1999,251 @@ impl<'env> EmitRows<'env> {
                     32 => SelectedInstructionKind::SignExtendI32,
                     _ => return None,
                 };
-                make(kind, self.ext_key, self.ext_row, &[resolve(a)?, dst])
+                make(kind, self.copy_key, self.copy_row, &[resolve(a)?, dst])
+            }
+            ENode::Select {
+                cond,
+                true_val,
+                false_val,
+            } => {
+                let (key, row) = self.select_key?;
+                make(
+                    SelectedInstructionKind::SelectI64 { condition: cond },
+                    key,
+                    row,
+                    &[resolve(true_val)?, resolve(false_val)?, dst],
+                )
+            }
+            ENode::VecZero => {
+                let (key, row) = self.vec.zero?;
+                make(SelectedInstructionKind::PackedMaterializeZero, key, row, &[dst])
+            }
+            ENode::VecAddI16x8(a, b) => {
+                let (key, row) = self.vec.add_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedAddI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecSubI16x8(a, b) => {
+                let (key, row) = self.vec.sub_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedSubI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulI16x8(a, b) => {
+                let (key, row) = self.vec.mul_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedMulI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulAddI16x8 { lhs, rhs, addend } => {
+                let (key, row) = self.vec.mul_add_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedMulAddI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, dst],
+                )
+            }
+            ENode::VecMulSubI16x8 { lhs, rhs, minuend } => {
+                let (key, row) = self.vec.mul_add_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedMulSubI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(minuend)?, dst],
+                )
+            }
+            ENode::VecSraI16x8(a, count) => {
+                let (key, row) = self.vec.sra_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count },
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecNarrowI16x8ToU8x8Sat(a) => {
+                let (key, row) = self.vec.narrow_i16x8_u8x8?;
+                make(
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecSraNarrowI16x8ToU8x8Sat(a, count) => {
+                let (key, row) = self.vec.narrow_i16x8_u8x8?;
+                make(
+                    SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                        count,
+                    },
+                    key,
+                    row,
+                    &[resolve(a)?, dst],
+                )
+            }
+            ENode::VecAddU32x4(a, b) => {
+                let (key, row) = self.vec.add_u32x4?;
+                make(
+                    SelectedInstructionKind::PackedAddU32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecSubI32x4(a, b) => {
+                let (key, row) = self.vec.sub_i32x4?;
+                make(
+                    SelectedInstructionKind::PackedSubI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulI32x4(a, b) => {
+                let (key, row) = self.vec.mul_i32x4?;
+                make(
+                    SelectedInstructionKind::PackedMulI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
+                let (key, row) = self.vec.fma_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedMulAddI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, dst],
+                )
+            }
+            ENode::VecAddF32x4(a, b) => {
+                let (key, row) = self.vec.add_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedAddF32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecSubF32x4(a, b) => {
+                let (key, row) = self.vec.sub_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedSubF32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulF32x4(a, b) => {
+                let (key, row) = self.vec.mul_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedMulF32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecFmaF32x4 { lhs, rhs, acc } => {
+                let (key, row) = self.vec.fma_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedFmaF32x4Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, dst],
+                )
+            }
+            ENode::VecAddF64x2(a, b) => {
+                let (key, row) = self.vec.add_f64x2?;
+                make(
+                    SelectedInstructionKind::PackedAddF64x2Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecSubF64x2(a, b) => {
+                let (key, row) = self.vec.sub_f64x2?;
+                make(
+                    SelectedInstructionKind::PackedSubF64x2Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecMulF64x2(a, b) => {
+                let (key, row) = self.vec.mul_f64x2?;
+                make(
+                    SelectedInstructionKind::PackedMulF64x2Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecFmaF64x2 { lhs, rhs, acc } => {
+                let (key, row) = self.vec.fma_f64x2?;
+                make(
+                    SelectedInstructionKind::PackedFmaF64x2Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, dst],
+                )
+            }
+            ENode::VecXorU64x2(a, b) => {
+                let (key, row) = self.vec.xor_u64x2?;
+                make(
+                    SelectedInstructionKind::PackedBitXorU64x2Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecXorU32x4(a, b) => {
+                let (key, row) = self.vec.xor_u32x4?;
+                make(
+                    SelectedInstructionKind::PackedBitXorU32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecAndU32x4(a, b) => {
+                let (key, row) = self.vec.and_u32x4?;
+                make(
+                    SelectedInstructionKind::PackedBitAndU32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecOrU32x4(a, b) => {
+                let (key, row) = self.vec.or_u32x4?;
+                make(
+                    SelectedInstructionKind::PackedBitOrU32x4Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
+            }
+            ENode::VecAndI16x8(a, b) => {
+                let (key, row) = self.vec.and_i16x8?;
+                make(
+                    SelectedInstructionKind::PackedBitAndI16x8Reg,
+                    key,
+                    row,
+                    &[resolve(a)?, resolve(b)?, dst],
+                )
             }
         })
     }
@@ -1321,17 +2291,19 @@ fn alloc_inst_id(next_inst_id: &mut u32) -> SelectedInstructionId {
 
 fn alloc_scratch_vreg(
     next_vreg_id: &mut u32,
-    gpr64_class: RegisterClassId,
+    class: RegisterClassId,
+    is_vec128: bool,
     defining_inst: SelectedInstructionId,
     out: &mut Vec<VirtualRegister>,
 ) -> VirtualRegisterId {
     let id = VirtualRegisterId(*next_vreg_id);
     *next_vreg_id = next_vreg_id.saturating_add(1);
-    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let bits = if is_vec128 { 128 } else { 64 };
+    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
     out.push(VirtualRegister {
         id,
-        scalar_type: u64_type,
-        class: gpr64_class,
+        scalar_type,
+        class,
         origin: VirtualRegisterOrigin::InstructionScratch {
             instruction: defining_inst,
             operand: 0,
@@ -1778,9 +2750,9 @@ mod tests {
         eg.rebuild();
 
         let wide_budget = TargetCostModel {
-            arch: Architecture::Aarch64,
             target_reg_budget: 24,
             spill_penalty_per_reg: 5,
+            ..TargetCostModel::for_architecture(Architecture::Aarch64)
         };
         let dp_wide = DpExtraction::solve(&eg, &wide_budget);
         let chosen_wide = dp_wide.class_cost(&eg, high_reg_root).unwrap();
@@ -1788,9 +2760,9 @@ mod tests {
         assert_eq!(chosen_wide.regs_needed, 3);
 
         let tight_budget = TargetCostModel {
-            arch: Architecture::Aarch64,
             target_reg_budget: 2,
             spill_penalty_per_reg: 5,
+            ..TargetCostModel::for_architecture(Architecture::Aarch64)
         };
         let dp_tight = DpExtraction::solve(&eg, &tight_budget);
         let chosen_tight = dp_tight.class_cost(&eg, high_reg_root).unwrap();
@@ -2016,6 +2988,601 @@ mod tests {
             func.blocks[0].instructions[1].kind,
             SelectedInstructionKind::Load64 { byte_offset: 0 }
         );
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn calibrated_cost_tables_match_aarch64_m4_and_x86_64_zen4_specs() {
+        let arm = TargetCostModel::for_architecture(Architecture::Aarch64);
+        assert_eq!(arm.target_reg_budget, 24);
+        assert_eq!(arm.target_vec_reg_budget, 24);
+        assert_eq!(arm.table.alu.latency, 1);
+        assert_eq!(arm.table.shifted_alu.latency, 1);
+        assert_eq!(arm.table.mul.latency, 3);
+        assert_eq!(arm.table.madd.latency, 3);
+        assert_eq!(arm.table.msub.latency, 3);
+        assert!(arm.table.madd.latency < arm.table.mul.latency + arm.table.alu.latency);
+        assert!(arm.table.msub.latency < arm.table.mul.latency + arm.table.alu.latency);
+        assert_eq!(arm.table.select.latency, 1);
+        assert!(
+            arm.table.vec_int_fma.latency
+                < arm.table.vec_int_mul.latency + arm.table.vec_int_alu.latency
+        );
+
+        let x86 = TargetCostModel::for_architecture(Architecture::X86_64);
+        assert_eq!(x86.target_reg_budget, 12);
+        assert_eq!(x86.target_vec_reg_budget, 14);
+        assert_eq!(x86.table.alu.latency, 1);
+        assert_eq!(x86.table.lea_3op.latency, 1);
+        assert_eq!(x86.table.mul.latency, 3);
+        assert_eq!(x86.table.select.latency, 2);
+        assert!(x86.spill_penalty_per_reg >= arm.spill_penalty_per_reg);
+        assert!(x86.vec_spill_penalty_per_reg >= arm.vec_spill_penalty_per_reg);
+    }
+
+    #[test]
+    fn aegraph_fuses_shifted_sub_and_bitwise_shifted_forms_on_aarch64() {
+        use selected_instructions::{ShiftDirection, ShiftedAluOp};
+
+        let cases = [
+            (
+                SelectedInstructionKind::WrappingSubtractI64,
+                ShiftedAluOp::Subtract,
+            ),
+            (
+                SelectedInstructionKind::BitwiseAndI64,
+                ShiftedAluOp::BitwiseAnd,
+            ),
+            (
+                SelectedInstructionKind::BitwiseOrI64,
+                ShiftedAluOp::BitwiseOr,
+            ),
+            (
+                SelectedInstructionKind::BitwiseXorI64,
+                ShiftedAluOp::BitwiseXor,
+            ),
+        ];
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+            let sub_row = env.constraint(keys.subtract_i64).unwrap();
+
+            for (bin_kind, expected_op) in cases {
+                // v2 = v1 << 3; v3 = v0 <op> v2
+                let insts = vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+                        constraint: keys.extend_integer_word,
+                        operands: make_operands(
+                            ext_row,
+                            &[VirtualRegisterId(1), VirtualRegisterId(2)],
+                        ),
+                        implicit_uses: ext_row.implicit_uses.clone(),
+                        implicit_defs: ext_row.implicit_defs.clone(),
+                        clobbers: ext_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: bin_kind,
+                        constraint: keys.subtract_i64,
+                        operands: make_operands(
+                            sub_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(2),
+                                VirtualRegisterId(3),
+                            ],
+                        ),
+                        implicit_uses: sub_row.implicit_uses.clone(),
+                        implicit_defs: sub_row.implicit_defs.clone(),
+                        clobbers: sub_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ];
+                let (mut func, env, keys, gpr64) =
+                    build_single_block_fn(target, 2, 2, insts, VirtualRegisterId(3));
+
+                let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+                if target.architecture == Architecture::Aarch64 {
+                    assert!(changed, "expected {bin_kind:?} with shift to fuse on AArch64");
+                    assert_eq!(func.blocks[0].instructions.len(), 1);
+                    assert_eq!(
+                        func.blocks[0].instructions[0].kind,
+                        SelectedInstructionKind::ShiftedAluI64 {
+                            op: expected_op,
+                            shift_kind: ShiftDirection::Left,
+                            shift: 3,
+                        }
+                    );
+                } else {
+                    assert!(!func
+                        .blocks[0]
+                        .instructions
+                        .iter()
+                        .any(|i| matches!(i.kind, SelectedInstructionKind::ShiftedAluI64 { .. })));
+                }
+                selected_instructions::verify_selected_function_invariants(&func).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn aegraph_eliminates_identical_and_constant_condition_select_on_both_isas() {
+        use selected_instructions::SelectI64Condition;
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let select_key = keys.select_i64.unwrap();
+            let select_row = env.constraint(select_key).unwrap();
+            let cmp_row = env.constraint(keys.compare_i64).unwrap();
+            let mat_row = env.constraint(keys.materialize_i64).unwrap();
+
+            // Case 1: select(eq, v0, v0) -> v0
+            let insts_same = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::CompareI64,
+                    constraint: keys.compare_i64,
+                    operands: make_operands(cmp_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
+                    implicit_uses: cmp_row.implicit_uses.clone(),
+                    implicit_defs: cmp_row.implicit_defs.clone(),
+                    clobbers: cmp_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::Equal,
+                    },
+                    constraint: select_key,
+                    operands: make_operands(
+                        select_row,
+                        &[
+                            VirtualRegisterId(0),
+                            VirtualRegisterId(0),
+                            VirtualRegisterId(2),
+                        ],
+                    ),
+                    implicit_uses: select_row.implicit_uses.clone(),
+                    implicit_defs: select_row.implicit_defs.clone(),
+                    clobbers: select_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            let (mut func, env, keys, gpr64) =
+                build_single_block_fn(target, 2, 1, insts_same, VirtualRegisterId(2));
+            let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+            assert!(changed, "expected select(c, x, x) -> x on {target:?}");
+            assert_eq!(
+                func.blocks[0].instructions[1].kind,
+                SelectedInstructionKind::CopyI64
+            );
+            assert_eq!(
+                func.blocks[0].instructions[1].operands[0].virtual_register,
+                VirtualRegisterId(0)
+            );
+            selected_instructions::verify_selected_function_invariants(&func).unwrap();
+
+            // Case 2: cmp(7, 7) followed by select(eq, v0, v1) -> v0 and select(ne, v0, v1) -> v1
+            for (cond, expected_src) in [
+                (SelectI64Condition::Equal, VirtualRegisterId(0)),
+                (SelectI64Condition::NotEqual, VirtualRegisterId(1)),
+            ] {
+                let insts_const = vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(7),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: make_operands(mat_row, &[VirtualRegisterId(2)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::CompareI64,
+                        constraint: keys.compare_i64,
+                        operands: make_operands(
+                            cmp_row,
+                            &[VirtualRegisterId(2), VirtualRegisterId(2)],
+                        ),
+                        implicit_uses: cmp_row.implicit_uses.clone(),
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: cmp_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                        constraint: select_key,
+                        operands: make_operands(
+                            select_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(3),
+                            ],
+                        ),
+                        implicit_uses: select_row.implicit_uses.clone(),
+                        implicit_defs: select_row.implicit_defs.clone(),
+                        clobbers: select_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ];
+                let (mut func, env, keys, gpr64) =
+                    build_single_block_fn(target, 2, 2, insts_const, VirtualRegisterId(3));
+                let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+                assert!(changed, "expected constant-cond select({cond:?}) to fold on {target:?}");
+                assert_eq!(
+                    func.blocks[0].instructions[2].kind,
+                    SelectedInstructionKind::CopyI64
+                );
+                assert_eq!(
+                    func.blocks[0].instructions[2].operands[0].virtual_register,
+                    expected_src
+                );
+                selected_instructions::verify_selected_function_invariants(&func).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn aegraph_x86_64_lea_folds_scaled_add_and_displacement_chains() {
+        let target = NativeTarget::linux_x64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let add_imm_row = env.constraint(keys.add_i64_immediate).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+
+        // v2 = (v0 + 16); v3 = (v1 << 2); v4 = v2 + v3; v5 = v4 + 24
+        // Reassociates and folds to 2 `lea`s:
+        //   t = AddShiftedLeft(v0, v1, 2); v5 = AddImm(t, 40)
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 16 },
+                constraint: keys.add_i64_immediate,
+                operands: make_operands(add_imm_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]),
+                implicit_uses: add_imm_row.implicit_uses.clone(),
+                implicit_defs: add_imm_row.implicit_defs.clone(),
+                clobbers: add_imm_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                constraint: keys.extend_integer_word,
+                operands: make_operands(ext_row, &[VirtualRegisterId(1), VirtualRegisterId(3)]),
+                implicit_uses: ext_row.implicit_uses.clone(),
+                implicit_defs: ext_row.implicit_defs.clone(),
+                clobbers: ext_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: keys.add_i64,
+                operands: make_operands(
+                    add_row,
+                    &[
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(4),
+                    ],
+                ),
+                implicit_uses: add_row.implicit_uses.clone(),
+                implicit_defs: add_row.implicit_defs.clone(),
+                clobbers: add_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 24 },
+                constraint: keys.add_i64_immediate,
+                operands: make_operands(add_imm_row, &[VirtualRegisterId(4), VirtualRegisterId(5)]),
+                implicit_uses: add_imm_row.implicit_uses.clone(),
+                implicit_defs: add_imm_row.implicit_defs.clone(),
+                clobbers: add_imm_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+        let (mut func, env, keys, gpr64) =
+            build_single_block_fn(target, 2, 4, insts, VirtualRegisterId(5));
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+        assert!(changed, "expected x86-64 scaled-add + disp chain to fold");
+        assert_eq!(func.blocks[0].instructions.len(), 2);
+        assert_eq!(
+            func.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 }
+        );
+        assert_eq!(
+            func.blocks[0].instructions[1].kind,
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 40 }
+        );
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    }
+
+    #[test]
+    fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr64_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let vec_copy_key = keys.packed_copy_128_reg.unwrap();
+        let vec128_class = env.constraint(vec_copy_key).unwrap().operands[0].class;
+        let mul16_key = keys.packed_mul_i16x8_reg.unwrap();
+        let sub16_key = keys.packed_sub_i16x8_reg.unwrap();
+        let sra16_key = keys.packed_shift_right_i16x8_reg.unwrap();
+        let narrow_key = keys.packed_narrow_i16x8_to_u8x8_saturating_reg.unwrap();
+        let to_gpr_key = keys.packed_to_gpr64.unwrap();
+
+        let mul16_row = env.constraint(mul16_key).unwrap();
+        let sub16_row = env.constraint(sub16_key).unwrap();
+        let sra16_row = env.constraint(sra16_key).unwrap();
+        let narrow_row = env.constraint(narrow_key).unwrap();
+        let to_gpr_row = env.constraint(to_gpr_key).unwrap();
+        let load_vec_key = keys.packed_load_128.unwrap();
+        let load_vec_row = env.constraint(load_vec_key).unwrap();
+
+        // v0 = ptr (GPR64); load v1, v2, v3 (Vec128);
+        // v4 = v1 * v2; v5 = v3 - v4 (fuses to PackedMulSubI16x8Reg = mls.8h!);
+        // v6 = v5 >> 4; v7 = narrow(v6) (fuses to sqshrun.8b #4!);
+        // v8 = PackedToGpr64(v7); return v8.
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                constraint: load_vec_key,
+                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
+                implicit_uses: load_vec_row.implicit_uses.clone(),
+                implicit_defs: load_vec_row.implicit_defs.clone(),
+                clobbers: load_vec_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+                constraint: load_vec_key,
+                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]),
+                implicit_uses: load_vec_row.implicit_uses.clone(),
+                implicit_defs: load_vec_row.implicit_defs.clone(),
+                clobbers: load_vec_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
+                constraint: load_vec_key,
+                operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(3)]),
+                implicit_uses: load_vec_row.implicit_uses.clone(),
+                implicit_defs: load_vec_row.implicit_defs.clone(),
+                clobbers: load_vec_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::PackedMulI16x8Reg,
+                constraint: mul16_key,
+                operands: make_operands(
+                    mul16_row,
+                    &[
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(4),
+                    ],
+                ),
+                implicit_uses: mul16_row.implicit_uses.clone(),
+                implicit_defs: mul16_row.implicit_defs.clone(),
+                clobbers: mul16_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::PackedSubI16x8Reg,
+                constraint: sub16_key,
+                operands: make_operands(
+                    sub16_row,
+                    &[
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(4),
+                        VirtualRegisterId(5),
+                    ],
+                ),
+                implicit_uses: sub16_row.implicit_uses.clone(),
+                implicit_defs: sub16_row.implicit_defs.clone(),
+                clobbers: sub16_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(5),
+                kind: SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count: 4 },
+                constraint: sra16_key,
+                operands: make_operands(sra16_row, &[VirtualRegisterId(5), VirtualRegisterId(6)]),
+                implicit_uses: sra16_row.implicit_uses.clone(),
+                implicit_defs: sra16_row.implicit_defs.clone(),
+                clobbers: sra16_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(6),
+                kind: SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
+                constraint: narrow_key,
+                operands: make_operands(narrow_row, &[VirtualRegisterId(6), VirtualRegisterId(7)]),
+                implicit_uses: narrow_row.implicit_uses.clone(),
+                implicit_defs: narrow_row.implicit_defs.clone(),
+                clobbers: narrow_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(7),
+                kind: SelectedInstructionKind::PackedToGpr64,
+                constraint: to_gpr_key,
+                operands: make_operands(to_gpr_row, &[VirtualRegisterId(7), VirtualRegisterId(8)]),
+                implicit_uses: to_gpr_row.implicit_uses.clone(),
+                implicit_defs: to_gpr_row.implicit_defs.clone(),
+                clobbers: to_gpr_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let (mut func, env, keys, _) =
+            build_single_block_fn(target, 1, 8, insts, VirtualRegisterId(8));
+        // Mark v1..=v7 as Vec128 registers.
+        let contracts = Arc::make_mut(&mut func.contracts);
+        for vr in &mut contracts.virtual_registers {
+            if (1..=7).contains(&vr.id.0) {
+                vr.class = vec128_class;
+                vr.scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+            }
+        }
+
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, None);
+        assert!(changed, "expected SIMD mls.8h + sqshrun.8b fusion on AArch64");
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            kinds.contains(&SelectedInstructionKind::PackedMulSubI16x8Reg),
+            "expected PackedMulSubI16x8Reg (mls.8h), got {kinds:?}"
+        );
+        assert!(
+            kinds.contains(
+                &SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                    count: 4
+                }
+            ),
+            "expected sqshrun.8b #4, got {kinds:?}"
+        );
+        // 4 vector ops (mul, sub, sra, narrow) fused down to 2 (mls, sqshrun)!
+        assert_eq!(func.blocks[0].instructions.len(), 6);
+        selected_instructions::compaction::prune_dead_metadata(&mut func);
+        selected_instructions::compaction::renumber_function(&mut func);
+        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+
+        // Also verify vector Sethi-Ullman DP tracks vec_regs_needed independently of GPRs.
+        let mut eg = AeGraph::with_capacity(16);
+        let va = eg.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let vb = eg.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let vc = eg.add(ENode::ExternalVec(VirtualRegisterId(2)));
+        let vd = eg.add(ENode::ExternalVec(VirtualRegisterId(3)));
+        let ve = eg.add(ENode::ExternalVec(VirtualRegisterId(4)));
+        let vf = eg.add(ENode::ExternalVec(VirtualRegisterId(5)));
+        let left = eg.add(ENode::VecAddF32x4(va, vb)); // vec_regs = 2
+        let r1 = eg.add(ENode::VecAddF32x4(vc, vd));
+        let r2 = eg.add(ENode::VecAddF32x4(ve, vf));
+        let right = eg.add(ENode::VecAddF32x4(r1, r2)); // vec_regs = 3
+        let root = eg.add(ENode::VecAddF32x4(left, right));
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        let dp = DpExtraction::solve(&eg, &model);
+        let root_cost = dp.class_cost(&eg, root).unwrap();
+        assert_eq!(root_cost.vec_regs_needed, 3);
+        assert_eq!(root_cost.gpr_regs_needed, 0);
+        let sched = dp.schedule_roots(&eg, &[root]);
+        let pos_l = sched.iter().position(|&c| c == left).unwrap();
+        let pos_r = sched.iter().position(|&c| c == right).unwrap();
+        assert!(pos_r < pos_l, "vector Sethi-Ullman must schedule heavier right subtree first");
+    }
+
+    #[test]
+    fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
+        // Regression test for compaction ICE: when aegraph rewrites a region
+        // whose live-out virtual registers have `VirtualRegisterOrigin::InstructionResult`,
+        // `prune_dead_metadata` + `renumber_function` must never drop a live vreg or panic!
+        let target = NativeTarget::macos_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let mul_row = env.constraint(keys.multiply_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+
+        // v1 = Const(6); v2 = v0 * v1; v3 = v2 + 0 (v2 is dead; v3 becomes ShlImm(AddShiftedLeft(v0, v0, 1), 1))
+        let insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(6),
+                },
+                constraint: keys.materialize_i64,
+                operands: make_operands(mat_row, &[VirtualRegisterId(1)]),
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::WrappingMultiplyI64,
+                constraint: keys.multiply_i64,
+                operands: make_operands(
+                    mul_row,
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                    ],
+                ),
+                implicit_uses: mul_row.implicit_uses.clone(),
+                implicit_defs: mul_row.implicit_defs.clone(),
+                clobbers: mul_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(12),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                constraint: keys.materialize_i64,
+                operands: make_operands(mat_row, &[VirtualRegisterId(3)]),
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(13),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: keys.add_i64,
+                operands: make_operands(
+                    add_row,
+                    &[
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(4),
+                    ],
+                ),
+                implicit_uses: add_row.implicit_uses.clone(),
+                implicit_defs: add_row.implicit_defs.clone(),
+                clobbers: add_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let (mut func, env, keys, gpr64) =
+            build_single_block_fn(target, 1, 4, insts, VirtualRegisterId(4));
+        // Assign InstructionResult origins pointing to the original instruction IDs,
+        // including an intentionally stale ID on v4 to verify full origin resync.
+        let contracts = Arc::make_mut(&mut func.contracts);
+        for vr in &mut contracts.virtual_registers {
+            if vr.id == VirtualRegisterId(4) {
+                vr.origin = VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(11),
+                    source_value: ValueId::new(999).unwrap(),
+                };
+            }
+        }
+
+        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
+        assert!(changed);
+        selected_instructions::compaction::prune_dead_metadata(&mut func);
+        selected_instructions::compaction::renumber_function(&mut func);
         selected_instructions::verify_selected_function_invariants(&func).unwrap();
     }
 }
