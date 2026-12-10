@@ -1,0 +1,482 @@
+// 1:1 Omega port of `proofs/membership_facts/inputs.rs`:
+// - `bind_formal_input`: scalar/structural formal lookup + argument arity validation
+// - `selected_alternative_span`: runtime-index array span discovery (capped at MAX_SELECTED_ALTERNATIVES = 64)
+// - `expand_selected_alternatives`: in-place single-path substitution emitting `0..length` fixed indices
+// - `check_input_entailment`: rebasing selected callable input requirements onto the public signature
+
+public const MAX_SELECTED_ALTERNATIVES: u64 = 64u64;
+
+public const PARAM_SCALAR: u8 = 0u8;
+public const PARAM_STRUCTURAL: u8 = 1u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_RUNTIME_INDEX: u8 = 2u8;
+public const SEG_CASE: u8 = 3u8;
+
+public const DOM_SCALAR: u8 = 0u8;
+public const DOM_STRUCTURAL: u8 = 1u8;
+
+public data MembershipRow [copy] {
+    is_scalar_value: bool;
+    formal_id: u64;
+    domain_kind: u8;
+    domain_id: u64;
+    has_case_projection: bool;
+}
+
+public data FormalBindingResult [copy] {
+    ok: bool;
+    param_kind: u8;
+    param_index: u64;
+    actual_id: u64;
+}
+
+public data ArgPathSeg [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data SelectedSpan [copy] {
+    found: bool;
+    param_index: u64;
+    split_pos: u64;
+    array_len: u64;
+}
+
+public data ProvidedFact [copy] {
+    param_kind: u8;
+    actual_id: u64;
+    domain_kind: u8;
+    domain_id: u64;
+}
+
+public data DomainEdge [copy] {
+    domain_kind: u8;
+    from_id: u64;
+    req_id: u64;
+}
+
+public data DeclaredScalarDomain [copy] {
+    place_id: u64;
+    domain_id: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// 1:1 port of `inputs::formal_binding`: matches a membership row against
+/// scalar or structural formals and maps it to the corresponding actual.
+public machine bind_formal_input(
+    formal_values: @[u64],
+    formal_places: @[u64],
+    row: MembershipRow,
+    has_args: bool,
+    actual_values: @[u64],
+    actual_places: @[u64]
+) -> FormalBindingResult {
+    let invalid: FormalBindingResult = FormalBindingResult {
+        ok: false,
+        param_kind: PARAM_SCALAR,
+        param_index: 0u64,
+        actual_id: 0u64
+    };
+    match has_args && (actual_values.length != formal_values.length || actual_places.length != formal_places.length) {
+        true -> invalid,
+        _ ->
+            match row.is_scalar_value {
+                true -> {
+                    let idx: u64 = find_u64(formal_values, row.formal_id, 0u64);
+                    match idx >= formal_values.length {
+                        true -> invalid,
+                        _ -> {
+                            let actual: u64 = match has_args && idx < actual_values.length {
+                                true -> actual_values[idx],
+                                _ -> row.formal_id
+                            };
+                            FormalBindingResult {
+                                ok: true,
+                                param_kind: PARAM_SCALAR,
+                                param_index: idx,
+                                actual_id: actual
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let idx: u64 = find_u64(formal_places, row.formal_id, 0u64);
+                    match idx >= formal_places.length {
+                        true -> invalid,
+                        _ -> {
+                            let actual: u64 = match has_args && idx < actual_places.length {
+                                true -> actual_places[idx],
+                                _ -> row.formal_id
+                            };
+                            FormalBindingResult {
+                                ok: true,
+                                param_kind: PARAM_STRUCTURAL,
+                                param_index: idx,
+                                actual_id: actual
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine find_u64(
+        haystack: @[u64],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= haystack.length
+        terminates by haystack.length - idx
+    {
+        transition idx < haystack.length {
+            false -> haystack.length,
+            true ->
+                match haystack[idx] == target {
+                    true -> idx,
+                    _ -> find_u64(haystack, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// 1:1 port of `inputs::selected_alternative_span`: locates the first
+/// `SEG_RUNTIME_INDEX` in the formal's actual argument path and checks
+/// `1 <= array_len <= MAX_SELECTED_ALTERNATIVES`.
+public machine selected_alternative_span(
+    formal_places: @[u64],
+    row: MembershipRow,
+    arg_path: @[ArgPathSeg],
+    is_fixed_array: bool,
+    array_len: u64
+) -> SelectedSpan {
+    let none: SelectedSpan = SelectedSpan {
+        found: false,
+        param_index: 0u64,
+        split_pos: 0u64,
+        array_len: 0u64
+    };
+    match row.is_scalar_value || row.domain_kind != DOM_STRUCTURAL || !is_fixed_array || array_len == 0u64 || array_len > MAX_SELECTED_ALTERNATIVES {
+        true -> none,
+        _ -> {
+            let pidx: u64 = find_place(formal_places, row.formal_id, 0u64);
+            match pidx >= formal_places.length {
+                true -> none,
+                _ -> {
+                    let split: u64 = find_runtime_index(arg_path, 0u64);
+                    match split >= arg_path.length {
+                        true -> none,
+                        _ -> SelectedSpan {
+                                found: true,
+                                param_index: pidx,
+                                split_pos: split,
+                                array_len: array_len
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_place(
+        places: @[u64],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= places.length
+        terminates by places.length - idx
+    {
+        transition idx < places.length {
+            false -> places.length,
+            true ->
+                match places[idx] == target {
+                    true -> idx,
+                    _ -> find_place(places, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_runtime_index(
+        path: @[ArgPathSeg],
+        idx: u64
+    ) -> u64
+        requires idx <= path.length
+        terminates by path.length - idx
+    {
+        transition idx < path.length {
+            false -> path.length,
+            true ->
+                match path[idx].kind == SEG_RUNTIME_INDEX {
+                    true -> idx,
+                    _ -> find_runtime_index(path, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// 1:1 port of the single-path in-place substitution loop in `inputs::bind`:
+/// substitutes `FixedIndex(0..span.array_len)` at `span.split_pos` and records
+/// the emitted fixed-index elements into `out_indices`.
+public machine expand_selected_alternatives(
+    span: SelectedSpan,
+    path_buf: @mutable [ArgPathSeg],
+    out_indices: @mutable [u64]
+) -> u64 {
+    match !span.found || span.split_pos >= path_buf.length || span.array_len > out_indices.length {
+        true -> 0u64,
+        _ -> emit(span.split_pos, span.array_len, path_buf, out_indices, 0u64)
+    }
+
+    machine emit(
+        split_pos: u64,
+        array_len: u64,
+        path_buf: @mutable [ArgPathSeg],
+        out_indices: @mutable [u64],
+        pos: u64
+    ) -> u64
+        requires split_pos < path_buf.length
+        requires array_len <= out_indices.length
+        requires pos <= array_len
+        terminates by array_len - pos
+    {
+        transition pos < array_len {
+            false -> pos,
+            true -> {
+                path_buf[split_pos] = ArgPathSeg { kind: SEG_FIXED_INDEX, value: pos };
+                out_indices[pos] = path_buf[split_pos].value;
+                emit(split_pos, array_len, path_buf, out_indices, pos + 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `inputs::entails`: rebases every selected callable input
+/// requirement onto the public signature's matching formal index and checks
+/// satisfaction via `provided` + transitive `domain_edges` + non-case
+/// `declared_scalar_domains`.
+public machine check_input_entailment(
+    req_values: @[u64],
+    req_places: @[u64],
+    sel_values: @[u64],
+    sel_places: @[u64],
+    sel_rows: @[MembershipRow],
+    provided: @[ProvidedFact],
+    domain_edges: @[DomainEdge],
+    declared_scalars: @[DeclaredScalarDomain]
+) -> bool {
+    let empty_u64: [u64; 0] = [];
+    check_rows(req_values, req_places, sel_values, sel_places, sel_rows, provided, domain_edges, declared_scalars, @empty_u64[..], 0u64)
+
+    machine domain_supplies(
+        edges: @[DomainEdge],
+        kind: u8,
+        actual_id: u64,
+        required_id: u64
+    ) -> bool {
+        match actual_id == required_id {
+            true -> true,
+            _ -> reach(edges, kind, bit_u64(actual_id), required_id, 16u64)
+        }
+
+        machine step(
+            edges: @[DomainEdge],
+            kind: u8,
+            reached: u64,
+            ei: u64,
+            acc: u64
+        ) -> u64
+            requires ei <= edges.length
+            terminates by edges.length - ei
+        {
+            transition ei < edges.length {
+                false -> acc,
+                true -> {
+                    let e: DomainEdge = edges[ei];
+                    let next_acc: u64 = match e.domain_kind == kind && (reached & bit_u64(e.from_id)) != 0u64 {
+                        true -> acc | bit_u64(e.req_id),
+                        _ -> acc
+                    };
+                    step(edges, kind, reached, ei + 1u64, next_acc)
+                }
+            }
+        }
+
+        machine reach(
+            edges: @[DomainEdge],
+            kind: u8,
+            reached: u64,
+            target: u64,
+            fuel: u64
+        ) -> bool
+            terminates by fuel
+        {
+            transition fuel > 0u64 {
+                false -> {
+                    (reached & bit_u64(target)) != 0u64
+                },
+                true -> {
+                    let next_r: u64 = step(edges, kind, reached, 0u64, reached);
+                    match (next_r & bit_u64(target)) != 0u64 {
+                        true -> true,
+                        _ ->
+                            match next_r == reached {
+                                true -> false,
+                                _ -> reach(edges, kind, next_r, target, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine provided_proves(
+        provided: @[ProvidedFact],
+        edges: @[DomainEdge],
+        param_kind: u8,
+        actual_id: u64,
+        domain_kind: u8,
+        domain_id: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= provided.length
+        terminates by provided.length - idx
+    {
+        transition idx < provided.length {
+            false -> false,
+            true -> {
+                let p: ProvidedFact = provided[idx];
+                match p.param_kind == param_kind && p.actual_id == actual_id && p.domain_kind == domain_kind && domain_supplies(
+                        edges,
+                        domain_kind,
+                        p.domain_id,
+                        domain_id
+                    ) {
+                    true -> true,
+                    _ -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine declared_scalar_proves(
+        declared: @[DeclaredScalarDomain],
+        edges: @[DomainEdge],
+        place_id: u64,
+        required_domain: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= declared.length
+        terminates by declared.length - idx
+    {
+        transition idx < declared.length {
+            false -> false,
+            true -> {
+                let d: DeclaredScalarDomain = declared[idx];
+                match d.place_id == place_id && domain_supplies(edges, DOM_SCALAR, d.domain_id, required_domain) {
+                    true -> true,
+                    _ -> declared_scalar_proves(declared, edges, place_id, required_domain, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_rows(
+        req_values: @[u64],
+        req_places: @[u64],
+        sel_values: @[u64],
+        sel_places: @[u64],
+        sel_rows: @[MembershipRow],
+        provided: @[ProvidedFact],
+        domain_edges: @[DomainEdge],
+        declared_scalars: @[DeclaredScalarDomain],
+        empty_u64: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= sel_rows.length
+        terminates by sel_rows.length - idx
+    {
+        transition idx < sel_rows.length {
+            false -> true,
+            true -> {
+                let row: MembershipRow = sel_rows[idx];
+                let b: FormalBindingResult = bind_formal_input(sel_values, sel_places, row, false, empty_u64, empty_u64);
+                match !b.ok {
+                    true -> false,
+                    _ ->
+                        match b.param_kind == PARAM_SCALAR {
+                            true ->
+                                match b.param_index >= req_values.length {
+                                    true -> false,
+                                    _ -> {
+                                        let rebased_val: u64 = req_values[b.param_index];
+                                        match provided_proves(provided, domain_edges, PARAM_SCALAR, rebased_val, row.domain_kind, row.domain_id, 0u64) {
+                                            true ->
+                                                check_rows(
+                                                    req_values,
+                                                    req_places,
+                                                    sel_values,
+                                                    sel_places,
+                                                    sel_rows,
+                                                    provided,
+                                                    domain_edges,
+                                                    declared_scalars,
+                                                    empty_u64,
+                                                    idx + 1u64
+                                                ),
+                                            _ -> false
+                                        }
+                                    }
+                                },
+                            _ ->
+                                match b.param_index >= req_places.length {
+                                    true -> false,
+                                    _ -> {
+                                        let rebased_place: u64 = req_places[b.param_index];
+                                        let proved: bool = provided_proves(
+                                            provided,
+                                            domain_edges,
+                                            PARAM_STRUCTURAL,
+                                            rebased_place,
+                                            row.domain_kind,
+                                            row.domain_id,
+                                            0u64
+                                        ) || (row.domain_kind == DOM_SCALAR && !row.has_case_projection && declared_scalar_proves(
+                                            declared_scalars,
+                                            domain_edges,
+                                            rebased_place,
+                                            row.domain_id,
+                                            0u64
+                                        ));
+                                        match proved {
+                                            true ->
+                                                check_rows(
+                                                    req_values,
+                                                    req_places,
+                                                    sel_values,
+                                                    sel_places,
+                                                    sel_rows,
+                                                    provided,
+                                                    domain_edges,
+                                                    declared_scalars,
+                                                    empty_u64,
+                                                    idx + 1u64
+                                                ),
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
