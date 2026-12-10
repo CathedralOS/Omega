@@ -1,0 +1,282 @@
+use package_witnesses.omg as pw;
+
+public trait PackageWitnessesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_witness_binders_and_copy_evidence()
+    satisfies PackageWitnessesTests::run
+    crashes? Trap
+{
+    // Case 1: One schema (witness 10, 11), one fresh opening (witness 20, 21),
+    // and two shared openings (witnesses 30, 31) on the same machine & record.
+    let schemas: [|pw|::SchemaRow; 1] = [|pw|::SchemaRow { record: 1u64, witness_start: 0u64, witness_len: 2u64 }];
+    let openings: [|pw|::OpeningRow; 3] = [
+        |pw|::OpeningRow {
+            machine: 1u64,
+            record: 1u64,
+            witness_start: 2u64,
+            witness_len: 2u64
+        },
+        |pw|::OpeningRow {
+            machine: 1u64,
+            record: 1u64,
+            witness_start: 4u64,
+            witness_len: 2u64
+        },
+        |pw|::OpeningRow {
+            machine: 1u64,
+            record: 1u64,
+            witness_start: 6u64,
+            witness_len: 2u64
+        }
+    ];
+    let witness_pool: [u64; 8] = [10u64, 11u64, 20u64, 21u64, 30u64, 31u64, 30u64, 31u64];
+
+    let empty_occ: |pw|::WitnessOccurrence = |pw|::WitnessOccurrence {
+        witness_id: 0u64,
+        is_opening: false,
+        opening_idx: 0u64,
+        slot: 0u64
+    };
+    mutable scratch: [|pw|::WitnessOccurrence; 12] = [
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ
+    ];
+    mutable types_out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_st: |pw|::OpeningWitnessState = |pw|::OpeningWitnessState { is_shared: false, group: 0u64, observed: false };
+    mutable states: [|pw|::OpeningWitnessState; 4] = [empty_st, empty_st, empty_st, empty_st];
+    let empty_obs: |pw|::AnchorObservation = |pw|::AnchorObservation { has_anchor: false, opening_idx: 0u64, operation_id: 0u64 };
+    mutable obs: [|pw|::AnchorObservation; 4] = [empty_obs, empty_obs, empty_obs, empty_obs];
+
+    let res: |pw|::WitnessBuildResult = |pw|::build_witness_binders(
+        @schemas[..],
+        @openings[..],
+        @witness_pool[..],
+        @mutable scratch[..],
+        @mutable types_out[..],
+        @mutable states[..],
+        @mutable obs[..]
+    );
+    require_true(res.error_code == |pw|::ERR_OK);
+    require_true(res.type_count == 6u64);
+    require_true(!states[0u64].is_shared);
+    require_true(states[1u64].is_shared && states[1u64].group == 1u64);
+    require_true(states[2u64].is_shared && states[2u64].group == 1u64);
+
+    // Before observing shared openings, copy evidence is incomplete.
+    require_true(!|pw|::require_copy_evidence(@states[..], 3u64));
+
+    // Fresh opening succeeds immediately without anchor.
+    require_true(|pw|::check_witness_use(@mutable states[..], @mutable obs[..], 3u64, 0u64, 100u64, false) == |pw|::ERR_OK);
+    // First shared use establishes anchor at opening 1, op 101.
+    require_true(|pw|::check_witness_use(@mutable states[..], @mutable obs[..], 3u64, 1u64, 101u64, false) == |pw|::ERR_OK);
+    require_true(obs[1u64].has_anchor && obs[1u64].opening_idx == 1u64 && obs[1u64].operation_id == 101u64);
+    // Second shared use fails if no live copy observed, succeeds once copy is proven.
+    require_true(|pw|::check_witness_use(@mutable states[..], @mutable obs[..], 3u64, 2u64, 102u64, false) == |pw|::ERR_NO_LIVE_COPY);
+    require_true(!|pw|::require_copy_evidence(@states[..], 3u64));
+    require_true(|pw|::check_witness_use(@mutable states[..], @mutable obs[..], 3u64, 2u64, 102u64, true) == |pw|::ERR_OK);
+    require_true(|pw|::require_copy_evidence(@states[..], 3u64));
+
+    // Out-of-bounds opening rejected.
+    require_true(|pw|::check_witness_use(@mutable states[..], @mutable obs[..], 3u64, 5u64, 103u64, true) == |pw|::ERR_ABSENT_OPENING);
+
+    // Case 2: Schema witness reused by opening -> ERR_DUPLICATE_WITNESS.
+    let dup_pool: [u64; 4] = [10u64, 11u64, 10u64, 21u64];
+    let one_opening: [|pw|::OpeningRow; 1] = [|pw|::OpeningRow { machine: 1u64, record: 1u64, witness_start: 2u64, witness_len: 2u64 }];
+    let dup_res: |pw|::WitnessBuildResult = |pw|::build_witness_binders(
+        @schemas[..],
+        @one_opening[..],
+        @dup_pool[..],
+        @mutable scratch[..],
+        @mutable types_out[..],
+        @mutable states[..],
+        @mutable obs[..]
+    );
+    require_true(dup_res.error_code == |pw|::ERR_DUPLICATE_WITNESS);
+
+    // Case 3: Shared opening with swapped witness slot or different record -> ERR_MISMATCHED_TUPLE.
+    let bad_openings: [|pw|::OpeningRow; 2] = [
+        |pw|::OpeningRow {
+            machine: 1u64,
+            record: 1u64,
+            witness_start: 2u64,
+            witness_len: 2u64
+        },
+        |pw|::OpeningRow {
+            machine: 1u64,
+            record: 2u64,
+            witness_start: 4u64,
+            witness_len: 2u64
+        }
+    ];
+    let bad_pool: [u64; 6] = [10u64, 11u64, 30u64, 31u64, 30u64, 31u64];
+    let bad_res: |pw|::WitnessBuildResult = |pw|::build_witness_binders(
+        @schemas[..],
+        @bad_openings[..],
+        @bad_pool[..],
+        @mutable scratch[..],
+        @mutable types_out[..],
+        @mutable states[..],
+        @mutable obs[..]
+    );
+    require_true(bad_res.error_code == |pw|::ERR_MISMATCHED_TUPLE);
+}
+
+public machine test_opened_callable_and_store_validation()
+    satisfies PackageWitnessesTests::run
+    crashes? Trap
+{
+    let opened_witnesses: [u64; 2] = [50u64, 51u64];
+    let known_types: [u64; 4] = [100u64, 101u64, 102u64, 103u64];
+    let empty_bind: |pw|::WitnessBinding = |pw|::WitnessBinding { formal: 0u64, actual: 0u64 };
+    mutable bindings: [|pw|::WitnessBinding; 4] = [empty_bind, empty_bind, empty_bind, empty_bind];
+
+    // Consistent repeated witness occurrence (50 -> 100 twice, 51 -> 102, plain 7 -> 7).
+    let req_ok: [u64; 4] = [50u64, 7u64, 50u64, 51u64];
+    let sup_ok: [u64; 4] = [100u64, 7u64, 100u64, 102u64];
+    let ok_res: |pw|::CallableBindResult = |pw|::bind_opened_witnesses(@opened_witnesses[..], @known_types[..], @req_ok[..], @sup_ok[..], @mutable bindings[..]);
+    require_true(ok_res.admitted && ok_res.binding_count == 2u64);
+    require_true(bindings[0u64].formal == 50u64 && bindings[0u64].actual == 100u64);
+    require_true(bindings[1u64].formal == 51u64 && bindings[1u64].actual == 102u64);
+
+    // Conflicting repeated witness occurrence (50 -> 100 then 50 -> 101) rejected.
+    let sup_conflict: [u64; 4] = [100u64, 7u64, 101u64, 102u64];
+    let conflict_res: |pw|::CallableBindResult = |pw|::bind_opened_witnesses(
+        @opened_witnesses[..],
+        @known_types[..],
+        @req_ok[..],
+        @sup_conflict[..],
+        @mutable bindings[..]
+    );
+    require_true(!conflict_res.admitted);
+
+    // Unknown actual type rejected.
+    let sup_unknown: [u64; 4] = [999u64, 7u64, 999u64, 102u64];
+    let unknown_res: |pw|::CallableBindResult = |pw|::bind_opened_witnesses(
+        @opened_witnesses[..],
+        @known_types[..],
+        @req_ok[..],
+        @sup_unknown[..],
+        @mutable bindings[..]
+    );
+    require_true(!unknown_res.admitted);
+
+    // Checked store validation cases.
+    let good_store: |pw|::StoreCheckInput = |pw|::StoreCheckInput {
+        has_selected_field: true,
+        selected_field: 3u64,
+        declared_field: 3u64,
+        declared_identity: 77u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 77u64,
+        source_record: 1u64,
+        opened_record: 1u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+    require_true(|pw|::validate_package_store(good_store) == |pw|::ERR_OK);
+
+    let wrong_field: |pw|::StoreCheckInput = |pw|::StoreCheckInput {
+        has_selected_field: true,
+        selected_field: 4u64,
+        declared_field: 3u64,
+        declared_identity: 77u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 77u64,
+        source_record: 1u64,
+        opened_record: 1u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+    require_true(|pw|::validate_package_store(wrong_field) == |pw|::ERR_STORE_OTHER_FIELD);
+
+    let missing_path_field: |pw|::StoreCheckInput = |pw|::StoreCheckInput {
+        has_selected_field: false,
+        selected_field: 0u64,
+        declared_field: 3u64,
+        declared_identity: 77u64,
+        path_len: 0u64,
+        last_segment_is_field: false,
+        last_segment_identity: 0u64,
+        source_record: 1u64,
+        opened_record: 1u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+    require_true(|pw|::validate_package_store(missing_path_field) == |pw|::ERR_STORE_MISSING_FIELD);
+
+    let stale_store: |pw|::StoreCheckInput = |pw|::StoreCheckInput {
+        has_selected_field: false,
+        selected_field: 0u64,
+        declared_field: 3u64,
+        declared_identity: 77u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 77u64,
+        source_record: 1u64,
+        opened_record: 1u64,
+        same_witnesses: true,
+        same_storage_version: false,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+    require_true(|pw|::validate_package_store(stale_store) == |pw|::ERR_STORE_STALE_OR_MIXED);
+
+    let no_witness_store: |pw|::StoreCheckInput = |pw|::StoreCheckInput {
+        has_selected_field: true,
+        selected_field: 3u64,
+        declared_field: 3u64,
+        declared_identity: 77u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 77u64,
+        source_record: 1u64,
+        opened_record: 1u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: false,
+        substitution_admits: true
+    };
+    require_true(|pw|::validate_package_store(no_witness_store) == |pw|::ERR_STORE_WITNESS_MISMATCH);
+}

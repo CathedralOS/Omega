@@ -91,6 +91,28 @@ impl CheckedPackageSites {
         public: &crate::structural_qualifications::Memberships,
         actual: &crate::structural_qualifications::Memberships,
     ) -> bool {
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+        self.field_memberships_indexed(
+            module,
+            &type_index,
+            machine,
+            operation,
+            field,
+            public,
+            actual,
+        )
+    }
+
+    fn field_memberships_indexed(
+        &self,
+        module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
+        machine: MachineId,
+        operation: &Operation,
+        field: StructuralFieldId,
+        public: &crate::structural_qualifications::Memberships,
+        actual: &crate::structural_qualifications::Memberships,
+    ) -> bool {
         if self
             .field_type(machine, operation.id, field)
             .and_then(StructuralFieldType::as_structural)
@@ -125,9 +147,8 @@ impl CheckedPackageSites {
         let Ok(schema) = schema(module, record) else {
             return false;
         };
-        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
         Substitution {
-            type_index: &type_index,
+            type_index,
             public: &schema.witnesses,
             actual: witnesses,
         }
@@ -203,21 +224,21 @@ impl CheckedPackageSites {
         let Some(field) = self.projected_field(machine.id, operation.id) else {
             return false;
         };
+        if self.projected_structural_type(machine.id, operation.id) != Some(result.structural_type)
+        {
+            return false;
+        }
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
         let declared = machine
             .structural_place_type(source.place)
             .and_then(|root| {
-                crate::canonical_static_projection(
-                    module.types.structural_types.iter(),
-                    root,
-                    &source.path,
-                )
-                .map(|(_, selected)| selected.id)
+                crate::canonical_static_projection(&type_index, root, &source.path)
+                    .map(|(_, selected)| selected.id)
             });
         declared == Some(public_type)
-            && self.projected_structural_type(machine.id, operation.id)
-                == Some(result.structural_type)
-            && self.field_memberships(
+            && self.field_memberships_indexed(
                 module,
+                &type_index,
                 machine.id,
                 operation,
                 field,
@@ -239,6 +260,7 @@ impl CheckedPackageSites {
     ) -> Option<Vec<CallableContractId>> {
         let &(index, contract) = self.descriptors.get(&(machine, operation))?;
         let witnesses = &opening(module, machine, index).ok()?.witnesses;
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
         Some(
             module
                 .execution
@@ -247,7 +269,13 @@ impl CheckedPackageSites {
                 .iter()
                 .filter(|candidate| {
                     candidate.id != contract
-                        && opened_callable_admits(module, witnesses, contract, candidate.id)
+                        && opened_callable_admits_indexed(
+                            module,
+                            &type_index,
+                            witnesses,
+                            contract,
+                            candidate.id,
+                        )
                 })
                 .map(|candidate| candidate.id)
                 .collect(),
@@ -362,6 +390,23 @@ pub fn opened_callable_admits(
     abstract_contract: CallableContractId,
     actual: CallableContractId,
 ) -> bool {
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    opened_callable_admits_indexed(
+        module,
+        &type_index,
+        opened_witnesses,
+        abstract_contract,
+        actual,
+    )
+}
+
+fn opened_callable_admits_indexed(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    opened_witnesses: &[StructuralTypeId],
+    abstract_contract: CallableContractId,
+    actual: CallableContractId,
+) -> bool {
     let catalog = &module.execution.callables;
     let (Some(required), Some(supplied)) = (
         catalog.contract(abstract_contract),
@@ -369,9 +414,9 @@ pub fn opened_callable_admits(
     ) else {
         return false;
     };
-    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     let mut public = Vec::with_capacity(opened_witnesses.len());
     let mut actual_types = Vec::with_capacity(opened_witnesses.len());
+    let mut formal_names: Option<Vec<&str>> = None;
     let arguments = required
         .structural_parameters
         .iter()
@@ -396,23 +441,29 @@ pub fn opened_callable_admits(
             }
         } else if opened_witnesses
             .iter()
-            .any(|&witness| fields::nominal_uses(module, &type_index, from, witness))
+            .any(|&witness| fields::nominal_uses(module, type_index, from, witness))
         {
             let name = |id| {
                 type_index
                     .find(id)
                     .and_then(|ty| module.identities.text(ty.identity))
             };
-            let Some(formals) = opened_witnesses
-                .iter()
-                .map(|&id| name(id))
-                .collect::<Option<Vec<_>>>()
-            else {
-                return false;
+            let formals = match formal_names.as_deref() {
+                Some(names) => names,
+                None => {
+                    let Some(names) = opened_witnesses
+                        .iter()
+                        .map(|&id| name(id))
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        return false;
+                    };
+                    formal_names.insert(names).as_slice()
+                }
             };
             let Some(arguments) = name(from).zip(name(to)).and_then(|(public, actual)| {
                 application_identity::type_identity::package_applications::supplied(
-                    public, actual, &formals,
+                    public, actual, formals,
                 )
             }) else {
                 return false;
@@ -439,7 +490,7 @@ pub fn opened_callable_admits(
         }
     }
     Substitution {
-        type_index: &type_index,
+        type_index,
         public: &public,
         actual: &actual_types,
     }
@@ -639,54 +690,58 @@ pub(crate) fn check_package_sites_indexed(
         }
         for operation in machine.operations() {
             let event = events.get(&(machine.id, operation.id)).copied();
-            if let Some(TerminalPackageEvent::Construct { witnesses }) = event {
-                construction(
-                    module,
-                    type_index,
-                    machine,
-                    operation,
-                    witnesses,
-                    abstract_types,
-                    &projected,
-                    &mut checked,
-                )?;
-            }
-            if let Some(TerminalPackageEvent::Invoke { opening }) = event {
-                let contract = invocation(
-                    module,
-                    type_index,
-                    machine,
-                    operation,
-                    *opening,
-                    &projected,
-                    &mut checked,
-                )?;
-                checked.calls.insert((machine.id, operation.id), contract);
-                checked
-                    .descriptors
-                    .insert((machine.id, operation.id), (*opening, contract));
-            }
-            if let Some(TerminalPackageEvent::Store { opening, field }) = event {
-                let ty = store::checked_store(
-                    module, type_index, machine, operation, *opening, *field, &projected,
-                )?;
-                let site = (machine.id, operation.id);
-                if let StructuralFieldType::Scalar(ScalarType::Callable(contract)) = &ty {
-                    checked.descriptors.insert(site, (*opening, *contract));
+            match event {
+                Some(TerminalPackageEvent::Construct { witnesses }) => {
+                    construction(
+                        module,
+                        type_index,
+                        machine,
+                        operation,
+                        witnesses,
+                        abstract_types,
+                        &projected,
+                        &mut checked,
+                    )?;
                 }
-                checked.stored.insert(site, ty);
+                Some(TerminalPackageEvent::Invoke { opening }) => {
+                    let contract = invocation(
+                        module,
+                        type_index,
+                        machine,
+                        operation,
+                        *opening,
+                        &projected,
+                        &mut checked,
+                    )?;
+                    checked.calls.insert((machine.id, operation.id), contract);
+                    checked
+                        .descriptors
+                        .insert((machine.id, operation.id), (*opening, contract));
+                }
+                Some(TerminalPackageEvent::Store { opening, field }) => {
+                    let ty = store::checked_store(
+                        module, type_index, machine, operation, *opening, *field, &projected,
+                    )?;
+                    let site = (machine.id, operation.id);
+                    if let StructuralFieldType::Scalar(ScalarType::Callable(contract)) = &ty {
+                        checked.descriptors.insert(site, (*opening, *contract));
+                    }
+                    checked.stored.insert(site, ty);
+                }
+                Some(TerminalPackageEvent::Project { .. }) | None => {}
             }
             check_field_accesses(module, type_index, machine, operation, event, &checked)?;
             if matches!(operation.kind, OperationKind::EstablishRecord { .. })
+                && !matches!(event, Some(TerminalPackageEvent::Construct { .. }))
                 && operation
                     .result
                     .structural()
                     .is_some_and(|r| schema(module, r.structural_type).is_ok())
-                && !matches!(event, Some(TerminalPackageEvent::Construct { .. }))
             {
                 return Err("package construction lacks its witness substitution");
             }
             if let OperationKind::CallMachine { callee, .. } = operation.kind
+                && !matches!(event, Some(TerminalPackageEvent::Invoke { .. }))
                 && (projected.contains_key(&(machine.id, Projected::Descriptor(callee)))
                     || scalar_type(machine, callee)
                         .and_then(|ty| match ty {
@@ -710,7 +765,6 @@ pub(crate) fn check_package_sites_indexed(
                                     })
                             })
                         }))
-                && !matches!(event, Some(TerminalPackageEvent::Invoke { .. }))
             {
                 return Err("projected descriptor invocation lacks its opening");
             }

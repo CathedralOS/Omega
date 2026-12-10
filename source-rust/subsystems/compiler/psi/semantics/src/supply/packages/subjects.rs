@@ -6,9 +6,7 @@ use crate::descriptor_results::{
     require_unchanged_entry_storage, require_unchanged_observed_storage,
     terminal_borrowed_storage_graph_from, terminal_resident_value_transfers,
 };
-use crate::descriptors::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPosition, descriptor_location, descriptor_location_type,
-};
+use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use semantic_vocabulary::PlaceId;
 use std::cell::OnceCell;
 use terminal_psi::StructuralMultiplicity;
@@ -149,10 +147,11 @@ impl StorageHistory<'_> {
             return None;
         }
         let root = self.machine.structural_place_type(place)?;
-        if crate::runtime_structural_path_tip(self.types.iter(), root, path)?.id != self.record {
+        let type_index = self.replay.type_index();
+        if crate::runtime_structural_path_tip(type_index, root, path)?.id != self.record {
             return None;
         }
-        let slot = descriptor_location(self.types, place, root, path, None)?;
+        let slot = type_index.descriptor_location(place, root, path, None)?;
         self.observe_slot(&slot, at)
     }
 
@@ -162,7 +161,12 @@ impl StorageHistory<'_> {
         at: DescriptorPosition,
     ) -> Option<Observation> {
         let root = self.machine.structural_place_type(slot.root)?;
-        if descriptor_location_type(self.types, root, &slot.path)? != self.record {
+        if self
+            .replay
+            .type_index()
+            .descriptor_location_type(root, &slot.path)?
+            != self.record
+        {
             return None;
         }
         let location = self.replay.location(self.machine.id, at, slot)?;
