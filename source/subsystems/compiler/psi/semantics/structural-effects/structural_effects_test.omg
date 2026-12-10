@@ -1,0 +1,171 @@
+use structural_effect.omg as se;
+use byte_predicate.omg as bp;
+use observation.omg as obs;
+
+public trait PsiSemanticsStructuralEffectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine structural_effect_schema_and_result_test()
+    satisfies PsiSemanticsStructuralEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|se|::required_result_multiplicity(|se|::FRONTIER_NATIVE_REF_CARRIER) == |se|::MULT_AFFINE);
+    assert_true(|se|::required_result_multiplicity(|se|::FRONTIER_LOAN_REF_CARRIER) == |se|::MULT_AFFINE);
+    assert_true(|se|::required_result_multiplicity(|se|::FRONTIER_OTHER) == |se|::MULT_ANY);
+
+    assert_true(|se|::goal_for_action(|se|::ACT_STORE_BYTE_SEQ) == |se|::GOAL_BYTE_LEN_OWNER_CAP);
+    assert_true(|se|::goal_for_action(|se|::ACT_READ_BYTE_SEQ) == |se|::GOAL_BYTE_INDEX_IN_BOUNDS);
+    assert_true(|se|::goal_for_action(|se|::ACT_ELEM_SUBSLICE) == |se|::GOAL_ELEM_RANGE_IN_BOUNDS);
+    assert_true(|se|::goal_for_action(|se|::ACT_ELEM_FIXED_ARRAY) == |se|::GOAL_ELEM_EXTENT_MATCHES_ARRAY);
+    assert_true(|se|::goal_for_action(|se|::ACT_OTHER) == |se|::GOAL_NONE);
+
+    assert_true(|se|::validate_structural_effect_result(|se|::RES_BYTE, |se|::OP_RES_U8));
+    assert_true(!|se|::validate_structural_effect_result(|se|::RES_BYTE, |se|::OP_RES_U64));
+    assert_true(|se|::validate_structural_effect_result(|se|::RES_BYTE_COUNT, |se|::OP_RES_U64));
+    assert_true(|se|::validate_structural_effect_result(|se|::RES_SCALAR, |se|::OP_RES_BOOL));
+    assert_true(!|se|::validate_structural_effect_result(|se|::RES_SCALAR, |se|::OP_RES_UNIT));
+}
+
+machine byte_predicate_equation_test()
+    satisfies PsiSemanticsStructuralEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let fields: [|se|::LiveFieldEntry; 2] = [
+        |se|::LiveFieldEntry {
+            field_id: 10u64,
+            is_erased: false,
+            is_byte_sequence_carrier: true
+        },
+        |se|::LiveFieldEntry {
+            field_id: 11u64,
+            is_erased: true,
+            is_byte_sequence_carrier: true
+        }
+    ];
+
+    // Whole fixed byte array produces an equation preserving static_path_len.
+    let w_ok: |bp|::BytePredicateEqResult = |bp|::byte_predicate_equation(
+        true,
+        |bp|::OPERAND_WHOLE,
+        5u64,
+        2u64,
+        |bp|::DECL_FIXED_BYTE_ARRAY,
+        @fields[..],
+        0u64,
+        1u64,
+        99u64
+    );
+    assert_true(w_ok.valid && w_ok.root_place == 5u64 && w_ok.path_len == 2u64 && w_ok.result_value_id == 99u64);
+
+    // Live byte-sequence field appends 1 field segment to the canonical path.
+    let f_ok: |bp|::BytePredicateEqResult = |bp|::byte_predicate_equation(
+        true,
+        |bp|::OPERAND_FIELD,
+        5u64,
+        1u64,
+        |bp|::DECL_RECORD_OR_MIXED,
+        @fields[..],
+        10u64,
+        2u64,
+        100u64
+    );
+    assert_true(f_ok.valid && f_ok.path_len == 2u64);
+
+    // Erased byte-sequence field (id 11) is rejected.
+    let f_erased: |bp|::BytePredicateEqResult = |bp|::byte_predicate_equation(
+        true,
+        |bp|::OPERAND_FIELD,
+        5u64,
+        1u64,
+        |bp|::DECL_RECORD_OR_MIXED,
+        @fields[..],
+        11u64,
+        2u64,
+        100u64
+    );
+    assert_true(!f_erased.valid);
+}
+
+machine observation_coordinate_and_borrow_result_test()
+    satisfies PsiSemanticsStructuralEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let p_left: [|obs|::CoordPathSeg; 2] = [
+        |obs|::CoordPathSeg { kind: |obs|::SEG_FIELD, id: 7u64, obligation_id: 0u64 },
+        |obs|::CoordPathSeg {
+            kind: |obs|::SEG_RUNTIME_INDEX,
+            id: 42u64,
+            obligation_id: 1u64
+        }
+    ];
+    let p_right_diff_ob: [|obs|::CoordPathSeg; 2] = [
+        |obs|::CoordPathSeg { kind: |obs|::SEG_FIELD, id: 7u64, obligation_id: 0u64 },
+        |obs|::CoordPathSeg {
+            kind: |obs|::SEG_RUNTIME_INDEX,
+            id: 42u64,
+            obligation_id: 99u64
+        }
+    ];
+    let p_right_diff_idx: [|obs|::CoordPathSeg; 2] = [
+        |obs|::CoordPathSeg { kind: |obs|::SEG_FIELD, id: 7u64, obligation_id: 0u64 },
+        |obs|::CoordPathSeg {
+            kind: |obs|::SEG_RUNTIME_INDEX,
+            id: 43u64,
+            obligation_id: 1u64
+        }
+    ];
+    assert_true(|obs|::same_descriptor_coordinate(1u64, 2u8, @p_left[..], 1u64, 2u8, @p_right_diff_ob[..]));
+    assert_true(!|obs|::same_descriptor_coordinate(1u64, 2u8, @p_left[..], 1u64, 2u8, @p_right_diff_idx[..]));
+
+    let ok_borrow: |obs|::NativeBorrowCheck = |obs|::check_native_borrow_result(
+        |se|::FRONTIER_NATIVE_REF_CARRIER,
+        |obs|::NativeBorrowResultSpec {
+            has_structural_result: true,
+            place_id: 88u64,
+            multiplicity: |se|::MULT_AFFINE,
+            qual_count: 0u64,
+            proj_qual_count: 0u64,
+            extra_input_qual_count: 0u64,
+            estab_qual_count: 0u64,
+            claim_count: 0u64
+        }
+    );
+    assert_true(ok_borrow.ok && ok_borrow.place_id == 88u64);
+
+    // Qualified native borrow result is rejected.
+    let bad_borrow: |obs|::NativeBorrowCheck = |obs|::check_native_borrow_result(
+        |se|::FRONTIER_NATIVE_REF_CARRIER,
+        |obs|::NativeBorrowResultSpec {
+            has_structural_result: true,
+            place_id: 88u64,
+            multiplicity: |se|::MULT_AFFINE,
+            qual_count: 1u64,
+            proj_qual_count: 0u64,
+            extra_input_qual_count: 0u64,
+            estab_qual_count: 0u64,
+            claim_count: 0u64
+        }
+    );
+    assert_true(!bad_borrow.ok);
+}

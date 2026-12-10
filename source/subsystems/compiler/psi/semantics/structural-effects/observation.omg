@@ -1,0 +1,105 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_effect/observation.rs`.
+// Compares structural descriptor coordinates (comparing RuntimeIndex by value index while
+// ignoring obligation IDs) and validates native borrow results against schema multiplicity.
+
+use structural_effect.omg as se;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+
+public data CoordPathSeg [copy] {
+    kind: u8;
+    id: u64;
+    obligation_id: u64;
+}
+
+public data NativeBorrowResultSpec [copy] {
+    has_structural_result: bool;
+    place_id: u64;
+    multiplicity: u8;
+    qual_count: u64;
+    proj_qual_count: u64;
+    extra_input_qual_count: u64;
+    estab_qual_count: u64;
+    claim_count: u64;
+}
+
+public data NativeBorrowCheck [copy] {
+    ok: bool;
+    place_id: u64;
+}
+
+machine segments_match(
+    left: CoordPathSeg,
+    right: CoordPathSeg
+) -> bool
+    terminates?
+{
+    transition (left.kind != right.kind) {
+        true -> false,
+        false -> {
+            // RuntimeIndex compares only its index value, ignoring obligation_id.
+            transition (left.kind == SEG_RUNTIME_INDEX) {
+                true -> {
+                    left.id == right.id
+                },
+                false -> {
+                    left.id == right.id && left.obligation_id == right.obligation_id
+                }
+            }
+        }
+    }
+}
+
+machine coords_path_loop(
+    left: @[CoordPathSeg],
+    right: @[CoordPathSeg],
+    idx: u64
+) -> bool
+    requires left.length == right.length
+    requires idx <= left.length
+    terminates?
+{
+    transition (idx == left.length) {
+        true -> true,
+        false -> {
+            transition (!segments_match(left[idx], right[idx])) {
+                true -> false,
+                false -> coords_path_loop(left, right, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine same_descriptor_coordinate(
+    left_place: u64,
+    left_access: u8,
+    left_path: @[CoordPathSeg],
+    right_place: u64,
+    right_access: u8,
+    right_path: @[CoordPathSeg]
+) -> bool
+    terminates?
+{
+    transition (left_place != right_place || left_access != right_access || left_path.length != right_path.length) {
+        true -> false,
+        false -> coords_path_loop(left_path, right_path, 0u64)
+    }
+}
+
+public machine check_native_borrow_result(
+    frontier: u8,
+    res: NativeBorrowResultSpec
+) -> NativeBorrowCheck
+    terminates?
+{
+    let req_mult: u8 = |se|::required_result_multiplicity(frontier);
+    transition (!res.has_structural_result || req_mult == |se|::MULT_ANY || res.multiplicity != req_mult || res.qual_count != 0u64 || res.proj_qual_count != 0u64
+            || res.extra_input_qual_count != 0u64 || res.estab_qual_count != 0u64 || res.claim_count != 0u64) {
+        true -> NativeBorrowCheck { ok: false, place_id: 0u64 },
+        false -> NativeBorrowCheck { ok: true, place_id: res.place_id }
+    }
+}

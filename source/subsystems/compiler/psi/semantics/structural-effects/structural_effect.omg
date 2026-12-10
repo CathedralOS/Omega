@@ -1,0 +1,192 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/structural/structural_effect/structural_effect.rs`.
+// Classifies structural effect leaf schemas, goal shapes, required result multiplicities,
+// result carrier validation, and canonical byte-sequence field path resolution.
+
+public const RES_SCALAR: u8 = 0u8;
+public const RES_BOOLEAN: u8 = 1u8;
+public const RES_INTEGER: u8 = 2u8;
+public const RES_BYTE_COUNT: u8 = 3u8;
+public const RES_ELEMENT_COUNT: u8 = 4u8;
+public const RES_BYTE: u8 = 5u8;
+public const RES_STRUCTURAL: u8 = 6u8;
+public const RES_UNIT: u8 = 7u8;
+
+public const ACT_OTHER: u8 = 0u8;
+public const ACT_STORE_BYTE_SEQ: u8 = 1u8;
+public const ACT_STORE_BYTE_SEQ_FIELD: u8 = 2u8;
+public const ACT_READ_BYTE_SEQ: u8 = 3u8;
+public const ACT_WRITE_BYTE_SEQ: u8 = 4u8;
+public const ACT_STORE_BYTE_SEQ_FIELD_BYTE: u8 = 5u8;
+public const ACT_READ_BYTE_SEQ_FIELD_BYTE: u8 = 6u8;
+public const ACT_BYTE_SUBSLICE: u8 = 7u8;
+public const ACT_READ_ELEM_VIEW: u8 = 8u8;
+public const ACT_WRITE_ELEM_VIEW: u8 = 9u8;
+public const ACT_ELEM_SUBSLICE: u8 = 10u8;
+public const ACT_ELEM_FIXED_ARRAY: u8 = 11u8;
+
+public const GOAL_NONE: u8 = 0u8;
+public const GOAL_BYTE_INDEX_IN_BOUNDS: u8 = 1u8;
+public const GOAL_BYTE_RANGE_IN_BOUNDS: u8 = 2u8;
+public const GOAL_BYTE_LEN_FIELD_CAP: u8 = 3u8;
+public const GOAL_BYTE_LEN_OWNER_CAP: u8 = 4u8;
+public const GOAL_ELEM_INDEX_IN_BOUNDS: u8 = 5u8;
+public const GOAL_ELEM_RANGE_IN_BOUNDS: u8 = 6u8;
+public const GOAL_ELEM_EXTENT_MATCHES_ARRAY: u8 = 7u8;
+
+public const FRONTIER_OTHER: u8 = 0u8;
+public const FRONTIER_NATIVE_REF_CARRIER: u8 = 1u8;
+public const FRONTIER_LOAN_REF_CARRIER: u8 = 2u8;
+
+public const MULT_ANY: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+
+public const OP_RES_UNIT: u8 = 0u8;
+public const OP_RES_STRUCTURAL: u8 = 1u8;
+public const OP_RES_BOOL: u8 = 2u8;
+public const OP_RES_U8: u8 = 3u8;
+public const OP_RES_U64: u8 = 4u8;
+public const OP_RES_OTHER_INT: u8 = 5u8;
+public const OP_RES_OTHER_SCALAR: u8 = 6u8;
+
+public data LiveFieldEntry [copy] {
+    field_id: u64;
+    is_erased: bool;
+    is_byte_sequence_carrier: bool;
+}
+
+public machine required_result_multiplicity(
+    frontier: u8
+) -> u8
+    terminates?
+{
+    transition (frontier == FRONTIER_NATIVE_REF_CARRIER || frontier == FRONTIER_LOAN_REF_CARRIER) {
+        true -> MULT_AFFINE,
+        false -> MULT_ANY
+    }
+}
+
+public machine goal_for_action(
+    action: u8
+) -> u8
+    terminates?
+{
+    transition (action == ACT_STORE_BYTE_SEQ) {
+        true -> GOAL_BYTE_LEN_OWNER_CAP,
+        false -> {
+            transition (action == ACT_STORE_BYTE_SEQ_FIELD) {
+                true -> GOAL_BYTE_LEN_FIELD_CAP,
+                false -> {
+                    transition (action == ACT_READ_BYTE_SEQ || action == ACT_WRITE_BYTE_SEQ || action == ACT_STORE_BYTE_SEQ_FIELD_BYTE || action == ACT_READ_BYTE_SEQ_FIELD_BYTE) {
+                        true -> GOAL_BYTE_INDEX_IN_BOUNDS,
+                        false -> {
+                            transition (action == ACT_BYTE_SUBSLICE) {
+                                true -> GOAL_BYTE_RANGE_IN_BOUNDS,
+                                false -> {
+                                    transition (action == ACT_READ_ELEM_VIEW || action == ACT_WRITE_ELEM_VIEW) {
+                                        true -> GOAL_ELEM_INDEX_IN_BOUNDS,
+                                        false -> {
+                                            transition (action == ACT_ELEM_SUBSLICE) {
+                                                true -> GOAL_ELEM_RANGE_IN_BOUNDS,
+                                                false -> {
+                                                    transition (action == ACT_ELEM_FIXED_ARRAY) {
+                                                        true -> GOAL_ELEM_EXTENT_MATCHES_ARRAY,
+                                                        false -> GOAL_NONE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_effect_result(
+    expected_shape: u8,
+    actual_result_kind: u8
+) -> bool
+    terminates?
+{
+    transition (expected_shape == RES_UNIT) {
+        true -> {
+            actual_result_kind == OP_RES_UNIT
+        },
+        false -> {
+            transition (expected_shape == RES_STRUCTURAL) {
+                true -> {
+                    actual_result_kind == OP_RES_STRUCTURAL
+                },
+                false -> {
+                    transition (expected_shape == RES_BOOLEAN) {
+                        true -> {
+                            actual_result_kind == OP_RES_BOOL
+                        },
+                        false -> {
+                            transition (expected_shape == RES_BYTE) {
+                                true -> {
+                                    actual_result_kind == OP_RES_U8
+                                },
+                                false -> {
+                                    transition (expected_shape == RES_BYTE_COUNT || expected_shape == RES_ELEMENT_COUNT) {
+                                        true -> {
+                                            actual_result_kind == OP_RES_U64
+                                        },
+                                        false -> {
+                                            transition (expected_shape == RES_INTEGER) {
+                                                true -> {
+                                                    actual_result_kind == OP_RES_U8 || actual_result_kind == OP_RES_U64 || actual_result_kind == OP_RES_OTHER_INT
+                                                },
+                                                false -> {
+                                                    expected_shape == RES_SCALAR && actual_result_kind != OP_RES_UNIT && actual_result_kind != OP_RES_STRUCTURAL
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_live_byte_field_loop(
+    fields: @[LiveFieldEntry],
+    target_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates?
+{
+    transition (idx == fields.length) {
+        true -> false,
+        false -> {
+            let f: LiveFieldEntry = fields[idx];
+            transition (!f.is_erased && f.field_id == target_id) {
+                true -> f.is_byte_sequence_carrier,
+                false -> find_live_byte_field_loop(fields, target_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine byte_sequence_field_path_valid(
+    parent_is_record_or_mixed: bool,
+    fields: @[LiveFieldEntry],
+    field_id: u64
+) -> bool
+    terminates?
+{
+    transition (!parent_is_record_or_mixed) {
+        true -> false,
+        false -> find_live_byte_field_loop(fields, field_id, 0u64)
+    }
+}

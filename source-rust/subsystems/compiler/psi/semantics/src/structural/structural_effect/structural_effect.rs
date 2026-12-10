@@ -27,8 +27,10 @@ pub(crate) fn byte_sequence_field_path(
     else {
         return None;
     };
+    let type_index =
+        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
     let (mut path, parent) =
-        crate::canonical_static_projection(structural_types.iter(), root_type, &source.path)?;
+        crate::canonical_static_projection(&type_index, root_type, &source.path)?;
     let fields = match &parent.shape {
         terminal_psi::record_or_mixed_shape_pattern!(fields) => fields,
         _ => return None,
