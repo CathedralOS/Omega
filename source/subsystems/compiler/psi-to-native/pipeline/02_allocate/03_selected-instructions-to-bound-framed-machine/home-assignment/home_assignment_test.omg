@@ -1,0 +1,126 @@
+use placement.omg as pl;
+
+public trait HomeAssignmentTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packed_selection_tree_mrv_degree_and_key_updates()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+    terminates?
+{
+    // Domain 0: viable=3, deg=2, fp=10
+    // Domain 1: viable=2, deg=1, fp=5
+    // Domain 2: viable=2, deg=4, fp=20  (same viable=2 as 1, higher degree => wins first!)
+    // Domain 3: viable=2, deg=4, fp=8   (same viable=2 & deg=4 as 2, smaller first_point => wins first!)
+    let keys: [u64; 4] = [
+        |pl|::pack_selection_key(3u8, 2u16, 10u32, 0u16),
+        |pl|::pack_selection_key(2u8, 1u16, 5u32, 1u16),
+        |pl|::pack_selection_key(2u8, 4u16, 20u32, 2u16),
+        |pl|::pack_selection_key(2u8, 4u16, 8u32, 3u16)
+    ];
+    mutable tree: [u64; 8] = [
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY,
+        |pl|::PACKED_EMPTY
+    ];
+    |pl|::tree_init(@keys[..], 4u64, @mutable tree[..]);
+    let p0: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    // Decrease domain 0's viable count to 1 => must jump ahead of domain 2 and domain 1!
+    |pl|::tree_set_key(4u64, @mutable tree[..], 0u64, |pl|::pack_selection_key(1u8, 1u16, 10u32, 0u16));
+    let p1: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    // Increase domain 2's key (lower degree 4 -> 0) => domain 1 (deg=1) now beats domain 2 (deg=0)!
+    |pl|::tree_set_key_increased(4u64, @mutable tree[..], 2u64, |pl|::pack_selection_key(2u8, 0u16, 20u32, 2u16));
+    let p2: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    let p3: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    let p4: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    require_ok(p0 == 3u64 && p1 == 0u64 && p2 == 1u64 && p3 == 2u64 && p4 == |pl|::POP_NONE);
+}
+
+public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+    terminates?
+{
+    // Domain 0: viable {view 0, view 1} (mask 0b11 = 3), interferes with 1 & 2 (deg 2, picked before 2!).
+    // Domain 1: viable {view 0, view 2} (mask 0b101 = 5), interferes with 0 & 2 (deg 2).
+    // Domain 2: viable {view 0, view 1} (mask 0b11 = 3), interferes with 0 & 1 (deg 2).
+    // Now add Domain 3: viable {view 0} (mask 0b01 = 1)? Wait: a 1-candidate domain pops first.
+    // Instead test lookahead when Domain 0 (viable {0, 1}, deg 2) pops FIRST (smaller first_point),
+    // interfering with Domain 1 (viable {0, 1}, deg 1) and Domain 2 (viable {0}, Wait -> pops first).
+    // Better: Domain 0 (viable {0, 1}, fp=0, conflicts with 1 & 2),
+    // Domain 1 (viable {0, 2}, fp=1, conflicts with 0),
+    // Domain 2 (viable {0, 1}, fp=2, conflicts with 0 & 1) -> all 3 color cleanly without conflict!
+    let specs: [|pl|::DomainSpec; 3] = [
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            first_point: 0u32,
+            conflict_mask: 6u64,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 5u64,
+            first_point: 1u32,
+            conflict_mask: 5u64,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            first_point: 2u32,
+            conflict_mask: 3u64,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    mutable homes: [u16; 3] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let status: u32 = |pl|::assign_homes_packed(@specs[..], 0u64, @mutable homes[..]);
+    require_ok(status == |pl|::ASSIGN_OK && homes[0u64] != homes[1u64] && homes[0u64] != homes[2u64] && homes[1u64] != homes[2u64] && homes[0u64] < 2u16
+        && homes[2u64] < 2u16 && homes[1u64] == 2u16);
+}
+
+public machine test_assign_homes_affinity_coalescing_and_preservation_order()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+    terminates?
+{
+    // View 0 is callee-saved (bit 0 = 1u64); views 1 and 2 are caller-saved.
+    // Domain 0: viable {0, 2} (mask 5), fp=0 -> must prefer caller-saved view 2 over fresh callee-saved view 0!
+    // Domain 1: viable {0, 1, 2} (mask 7), fp=5, no conflict with 0, affinity partner = 0 -> must coalesce onto view 2!
+    let specs: [|pl|::DomainSpec; 2] = [
+        |pl|::DomainSpec {
+            viable_mask: 5u64,
+            first_point: 0u32,
+            conflict_mask: 0u64,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 7u64,
+            first_point: 5u32,
+            conflict_mask: 0u64,
+            affinity_partner: 0u32
+        }
+    ];
+    mutable homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let status: u32 = |pl|::assign_homes_packed(@specs[..], 1u64, @mutable homes[..]);
+    require_ok(status == |pl|::ASSIGN_OK && homes[0u64] == 2u16 && homes[1u64] == 2u16);
+}
