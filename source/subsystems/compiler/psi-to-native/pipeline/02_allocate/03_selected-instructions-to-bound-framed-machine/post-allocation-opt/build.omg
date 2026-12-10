@@ -1,0 +1,8 @@
+use post_allocation_opt_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "post_allocation_opt" };
+    _ = builder.tests.group::<|test|::PostAllocationOptTests::run>();
+}

@@ -1,0 +1,120 @@
+use unit_liveness.omg as ul;
+
+public trait PostAllocationOptTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_extra_units_and_frame_address_preserve_clobbers()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+    terminates?
+{
+    let flags_bit: u64 = 1u64;
+    let gpr_bit: u64 = 2u64;
+    // Baseline writes GPR (bit 1); xor-zero form writes GPR + clobbers FLAGS (bits 0|1) => extra = FLAGS.
+    let extra: u64 = |ul|::extra_units_mask(gpr_bit, gpr_bit | flags_bit);
+    // Block: [0] candidate xor-zero, [1] FrameAddress (may_preserve_clobbers=true, clobbers FLAGS), [2] branch reading FLAGS.
+    // Because FrameAddress may preserve clobbers, [1] must NOT kill FLAGS, so suffix at [0] is EFFECT_READS!
+    let insts: [|ul|::InstUnitDesc; 3] = [
+        |ul|::InstUnitDesc {
+            unit_uses_mask: 0u64,
+            unit_defs_mask: gpr_bit,
+            unit_clobbers_mask: 0u64,
+            may_preserve_clobbers: false
+        },
+        |ul|::InstUnitDesc {
+            unit_uses_mask: 0u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: flags_bit,
+            may_preserve_clobbers: true
+        },
+        |ul|::InstUnitDesc {
+            unit_uses_mask: flags_bit,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            may_preserve_clobbers: false
+        }
+    ];
+    mutable suffixes: [u8; 3] = [0u8, 0u8, 0u8];
+    let block_eff: u8 = |ul|::compute_block_and_suffix_effects(@insts[..], extra, @mutable suffixes[..]);
+    require_ok(extra == flags_bit && block_eff == |ul|::EFFECT_READS && suffixes[0u64] == |ul|::EFFECT_READS && suffixes[1u64] == |ul|::EFFECT_READS
+        && suffixes[2u64] == |ul|::EFFECT_TRANSPARENT);
+}
+
+public machine test_worklist_liveness_propagates_through_transparent_and_stops_at_kill()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+    terminates?
+{
+    // CFG: 0 (Transparent) -> 1 (Kills) -> 2 (Transparent) -> 3 (Reads)
+    //      0 (Transparent) -> 4 (Transparent) -> 3 (Reads)
+    // Expected live_in: 3=true (Reads), 2=true, 4=true, 0=true (via 4), 1=false (Kills blocks propagation).
+    let effects: [u8; 5] = [
+        |ul|::EFFECT_TRANSPARENT,
+        |ul|::EFFECT_KILLS,
+        |ul|::EFFECT_TRANSPARENT,
+        |ul|::EFFECT_READS,
+        |ul|::EFFECT_TRANSPARENT
+    ];
+    let edges: [|ul|::CfgEdge; 5] = [
+        |ul|::CfgEdge { src: 0u32, dst: 1u32 },
+        |ul|::CfgEdge { src: 1u32, dst: 2u32 },
+        |ul|::CfgEdge { src: 2u32, dst: 3u32 },
+        |ul|::CfgEdge { src: 0u32, dst: 4u32 },
+        |ul|::CfgEdge { src: 4u32, dst: 3u32 }
+    ];
+    mutable live_in: [bool; 5] = [false, false, false, false, false];
+    |ul|::compute_unit_liveness_worklist(@effects[..], @edges[..], @mutable live_in[..]);
+    require_ok(
+        live_in[0u64] && !live_in[1u64] && live_in[2u64] && live_in[3u64] && live_in[4u64]
+            // After a Transparent suffix in block 1, successor 2 has live_in=true => live!
+            && |ul|::is_live_after_instruction(1u32, |ul|::EFFECT_TRANSPARENT, @edges[..], @live_in[..])
+            // After a Kills suffix in block 0 => dead!
+            && !|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_KILLS, @edges[..], @live_in[..])
+    );
+}
+
+public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+    terminates?
+{
+    // Loop: 0 (Transparent) -> 1 (Transparent) -> 2 (Kills) -> 1 (back-edge), 2 -> 3 (Transparent exit)
+    // No block reads FLAGS => all live_in are false!
+    let effects: [u8; 4] = [
+        |ul|::EFFECT_TRANSPARENT,
+        |ul|::EFFECT_TRANSPARENT,
+        |ul|::EFFECT_KILLS,
+        |ul|::EFFECT_TRANSPARENT
+    ];
+    let edges: [|ul|::CfgEdge; 4] = [
+        |ul|::CfgEdge { src: 0u32, dst: 1u32 },
+        |ul|::CfgEdge { src: 1u32, dst: 2u32 },
+        |ul|::CfgEdge { src: 2u32, dst: 1u32 },
+        |ul|::CfgEdge { src: 2u32, dst: 3u32 }
+    ];
+    mutable live_in: [bool; 4] = [false, false, false, false];
+    |ul|::compute_unit_liveness_worklist(@effects[..], @edges[..], @mutable live_in[..]);
+    require_ok(!live_in[0u64] && !live_in[1u64] && !live_in[2u64] && !live_in[3u64] && !|ul|::is_live_after_instruction(
+        1u32,
+        |ul|::EFFECT_TRANSPARENT,
+        @edges[..],
+        @live_in[..]
+    ));
+}
