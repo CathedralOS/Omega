@@ -40,11 +40,15 @@ pub struct SelectedFunctions {
 impl PartialEq for SelectedFunctions {
     fn eq(&self, other: &Self) -> bool {
         self.len == other.len
-            && self
-                .pages
-                .iter()
-                .zip(&other.pages)
-                .all(|(left, right)| Arc::ptr_eq(left, right) || left.entries == right.entries)
+            && self.pages.iter().zip(&other.pages).all(|(left, right)| {
+                Arc::ptr_eq(left, right)
+                    || (left.entries.len() == right.entries.len()
+                        && left
+                            .entries
+                            .iter()
+                            .zip(&right.entries)
+                            .all(|(a, b)| Arc::ptr_eq(a, b) || a == b))
+            })
     }
 }
 
@@ -211,6 +215,11 @@ impl SelectedFunctions {
     }
 
     pub fn replace_shared(&mut self, index: usize, function: Arc<SelectedFunction>) -> bool {
+        if let Some(existing) = self.entry(index)
+            && Arc::ptr_eq(existing, &function)
+        {
+            return true;
+        }
         if let Some(slot) = self.detach_entry(index) {
             *slot = function;
             true
@@ -380,5 +389,81 @@ impl<'storage> IntoIterator for &'storage mut SelectedFunctions {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    fn dummy_function(machine_raw: u64, block_id: u32) -> SelectedFunction {
+        let entry_block = SelectedBlockId(block_id);
+        let ret = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: register_model::RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(machine_raw).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block,
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: entry_block,
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        }
+    }
+
+    #[test]
+    fn noop_replace_shared_keeps_page_shared_and_eq_handles_detached_storage() {
+        let mut base = SelectedFunctions::default();
+        base.push(dummy_function(1, 0));
+        base.push(dummy_function(2, 0));
+
+        let mut cloned = base.clone();
+        let existing = cloned.shared_at(1).unwrap();
+        assert!(cloned.replace_shared(1, existing));
+        assert!(Arc::ptr_eq(&base.pages[0], &cloned.pages[0]));
+        assert_eq!(base, cloned);
+
+        // Replacing with an equal-content distinct Arc detaches the page but keeps equality.
+        let equal_fresh = Arc::new(dummy_function(2, 0));
+        assert!(cloned.replace_shared(1, equal_fresh));
+        assert!(!Arc::ptr_eq(&base.pages[0], &cloned.pages[0]));
+        assert!(base.shares_function_storage(&cloned, 0));
+        assert!(!base.shares_function_storage(&cloned, 1));
+        assert_eq!(base, cloned);
+
+        // Mutating a single block detaches that entry and breaks equality cleanly.
+        cloned.get_mut(1).unwrap().blocks[0].id = SelectedBlockId(9);
+        assert_ne!(base, cloned);
     }
 }

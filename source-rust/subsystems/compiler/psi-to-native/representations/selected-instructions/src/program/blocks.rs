@@ -24,8 +24,21 @@ use std::fmt;
 use std::ops::{Index, IndexMut};
 use std::sync::{Arc, OnceLock};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct SelectedBlocks(Vec<Arc<BlockEntry>>);
+
+impl PartialEq for SelectedBlocks {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&other.0)
+                .all(|(left, right)| Arc::ptr_eq(left, right) || left == right)
+    }
+}
+
+impl Eq for SelectedBlocks {}
 
 pub struct BlockEntry {
     block: SelectedBlock,

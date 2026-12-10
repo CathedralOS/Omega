@@ -1,6 +1,7 @@
 use provenance_test.omg as ptest;
 use sparse_bitset_test.omg as sbtest;
 use program_contracts_test.omg as pctest;
+use program_storage_test.omg as pstest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|ptest|::ProvenanceTests::run, |ptest|::with_provenance_bufs>();
     _ = builder.tests.group::<|sbtest|::SparseBitSetTests::run, |sbtest|::with_sparse_bitset_bufs>();
     _ = builder.tests.group::<|pctest|::ProgramContractsTests::run, |pctest|::with_program_contracts_bufs>();
+    _ = builder.tests.group::<|pstest|::ProgramStorageTests::run, |pstest|::with_program_storage_bufs>();
 }
