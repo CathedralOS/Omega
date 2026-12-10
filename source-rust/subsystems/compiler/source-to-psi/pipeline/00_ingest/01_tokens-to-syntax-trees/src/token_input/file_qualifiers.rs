@@ -68,7 +68,11 @@ impl<'source> FileQualifiers<'source> {
         owner: source_text::Span,
         body: Option<source_text::Span>,
     ) {
-        for (&offset, usage) in self.uses.borrow_mut().range_mut(span.start..span.end) {
+        let mut uses = self.uses.borrow_mut();
+        if uses.is_empty() {
+            return;
+        }
+        for (&offset, usage) in uses.range_mut(span.start..span.end) {
             if usage.declaration.is_none() {
                 usage.declaration = Some(owner);
                 usage.in_machine_body =
@@ -78,12 +82,14 @@ impl<'source> FileQualifiers<'source> {
     }
 
     fn mark(&self, path: &[Identifier], role: &QualifierUse) {
-        if let Some(head) = path.first()
-            && let Some(usage) = self
-                .uses
-                .borrow_mut()
-                .get_mut(&head.source_span().span.start)
-        {
+        let Some(head) = path.first() else {
+            return;
+        };
+        let mut uses = self.uses.borrow_mut();
+        if uses.is_empty() {
+            return;
+        }
+        if let Some(usage) = uses.get_mut(&head.source_span().span.start) {
             usage.role = role.clone();
         }
     }
@@ -100,6 +106,9 @@ impl<'source> FileQualifiers<'source> {
         binders: arena::HandleSpan<TypeParameter>,
         bounds: &[GenericConformanceBound],
     ) {
+        if self.uses.borrow().is_empty() {
+            return;
+        }
         let explicit = bounds
             .iter()
             .any(|bound| bound.binder.as_str(trees) == "Build");
@@ -139,6 +148,9 @@ impl<'source> FileQualifiers<'source> {
     /// A static Build call can select a declaration by filename. Its ordinary
     /// value arguments and any other use of that file still belong to the host.
     pub(crate) fn mark_build_call(&self, trees: &SyntaxTrees, expression: ExpressionHandle) {
+        if self.uses.borrow().is_empty() {
+            return;
+        }
         let ExpressionNode::Call(call) = trees.expressions.expression(expression) else {
             return;
         };

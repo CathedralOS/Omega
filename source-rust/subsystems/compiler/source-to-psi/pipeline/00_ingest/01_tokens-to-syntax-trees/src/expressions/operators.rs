@@ -11,116 +11,79 @@ use tokens::PunctuationKind;
 
 use language_core::ReferenceAccess;
 
-/// Logical chain operators over membership operands, with their
-/// precedence (higher binds tighter).
-pub(crate) const LOGICAL_OPERATORS: &[(PunctuationKind, BinaryOperator, u8)] = &[
-    (PunctuationKind::PipePipe, BinaryOperator::Or, 0),
-    (PunctuationKind::AndAnd, BinaryOperator::And, 1),
-    (PunctuationKind::EqualEqual, BinaryOperator::Equal, 2),
-    (
-        PunctuationKind::ExclamationEqual,
-        BinaryOperator::NotEqual,
-        2,
-    ),
-    (PunctuationKind::LessEqual, BinaryOperator::LessOrEqual, 3),
-    (
-        PunctuationKind::GreaterEqual,
-        BinaryOperator::GreaterOrEqual,
-        3,
-    ),
-    (PunctuationKind::Less, BinaryOperator::Less, 3),
-    (PunctuationKind::Greater, BinaryOperator::Greater, 3),
-];
+/// O(1) lookup for logical chain operators over membership operands, returning
+/// `(operator, precedence)` (higher binds tighter).
+#[inline]
+pub(crate) const fn lookup_logical_operator(
+    punctuation: PunctuationKind,
+) -> Option<(BinaryOperator, u8)> {
+    Some(match punctuation {
+        PunctuationKind::PipePipe => (BinaryOperator::Or, 0),
+        PunctuationKind::AndAnd => (BinaryOperator::And, 1),
+        PunctuationKind::EqualEqual => (BinaryOperator::Equal, 2),
+        PunctuationKind::ExclamationEqual => (BinaryOperator::NotEqual, 2),
+        PunctuationKind::LessEqual => (BinaryOperator::LessOrEqual, 3),
+        PunctuationKind::GreaterEqual => (BinaryOperator::GreaterOrEqual, 3),
+        PunctuationKind::Less => (BinaryOperator::Less, 3),
+        PunctuationKind::Greater => (BinaryOperator::Greater, 3),
+        _ => return None,
+    })
+}
 
-/// Arithmetic chain operators over unary operands, with their
-/// precedence (higher binds tighter).
-pub(crate) const ARITHMETIC_OPERATORS: &[(PunctuationKind, BinaryOperator, u8)] = &[
-    (PunctuationKind::Pipe, BinaryOperator::BitwiseOr, 0),
-    (PunctuationKind::Caret, BinaryOperator::BitwiseXor, 1),
-    (PunctuationKind::Ampersand, BinaryOperator::BitwiseAnd, 2),
-    (PunctuationKind::LessLess, BinaryOperator::ShiftLeft, 3),
-    (PunctuationKind::Plus, BinaryOperator::Add, 4),
-    (PunctuationKind::Minus, BinaryOperator::Subtract, 4),
-    (PunctuationKind::Asterisk, BinaryOperator::Multiply, 5),
-    (PunctuationKind::Slash, BinaryOperator::Divide, 5),
-    (PunctuationKind::Percent, BinaryOperator::Modulo, 5),
-    (PunctuationKind::PlusWrapping, BinaryOperator::Add, 4),
-    (PunctuationKind::PlusSaturating, BinaryOperator::Add, 4),
-    (PunctuationKind::PlusTrapping, BinaryOperator::Add, 4),
-    (PunctuationKind::MinusWrapping, BinaryOperator::Subtract, 4),
-    (
-        PunctuationKind::MinusSaturating,
-        BinaryOperator::Subtract,
-        4,
-    ),
-    (PunctuationKind::MinusTrapping, BinaryOperator::Subtract, 4),
-    (
-        PunctuationKind::AsteriskWrapping,
-        BinaryOperator::Multiply,
-        5,
-    ),
-    (
-        PunctuationKind::AsteriskSaturating,
-        BinaryOperator::Multiply,
-        5,
-    ),
-    (
-        PunctuationKind::AsteriskTrapping,
-        BinaryOperator::Multiply,
-        5,
-    ),
-    (PunctuationKind::SlashWrapping, BinaryOperator::Divide, 5),
-    (PunctuationKind::SlashSaturating, BinaryOperator::Divide, 5),
-    (PunctuationKind::SlashTrapping, BinaryOperator::Divide, 5),
-    (PunctuationKind::PercentWrapping, BinaryOperator::Modulo, 5),
-    (
-        PunctuationKind::PercentSaturating,
-        BinaryOperator::Modulo,
-        5,
-    ),
-    (PunctuationKind::PercentTrapping, BinaryOperator::Modulo, 5),
-    (
-        PunctuationKind::LessLessWrapping,
-        BinaryOperator::ShiftLeft,
-        3,
-    ),
-    (
-        PunctuationKind::LessLessSaturating,
-        BinaryOperator::ShiftLeft,
-        3,
-    ),
-    (
-        PunctuationKind::LessLessTrapping,
-        BinaryOperator::ShiftLeft,
-        3,
-    ),
-];
-
-/// The policy a suffixed operator token selects. A suffixed form keeps
-/// the precedence and associativity of its base operator, so the chain
-/// table lists it beside that operator and this reads the suffix back.
-pub(crate) fn punctuation_policy(punctuation: PunctuationKind) -> ArithmeticDomain {
-    match punctuation {
-        PunctuationKind::PlusWrapping
-        | PunctuationKind::MinusWrapping
-        | PunctuationKind::AsteriskWrapping
-        | PunctuationKind::SlashWrapping
-        | PunctuationKind::PercentWrapping
-        | PunctuationKind::LessLessWrapping => ArithmeticDomain::Wrapping,
-        PunctuationKind::PlusSaturating
-        | PunctuationKind::MinusSaturating
-        | PunctuationKind::AsteriskSaturating
-        | PunctuationKind::SlashSaturating
-        | PunctuationKind::PercentSaturating
-        | PunctuationKind::LessLessSaturating => ArithmeticDomain::Saturating,
-        PunctuationKind::PlusTrapping
-        | PunctuationKind::MinusTrapping
-        | PunctuationKind::AsteriskTrapping
-        | PunctuationKind::SlashTrapping
-        | PunctuationKind::PercentTrapping
-        | PunctuationKind::LessLessTrapping => ArithmeticDomain::Trapping,
-        _ => ArithmeticDomain::Exact,
-    }
+/// O(1) lookup for arithmetic chain operators over unary operands, returning
+/// `(operator, precedence, policy)` in a single dispatch.
+#[inline]
+pub(crate) const fn lookup_arithmetic_operator(
+    punctuation: PunctuationKind,
+) -> Option<(BinaryOperator, u8, ArithmeticDomain)> {
+    Some(match punctuation {
+        PunctuationKind::Pipe => (BinaryOperator::BitwiseOr, 0, ArithmeticDomain::Exact),
+        PunctuationKind::Caret => (BinaryOperator::BitwiseXor, 1, ArithmeticDomain::Exact),
+        PunctuationKind::Ampersand => (BinaryOperator::BitwiseAnd, 2, ArithmeticDomain::Exact),
+        PunctuationKind::LessLess => (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Exact),
+        PunctuationKind::LessLessWrapping => {
+            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Wrapping)
+        }
+        PunctuationKind::LessLessSaturating => {
+            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Saturating)
+        }
+        PunctuationKind::LessLessTrapping => {
+            (BinaryOperator::ShiftLeft, 3, ArithmeticDomain::Trapping)
+        }
+        PunctuationKind::Plus => (BinaryOperator::Add, 4, ArithmeticDomain::Exact),
+        PunctuationKind::PlusWrapping => (BinaryOperator::Add, 4, ArithmeticDomain::Wrapping),
+        PunctuationKind::PlusSaturating => (BinaryOperator::Add, 4, ArithmeticDomain::Saturating),
+        PunctuationKind::PlusTrapping => (BinaryOperator::Add, 4, ArithmeticDomain::Trapping),
+        PunctuationKind::Minus => (BinaryOperator::Subtract, 4, ArithmeticDomain::Exact),
+        PunctuationKind::MinusWrapping => (BinaryOperator::Subtract, 4, ArithmeticDomain::Wrapping),
+        PunctuationKind::MinusSaturating => {
+            (BinaryOperator::Subtract, 4, ArithmeticDomain::Saturating)
+        }
+        PunctuationKind::MinusTrapping => (BinaryOperator::Subtract, 4, ArithmeticDomain::Trapping),
+        PunctuationKind::Asterisk => (BinaryOperator::Multiply, 5, ArithmeticDomain::Exact),
+        PunctuationKind::AsteriskWrapping => {
+            (BinaryOperator::Multiply, 5, ArithmeticDomain::Wrapping)
+        }
+        PunctuationKind::AsteriskSaturating => {
+            (BinaryOperator::Multiply, 5, ArithmeticDomain::Saturating)
+        }
+        PunctuationKind::AsteriskTrapping => {
+            (BinaryOperator::Multiply, 5, ArithmeticDomain::Trapping)
+        }
+        PunctuationKind::Slash => (BinaryOperator::Divide, 5, ArithmeticDomain::Exact),
+        PunctuationKind::SlashWrapping => (BinaryOperator::Divide, 5, ArithmeticDomain::Wrapping),
+        PunctuationKind::SlashSaturating => {
+            (BinaryOperator::Divide, 5, ArithmeticDomain::Saturating)
+        }
+        PunctuationKind::SlashTrapping => (BinaryOperator::Divide, 5, ArithmeticDomain::Trapping),
+        PunctuationKind::Percent => (BinaryOperator::Modulo, 5, ArithmeticDomain::Exact),
+        PunctuationKind::PercentWrapping => (BinaryOperator::Modulo, 5, ArithmeticDomain::Wrapping),
+        PunctuationKind::PercentSaturating => {
+            (BinaryOperator::Modulo, 5, ArithmeticDomain::Saturating)
+        }
+        PunctuationKind::PercentTrapping => (BinaryOperator::Modulo, 5, ArithmeticDomain::Trapping),
+        _ => return None,
+    })
 }
 
 /// Right shift binds as tightly as left shift. It has no token, so the
@@ -135,22 +98,24 @@ pub(crate) fn take_right_shift_policy<'tokens, 'source>(
     shift: source_text::SourceSpan,
     input: Input<'tokens, 'source>,
 ) -> Result<(ArithmeticDomain, Input<'tokens, 'source>), crate::ParseError> {
-    for (punctuation, label, policy) in [
-        (PunctuationKind::Percent, "%", ArithmeticDomain::Wrapping),
-        (PunctuationKind::Pipe, "|", ArithmeticDomain::Saturating),
-        (
+    let Some(token) = input.tokens.first() else {
+        return Ok((ArithmeticDomain::Exact, input));
+    };
+    let (punctuation, label, policy) = match token.punctuation() {
+        Some(PunctuationKind::Percent) => {
+            (PunctuationKind::Percent, "%", ArithmeticDomain::Wrapping)
+        }
+        Some(PunctuationKind::Pipe) => (PunctuationKind::Pipe, "|", ArithmeticDomain::Saturating),
+        Some(PunctuationKind::Exclamation) => (
             PunctuationKind::Exclamation,
             "!",
             ArithmeticDomain::Trapping,
         ),
-    ] {
-        if !input.at_punctuation(punctuation) {
-            continue;
-        }
-        let suffix = input.current_source_span();
-        if suffix.source_id == shift.source_id && suffix.span.start == shift.span.end {
-            return Ok((policy, input.take_punctuation(punctuation, label)?));
-        }
+        _ => return Ok((ArithmeticDomain::Exact, input)),
+    };
+    let suffix = input.source_span(token);
+    if suffix.source_id == shift.source_id && suffix.span.start == shift.span.end {
+        return Ok((policy, input.take_punctuation(punctuation, label)?));
     }
     Ok((ArithmeticDomain::Exact, input))
 }
