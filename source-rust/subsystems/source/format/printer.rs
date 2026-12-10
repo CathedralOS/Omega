@@ -263,33 +263,34 @@ impl<'a> Printer<'a> {
             && self.tokens[item_start_index].kind == TokenKind::Keyword(KeywordKind::Use)
     }
 
-    fn redundant_import_alias_start(
+    fn find_redundant_import_alias_keyword(
         &self,
         import_start_index: usize,
-        import_end_index: usize,
+        import_limit_token_index: usize,
     ) -> Option<usize> {
         if !matches!(
             self.rules.redundant_import_alias,
             RedundantImportAlias::Strip
-        ) || import_end_index < import_start_index + 7
+        ) || import_limit_token_index < import_start_index + 7
         {
             return None;
         }
-        let semicolon_index = import_end_index - 1;
+        let semicolon_index = import_limit_token_index - 1;
         if self.tokens[semicolon_index].kind != TokenKind::Punctuation(PunctuationKind::Semicolon) {
             return None;
         }
-        let alias_index = semicolon_index - 1;
+        let alias_name_token_index = semicolon_index - 1;
         let alias_keyword_index = semicolon_index - 2;
-        let extension_index = semicolon_index - 3;
-        let dot_index = semicolon_index - 4;
-        let stem_index = semicolon_index - 5;
-        if self.tokens[alias_index].kind != TokenKind::Identifier
+        let filename_extension_token_index = semicolon_index - 3;
+        let filename_dot_token_index = semicolon_index - 4;
+        let filename_stem_token_index = semicolon_index - 5;
+        if self.tokens[alias_name_token_index].kind != TokenKind::Identifier
             || self.tokens[alias_keyword_index].kind != TokenKind::Keyword(KeywordKind::As)
-            || self.tokens[extension_index].kind != TokenKind::Identifier
-            || self.tokens[extension_index].text != "omg"
-            || self.tokens[dot_index].kind != TokenKind::Punctuation(PunctuationKind::Dot)
-            || self.tokens[stem_index].kind != TokenKind::Identifier
+            || self.tokens[filename_extension_token_index].kind != TokenKind::Identifier
+            || self.tokens[filename_extension_token_index].text != "omg"
+            || self.tokens[filename_dot_token_index].kind
+                != TokenKind::Punctuation(PunctuationKind::Dot)
+            || self.tokens[filename_stem_token_index].kind != TokenKind::Identifier
         {
             return None;
         }
@@ -297,12 +298,12 @@ impl<'a> Printer<'a> {
         // single identifier immediately after `use` or `/`), matching the
         // parser's implicit default alias rule in `parse_use_item`.
         if !matches!(
-            self.tokens[stem_index - 1].kind,
+            self.tokens[filename_stem_token_index - 1].kind,
             TokenKind::Keyword(KeywordKind::Use) | TokenKind::Punctuation(PunctuationKind::Slash)
         ) {
             return None;
         }
-        (self.tokens[stem_index].text == self.tokens[alias_index].text)
+        (self.tokens[filename_stem_token_index].text == self.tokens[alias_name_token_index].text)
             .then_some(alias_keyword_index)
     }
 
@@ -318,22 +319,25 @@ impl<'a> Printer<'a> {
             end_token_index,
             PunctuationKind::Semicolon,
         );
-        let import_end_index = semicolon_index.map_or(end_token_index, |semicolon| semicolon + 1);
-        let redundant_alias_start =
-            self.redundant_import_alias_start(import_start_index, import_end_index);
+        let import_limit_token_index = semicolon_index
+            .map_or(end_token_index, |semicolon_token_index| {
+                semicolon_token_index + 1
+            });
+        let redundant_alias_keyword_index =
+            self.find_redundant_import_alias_keyword(import_start_index, import_limit_token_index);
         let mut previous_token_index: Option<usize> = None;
-        let mut needs_continuation_line = false;
-        for token_index in import_start_index..import_end_index {
+        let mut comments_require_continuation_line = false;
+        for token_index in import_start_index..import_limit_token_index {
             let token = &self.tokens[token_index];
             let skip_redundant_alias_token =
-                redundant_alias_start.is_some_and(|alias_keyword_index| {
+                redundant_alias_keyword_index.is_some_and(|alias_keyword_index| {
                     token_index == alias_keyword_index || token_index == alias_keyword_index + 1
                 });
             if token_index > import_start_index
                 && self.tokens[token_index - 1].has_trailing_comment()
             {
                 self.emit_trailing_comment(token_index - 1);
-                needs_continuation_line = true;
+                comments_require_continuation_line = true;
             }
             if token_index > import_start_index && token.has_leading_comments() {
                 self.emit_leading_comments_and_blank_lines(
@@ -341,13 +345,13 @@ impl<'a> Printer<'a> {
                     indent + self.rules.indent_width,
                     false,
                 );
-                needs_continuation_line = true;
+                comments_require_continuation_line = true;
             }
             if skip_redundant_alias_token {
                 if token.has_inline_comments() {
-                    if needs_continuation_line {
+                    if comments_require_continuation_line {
                         self.start_line(indent + self.rules.indent_width);
-                        needs_continuation_line = false;
+                        comments_require_continuation_line = false;
                     }
                     self.emit_inline_comments_before(token_index);
                 }
@@ -356,25 +360,27 @@ impl<'a> Printer<'a> {
             if token_index == import_start_index {
                 self.emit_token_text(token_index);
             } else {
-                if needs_continuation_line {
+                if comments_require_continuation_line {
                     self.start_line(indent + self.rules.indent_width);
-                    needs_continuation_line = false;
-                } else if let Some(previous_index) = previous_token_index
+                    comments_require_continuation_line = false;
+                } else if let Some(previous_emitted_token_index) = previous_token_index
                     && (token.kind == TokenKind::Keyword(KeywordKind::As)
-                        || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::Use)
-                        || self.tokens[previous_index].kind == TokenKind::Keyword(KeywordKind::As))
+                        || self.tokens[previous_emitted_token_index].kind
+                            == TokenKind::Keyword(KeywordKind::Use)
+                        || self.tokens[previous_emitted_token_index].kind
+                            == TokenKind::Keyword(KeywordKind::As))
                 {
                     self.output.push(' ');
                 }
                 self.emit_token_text(token_index);
             }
             previous_token_index = Some(token_index);
-            if token_index + 1 == import_end_index {
+            if token_index + 1 == import_limit_token_index {
                 self.emit_trailing_comment(token_index);
             }
         }
         self.push_newline();
-        import_end_index
+        import_limit_token_index
     }
 
     // --- `machine` declarations ---------------------------------------------
