@@ -1,0 +1,181 @@
+// 1:1 Omega port of storage expansion cycle guard, `flow_location` dispatch,
+// `storage_alternatives` collapse, and `captured_storage_origins` classification
+// from `descriptors/replay/engine/storage_resolution.rs`.
+// Expansion history: up to 8 `(equation_key, min_remaining_suffix)` entries.
+public data ExpansionHistory [copy] {
+    len: u64;
+    keys: [u64; 8];
+    remaining: [u64; 8];
+}
+
+public data ExpandResult [copy] {
+    accepted: bool;
+    history: ExpansionHistory;
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    slot: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(slot == 0u64, val, arr[0u64]),
+        pick_u64(slot == 1u64, val, arr[1u64]),
+        pick_u64(slot == 2u64, val, arr[2u64]),
+        pick_u64(slot == 3u64, val, arr[3u64]),
+        pick_u64(slot == 4u64, val, arr[4u64]),
+        pick_u64(slot == 5u64, val, arr[5u64]),
+        pick_u64(slot == 6u64, val, arr[6u64]),
+        pick_u64(slot == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine expansion_history_empty(
+) -> ExpansionHistory
+    ensures result.len == 0u64
+{
+    ExpansionHistory {
+        len: 0u64,
+        keys: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        remaining: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine find_equation_loop(
+    hist: ExpansionHistory,
+    key: u64,
+    idx: u64
+) -> u64
+    requires hist.len <= 8u64
+    requires idx <= hist.len
+    terminates by hist.len - idx
+{
+    transition (idx < hist.len) {
+        false -> hist.len,
+        true -> {
+            transition (hist.keys[idx] == key) {
+                true -> idx,
+                false -> find_equation_loop(hist, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Replay::expand_storage`: revisiting an equation is allowed only
+// when the remaining suffix strictly shrinks (guaranteeing termination).
+public machine expand_storage(
+    hist: ExpansionHistory,
+    equation: u64,
+    remaining: u64
+) -> ExpandResult
+    requires hist.len <= 8u64
+    ensures result.history.len <= 8u64
+{
+    let pos: u64 = find_equation_loop(hist, equation, 0u64);
+    transition (pos < hist.len) {
+        true -> {
+            transition (remaining >= hist.remaining[pos]) {
+                true -> ExpandResult { accepted: false, history: hist },
+                false -> {
+                    let next_rem: [u64; 8] = set_u64_8(hist.remaining, pos, remaining);
+                    ExpandResult {
+                        accepted: true,
+                        history: ExpansionHistory { len: hist.len, keys: hist.keys, remaining: next_rem }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (hist.len < 8u64) {
+                false -> ExpandResult { accepted: false, history: hist },
+                true -> {
+                    let next_keys: [u64; 8] = set_u64_8(hist.keys, hist.len, equation);
+                    let next_rem: [u64; 8] = set_u64_8(hist.remaining, hist.len, remaining);
+                    ExpandResult {
+                        accepted: true,
+                        history: ExpansionHistory { len: hist.len + 1u64, keys: next_keys, remaining: next_rem }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Replay::storage_alternatives` result variant:
+// 0 = None, 1 = Projected, 2 = OpaqueProjection, 3 = Alternatives, 4 = OpaqueAlternatives.
+public machine collapse_storage_alternatives(
+    distinct_origin_count: u64,
+    has_unavailable_reason: bool
+) -> u64 {
+    transition (distinct_origin_count == 0u64) {
+        true -> 0u64,
+        false -> {
+            transition (distinct_origin_count == 1u64) {
+                true -> {
+                    transition (has_unavailable_reason) {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                },
+                false -> {
+                    transition (has_unavailable_reason) {
+                        true -> 4u64,
+                        false -> 3u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Replay::flow_location` outcome:
+// resolution_kind: 0 = Missing, 1 = Unique/CapturedEntry/OpaqueLocation,
+//                  2 = Projected/Alternatives, 3 = OpaqueProjection, 4 = OpaqueAlternatives.
+// outcome: 0 = Error, 1 = UsePacketCanonical, 2 = UseResolvedLocation, 3 = UseOriginalLocation.
+public machine classify_flow_location(
+    ends_with_unknown_contents: bool,
+    packet_resolved: bool,
+    resolution_kind: u64,
+    family_checked_ok: bool
+) -> u64 {
+    transition (ends_with_unknown_contents) {
+        true -> {
+            transition (packet_resolved) {
+                true -> 1u64,
+                false -> 0u64
+            }
+        },
+        false -> {
+            transition (resolution_kind == 1u64) {
+                true -> 2u64,
+                false -> {
+                    transition (resolution_kind == 2u64) {
+                        true -> {
+                            transition (family_checked_ok) {
+                                true -> 3u64,
+                                false -> 0u64
+                            }
+                        },
+                        false -> {
+                            transition (resolution_kind == 3u64) {
+                                true -> 3u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
