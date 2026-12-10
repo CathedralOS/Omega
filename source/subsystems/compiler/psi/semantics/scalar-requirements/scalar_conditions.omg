@@ -1,0 +1,314 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_conditions.rs`.
+
+public const SC_OK: u8 = 0u8;
+public const SC_ERR_MISSING_DECL: u8 = 1u8;
+public const SC_ERR_ABSENT_CONDITION: u8 = 2u8;
+public const SC_ERR_MISSING_OBSERVATION: u8 = 3u8;
+public const SC_ERR_CAPACITY: u8 = 4u8;
+
+public const OBS_LITERAL: u8 = 0u8;
+public const OBS_APPLICATION: u8 = 1u8;
+public const OBS_ENTRY_RESULT: u8 = 2u8;
+public const OBS_MISSING: u8 = 3u8;
+
+public data CallableDeclBinding [copy] {
+    is_boundary: bool;
+    callable_id: u32;
+    proof_decl_id: u32;
+}
+
+public data ProviderPairRow [copy] {
+    boundary_id: u32;
+    machine_id: u32;
+}
+
+public data ProofProviderEdgeRow [copy] {
+    requirement_decl_id: u32;
+    realization_decl_id: u32;
+}
+
+public data ConditionObsRow [copy] {
+    kind: u8;
+    app_id: u32;
+}
+
+public data RangeCondRow [copy] {
+    present: bool;
+    is_address_model: bool;
+    obs_start: u64;
+    obs_len: u64;
+}
+
+public data CompletionCondRow [copy] {
+    present: bool;
+    app_id: u32;
+}
+
+public data CollectCountResult [copy] {
+    status: u8;
+    count: u64;
+    target_dep_count: u64;
+}
+
+machine find_callable_decl_step(
+    bindings: @[CallableDeclBinding],
+    idx: u64,
+    len: u64,
+    is_boundary: bool,
+    callable_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= bindings.length
+    terminates?
+{
+    transition idx == len {
+        true -> bindings.length,
+        false -> {
+            let b: CallableDeclBinding = bindings[idx];
+            transition b.is_boundary == is_boundary && b.callable_id == callable_id {
+                true -> idx,
+                false -> find_callable_decl_step(bindings, idx + 1u64, len, is_boundary, callable_id)
+            }
+        }
+    }
+}
+
+machine map_provider_edges_step(
+    bindings: @[CallableDeclBinding],
+    bindings_len: u64,
+    providers: @[ProviderPairRow],
+    idx: u64,
+    providers_len: u64,
+    out: @mutable [ProofProviderEdgeRow]
+) -> u8
+    requires bindings_len <= bindings.length
+    requires idx <= providers_len
+    requires providers_len <= providers.length
+    requires providers_len <= out.length
+    terminates?
+{
+    transition idx == providers_len {
+        true -> SC_OK,
+        false -> {
+            let p: ProviderPairRow = providers[idx];
+            let req_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, true, p.boundary_id);
+            transition req_pos < bindings.length {
+                false -> SC_ERR_MISSING_DECL,
+                true -> {
+                    let real_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, false, p.machine_id);
+                    transition real_pos < bindings.length {
+                        false -> SC_ERR_MISSING_DECL,
+                        true -> {
+                            out[idx] = ProofProviderEdgeRow {
+                                requirement_decl_id: bindings[req_pos].proof_decl_id,
+                                realization_decl_id: bindings[real_pos].proof_decl_id
+                            };
+                            map_provider_edges_step(bindings, bindings_len, providers, idx + 1u64, providers_len, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `proof_provider_edges`.
+public machine resolve_proof_provider_edges(
+    bindings: @[CallableDeclBinding],
+    bindings_len: u64,
+    providers: @[ProviderPairRow],
+    providers_len: u64,
+    out: @mutable [ProofProviderEdgeRow]
+) -> u8
+    requires bindings_len <= bindings.length
+    requires providers_len <= providers.length
+    terminates?
+{
+    transition providers_len <= out.length {
+        false -> SC_ERR_CAPACITY,
+        true -> map_provider_edges_step(bindings, bindings_len, providers, 0u64, providers_len, out)
+    }
+}
+
+machine collect_obs_range_step(
+    obs: @[ConditionObsRow],
+    idx: u64,
+    end: u64,
+    out_apps: @mutable [u32],
+    out_len: u64
+) -> CollectCountResult
+    requires idx <= end
+    requires end <= obs.length
+    requires out_len <= out_apps.length
+    terminates?
+{
+    transition idx == end {
+        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
+        false -> {
+            let o: ConditionObsRow = obs[idx];
+            transition o.kind == OBS_MISSING {
+                true -> CollectCountResult {
+                        status: SC_ERR_MISSING_OBSERVATION,
+                        count: out_len,
+                        target_dep_count: 0u64
+                    },
+                false -> {
+                    transition o.kind == OBS_LITERAL {
+                        true -> collect_obs_range_step(obs, idx + 1u64, end, out_apps, out_len),
+                        false -> {
+                            transition out_len < out_apps.length {
+                                false -> CollectCountResult {
+                                        status: SC_ERR_CAPACITY,
+                                        count: out_len,
+                                        target_dep_count: 0u64
+                                    },
+                                true -> {
+                                    out_apps[out_len] = o.app_id;
+                                    collect_obs_range_step(obs, idx + 1u64, end, out_apps, out_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_ranges_step(
+    ranges: @[RangeCondRow],
+    idx: u64,
+    ranges_len: u64,
+    obs: @[ConditionObsRow],
+    out_apps: @mutable [u32],
+    out_len: u64,
+    target_dep: u64
+) -> CollectCountResult
+    requires idx <= ranges_len
+    requires ranges_len <= ranges.length
+    requires out_len <= out_apps.length
+    terminates?
+{
+    transition idx == ranges_len {
+        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+        false -> {
+            let r: RangeCondRow = ranges[idx];
+            transition !r.present {
+                true -> CollectCountResult {
+                        status: SC_ERR_ABSENT_CONDITION,
+                        count: out_len,
+                        target_dep_count: target_dep
+                    },
+                false -> {
+                    transition r.obs_start <= obs.length {
+                        false -> CollectCountResult {
+                                status: SC_ERR_CAPACITY,
+                                count: out_len,
+                                target_dep_count: target_dep
+                            },
+                        true -> {
+                            transition r.obs_len <= obs.length - r.obs_start {
+                                false -> CollectCountResult {
+                                        status: SC_ERR_CAPACITY,
+                                        count: out_len,
+                                        target_dep_count: target_dep
+                                    },
+                                true -> {
+                                    let sub: CollectCountResult = collect_obs_range_step(obs, r.obs_start, r.obs_start + r.obs_len, out_apps, out_len);
+                                    transition sub.status != SC_OK {
+                                        true -> sub,
+                                        false -> {
+                                            transition sub.count <= out_apps.length {
+                                                false -> CollectCountResult {
+                                                        status: SC_ERR_CAPACITY,
+                                                        count: out_len,
+                                                        target_dep_count: target_dep
+                                                    },
+                                                true -> {
+                                                    transition r.is_address_model && target_dep < ranges_len {
+                                                        true -> collect_ranges_step(ranges, idx + 1u64, ranges_len, obs, out_apps, sub.count, target_dep + 1u64),
+                                                        false -> collect_ranges_step(ranges, idx + 1u64, ranges_len, obs, out_apps, sub.count, target_dep)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_completions_step(
+    comps: @[CompletionCondRow],
+    idx: u64,
+    comps_len: u64,
+    out_apps: @mutable [u32],
+    out_len: u64,
+    target_dep: u64,
+    cap_td: u64
+) -> CollectCountResult
+    requires idx <= comps_len
+    requires comps_len <= comps.length
+    requires out_len <= out_apps.length
+    terminates?
+{
+    transition idx == comps_len {
+        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+        false -> {
+            let c: CompletionCondRow = comps[idx];
+            transition !c.present {
+                true -> CollectCountResult {
+                        status: SC_ERR_ABSENT_CONDITION,
+                        count: out_len,
+                        target_dep_count: target_dep
+                    },
+                false -> {
+                    transition out_len < out_apps.length {
+                        false -> CollectCountResult {
+                                status: SC_ERR_CAPACITY,
+                                count: out_len,
+                                target_dep_count: target_dep
+                            },
+                        true -> {
+                            out_apps[out_len] = c.app_id;
+                            transition target_dep < cap_td {
+                                true -> collect_completions_step(comps, idx + 1u64, comps_len, out_apps, out_len + 1u64, target_dep + 1u64, cap_td),
+                                false -> collect_completions_step(comps, idx + 1u64, comps_len, out_apps, out_len + 1u64, target_dep, cap_td)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `visit_condition_rows` + `visit_condition_applications` for range and completion rows.
+public machine collect_condition_applications(
+    ranges: @[RangeCondRow],
+    ranges_len: u64,
+    obs: @[ConditionObsRow],
+    comps: @[CompletionCondRow],
+    comps_len: u64,
+    out_apps: @mutable [u32]
+) -> CollectCountResult
+    requires ranges_len <= ranges.length
+    requires comps_len <= comps.length
+    terminates?
+{
+    let r1: CollectCountResult = collect_ranges_step(ranges, 0u64, ranges_len, obs, out_apps, 0u64, 0u64);
+    transition r1.status != SC_OK {
+        true -> r1,
+        false -> {
+            transition r1.count <= out_apps.length {
+                false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
+                true -> collect_completions_step(comps, 0u64, comps_len, out_apps, r1.count, r1.target_dep_count, 1000000u64)
+            }
+        }
+    }
+}

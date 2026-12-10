@@ -47,11 +47,13 @@ fn integer_range_requirement(
         scalar_type: integer_type,
         value,
     };
-    let mut clauses = vec![
-        Proposition::LessOrEqual(endpoint(bounds.minimum()), subject.clone()),
-        Proposition::LessOrEqual(subject, endpoint(bounds.maximum())),
-    ];
-    clauses.sort();
+    let lower = Proposition::LessOrEqual(endpoint(bounds.minimum()), subject.clone());
+    let upper = Proposition::LessOrEqual(subject, endpoint(bounds.maximum()));
+    let clauses = if lower <= upper {
+        vec![lower, upper]
+    } else {
+        vec![upper, lower]
+    };
     Proposition::Conjunction(clauses)
 }
 
@@ -92,8 +94,14 @@ pub(crate) fn scalar_field_accepts_zero(field_type: &StructuralFieldType) -> boo
     let Some(carrier) = field_type.scalar_type() else {
         return false;
     };
+    if matches!(carrier, ScalarType::Callable(_)) {
+        return false;
+    }
+    if !scalar_field_requires_initialization_evidence(field_type) {
+        return true;
+    }
     let zero = match carrier {
-        ScalarType::Callable(_) => return false,
+        ScalarType::Callable(_) => unreachable!("checked above"),
         ScalarType::Boolean => ScalarTerm::Boolean(false),
         ScalarType::Integer(integer) => ScalarTerm::Integer {
             scalar_type: integer,
@@ -128,11 +136,9 @@ pub(crate) fn scalar_field_entails(
     let Ok(context) = PropositionContext::from_value_types([(ValueId::FIRST, carrier)]) else {
         return false;
     };
-    let premises = scalar_field_requirement(established, ValueId::FIRST)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let premise = scalar_field_requirement(established, ValueId::FIRST);
     let Ok(checked) =
-        check_predicate_denotations_with_value_equalities(&context, &goal, &premises, &[])
+        check_predicate_denotations_with_value_equalities(&context, &goal, premise.as_slice(), &[])
     else {
         return false;
     };

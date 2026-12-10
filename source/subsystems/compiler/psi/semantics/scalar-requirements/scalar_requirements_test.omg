@@ -1,0 +1,189 @@
+use scalar_field_requirements.omg as sfr;
+use scalar_conditions.omg as sc;
+use arrival_storage.omg as arr;
+
+public trait PsiSemanticsScalarRequirementsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine scalar_field_requirements_zero_and_entailment_test()
+    satisfies PsiSemanticsScalarRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let plain_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_SCALAR,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 0i64,
+        max_val: 0i64,
+        refined_admits_zero: false
+    };
+    let pos_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_BOUNDED_INTEGER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 1i64,
+        max_val: 100i64,
+        refined_admits_zero: false
+    };
+    let narrow_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_BOUNDED_INTEGER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 10i64,
+        max_val: 50i64,
+        refined_admits_zero: false
+    };
+    let callable_f: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_SCALAR,
+        carrier_kind: |sfr|::CARRIER_CALLABLE,
+        carrier_tag: 1u32,
+        min_val: 0i64,
+        max_val: 0i64,
+        refined_admits_zero: false
+    };
+
+    expect(!|sfr|::scalar_field_requires_evidence(plain_u32));
+    expect(|sfr|::scalar_field_requires_evidence(pos_u32));
+    expect(|sfr|::scalar_field_accepts_zero(plain_u32));
+    expect(!|sfr|::scalar_field_accepts_zero(pos_u32));
+    expect(!|sfr|::scalar_field_accepts_zero(callable_f));
+    expect(|sfr|::scalar_field_entails(narrow_u32, pos_u32));
+    expect(!|sfr|::scalar_field_entails(pos_u32, narrow_u32));
+    expect(|sfr|::scalar_field_entails(pos_u32, plain_u32));
+
+    let routed_dom: |sfr|::ScalarDomainZeroSpec = |sfr|::ScalarDomainZeroSpec {
+        carrier_kind: |sfr|::CARRIER_INT,
+        has_establishment_routes: true,
+        has_predicate: false,
+        predicate_holds_at_zero: true
+    };
+    let open_dom: |sfr|::ScalarDomainZeroSpec = |sfr|::ScalarDomainZeroSpec {
+        carrier_kind: |sfr|::CARRIER_INT,
+        has_establishment_routes: false,
+        has_predicate: false,
+        predicate_holds_at_zero: false
+    };
+    expect(!|sfr|::scalar_domain_admits_zero(routed_dom));
+    expect(|sfr|::scalar_domain_admits_zero(open_dom));
+}
+
+machine scalar_conditions_provider_edges_and_apps_test()
+    satisfies PsiSemanticsScalarRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable bindings: [|sc|::CallableDeclBinding; 2];
+    bindings[0u64] = |sc|::CallableDeclBinding { is_boundary: true, callable_id: 10u32, proof_decl_id: 100u32 };
+    bindings[1u64] = |sc|::CallableDeclBinding {
+        is_boundary: false,
+        callable_id: 20u32,
+        proof_decl_id: 200u32
+    };
+    mutable providers: [|sc|::ProviderPairRow; 1];
+    providers[0u64] = |sc|::ProviderPairRow { boundary_id: 10u32, machine_id: 20u32 };
+    mutable out_edges: [|sc|::ProofProviderEdgeRow; 2];
+    expect(|sc|::resolve_proof_provider_edges(@bindings[..], 2u64, @providers[..], 1u64, @mutable out_edges[..]) == |sc|::SC_OK);
+    expect(out_edges[0u64].requirement_decl_id == 100u32 && out_edges[0u64].realization_decl_id == 200u32);
+
+    mutable obs: [|sc|::ConditionObsRow; 3];
+    obs[0u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_LITERAL, app_id: 0u32 };
+    obs[1u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_APPLICATION, app_id: 7u32 };
+    obs[2u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_ENTRY_RESULT, app_id: 9u32 };
+    mutable ranges: [|sc|::RangeCondRow; 1];
+    ranges[0u64] = |sc|::RangeCondRow {
+        present: true,
+        is_address_model: true,
+        obs_start: 0u64,
+        obs_len: 3u64
+    };
+    mutable comps: [|sc|::CompletionCondRow; 1];
+    comps[0u64] = |sc|::CompletionCondRow { present: true, app_id: 11u32 };
+    mutable out_apps: [u32; 8];
+    let res: |sc|::CollectCountResult = |sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]);
+    expect(res.status == |sc|::SC_OK && res.count == 3u64 && res.target_dep_count == 2u64);
+    expect(out_apps[0u64] == 7u32 && out_apps[1u64] == 9u32 && out_apps[2u64] == 11u32);
+
+    // Missing observation rejected.
+    obs[1u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_MISSING, app_id: 0u32 };
+    expect(|sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]).status == |sc|::SC_ERR_MISSING_OBSERVATION);
+}
+
+machine arrival_storage_view_and_descriptor_access_test()
+    satisfies PsiSemanticsScalarRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    // T1: canonical ElementView (owned value access = Mutable)
+    // T2: stored reference cell (non-canonical view, stored_ref_access = Mutable, has_declared_access = true)
+    mutable types: [|arr|::ArrivalTypeRow; 2];
+    types[0u64] = |arr|::ArrivalTypeRow {
+        type_id: 1u32,
+        is_element_view: true,
+        is_canonical_view_descriptor: true,
+        is_view_descriptor: true,
+        has_stored_ref_access: false,
+        stored_ref_access: |arr|::ARR_ACCESS_NONE,
+        has_descriptor_value_access: true,
+        descriptor_value_access: |arr|::ARR_ACCESS_MUTABLE,
+        has_declared_access: true
+    };
+    types[1u64] = |arr|::ArrivalTypeRow {
+        type_id: 2u32,
+        is_element_view: false,
+        is_canonical_view_descriptor: false,
+        is_view_descriptor: false,
+        has_stored_ref_access: true,
+        stored_ref_access: |arr|::ARR_ACCESS_MUTABLE,
+        has_descriptor_value_access: false,
+        descriptor_value_access: |arr|::ARR_ACCESS_NONE,
+        has_declared_access: true
+    };
+
+    // Owned ElementView with element-membership projected quals -> Mutable.
+    let p_owned: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 1u32,
+        access: |arr|::ARR_ACCESS_OWNED,
+        multiplicity: |arr|::ARR_MULT_AFFINE,
+        has_projected_quals: true,
+        all_projected_are_element_membership: true
+    };
+    expect(|arr|::descriptor_parameter_access(p_owned, @types[..], 2u64) == |arr|::ARR_ACCESS_MUTABLE);
+
+    // SharedBorrow of T2 (stored Mutable ref) -> downgraded to SharedBorrow!
+    let p_shared_ref: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 2u32,
+        access: |arr|::ARR_ACCESS_SHARED,
+        multiplicity: |arr|::ARR_MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        all_projected_are_element_membership: true
+    };
+    expect(|arr|::descriptor_parameter_access(p_shared_ref, @types[..], 2u64) == |arr|::ARR_ACCESS_SHARED);
+
+    // MutableBorrow of T2 (stored Mutable ref) -> preserves MutableBorrow!
+    let p_mut_ref: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 2u32,
+        access: |arr|::ARR_ACCESS_MUTABLE,
+        multiplicity: |arr|::ARR_MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        all_projected_are_element_membership: true
+    };
+    expect(|arr|::descriptor_parameter_access(p_mut_ref, @types[..], 2u64) == |arr|::ARR_ACCESS_MUTABLE);
+}

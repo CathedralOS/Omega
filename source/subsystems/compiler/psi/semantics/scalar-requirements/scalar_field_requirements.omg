@@ -1,0 +1,145 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_field_requirements.rs`.
+
+public const SF_SCALAR: u8 = 0u8;
+public const SF_BOUNDED_INTEGER: u8 = 1u8;
+public const SF_REFINED_SCALAR: u8 = 2u8;
+public const SF_IEEE_FLOAT: u8 = 3u8;
+public const SF_ATOMIC: u8 = 4u8;
+public const SF_ATOMIC_BOUNDED_INTEGER: u8 = 5u8;
+public const SF_OTHER: u8 = 6u8;
+
+public const CARRIER_NONE: u8 = 0u8;
+public const CARRIER_BOOL: u8 = 1u8;
+public const CARRIER_INT: u8 = 2u8;
+public const CARRIER_FLOAT: u8 = 3u8;
+public const CARRIER_CALLABLE: u8 = 4u8;
+
+public data ScalarFieldSpec [copy] {
+    kind: u8;
+    carrier_kind: u8;
+    carrier_tag: u32;
+    min_val: i64;
+    max_val: i64;
+    refined_admits_zero: bool;
+}
+
+public data ScalarDomainZeroSpec [copy] {
+    carrier_kind: u8;
+    has_establishment_routes: bool;
+    has_predicate: bool;
+    predicate_holds_at_zero: bool;
+}
+
+// Mirrors `scalar_field_requires_evidence`.
+public machine scalar_field_requires_evidence(
+    field: ScalarFieldSpec
+) -> bool
+    terminates?
+{
+    field.kind == SF_BOUNDED_INTEGER || field.kind == SF_REFINED_SCALAR
+}
+
+// Mirrors `scalar_field_requires_initialization_evidence`.
+public machine scalar_field_requires_initialization_evidence(
+    field: ScalarFieldSpec
+) -> bool
+    terminates?
+{
+    scalar_field_requires_evidence(field) || field.kind == SF_ATOMIC_BOUNDED_INTEGER
+}
+
+// Mirrors `scalar_field_accepts_literal` for integer/bool/float literals.
+public machine scalar_field_accepts_literal(
+    field: ScalarFieldSpec,
+    lit_carrier_kind: u8,
+    lit_carrier_tag: u32,
+    lit_value: i64
+) -> bool
+    terminates?
+{
+    let valid_lit: bool = lit_carrier_kind == CARRIER_BOOL || lit_carrier_kind == CARRIER_INT || lit_carrier_kind == CARRIER_FLOAT;
+    let same_carrier: bool = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
+    transition !valid_lit || !same_carrier {
+        true -> false,
+        false -> {
+            transition field.kind == SF_BOUNDED_INTEGER || field.kind == SF_ATOMIC_BOUNDED_INTEGER {
+                true -> {
+                    lit_value >= field.min_val && lit_value <= field.max_val
+                },
+                false -> {
+                    transition field.kind == SF_REFINED_SCALAR {
+                        true -> {
+                            lit_value == 0i64 && field.refined_admits_zero
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_field_accepts_zero` with the unconstrained fast-path.
+public machine scalar_field_accepts_zero(
+    field: ScalarFieldSpec
+) -> bool
+    terminates?
+{
+    transition field.carrier_kind == CARRIER_NONE || field.carrier_kind == CARRIER_CALLABLE {
+        true -> false,
+        false -> {
+            transition !scalar_field_requires_initialization_evidence(field) {
+                true -> true,
+                false -> scalar_field_accepts_literal(field, field.carrier_kind, field.carrier_tag, 0i64)
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_field_entails(established, required)` for interval & plain scalar fields.
+public machine scalar_field_entails(
+    established: ScalarFieldSpec,
+    required: ScalarFieldSpec
+) -> bool
+    terminates?
+{
+    let same_carrier: bool = established.carrier_kind != CARRIER_NONE && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
+    transition !same_carrier {
+        true -> false,
+        false -> {
+            transition !scalar_field_requires_evidence(required) {
+                true -> true,
+                false -> {
+                    transition required.kind == SF_BOUNDED_INTEGER {
+                        false -> {
+                            established.kind == required.kind && established.min_val == required.min_val && established.max_val == required.max_val
+                                && established.refined_admits_zero == required.refined_admits_zero
+                        },
+                        true -> {
+                            established.kind == SF_BOUNDED_INTEGER && established.min_val >= required.min_val && established.max_val <= required.max_val
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_domain_admits_zero`.
+public machine scalar_domain_admits_zero(
+    domain: ScalarDomainZeroSpec
+) -> bool
+    terminates?
+{
+    transition domain.has_establishment_routes {
+        true -> false,
+        false -> {
+            transition !domain.has_predicate {
+                true -> true,
+                false -> {
+                    domain.carrier_kind != CARRIER_NONE && domain.carrier_kind != CARRIER_CALLABLE && domain.predicate_holds_at_zero
+                }
+            }
+        }
+    }
+}

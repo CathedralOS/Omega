@@ -1,0 +1,8 @@
+use scalar_requirements_test.omg as srtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_requirements" };
+    _ = builder.tests.group::<|srtest|::PsiSemanticsScalarRequirementsTests::run>();
+}
