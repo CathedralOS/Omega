@@ -1559,187 +1559,242 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn format_bracket_list(&mut self, lbracket: usize, rbracket: usize, indent: usize) {
-        let base = self.scratch_items.len();
-        self.split_comma_list_into(lbracket + 1, rbracket);
-        let end_idx = self.scratch_items.len();
-        let len = end_idx - base;
-        let is_array_literal = len >= 2 || (len == 1 && self.scratch_items[base].2.is_some());
+    fn format_bracket_list(
+        &mut self,
+        open_bracket_index: usize,
+        close_bracket_index: usize,
+        indent: usize,
+    ) {
+        let first_item_index = self.scratch_items.len();
+        self.split_comma_list_into(open_bracket_index + 1, close_bracket_index);
+        let end_item_index = self.scratch_items.len();
+        let item_count = end_item_index - first_item_index;
+        let is_array_literal = item_count >= 2
+            || (item_count == 1 && self.scratch_items[first_item_index].2.is_some());
         if !is_array_literal {
-            self.scratch_items.truncate(base);
-            self.format_inline_tokens(lbracket, rbracket + 1, indent);
+            self.scratch_items.truncate(first_item_index);
+            self.format_inline_tokens(open_bracket_index, close_bracket_index + 1, indent);
             return;
         }
-        let flat = self.measure_inline_width(lbracket, rbracket + 1);
-        let has_comments = self.range_has_internal_comments(lbracket, rbracket + 1);
-        let has_multiline = self.expr_wants_multiline(lbracket + 1, rbracket);
+        let inline_width = self.measure_inline_width(open_bracket_index, close_bracket_index + 1);
+        let has_comments =
+            self.range_has_internal_comments(open_bracket_index, close_bracket_index + 1);
+        let has_multiline = self.expr_wants_multiline(open_bracket_index + 1, close_bracket_index);
         if !has_comments
             && !has_multiline
-            && flat <= self.rules.array_width
-            && self.col() + flat <= self.rules.max_width
+            && inline_width <= self.rules.array_width
+            && self.col() + inline_width <= self.rules.max_width
         {
-            self.emit_token_text(lbracket);
-            for si in base..end_idx {
-                let (s, e, comma) = self.scratch_items[si];
-                if si > base {
+            self.emit_token_text(open_bracket_index);
+            for item_index in first_item_index..end_item_index {
+                let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+                if item_index > first_item_index {
                     self.out.push(' ');
                 }
-                self.format_inline_tokens(s, e, indent);
-                if let Some(c) = comma
-                    && (si + 1 < end_idx
+                self.format_inline_tokens(item_start_index, item_end_index, indent);
+                if let Some(comma_index) = comma
+                    && (item_index + 1 < end_item_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
-                    self.emit_token_text(c);
+                    self.emit_token_text(comma_index);
                 }
             }
-            self.emit_token_text(rbracket);
-            self.scratch_items.truncate(base);
+            self.emit_token_text(close_bracket_index);
+            self.scratch_items.truncate(first_item_index);
             return;
         }
 
         // Multiline vertical array literal.
-        self.emit_token_text(lbracket);
-        self.emit_trailing_comment(lbracket);
+        self.emit_token_text(open_bracket_index);
+        self.emit_trailing_comment(open_bracket_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for si in base..end_idx {
-            let (s, e, comma) = self.scratch_items[si];
-            let is_last = si + 1 == end_idx;
-            self.emit_leading_comments_and_blank(s, item_indent, si > base);
+        for item_index in first_item_index..end_item_index {
+            let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+            let is_last = item_index + 1 == end_item_index;
+            self.emit_leading_comments_and_blank(
+                item_start_index,
+                item_indent,
+                item_index > first_item_index,
+            );
             self.start_line(item_indent);
-            self.format_expr_range(s, e, item_indent);
-            self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
+            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.emit_list_item_comma_and_trailing(
+                item_start_index,
+                item_end_index,
+                comma,
+                is_last,
+                item_indent,
+            );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(rbracket, item_indent, false);
+        self.emit_leading_comments_and_blank(close_bracket_index, item_indent, false);
         self.start_line(indent);
-        self.emit_token_text(rbracket);
-        self.scratch_items.truncate(base);
+        self.emit_token_text(close_bracket_index);
+        self.scratch_items.truncate(first_item_index);
     }
 
-    fn format_record_or_block_brace(&mut self, lbrace: usize, rbrace: usize, indent: usize) {
+    fn format_record_or_block_brace(
+        &mut self,
+        open_brace_index: usize,
+        close_brace_index: usize,
+        indent: usize,
+    ) {
         // Distinguish `{ stmt; ... }` statement block from `Type { field: val, ... }` record literal.
-        let has_semi = self
-            .find_top_level(lbrace + 1, rbrace, PunctuationKind::Semicolon)
+        let has_semicolon = self
+            .find_top_level(
+                open_brace_index + 1,
+                close_brace_index,
+                PunctuationKind::Semicolon,
+            )
             .is_some();
-        if has_semi {
-            self.format_inline_brace_block(lbrace, rbrace + 1, indent);
+        if has_semicolon {
+            self.format_inline_brace_block(open_brace_index, close_brace_index + 1, indent);
             return;
         }
 
-        let base = self.scratch_items.len();
-        self.split_comma_list_into(lbrace + 1, rbrace);
-        let end_idx = self.scratch_items.len();
-        if end_idx == base && !self.range_has_internal_comments(lbrace, rbrace + 1) {
-            self.scratch_items.truncate(base);
-            self.emit_token_text(lbrace);
-            self.emit_token_text(rbrace);
+        let first_item_index = self.scratch_items.len();
+        self.split_comma_list_into(open_brace_index + 1, close_brace_index);
+        let end_item_index = self.scratch_items.len();
+        if end_item_index == first_item_index
+            && !self.range_has_internal_comments(open_brace_index, close_brace_index + 1)
+        {
+            self.scratch_items.truncate(first_item_index);
+            self.emit_token_text(open_brace_index);
+            self.emit_token_text(close_brace_index);
             return;
         }
 
-        let flat = self.measure_inline_width(lbrace, rbrace + 1);
-        let has_comments = self.range_has_internal_comments(lbrace, rbrace + 1);
-        let has_multiline = self.expr_wants_multiline(lbrace + 1, rbrace);
+        let inline_width = self.measure_inline_width(open_brace_index, close_brace_index + 1);
+        let has_comments =
+            self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
+        let has_multiline = self.expr_wants_multiline(open_brace_index + 1, close_brace_index);
         if !has_comments
             && !has_multiline
-            && flat <= self.rules.array_width
-            && self.col() + flat <= self.rules.max_width
+            && inline_width <= self.rules.array_width
+            && self.col() + inline_width <= self.rules.max_width
         {
-            self.emit_token_text(lbrace);
+            self.emit_token_text(open_brace_index);
             self.out.push(' ');
-            for si in base..end_idx {
-                let (s, e, comma) = self.scratch_items[si];
-                if si > base {
+            for item_index in first_item_index..end_item_index {
+                let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+                if item_index > first_item_index {
                     self.out.push(' ');
                 }
-                self.format_inline_tokens(s, e, indent);
-                if let Some(c) = comma
-                    && (si + 1 < end_idx
+                self.format_inline_tokens(item_start_index, item_end_index, indent);
+                if let Some(comma_index) = comma
+                    && (item_index + 1 < end_item_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
-                    self.emit_token_text(c);
+                    self.emit_token_text(comma_index);
                 }
             }
             self.out.push(' ');
-            self.emit_token_text(rbrace);
-            self.scratch_items.truncate(base);
+            self.emit_token_text(close_brace_index);
+            self.scratch_items.truncate(first_item_index);
             return;
         }
 
         // Multiline vertical record literal.
-        self.emit_token_text(lbrace);
-        self.emit_trailing_comment(lbrace);
+        self.emit_token_text(open_brace_index);
+        self.emit_trailing_comment(open_brace_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for si in base..end_idx {
-            let (s, e, comma) = self.scratch_items[si];
-            let is_last = si + 1 == end_idx;
-            self.emit_leading_comments_and_blank(s, item_indent, si > base);
+        for item_index in first_item_index..end_item_index {
+            let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+            let is_last = item_index + 1 == end_item_index;
+            self.emit_leading_comments_and_blank(
+                item_start_index,
+                item_indent,
+                item_index > first_item_index,
+            );
             self.start_line(item_indent);
-            self.format_expr_range(s, e, item_indent);
-            self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
+            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.emit_list_item_comma_and_trailing(
+                item_start_index,
+                item_end_index,
+                comma,
+                is_last,
+                item_indent,
+            );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(rbrace, item_indent, false);
+        self.emit_leading_comments_and_blank(close_brace_index, item_indent, false);
         self.start_line(indent);
-        self.emit_token_text(rbrace);
-        self.scratch_items.truncate(base);
+        self.emit_token_text(close_brace_index);
+        self.scratch_items.truncate(first_item_index);
     }
 
-    fn format_paren_expr(&mut self, lparen: usize, rparen: usize, indent: usize) {
-        let base = self.scratch_items.len();
-        self.split_comma_list_into(lparen + 1, rparen);
-        let end_idx = self.scratch_items.len();
-        let flat = self.measure_inline_width(lparen, rparen + 1);
-        let has_comments = self.range_has_internal_comments(lparen, rparen + 1);
-        let has_multiline = self.expr_wants_multiline(lparen + 1, rparen);
-        if !has_comments && !has_multiline && self.col() + flat <= self.rules.max_width {
-            self.emit_token_text(lparen);
-            for si in base..end_idx {
-                let (s, e, comma) = self.scratch_items[si];
-                if si > base {
+    fn format_paren_expr(
+        &mut self,
+        open_paren_index: usize,
+        close_paren_index: usize,
+        indent: usize,
+    ) {
+        let first_item_index = self.scratch_items.len();
+        self.split_comma_list_into(open_paren_index + 1, close_paren_index);
+        let end_item_index = self.scratch_items.len();
+        let inline_width = self.measure_inline_width(open_paren_index, close_paren_index + 1);
+        let has_comments =
+            self.range_has_internal_comments(open_paren_index, close_paren_index + 1);
+        let has_multiline = self.expr_wants_multiline(open_paren_index + 1, close_paren_index);
+        if !has_comments && !has_multiline && self.col() + inline_width <= self.rules.max_width {
+            self.emit_token_text(open_paren_index);
+            for item_index in first_item_index..end_item_index {
+                let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+                if item_index > first_item_index {
                     self.out.push(' ');
                 }
-                self.format_inline_tokens(s, e, indent);
-                if let Some(c) = comma
-                    && (si + 1 < end_idx
+                self.format_inline_tokens(item_start_index, item_end_index, indent);
+                if let Some(comma_index) = comma
+                    && (item_index + 1 < end_item_index
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
-                    self.emit_token_text(c);
+                    self.emit_token_text(comma_index);
                 }
             }
-            self.emit_token_text(rparen);
-            self.scratch_items.truncate(base);
+            self.emit_token_text(close_paren_index);
+            self.scratch_items.truncate(first_item_index);
             return;
         }
 
-        if end_idx - base <= 1 && !has_comments && !has_multiline {
-            self.scratch_items.truncate(base);
+        if end_item_index - first_item_index <= 1 && !has_comments && !has_multiline {
+            self.scratch_items.truncate(first_item_index);
             // Single parenthesized expression (like `((a + b))`) — keep compact.
-            self.emit_token_text(lparen);
-            self.format_expr_range(lparen + 1, rparen, indent);
-            self.emit_token_text(rparen);
+            self.emit_token_text(open_paren_index);
+            self.format_expr_range(open_paren_index + 1, close_paren_index, indent);
+            self.emit_token_text(close_paren_index);
             return;
         }
 
         // Multiline vertical call arguments / tuple.
-        self.emit_token_text(lparen);
-        self.emit_trailing_comment(lparen);
+        self.emit_token_text(open_paren_index);
+        self.emit_trailing_comment(open_paren_index);
         self.push_newline();
         let item_indent = indent + self.rules.indent_width;
-        for si in base..end_idx {
-            let (s, e, comma) = self.scratch_items[si];
-            let is_last = si + 1 == end_idx;
-            self.emit_leading_comments_and_blank(s, item_indent, si > base);
+        for item_index in first_item_index..end_item_index {
+            let (item_start_index, item_end_index, comma) = self.scratch_items[item_index];
+            let is_last = item_index + 1 == end_item_index;
+            self.emit_leading_comments_and_blank(
+                item_start_index,
+                item_indent,
+                item_index > first_item_index,
+            );
             self.start_line(item_indent);
-            self.format_expr_range(s, e, item_indent);
-            self.emit_list_item_comma_and_trailing(s, e, comma, is_last, item_indent);
+            self.format_expr_range(item_start_index, item_end_index, item_indent);
+            self.emit_list_item_comma_and_trailing(
+                item_start_index,
+                item_end_index,
+                comma,
+                is_last,
+                item_indent,
+            );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank(rparen, item_indent, false);
+        self.emit_leading_comments_and_blank(close_paren_index, item_indent, false);
         self.start_line(indent);
-        self.emit_token_text(rparen);
-        self.scratch_items.truncate(base);
+        self.emit_token_text(close_paren_index);
+        self.scratch_items.truncate(first_item_index);
     }
 
     fn format_inline_tokens(&mut self, start: usize, end: usize, indent: usize) {
