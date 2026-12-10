@@ -168,7 +168,7 @@ machine test_ops_literals_and_comments(
 ) -> bool
     terminates?
 {
-    // All 1/2/3-byte ops, isolated :: / ::: / && / &&&, floats, strings, tick idents, comments.
+    // Punctuation, floats, strings, tick identifiers, and nested comments.
     let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! <<    <<% <<| <<!             .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
     assert_all_four_agree(@src[..], ts, kinds, starts, lens)
 }
@@ -461,17 +461,35 @@ machine simd_lexer_wave6(
 machine check_wave6_lanes(
     spelling: @[u8],
     expected: @[|lex|::Token],
-    offset: u64,
+    lane_index: u64,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool
-    requires spelling.length <= 144u64 && expected.length <= 512u64 && offset <= 64u64
+    requires spelling.length <= 144u64 && expected.length <= 512u64 && lane_index < 13u64
     terminates?
 {
-    mutable input: [u8; 280] = "                                                                                                                                                                                                                                                                                        ";
+    // Exercise both sides of each 16-byte lane boundary and the 64-byte chunk edge.
+    let offsets: [u64; 13] = [
+        0u64,
+        14u64,
+        15u64,
+        16u64,
+        31u64,
+        32u64,
+        47u64,
+        48u64,
+        61u64,
+        62u64,
+        63u64,
+        64u64,
+        65u64
+    ];
+    let offset: u64 = offsets[lane_index] % 66u64;
+    let end: u64 = offset + spelling.length + 72u64;
+    mutable input: [u8; 281] = "                                                                                                                                                                                                                                                                                         ";
     |par00|::copy_bytes_simd(@mutable input[..], offset, spelling, 0u64, spelling.length);
-    let src: @[u8] = @input[..];
+    let src: @[u8] = @input[0u64..end];
     let count: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
     let result: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable packed_kinds: [u8; 512];
@@ -482,7 +500,7 @@ machine check_wave6_lanes(
         && packed.count == expected.length && check_tokens(src, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
     transition {
         !good -> false,
-        offset < 64u64 -> check_wave6_lanes(spelling, expected, offset + 1u64, kinds, starts, lens),
+        lane_index < 12u64 -> check_wave6_lanes(spelling, expected, lane_index + 1u64, kinds, starts, lens),
         _ -> true
     }
 
