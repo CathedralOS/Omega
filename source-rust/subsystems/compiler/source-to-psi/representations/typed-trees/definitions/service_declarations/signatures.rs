@@ -1139,6 +1139,9 @@ impl PreparedBoundarySignatures {
             ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
         let mut declarations = Arena::new();
         for definition in typed.traits() {
+            if !definition.is_boundary {
+                continue;
+            }
             for signature in typed.trait_machine_signatures(definition) {
                 let requirement_identity =
                     typed.trait_requirement_callable_identity_text(definition, signature);
