@@ -1,0 +1,172 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/calls/frames.rs.
+// Transferred call-source retirement, lazy caller affine-frontier cloning,
+// and structural-result call contract & opened-owner validation.
+
+public const MAX_FRAME_ARGS: u64 = 8u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const FRAME_OK: u64 = 0u64;
+public const FRAME_MISSING_SOURCE: u64 = 1u64;
+public const FRAME_CONTRACT_MISMATCH: u64 = 2u64;
+public const FRAME_DEST_OCCUPIED: u64 = 3u64;
+
+public data CallArgBinding [copy] {
+    source_place: u64;
+    arg_access: u64;
+    path_empty: bool;
+    param_multiplicity: u64;
+    source_live: bool;
+}
+
+public data TransferPlan [copy] {
+    status: u64;
+    retired_places: [u64; 8];
+    retired_count: u64;
+    needs_frontier_clone: bool;
+}
+
+machine pick_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_u64_8(
+    arr: [u64; 8],
+    idx: u64,
+    val: u64
+) -> [u64; 8] {
+    [
+        pick_u64(idx == 0u64, val, arr[0u64]),
+        pick_u64(idx == 1u64, val, arr[1u64]),
+        pick_u64(idx == 2u64, val, arr[2u64]),
+        pick_u64(idx == 3u64, val, arr[3u64]),
+        pick_u64(idx == 4u64, val, arr[4u64]),
+        pick_u64(idx == 5u64, val, arr[5u64]),
+        pick_u64(idx == 6u64, val, arr[6u64]),
+        pick_u64(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+machine contains_u64(
+    arr: [u64; 8],
+    idx: u64,
+    len: u64,
+    target: u64
+) -> bool
+    requires idx <= MAX_FRAME_ARGS
+    terminates by MAX_FRAME_ARGS - idx
+{
+    transition (idx >= len || idx >= MAX_FRAME_ARGS) {
+        true -> false,
+        false -> {
+            transition (arr[idx] == target) {
+                true -> true,
+                false -> contains_u64(arr, idx + 1u64, len, target)
+            }
+        }
+    }
+}
+
+// Mirrors `transferred_call_sources` + lazy `caller_affine_frontier` clone gate:
+// collects deduplicated owned non-unrestricted whole-path argument sources,
+// verifies each is live, and flags whether any argument consumes an affine owned place.
+public machine plan_transferred_call_sources(
+    args: [CallArgBinding; 8],
+    count: u64
+) -> TransferPlan {
+    let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    transition (count == 0u64) {
+        true -> TransferPlan {
+                status: FRAME_OK,
+                retired_places: z,
+                retired_count: 0u64,
+                needs_frontier_clone: false
+            },
+        false -> plan_loop(args, 0u64, count, z, 0u64, false)
+    }
+}
+
+machine plan_loop(
+    args: [CallArgBinding; 8],
+    idx: u64,
+    count: u64,
+    retired: [u64; 8],
+    ret_len: u64,
+    needs_clone: bool
+) -> TransferPlan
+    requires idx <= MAX_FRAME_ARGS
+    requires ret_len <= MAX_FRAME_ARGS
+    terminates by MAX_FRAME_ARGS - idx
+{
+    transition (idx >= count || idx >= MAX_FRAME_ARGS) {
+        true -> TransferPlan {
+                status: FRAME_OK,
+                retired_places: retired,
+                retired_count: ret_len,
+                needs_frontier_clone: needs_clone
+            },
+        false -> {
+            let a: CallArgBinding = args[idx];
+            let next_clone: bool = needs_clone || (a.param_multiplicity == MULT_AFFINE && a.arg_access == ACCESS_OWNED);
+            let transfers_whole: bool = a.arg_access == ACCESS_OWNED && a.param_multiplicity != MULT_UNRESTRICTED && a.path_empty;
+            transition (!transfers_whole) {
+                true -> plan_loop(args, idx + 1u64, count, retired, ret_len, next_clone),
+                false -> {
+                    transition (!a.source_live) {
+                        true -> TransferPlan {
+                                status: FRAME_MISSING_SOURCE,
+                                retired_places: retired,
+                                retired_count: ret_len,
+                                needs_frontier_clone: next_clone
+                            },
+                        false -> {
+                            transition (contains_u64(retired, 0u64, ret_len, a.source_place) || ret_len >= MAX_FRAME_ARGS) {
+                                true -> plan_loop(args, idx + 1u64, count, retired, ret_len, next_clone),
+                                false -> {
+                                    let next_ret: [u64; 8] = set_u64_8(retired, ret_len, a.source_place);
+                                    plan_loop(args, idx + 1u64, count, next_ret, ret_len + 1u64, next_clone)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `begin_structural_result_call` contract validation.
+public machine validate_structural_result_call(
+    result_type: u64,
+    callee_type: u64,
+    result_mult: u64,
+    callee_mult: u64,
+    quals_match: bool,
+    proj_quals_match: bool,
+    dest_has_structural: bool,
+    dest_has_scalar_array: bool
+) -> u64 {
+    transition (result_type != callee_type || result_mult != callee_mult || !quals_match || !proj_quals_match) {
+        true -> FRAME_CONTRACT_MISMATCH,
+        false -> {
+            transition (dest_has_structural || dest_has_scalar_array) {
+                true -> FRAME_DEST_OCCUPIED,
+                false -> FRAME_OK
+            }
+        }
+    }
+}

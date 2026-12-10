@@ -92,8 +92,13 @@ impl TerminalExecution<'_> {
         };
         let mut fields = Vec::with_capacity(result.fields.len());
         for field in &result.fields {
-            let mut rooted = field.clone();
-            rooted.path.insert(0, Path::Case(case));
+            let mut rooted_path = Vec::with_capacity(field.path.len() + 1);
+            rooted_path.push(Path::Case(case));
+            rooted_path.extend_from_slice(&field.path);
+            let rooted = TerminalBoundaryStorageValue {
+                path: rooted_path,
+                contents: field.contents.clone(),
+            };
             let mut received = mapping.rehome(source, destination, rooted)?;
             if received.path.first() != Some(&Path::Case(received_case)) {
                 return Err(malformed());
@@ -145,7 +150,9 @@ impl TerminalExecution<'_> {
             .into_iter()
             .map(|contents| mapping.rehome(value.structural_type, destination_type, contents))
             .collect::<Result<Vec<_>, _>>()?;
-        values.sort_by(|left, right| left.path.cmp(&right.path));
+        if values.len() > 1 {
+            values.sort_by(|left, right| left.path.cmp(&right.path));
+        }
         Ok(TerminalStructuralContents {
             argument_index: u32::try_from(argument_index).map_err(|_| malformed())?,
             values,
@@ -353,14 +360,14 @@ impl ComponentContentsMapping<'_, '_> {
         &self,
         identity: terminal_psi::TerminalIdentityIndex,
     ) -> Result<terminal_psi::TerminalIdentityIndex, TerminalInterpretError> {
+        if identity.is_absent() {
+            return Err(malformed());
+        }
         let name = self.source_identities.text(identity).ok_or(malformed())?;
         let destination = self
             .destination_identities
             .index_of(name)
             .ok_or(malformed())?;
-        if identity.is_absent() {
-            return Err(malformed());
-        }
         self.check_owner(identity, destination)?;
         Ok(destination)
     }

@@ -279,9 +279,11 @@ impl LentScalarArgument {
                     original_address,
                 )?;
             }
-            insert_address(&mut addresses, key.clone(), &prepared.address)?;
             if needs_binding {
+                insert_address(&mut addresses, key.clone(), &prepared.address)?;
                 bindings.push((key, original.clone()));
+            } else {
+                insert_address(&mut addresses, key, &prepared.address)?;
             }
         }
         if !destinations.is_empty() {
@@ -322,11 +324,15 @@ fn insert_address(
     key: ScalarStorageAddressKey,
     original: &ScalarStorageAddress,
 ) -> Result<(), TerminalInterpretError> {
-    if addresses
-        .insert(key, original.clone())
-        .is_some_and(|previous| previous != *original)
-    {
-        return Err(malformed());
+    match addresses.entry(key) {
+        std::collections::btree_map::Entry::Occupied(entry) => {
+            if entry.get() != original {
+                return Err(malformed());
+            }
+        }
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(original.clone());
+        }
     }
     Ok(())
 }

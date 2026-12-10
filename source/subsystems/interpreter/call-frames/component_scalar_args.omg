@@ -1,0 +1,137 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs.
+// Borrowed scalar loan alias validation and deduplicating address-table
+// insertion (matching `BTreeMap::entry` zero-clone conflict checking).
+
+public const MAX_ADDR_ENTRIES: u64 = 8u64;
+
+public const BORROW_SHARED: u64 = 1u64;
+public const BORROW_MUTABLE: u64 = 2u64;
+public const BORROW_WRITE_ONLY: u64 = 3u64;
+
+public const ADDR_OK: u64 = 0u64;
+public const ADDR_CONFLICT: u64 = 1u64;
+public const ADDR_FULL: u64 = 2u64;
+
+public data BorrowedAddrEntry [copy] {
+    present: bool;
+    key_id: u64;
+    address: u64;
+}
+
+public data BorrowedAddrMap [copy] {
+    entries: [BorrowedAddrEntry; 8];
+    len: u64;
+}
+
+public data AddrInsertOutcome [copy] {
+    status: u64;
+    map: BorrowedAddrMap;
+    cloned_address: bool;
+}
+
+machine pick_entry(
+    cond: bool,
+    a: BorrowedAddrEntry,
+    b: BorrowedAddrEntry
+) -> BorrowedAddrEntry {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_entry_8(
+    arr: [BorrowedAddrEntry; 8],
+    idx: u64,
+    val: BorrowedAddrEntry
+) -> [BorrowedAddrEntry; 8] {
+    [
+        pick_entry(idx == 0u64, val, arr[0u64]),
+        pick_entry(idx == 1u64, val, arr[1u64]),
+        pick_entry(idx == 2u64, val, arr[2u64]),
+        pick_entry(idx == 3u64, val, arr[3u64]),
+        pick_entry(idx == 4u64, val, arr[4u64]),
+        pick_entry(idx == 5u64, val, arr[5u64]),
+        pick_entry(idx == 6u64, val, arr[6u64]),
+        pick_entry(idx == 7u64, val, arr[7u64])
+    ]
+}
+
+public machine empty_addr_map(
+) -> BorrowedAddrMap {
+    let e: BorrowedAddrEntry = BorrowedAddrEntry { present: false, key_id: 0u64, address: 0u64 };
+    BorrowedAddrMap { entries: [e, e, e, e, e, e, e, e], len: 0u64 }
+}
+
+// Mirrors `ScalarLoanAccess::writable` and `may_alias`:
+// Shared+Shared or Atomic+Atomic may alias; exclusive mutable/write-only cannot.
+public machine loan_is_writable(
+    borrow: u64,
+    is_atomic: bool
+) -> bool {
+    borrow == BORROW_MUTABLE || borrow == BORROW_WRITE_ONLY || is_atomic
+}
+
+public machine loans_may_alias(
+    borrow_a: u64,
+    atomic_a: bool,
+    borrow_b: u64,
+    atomic_b: bool
+) -> bool {
+    transition (atomic_a && atomic_b) {
+        true -> true,
+        false -> {
+            borrow_a == BORROW_SHARED && borrow_b == BORROW_SHARED && !atomic_a && !atomic_b
+        }
+    }
+}
+
+// Mirrors `insert_address` using `Entry::Occupied`/`Entry::Vacant`:
+// matching existing entry returns OK without cloning; mismatching returns CONFLICT.
+public machine insert_borrowed_address(
+    map: BorrowedAddrMap,
+    key_id: u64,
+    address: u64
+) -> AddrInsertOutcome {
+    insert_addr_loop(map, 0u64, key_id, address)
+}
+
+machine insert_addr_loop(
+    map: BorrowedAddrMap,
+    idx: u64,
+    key_id: u64,
+    address: u64
+) -> AddrInsertOutcome
+    requires idx <= MAX_ADDR_ENTRIES
+    terminates by MAX_ADDR_ENTRIES - idx
+{
+    transition (idx >= map.len || idx >= MAX_ADDR_ENTRIES) {
+        true -> {
+            transition (map.len >= MAX_ADDR_ENTRIES) {
+                true -> AddrInsertOutcome { status: ADDR_FULL, map: map, cloned_address: false },
+                false -> {
+                    let entry: BorrowedAddrEntry = BorrowedAddrEntry { present: true, key_id: key_id, address: address };
+                    let next_entries: [BorrowedAddrEntry; 8] = set_entry_8(map.entries, map.len, entry);
+                    AddrInsertOutcome {
+                        status: ADDR_OK,
+                        map: BorrowedAddrMap { entries: next_entries, len: map.len + 1u64 },
+                        cloned_address: true
+                    }
+                }
+            }
+        },
+        false -> {
+            let cur: BorrowedAddrEntry = map.entries[idx];
+            transition (cur.present && cur.key_id == key_id) {
+                true -> {
+                    transition (cur.address == address) {
+                        true -> AddrInsertOutcome { status: ADDR_OK, map: map, cloned_address: false },
+                        false -> AddrInsertOutcome { status: ADDR_CONFLICT, map: map, cloned_address: false }
+                    }
+                },
+                false -> insert_addr_loop(map, idx + 1u64, key_id, address)
+            }
+        }
+    }
+}

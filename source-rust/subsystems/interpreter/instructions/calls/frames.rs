@@ -69,6 +69,9 @@ fn retire_transferred_call_sources(
     parameters: &[StructuralParameterDeclaration],
     values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
 ) -> Result<(), TerminalInterpretError> {
+    if arguments.is_empty() {
+        return Ok(());
+    }
     for place in transferred_call_sources(arguments, parameters, values)? {
         values.remove(&place);
     }
@@ -378,9 +381,11 @@ impl TerminalExecution<'_> {
             &self.structural_types(),
         )
         .map_err(|error| error.in_argument_preparation("bind callee affine frontier"))?;
+        let types = self.structural_types();
+        let cases = self.array_initialization.cases(&self.structural_cases);
         let (remaining_claims, live_claims) = transfer_claims(
-            &self.structural_types(),
-            &self.array_initialization.cases(&self.structural_cases),
+            &types,
+            &cases,
             &self.live_claims,
             structural_arguments,
             claim_transfers,
@@ -390,33 +395,46 @@ impl TerminalExecution<'_> {
             &structural_values,
         )
         .map_err(|error| error.in_argument_preparation("transfer argument claims"))?;
-        crate::engine::custody::exclude_linear_regions(
-            &self.structural_types(),
-            &mut callee_affine_frontier,
-            live_claims
-                .values()
-                .filter_map(|claim| claim.place.map(|place| (place, claim.path.as_slice()))),
-            &|current| {
-                crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
-                    &self.structural_types(),
-                    structural_values.get(&current.place)?,
-                    &self.array_initialization.cases(&self.structural_cases),
-                    &current.path,
-                )
-            },
-        )
-        .map_err(|error| error.in_argument_preparation("exclude transferred linear regions"))?;
-        let mut caller_affine_frontier = self.live_affine_frontier.clone();
-        for (argument, parameter) in structural_arguments
+        if !callee_affine_frontier.is_empty() && !live_claims.is_empty() {
+            crate::engine::custody::exclude_linear_regions(
+                &types,
+                &mut callee_affine_frontier,
+                live_claims
+                    .values()
+                    .filter_map(|claim| claim.place.map(|place| (place, claim.path.as_slice()))),
+                &|current| {
+                    crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
+                        &types,
+                        structural_values.get(&current.place)?,
+                        &cases,
+                        &current.path,
+                    )
+                },
+            )
+            .map_err(|error| error.in_argument_preparation("exclude transferred linear regions"))?;
+        }
+        let caller_affine_frontier = if structural_arguments
             .iter()
             .zip(&callee.structural_parameters)
-        {
-            if parameter.multiplicity == StructuralMultiplicity::Affine
-                && argument.access == StructuralAccess::Owned
+            .any(|(argument, parameter)| {
+                parameter.multiplicity == StructuralMultiplicity::Affine
+                    && argument.access == StructuralAccess::Owned
+            }) {
+            let mut frontier = self.live_affine_frontier.clone();
+            for (argument, parameter) in structural_arguments
+                .iter()
+                .zip(&callee.structural_parameters)
             {
-                self.consume_affine_call_argument(&mut caller_affine_frontier, argument)?;
+                if parameter.multiplicity == StructuralMultiplicity::Affine
+                    && argument.access == StructuralAccess::Owned
+                {
+                    self.consume_affine_call_argument(&mut frontier, argument)?;
+                }
             }
-        }
+            Some(frontier)
+        } else {
+            None
+        };
         let (loan_completions, resume_operation) = if matches!(
             result,
             SuspendedCallResult::ExternalCompletion { .. }
@@ -443,7 +461,9 @@ impl TerminalExecution<'_> {
             &callee.structural_parameters,
             &mut caller.structural_values,
         )?;
-        caller.live_affine_frontier = caller_affine_frontier;
+        if let Some(frontier) = caller_affine_frontier {
+            caller.live_affine_frontier = frontier;
+        }
         caller.live_claims = remaining_claims;
         self.access_view_occurrences = access_view_occurrences;
         self.values = values;

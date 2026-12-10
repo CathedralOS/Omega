@@ -1,0 +1,185 @@
+// Unit tests for interpreter/call-frames: transferred call sources & lazy
+// affine-frontier cloning, nominal component path rehoming, and borrowed
+// scalar loan alias & deduplicating address-map insertion.
+
+use call_frames.omg as cf;
+use component_contents.omg as cc;
+use component_scalar_args.omg as csa;
+
+public trait InterpreterCallFramesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_call_frame_transfer_and_contract()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_b: |cf|::CallArgBinding = |cf|::CallArgBinding {
+        source_place: 0u64,
+        arg_access: |cf|::ACCESS_SHARED,
+        path_empty: true,
+        param_multiplicity: |cf|::MULT_UNRESTRICTED,
+        source_live: true
+    };
+    let borrowed: |cf|::CallArgBinding = |cf|::CallArgBinding {
+        source_place: 1u64,
+        arg_access: |cf|::ACCESS_MUTABLE,
+        path_empty: true,
+        param_multiplicity: |cf|::MULT_AFFINE,
+        source_live: true
+    };
+    let linear_owned: |cf|::CallArgBinding = |cf|::CallArgBinding {
+        source_place: 2u64,
+        arg_access: |cf|::ACCESS_OWNED,
+        path_empty: true,
+        param_multiplicity: |cf|::MULT_LINEAR,
+        source_live: true
+    };
+    let affine_owned: |cf|::CallArgBinding = |cf|::CallArgBinding {
+        source_place: 3u64,
+        arg_access: |cf|::ACCESS_OWNED,
+        path_empty: true,
+        param_multiplicity: |cf|::MULT_AFFINE,
+        source_live: true
+    };
+
+    // Borrowed + Linear owned skips caller affine-frontier cloning, retires place 2.
+    let no_clone: |cf|::TransferPlan = |cf|::plan_transferred_call_sources([borrowed, linear_owned, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 2u64);
+    assert_true(no_clone.status == |cf|::FRAME_OK && !no_clone.needs_frontier_clone);
+    assert_true(no_clone.retired_count == 1u64 && no_clone.retired_places[0u64] == 2u64);
+
+    // Affine owned triggers frontier clone and deduplicates duplicate place IDs.
+    let with_aff: |cf|::TransferPlan = |cf|::plan_transferred_call_sources(
+        [
+            affine_owned,
+            affine_owned,
+            empty_b,
+            empty_b,
+            empty_b,
+            empty_b,
+            empty_b,
+            empty_b
+        ],
+        2u64
+    );
+    assert_true(with_aff.status == |cf|::FRAME_OK && with_aff.needs_frontier_clone && with_aff.retired_count == 1u64);
+
+    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_OK);
+    assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, true, false) == |cf|::FRAME_DEST_OCCUPIED);
+    assert_true(|cf|::validate_structural_result_call(10u64, 11u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
+}
+
+machine test_component_contents_rehoming()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |cc|::PathStepSpec = |cc|::PathStepSpec {
+        kind: |cc|::SEG_FIELD,
+        source_owner: 1u64,
+        dest_owner: 1u64,
+        identity_absent: false,
+        mapped_id: 0u64,
+        is_erased: false,
+        element_index: 0u64,
+        source_array_len: 0u64,
+        dest_array_len: 0u64
+    };
+    let s_case: |cc|::PathStepSpec = |cc|::PathStepSpec {
+        kind: |cc|::SEG_CASE,
+        source_owner: 7u64,
+        dest_owner: 7u64,
+        identity_absent: false,
+        mapped_id: 101u64,
+        is_erased: false,
+        element_index: 0u64,
+        source_array_len: 0u64,
+        dest_array_len: 0u64
+    };
+    let s_field: |cc|::PathStepSpec = |cc|::PathStepSpec {
+        kind: |cc|::SEG_FIELD,
+        source_owner: 7u64,
+        dest_owner: 7u64,
+        identity_absent: false,
+        mapped_id: 202u64,
+        is_erased: false,
+        element_index: 0u64,
+        source_array_len: 0u64,
+        dest_array_len: 0u64
+    };
+    let s_idx: |cc|::PathStepSpec = |cc|::PathStepSpec {
+        kind: |cc|::SEG_FIXED_INDEX,
+        source_owner: 7u64,
+        dest_owner: 7u64,
+        identity_absent: false,
+        mapped_id: 0u64,
+        is_erased: false,
+        element_index: 2u64,
+        source_array_len: 4u64,
+        dest_array_len: 4u64
+    };
+    let s_ref: |cc|::PathStepSpec = |cc|::PathStepSpec {
+        kind: |cc|::SEG_REFERENT,
+        source_owner: 7u64,
+        dest_owner: 7u64,
+        identity_absent: false,
+        mapped_id: 0u64,
+        is_erased: false,
+        element_index: 0u64,
+        source_array_len: 0u64,
+        dest_array_len: 0u64
+    };
+
+    // Case -> Field -> FixedIndex rehomes cleanly.
+    let ok: |cc|::RehomeResult = |cc|::rehome_component_path([s_case, s_field, s_idx, z, z, z, z, z], 3u64);
+    assert_true(ok.status == |cc|::REHOME_OK && ok.out_len == 3u64);
+    assert_true(ok.mapped_ids[0u64] == 101u64 && ok.mapped_ids[1u64] == 202u64 && ok.mapped_ids[2u64] == 2u64);
+
+    // Dangling trailing Case fails malformed; Referent crossing fails explicitly.
+    let dangling: |cc|::RehomeResult = |cc|::rehome_component_path([s_case, z, z, z, z, z, z, z], 1u64);
+    assert_true(dangling.status == |cc|::REHOME_MALFORMED);
+    let crossed: |cc|::RehomeResult = |cc|::rehome_component_path([s_ref, z, z, z, z, z, z, z], 1u64);
+    assert_true(crossed.status == |cc|::REHOME_REFERENT_CROSSING);
+}
+
+machine test_component_scalar_loans_and_addresses()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, false, |csa|::BORROW_SHARED, false));
+    assert_true(!|csa|::loans_may_alias(|csa|::BORROW_MUTABLE, false, |csa|::BORROW_SHARED, false));
+    assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, true, |csa|::BORROW_MUTABLE, true));
+    assert_true(|csa|::loan_is_writable(|csa|::BORROW_SHARED, true));
+    assert_true(!|csa|::loan_is_writable(|csa|::BORROW_SHARED, false));
+
+    let m0: |csa|::BorrowedAddrMap = |csa|::empty_addr_map();
+    let i1: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(m0, 10u64, 4096u64);
+    assert_true(i1.status == |csa|::ADDR_OK && i1.cloned_address && i1.map.len == 1u64);
+
+    // Re-inserting same key+address succeeds with zero clone.
+    let i2: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i1.map, 10u64, 4096u64);
+    assert_true(i2.status == |csa|::ADDR_OK && !i2.cloned_address && i2.map.len == 1u64);
+
+    // Conflicting address for existing key fails cleanly.
+    let bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 10u64, 8192u64);
+    assert_true(bad.status == |csa|::ADDR_CONFLICT);
+}
