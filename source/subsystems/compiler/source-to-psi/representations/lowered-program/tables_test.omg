@@ -1,0 +1,125 @@
+// Unit & parity tests for `knowledge.omg` and `bindings.omg`.
+
+use bindings.omg as bnd;
+use knowledge.omg as kn;
+
+public data TablesTestBufs {
+    mk: |kn|::MachineKnowledge;
+    places: |bnd|::PlaceTable;
+}
+
+public trait TablesTests {
+    machine run(
+        bufs: @mutable TablesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) crashes? Trap terminates?;
+
+public machine with_tables_bufs<const Test: TablesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TablesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_machine_knowledge_body_sharing_and_dense_ids(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+    terminates?
+{
+    |kn|::mk_init(@mutable bufs.mk);
+    require_true(|kn|::mk_is_empty(@bufs.mk));
+
+    let r1: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
+    let r2: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
+    let r3: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
+
+    require_true(|kn|::mk_push(@mutable bufs.mk, r1) == 1u64);
+    require_true(|kn|::mk_push(@mutable bufs.mk, r2) == 2u64);
+    require_true(|kn|::mk_share_body(@mutable bufs.mk));
+    // Re-sharing fails closed
+    require_true(!|kn|::mk_share_body(@mutable bufs.mk));
+    require_true(bufs.mk.body_len == 2u64 && bufs.mk.phase_len == 0u64);
+
+    // Phase append keeps dense ID 3 across shared body prefix
+    require_true(|kn|::mk_push(@mutable bufs.mk, r3) == 3u64);
+    require_true(|kn|::mk_len(@bufs.mk) == 3u64);
+    require_true(|kn|::mk_get(@bufs.mk, 1u64).row.subject_id == 10u64);
+    require_true(|kn|::mk_get(@bufs.mk, 2u64).row.subject_id == 20u64);
+    require_true(|kn|::mk_get(@bufs.mk, 3u64).row.subject_id == 30u64);
+    require_true(!|kn|::mk_get(@bufs.mk, 0u64).found && !|kn|::mk_get(@bufs.mk, 4u64).found);
+
+    // Mutation in both body prefix and phase tail
+    require_true(|kn|::mk_set(@mutable bufs.mk, 1u64, r3));
+    require_true(|kn|::mk_set(@mutable bufs.mk, 3u64, r1));
+    require_true(|kn|::mk_get(@bufs.mk, 1u64).row.subject_id == 30u64);
+    require_true(|kn|::mk_get(@bufs.mk, 3u64).row.subject_id == 10u64);
+}
+
+public machine test_place_projection_interning_order_and_snapshot_rules(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+    terminates?
+{
+    |bnd|::place_table_init(@mutable bufs.places);
+    let root: u64 = |bnd|::place_push_root(@mutable bufs.places, 1u64);
+    require_true(root == 1u64);
+
+    // Out-of-order field interning [3, 1, 2] sorts children as [1, 2, 3]
+    let f3: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 3u64 };
+    let f1: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 1u64 };
+    let f2: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 2u64 };
+    let f4: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 };
+
+    let c3: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f3);
+    let c1: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f1);
+    let c2: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f2);
+    require_true(c3 == 2u64 && c1 == 3u64 && c2 == 4u64);
+    require_true(bufs.places.rows[0u64].children[0u64] == c1);
+    require_true(bufs.places.rows[0u64].children[1u64] == c2);
+    require_true(bufs.places.rows[0u64].children[2u64] == c3);
+
+    // Duplicate interning returns existing id without growing table
+    require_true(|bnd|::intern_projection(@mutable bufs.places, root, f2) == c2);
+    require_true(|bnd|::intern_projection(@mutable bufs.places, root, f3) == c3);
+    require_true(bufs.places.len == 4u64);
+    require_true(|bnd|::place_child(@bufs.places, root, f2) == c2);
+    require_true(|bnd|::place_child(@bufs.places, root, f4) == 0u64);
+
+    // Tail fast path appends monotonic f4 at index 3
+    let c4: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f4);
+    require_true(c4 == 5u64 && bufs.places.rows[0u64].children[3u64] == c4);
+
+    // Entry snapshot segment rules
+    require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, true, true, false, 0u64));
+    require_true(!|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, false, true, false, 0u64));
+    require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_BLOCK_PARAMETER, 7u64, true, false, true, 7u64));
+    require_true(!|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_BLOCK_PARAMETER, 7u64, true, false, true, 8u64));
+    require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_FIELD, |bnd|::OWNER_LOCAL, 0u64, false, false, false, 0u64));
+}

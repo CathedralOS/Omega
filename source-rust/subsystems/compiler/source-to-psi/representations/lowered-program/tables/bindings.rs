@@ -143,7 +143,20 @@ impl PlaceRow {
         places: &IdTable<ExactPlaceId, PlaceRow>,
         segment: Segment,
     ) -> Result<usize, usize> {
-        self.children.binary_search_by_key(&Some(segment), |child| {
+        let slice = self.children.as_slice();
+        let Some(&last) = slice.last() else {
+            return Err(0);
+        };
+        let last_segment = match places.get(last).map(|row| row.origin) {
+            Some(PlaceOrigin::Projection { segment, .. }) => Some(segment),
+            _ => None,
+        };
+        match last_segment.cmp(&Some(segment)) {
+            std::cmp::Ordering::Less => return Err(slice.len()),
+            std::cmp::Ordering::Equal => return Ok(slice.len() - 1),
+            std::cmp::Ordering::Greater => {}
+        }
+        slice[..slice.len() - 1].binary_search_by_key(&Some(segment), |child| {
             match places.get(*child)?.origin {
                 PlaceOrigin::Projection { segment, .. } => Some(segment),
                 PlaceOrigin::Root(_) => None,
